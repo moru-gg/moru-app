@@ -25,13 +25,14 @@ native = [
     "regex/perf",
 ]
 # Finding the text in a mod's code, which the game mod does by itself too.
-code-text = ["dep:rayon", "dep:toml"]
+code-text = ["dep:foldhash", "dep:rayon", "dep:toml"]
 # PNG files, for whoever draws a picture with a recipe.
 pictures = ["dep:png"]
 
 [dependencies]
 base64.workspace = true
 flate2.workspace = true
+foldhash = { version = "0.2", optional = true }
 indexmap.workspace = true
 json5 = "1.3"
 lz4_flex = { version = "0.14", default-features = false, features = ["std", "safe-encode", "safe-decode"] }

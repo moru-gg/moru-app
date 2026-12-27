@@ -23,7 +23,7 @@ use crate::textures::Texture;
 
 /// Bumped whenever what a record holds, or how members are chosen,
 /// changes.
-const SCHEMA: u32 = 14;
+const SCHEMA: u32 = 27;
 
 /// Size and modification time: what tells an archive changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -108,6 +108,7 @@ impl ArchiveRecord {
 #[derive(Debug, Default)]
 pub struct ScanCache {
     dir: Option<PathBuf>,
+    by_age: bool,
 }
 
 impl ScanCache {
@@ -126,7 +127,15 @@ impl ScanCache {
         let key = xxh3_64(canonical.to_string_lossy().as_bytes());
         let dir = dir.join(format!("scan-{key:016x}"));
         fs::create_dir_all(&dir)?;
-        Ok(ScanCache { dir: Some(dir) })
+        Ok(ScanCache {
+            dir: Some(dir),
+            by_age: false,
+        })
+    }
+
+    /// Whether an archive's size and age are enough to know it by.
+    pub(super) fn by_age(self, by_age: bool) -> Self {
+        ScanCache { by_age, ..self }
     }
 
     /// A translation-only inventory has not parsed other locales. Do not
@@ -178,6 +187,29 @@ impl ScanCache {
         fingerprint: Option<u64>,
         observer: &impl Observer,
     ) -> Result<Option<ArchiveRecord>, ControlledScanError> {
+        self.read(rel, stamp, |digest| digest == fingerprint, observer)
+    }
+
+    /// Whatever its bytes were, where that is good enough.
+    pub(super) fn get_by_age(
+        &self,
+        rel: &str,
+        stamp: Stamp,
+        observer: &impl Observer,
+    ) -> Result<Option<ArchiveRecord>, ControlledScanError> {
+        if !self.by_age {
+            return Ok(None);
+        }
+        self.read(rel, stamp, |_| true, observer)
+    }
+
+    fn read(
+        &self,
+        rel: &str,
+        stamp: Stamp,
+        is_it: impl Fn(Option<u64>) -> bool,
+        observer: &impl Observer,
+    ) -> Result<Option<ArchiveRecord>, ControlledScanError> {
         let Some(dir) = &self.dir else {
             return Ok(None);
         };
@@ -206,7 +238,7 @@ impl ScanCache {
         else {
             return Ok(None);
         };
-        if path != rel || stored != stamp || digest != fingerprint {
+        if path != rel || stored != stamp || !is_it(digest) {
             return Ok(None);
         }
         let members = if let Some(count) = count {

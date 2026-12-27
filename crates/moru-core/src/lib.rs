@@ -24,11 +24,14 @@ pub mod golden;
 pub mod handlers;
 #[cfg(feature = "code-text")]
 pub mod jar;
+pub mod language_folder;
 #[cfg(feature = "native")]
 pub mod languages;
 pub mod lines;
 pub mod literal;
 pub mod lock;
+#[cfg(feature = "native")]
+pub mod mangchi;
 pub mod mcmeta;
 pub mod notes;
 pub mod order;
@@ -46,7 +49,7 @@ pub mod rows;
 #[cfg(feature = "native")]
 pub mod scanner;
 pub mod scene;
-mod script;
+pub mod script;
 mod structured;
 pub mod text;
 #[cfg(feature = "pictures")]

@@ -8,12 +8,12 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{self, Cursor, Seek};
 use std::sync::LazyLock;
 
-use regex::{Regex, bytes};
+use regex::bytes;
 use serde::Serialize;
 
 use super::document::{Edits, Text};
 use super::graph::{Graph, line};
-use super::look::sketch::{Ask, Sketches};
+use super::look::sketch::{Ask, InFont, Sketches};
 use super::nbt::Tag;
 use super::patch::mark;
 use super::pictures::Framings;
@@ -21,12 +21,13 @@ use super::place::{Started, Step};
 use super::plan::{FoundIn, Left, Plan, Reason, Settings, SiteRef, Source};
 use super::region::{self, Slot, Unread};
 use super::resources::{Resources, is_other_line};
+use super::rules::Rules;
 use super::save::{Held, Reader, Save, SaveFile};
 use super::scenes;
 use super::scores::Sidebar;
 use super::sentence::visible;
 use super::slots::Slots;
-use super::text::{Answers, Class, slug};
+use super::text::{Answers, Class, has_word, slug};
 use super::typed;
 use super::visit::{Around, Found, Lane, Role, SiteId, Visitor};
 use crate::handlers::Handler;
@@ -35,7 +36,6 @@ use crate::parsers::Entries;
 use crate::progress::{ControlledScanError, CopyStep, Observer, ScanError, ScanPhase, Tally};
 use crate::scene::Scene;
 use crate::structured::datapack::command::{self, SourceMap};
-use crate::structured::datapack::component;
 use crate::structured::datapack::node::Node;
 use crate::structured::datapack::structure;
 use crate::structured::datapack::value;
@@ -371,7 +371,7 @@ pub(super) enum Keeps {
     Nothing,
     /// [`Found::sketches`].
     Sketches,
-    /// Only [`Found::asks`].
+    /// Only [`Found::asks`] and [`Found::in_fonts`].
     Asks,
 }
 
@@ -396,6 +396,7 @@ impl Piece<'_> {
             && let Some(sketches) = found.sketches.take()
         {
             found.asks = sketches.asks(self.id);
+            found.in_fonts = sketches.in_fonts(&found.sites);
         }
         Ok((found, edits))
     }
@@ -661,6 +662,7 @@ struct Read {
     /// See [`Found::asks`], and the documents these are in.
     asks: Vec<Ask>,
     asking: Vec<Document>,
+    in_fonts: Vec<InFont>,
     touched: Vec<Touched>,
     unreadable: Unreadable,
     regions: usize,
@@ -676,6 +678,7 @@ impl Read {
         self.framings.extend(other.framings);
         self.asks.extend(other.asks);
         self.asking.extend(other.asking);
+        self.in_fonts.extend(other.in_fonts);
         self.touched.extend(other.touched);
         self.unreadable.add(other.unreadable);
         self.regions += other.regions;
@@ -695,6 +698,7 @@ impl Read {
             self.asks.append(&mut found.asks);
             self.asking.push(document.clone());
         }
+        self.in_fonts.append(&mut found.in_fonts);
         if matches!(document.kind, Kind::Region { .. }) {
             let commands = found.commands.iter();
             let commands = commands.filter(|command| !command.says.is_empty());
@@ -784,9 +788,14 @@ fn documents(save: &Save) -> Vec<Listed> {
         .collect()
 }
 
-/// The rows of everything that was found, and with `scened` what is read
-/// together.
-fn planned(found: &[FoundIn], textures: &[Regex], blind: bool, scened: bool) -> (Plan, Vec<Scene>) {
+/// The rows of everything that was found, and what is read together when
+/// somebody asks for that, with the lines `told` has at hand.
+fn planned(
+    found: &[FoundIn],
+    rules: &Rules,
+    blind: bool,
+    told: Option<&Resources>,
+) -> (Plan, Vec<Scene>) {
     let functions = found
         .iter()
         .filter(|part| part.source.kind == Kind::Function)
@@ -798,25 +807,43 @@ fn planned(found: &[FoundIn], textures: &[Regex], blind: bool, scened: bool) -> 
     let slots = Slots::new(found.iter().map(|part| &part.found), functions, &unread);
     let sidebar = Sidebar::of(found, &slots);
     let mut graph = Graph::new(found);
-    let groups = scenes::groups(found, &graph, &slots, &sidebar);
+    let groups = scenes::groups(found, &graph, &slots, &sidebar, false);
     let settings = Settings::of(&groups);
     let typings = typed::typings(found, &groups, |site| {
         let kept = site.slot.as_ref().filter(|_| site.role == Role::Kept);
         kept.is_none_or(|slot| slots.shows(slot, &site.unit.plain()))
     });
-    let spellings = typed::spellings(found, &groups, &slots);
+    let mut spellings = typed::spellings(found, &groups, &slots);
+    spellings.retain(|line| !is_alphabet(&line.unit.shown()));
     let typed = (typings.as_slice(), spellings.as_slice());
-    let plan = Plan::build(found, textures, blind, &slots, &sidebar, &settings, typed);
-    let scenes = match scened {
-        true => scenes::scenes(found, &mut graph, &sidebar, &plan, &groups, &typings),
-        false => Vec::new(),
+    let plan = Plan::build(found, rules, blind, &slots, &sidebar, &settings, typed);
+    let Some(resources) = told else {
+        return (plan, Vec::new());
     };
+    let lined = found.iter().any(|part| !part.found.lines.is_empty());
+    let groups = match lined {
+        true => scenes::groups(found, &graph, &slots, &sidebar, true),
+        false => groups,
+    };
+    let told = (typings.as_slice(), resources);
+    let scenes = scenes::scenes(found, &mut graph, &sidebar, &plan, &groups, told);
     (plan, scenes)
+}
+
+/// No line of so many letters has them all in order.
+const ALPHABET: usize = 10;
+
+/// Whether the letters of `line` come as they do in the alphabet: that is a
+/// table to pick them from.
+fn is_alphabet(line: &str) -> bool {
+    let letters = line.chars().filter(|c| c.is_alphabetic());
+    let letters = letters.flat_map(char::to_lowercase);
+    letters.clone().count() > ALPHABET && letters.is_sorted()
 }
 
 /// The texts of data packs the game doesn't load, by the file they are in.
 fn turned_off(found: &[FoundIn]) -> Vec<Left> {
-    let (plan, _) = planned(found, &[], false, false);
+    let (plan, _) = planned(found, &Rules::default(), false, None);
     let place = |(document, index): SiteRef| {
         let FoundIn { source, found, .. } = &found[document];
         match line(&found.sites[index].trail) {
@@ -839,7 +866,7 @@ fn turned_off(found: &[FoundIn]) -> Vec<Left> {
 }
 
 /// As many places of a row as [`Asked::Places`] gets.
-pub(super) const FIRST: usize = 4;
+pub(super) const FIRST: usize = 8;
 
 pub(super) fn scan<O: Observer>(
     save: &Save,
@@ -889,8 +916,8 @@ pub(super) fn scan<O: Observer>(
     typed::settle(&mut all.found);
     typed::settle(&mut off.found);
     let blind = all.unreadable.chunks() > 0;
-    let scened = asked == Asked::Scenes;
-    let (mut plan, scenes) = planned(&all.found, &resources.textures, blind, scened);
+    let told = (asked == Asked::Scenes).then_some(&resources);
+    let (mut plan, scenes) = planned(&all.found, &resources.rules, blind, told);
     if !off.found.is_empty() {
         plan.left.extend(turned_off(&off.found));
     }
@@ -970,7 +997,7 @@ fn again<O: Observer>((save, resources): World<'_>, observer: &O) -> Result<Vec<
         .map_err(|error: ControlledScanError| error.to_string())
 }
 
-/// Looks only at what asks for the lines of a language file.
+/// Looks only at what asks for the lines of a language file, or for a font.
 struct Translations;
 
 impl Observer for Translations {
@@ -979,20 +1006,29 @@ impl Observer for Translations {
 
     fn wants(&self, bytes: &[u8]) -> bool {
         static ASKS: LazyLock<bytes::Regex> =
-            LazyLock::new(|| bytes::Regex::new("translate").expect("a valid regex"));
+            LazyLock::new(|| bytes::Regex::new("translate|font").expect("a valid regex"));
         ASKS.is_match(bytes)
     }
 }
 
-/// Where the map asks for the lines of language files, and the documents that
-/// is in.
-pub(super) fn translations(world: World<'_>) -> Result<(Vec<Ask>, Vec<Document>), String> {
-    let mut all = Read::default();
+/// What a map's texts take from its resource packs.
+#[derive(Default)]
+pub(super) struct FromPacks {
+    /// The lines of language files, and the documents that ask for them.
+    pub asks: Vec<Ask>,
+    pub asking: Vec<Document>,
+    /// The words that stand in some font.
+    pub in_fonts: Vec<InFont>,
+}
+
+pub(super) fn from_packs(world: World<'_>) -> Result<FromPacks, String> {
+    let mut all = FromPacks::default();
     for read in again(world, &Translations)? {
         all.asks.extend(read.asks);
         all.asking.extend(read.asking);
+        all.in_fonts.extend(read.in_fonts);
     }
-    Ok((all.asks, all.asking))
+    Ok(all)
 }
 
 impl Listed {
@@ -1292,132 +1328,6 @@ pub(super) fn resources(save: &Save) -> Option<usize> {
     }
 }
 
-/// Names the pack gives a look of their own, with OptiFine's or CIT
-/// Resewn's rules or since Java 1.21.5 with the game's: a translated item
-/// would lose its texture.
-pub(super) fn textured_names<R: io::Read + Seek>(archive: &mut zip::ZipArchive<R>) -> Vec<Regex> {
-    let rules = |name: &str| {
-        (name.ends_with(".properties") && name.contains("/cit/"))
-            || (name.ends_with(".json") && name.contains("/items/"))
-    };
-    let members: Vec<usize> = (0..archive.len())
-        .filter(|&index| {
-            let name = archive.name_for_index(index).and_then(Result::ok);
-            name.is_some_and(|name| rules(&name))
-        })
-        .collect();
-    let mut names = Vec::new();
-    for bytes in members
-        .into_iter()
-        .filter_map(|index| read_member(archive, index).ok())
-    {
-        let source = String::from_utf8_lossy(&bytes);
-        if !source.trim_start().starts_with('{') {
-            names.extend(source.lines().filter_map(name_rule));
-        } else if NAMES.iter().any(|name| source.contains(name))
-            && let Ok(model) = value::parse_json(&source, 0)
-        {
-            let mut models = Vec::new();
-            // What a broken one says before its end still holds.
-            let _ = named_models(model, &mut models);
-            let exact = models.iter().map(|name| regex::escape(name));
-            names.extend(exact.filter_map(|name| Regex::new(&format!(r"\A{name}\z")).ok()));
-        }
-    }
-    names
-}
-
-/// The components an item is called by.
-const NAMES: [&str; 2] = ["custom_name", "item_name"];
-
-/// The names an item's model goes by: `{"property": "component", "component":
-/// "custom_name", "cases": [{"when": "Golden Key", "model": …}]}`, which may
-/// be inside another choice.
-fn named_models(node: value::Value<'_>, names: &mut Vec<String>) -> value::Parse<()> {
-    node.items(|item| named_models(item, names))?;
-    let [component, cases] = node.fields(["component", "cases"])?;
-    let component = component.map(value::Value::text).transpose()?.flatten();
-    let by_name = component.is_some_and(|id| NAMES.iter().any(|name| id.ends_with(name)));
-    node.members(|key, value| match key.as_ref() {
-        "cases" if by_name => Ok(()),
-        _ => named_models(value, names),
-    })?;
-    let Some(cases) = cases.filter(|_| by_name) else {
-        return Ok(());
-    };
-    cases.items(|case| {
-        let [when, model] = case.fields(["when", "model"])?;
-        if let Some(when) = when {
-            // A list is any of them, or one name in pieces.
-            let mut whole = String::new();
-            let mut add = |text: value::Value<'_>| {
-                let mut name = String::new();
-                component::visit(text, &mut |part| {
-                    name.push_str(&part.text()?.unwrap_or_default());
-                    Ok(())
-                })?;
-                whole.push_str(&name);
-                names.push(name);
-                Ok(())
-            };
-            match when.kind {
-                value::Kind::List => when.items(add)?,
-                _ => add(when)?,
-            }
-            names.push(whole);
-        }
-        model.map_or(Ok(()), |model| named_models(model, names))
-    })
-}
-
-/// `nbt.display.Name=ipattern:*Golden Key*`.
-fn name_rule(line: &str) -> Option<Regex> {
-    let (key, rule) = line.split_once(['=', ':'])?;
-    let key = key.trim();
-    if !(key.ends_with("display.Name")
-        || key.ends_with("custom_name")
-        || key.ends_with("CustomName"))
-    {
-        return None;
-    }
-    let mut text = String::new();
-    let mut chars = rule.trim().chars();
-    while let Some(c) = chars.next() {
-        match (c, chars.clone().next()) {
-            // Property files write other alphabets as `\u00a7`.
-            ('\\', Some('u')) => {
-                chars.next();
-                let digits: String = chars.by_ref().take(4).collect();
-                text.extend(
-                    u32::from_str_radix(&digits, 16)
-                        .ok()
-                        .and_then(char::from_u32),
-                );
-            }
-            ('\\', Some(escaped)) => {
-                chars.next();
-                text.push('\\');
-                text.push(escaped);
-            }
-            _ => text.push(c),
-        }
-    }
-    let (ignores_case, pattern) = if let Some(regex) = text.strip_prefix("iregex:") {
-        (true, regex.to_owned())
-    } else if let Some(regex) = text.strip_prefix("regex:") {
-        (false, regex.to_owned())
-    } else {
-        let (ignores_case, wild) = match text.strip_prefix("ipattern:") {
-            Some(wild) => (true, wild),
-            None => (false, text.strip_prefix("pattern:").unwrap_or(&text)),
-        };
-        let wild = regex::escape(wild).replace(r"\*", ".*").replace(r"\?", ".");
-        (ignores_case, wild)
-    };
-    let case = if ignores_case { "(?i)" } else { "" };
-    Regex::new(&format!(r"\A{case}(?:{pattern})\z")).ok()
-}
-
 /// Language files of the resource pack, as a scan lists them.
 pub(super) fn languages<R: io::Read + Seek>(
     path: &str,
@@ -1433,6 +1343,20 @@ pub(super) fn languages<R: io::Read + Seek>(
             .then_some((index, full))
         })
         .collect()
+}
+
+/// Take what is no work out of a map's language file: lines without a word,
+/// which move others or draw pictures, and the game's own.
+pub(crate) fn drop_idle_lines(
+    path: &str,
+    locale: &str,
+    lines: &mut Entries,
+    games: &dyn Fn(&str) -> Option<Entries>,
+) {
+    // One letter is a picture too, unless a word can be as short.
+    let one = |text: &str| typed::letters_of(text) == 1 && !text.contains(typed::is_word);
+    lines.retain(|_, text| has_word(text) && !one(text));
+    drop_games_lines(path, locale, lines, games);
 }
 
 /// Take the game's own lines out of a language file of `locale`: a pack made

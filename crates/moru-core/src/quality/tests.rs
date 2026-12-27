@@ -1,4 +1,7 @@
-use super::{Flaw, FlawKind, Line, Mention, flaws, mention, says, stays, tidied, uneven};
+use super::{
+    Flaw, FlawKind, Line, Mention, Said, flaws, letters, mention, room, says, stays, tidied,
+    uneven, unlike,
+};
 use crate::glossary::{LangPair, TermOrigin, TermRule};
 
 fn pair(source: &str, target: &str) -> LangPair {
@@ -126,6 +129,32 @@ fn names_of_other_scripts_are_mentioned_too() {
 // --- what is left or strange ------------------------------------------------
 
 #[test]
+fn a_name_may_stay_as_it_is_and_a_sentence_may_not() {
+    let is_answer = |source: &str, said: &str| super::is_answer("ko_kr", source, said);
+    for name in [
+        "Jade",
+        "Farmer's Delight",
+        "===== Open Parties and Claims",
+        "EV: %s / %s mB",
+        "x: %1$s, y: %3$s, z: %2$s",
+        "/ftbquests import_rewards_from_chest <reward_table> [weight]",
+        "columns(fixed(40), weight(1), weight(2))",
+    ] {
+        assert!(is_answer(name, name), "{name}");
+    }
+    for sentence in [
+        "Open the gate",
+        "&4No matter the shift of the knife,&r",
+        "机械动力",
+    ] {
+        assert!(!is_answer(sentence, sentence), "{sentence}");
+    }
+    assert!(is_answer("2-in-1", "2 in 1"));
+    assert!(!is_answer("Read the book", "Read the whole book"));
+    assert!(!is_answer("Jade", " "));
+}
+
+#[test]
 fn words_of_the_source_that_stayed_are_told_from_names_and_commands() {
     assert_eq!(
         found(
@@ -238,6 +267,22 @@ fn a_name_has_not_one_letter_of_another_language() {
     assert!(!mixed("ko_kr", "en_us", "서리", "서리"));
     assert!(!mixed("en_us", "ko_kr", "漢 Sword", "漢 검"));
     assert!(!mixed("en_us", "ja_jp", "Frost Hammer", "霜のハンマー"));
+}
+
+/// moru.gg leaves the same lines out, and its tests read the same list.
+#[test]
+fn letters_nobody_reads_are_told_as_the_site_tells_them() {
+    let cases: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../contracts/text-cases.json")).unwrap();
+    for case in cases["letters"].as_array().unwrap() {
+        let of = |field: &str| case[field].as_str().unwrap();
+        let found = super::strange(&pair("en_us", of("lang")), of("original"), of("text"));
+        assert_eq!(found.is_some(), case["strange"], "{}", of("text"));
+    }
+    // What the original is written with is another matter: it was left as it is.
+    let left = |source, text| super::strange(&pair("ko_kr", "en_us"), source, text);
+    assert_eq!(left("고요한 장비", "Silent 장비"), None);
+    assert_eq!(left("고요한 장비", "Silent ギア").unwrap().about, "ギア");
 }
 
 #[test]
@@ -418,6 +463,31 @@ fn one_text_speaks_to_its_reader_in_one_way() {
 // --- putting right ----------------------------------------------------------
 
 #[test]
+fn what_stands_behind_a_colour_is_no_particle() {
+    for (source, given, right) in [
+        (
+            "%sThis wheel is done!",
+            "%s이 바퀴는 다 됐어요!",
+            "%s이 바퀴는 다 됐어요!",
+        ),
+        (
+            "%sIf you see this, stop",
+            "%s이(가) 화면이 보이면 멈춰요",
+            "%s이 화면이 보이면 멈춰요",
+        ),
+        (
+            "%s took %sthis door",
+            "%s이 %s이 문을 가져갔어요",
+            "%s이(가) %s이 문을 가져갔어요",
+        ),
+        // Seconds.
+        ("%ss left", "%s가 남았어요", "%s이(가) 남았어요"),
+    ] {
+        assert_eq!(tidy("ko_kr", source, given), right, "{source}");
+    }
+}
+
+#[test]
 fn korean_particles_follow_the_sound_before_them() {
     for (given, right) in [
         // After a consonant and after a vowel.
@@ -508,6 +578,32 @@ fn the_original_in_brackets_goes_unless_the_source_has_brackets_too() {
         tidy("de_de", "Add an Ember Core.", "Kern (Ember Core)"),
         "Kern (Ember Core)"
     );
+}
+
+#[test]
+fn what_leans_on_a_value_has_no_blank_before_it() {
+    for (target, text, blanks) in [
+        ("ko_kr", "이(가) 사망했습니다! ", ("", " ")),
+        ("ko_kr", "분이 지났어요", ("", " ")),
+        ("ko_kr", "번 더 하면", ("", " ")),
+        ("ko_kr", "에게 말을 거세요", ("", " ")),
+        // Words that only begin like that.
+        ("ko_kr", "분노가 커집니다", (" ", " ")),
+        ("ko_kr", "의식이 시작됩니다", (" ", " ")),
+        ("ko_kr", "석탄", (" ", " ")),
+        ("ja_jp", "が倒れた！", ("", "")),
+        ("zh_cn", "分钟过去了：", ("", "")),
+        ("zh_cn", "XP", (" ", " ")),
+        ("de_de", "ist gefallen", (" ", " ")),
+    ] {
+        assert_eq!(
+            super::blanks(target, (" ", " "), text.trim()),
+            blanks,
+            "{text}"
+        );
+    }
+    // More than one is a place on the screen.
+    assert_eq!(super::blanks("ko_kr", ("   ", ""), "분"), ("   ", ""));
 }
 
 #[test]
@@ -636,9 +732,12 @@ fn the_same_name_translated_two_ways_is_found_and_other_things_are_not() {
             (7, expected("나에게 가져와요."))
         ]
     );
-    // The scenes of a map give the same words other meanings, but not to one
-    // row of a series.
-    assert!(uneven("ko_kr", true, rows).is_empty());
+    // The scenes of a map give the same words other meanings, but not to a
+    // whole sentence nor to one row of a series.
+    assert_eq!(
+        uneven("ko_kr", true, rows),
+        [(7, expected("나에게 가져와요."))]
+    );
     let series = [
         line("sign.1", "Row 1", "1열"),
         line("sign.2", "Row 2", "2열"),
@@ -662,6 +761,116 @@ fn the_same_name_translated_two_ways_is_found_and_other_things_are_not() {
     assert_eq!(uneven("ko_kr", true, series), found);
     // `1 дом`, `2 дома`, `5 домов`.
     assert!(uneven("ru_ru", true, series).is_empty());
+}
+
+#[test]
+fn lines_that_only_name_something_else_are_held_against_each_other() {
+    let names = [
+        ("Khive", "카이브"),
+        ("Drehmal", "드레말"),
+        ("Elder Dahr", "장로 다르"),
+        ("Dahr", "다르"),
+    ];
+    let names = names.map(|(name, called)| (name.to_owned(), called.to_owned()));
+    let say = |home, source, translated| Said {
+        home,
+        source,
+        translated,
+        names: names.to_vec(),
+    };
+    let rows = || {
+        vec![
+            say(
+                "say",
+                "Your faith in Khive has grown.",
+                "카이브를 향한 믿음이 깊어졌어요.",
+            ),
+            say(
+                "say",
+                "Your faith in Drehmal has grown.",
+                "드레말을 향한 믿음이 깊어졌어요.",
+            ),
+            say(
+                "run",
+                "Your faith in Elder Dahr has grown.",
+                "장로 다르에 대한 신앙이 자랐어요.",
+            ),
+            // It has the name wrong, which is told otherwise.
+            say(
+                "say",
+                "Your faith in Khive has grown.",
+                "키베에 대한 신앙이 자랐어요.",
+            ),
+            say("say", "Added [Gloom]!", "[암울]을 추가했어요!"),
+            say("say", "-[Gloom]-", "-[암울]-"),
+            say("say", "§8[Gloom]", "§8[어둠]"),
+            say("run", "Gloom", "침울"),
+            say("say", "Theme of Khive", "카이브 주제곡"),
+            say("say", "Theme of Drehmal", "테마: 드레말"),
+            say("say", "Page 3 of 5", "5쪽 가운데 3쪽"),
+            say("say", "- Page 4 of 5 -", "- 5쪽 가운데 4쪽 -"),
+        ]
+    };
+    assert_eq!(
+        unlike("ko_kr", true, rows()),
+        [
+            (2, "장로 다르를 향한 믿음이 깊어졌어요".to_owned()),
+            (6, "암울".to_owned()),
+            (9, "드레말 주제곡".to_owned()),
+        ]
+    );
+    // The names of a pack's things are compared elsewhere.
+    assert_eq!(
+        unlike("ko_kr", false, rows()),
+        [
+            (2, "장로 다르를 향한 믿음이 깊어졌어요".to_owned()),
+            (6, "암울".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn quotes_that_nobody_wrote_are_taken_off() {
+    for (source, translated, tidied) in [
+        ("Column", "\"열\"", "열"),
+        ("Column", "“열” ", "열"),
+        (
+            "Use /mill set <name>",
+            "`/mill set <name>` 명령을 쓰세요",
+            "/mill set <name> 명령을 쓰세요",
+        ),
+        // Somebody wrote these.
+        ("\"Column\"", "\"열\"", "\"열\""),
+        ("Press `F3`", "`F3` 키를 누르세요", "`F3` 키를 누르세요"),
+        // They are around a word, not around it all.
+        (
+            "Say yes or no",
+            "\"네\"나 \"아니요\"",
+            "\"네\"나 \"아니요\"",
+        ),
+    ] {
+        assert_eq!(tidy("ko_kr", source, translated), tidied);
+    }
+}
+
+#[test]
+fn a_button_has_room_for_about_what_it_says() {
+    for (locale, source, letters_of, fits) in [
+        ("ko_kr", "Reset", "초기화", true),
+        ("ko_kr", "On", "켜짐", true),
+        ("ko_kr", "§aCreate New Lamp", "새 등불 만들기", true),
+        ("ko_kr", "Reset", "처음 상태로 되돌리기", false),
+        ("ja_jp", "Back", "戻る", true),
+        ("de_de", "Reset", "Zurücksetzen", false),
+        ("de_de", "Create New Lamp", "Neue Lampe bauen", true),
+    ] {
+        let (has, takes) = (room(locale, source), letters(locale, letters_of));
+        assert_eq!(
+            takes <= has,
+            fits,
+            "{source}: {letters_of}, {takes} of {has}"
+        );
+    }
 }
 
 #[test]
@@ -693,6 +902,10 @@ fn a_word_that_only_looks_like_a_wrong_particle_is_left_alone() {
     let pair = LangPair::new("en_us", "ko_kr");
     let tidy = |text: &str| tidied(&pair, "", text.to_owned());
     assert_eq!(tidy("내 몰래 블록을 부습니다"), "나 몰래 블록을 부숩니다");
+    assert_eq!(
+        tidy("너가 처음은 아니다. 건너가 버렸지. 그래서 너가 왔구나"),
+        "네가 처음은 아니다. 건너가 버렸지. 그래서 네가 왔구나"
+    );
     for text in [
         "수은 유출",
         "하은 님",

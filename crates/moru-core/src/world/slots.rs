@@ -230,6 +230,32 @@ impl<'f> Slots<'f> {
     /// Whether the words at `slot` come to be the name of someone with a
     /// score in an objective that is `shown`.
     pub fn holds_score(&self, slot: &Slot, shown: impl Fn(&str) -> bool) -> bool {
+        self.reaches(
+            slot,
+            |becomes| matches!(becomes, Use::Holder(objective) if shown(objective)),
+        )
+    }
+
+    /// Whether a command looks for these `words` at `slot`.
+    pub fn asks(&self, slot: &Slot, words: &str) -> bool {
+        self.reaches(
+            slot,
+            |becomes| matches!(becomes, Use::Is(asked) if asked == words),
+        )
+    }
+
+    /// Whether something shows the words at `slot`, whatever else is done
+    /// with them.
+    pub fn shows_some(&self, slot: &Slot) -> bool {
+        self.reaches(slot, |becomes| matches!(becomes, Use::Words))
+    }
+
+    /// [`Self::shows_some`], or nobody can tell.
+    pub fn may_show(&self, slot: &Slot) -> bool {
+        self.reaches(slot, |becomes| matches!(becomes, Use::Words | Use::Other))
+    }
+
+    fn reaches(&self, slot: &Slot, end: impl Fn(&Use) -> bool) -> bool {
         let mut seen = HashSet::new();
         let mut next = vec![slot.clone()];
         while let Some(slot) = next.pop() {
@@ -240,7 +266,7 @@ impl<'f> Slots<'f> {
                 continue;
             }
             for (below, becomes) in self.of(&slot) {
-                if matches!(becomes, Use::Holder(objective) if shown(objective)) {
+                if end(becomes) {
                     return true;
                 }
                 next.extend(becomes.onward(below));

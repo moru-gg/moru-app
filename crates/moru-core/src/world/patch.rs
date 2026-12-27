@@ -8,7 +8,7 @@
 //! checked again as any translation is, when it goes into the copy.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 #[cfg(feature = "native")]
 use std::io::Cursor;
 use std::io::{Read, Seek, Write};
@@ -25,13 +25,15 @@ use flate2::write::{DeflateEncoder, GzEncoder};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::copy::{self, Changes, Copied};
+#[cfg(feature = "native")]
+use super::copy::disk;
+use super::copy::{self, Changes, Copied, PackFiles};
 use super::lines::MapWay;
 use super::pictures::{self, CELLS, COLORS, MapTile};
 use super::plan::{PICTURES, holds, is_rows, place_key};
 use super::resources::Resources;
 #[cfg(feature = "native")]
-use super::save::disk::MapSource;
+use super::save::disk::{Access, MapSource};
 use super::save::{Save, Storage};
 use super::scan::{self, Asked, Scanned};
 use crate::archive::{is_safe_name, split_member};
@@ -48,7 +50,7 @@ const FORMAT: &str = "moru-map-patch";
 const VERSION: u32 = 1;
 /// Which reader the rows are from. It grows by one whenever the texts of a map
 /// come to be other rows than before, or their rows get other keys.
-const READER: u32 = 1;
+const READER: u32 = 2;
 /// What moru.gg takes.
 pub const MAX_BYTES: usize = 5 * 1024 * 1024;
 const MAX_UNPACKED: u64 = 64 * 1024 * 1024;
@@ -81,6 +83,9 @@ pub struct PatchRow {
     /// None when it reads the same in both languages.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<String>,
+    /// A resource pack knows by it what to draw ([`super::MapInfo::looks`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub look: bool,
 }
 
 /// The new cells of one map item.
@@ -149,6 +154,9 @@ pub struct Applied {
     pub unmatched: usize,
     /// Rows of the map the patch says nothing about.
     pub missing: usize,
+    /// Translations left out because a resource pack draws things by their
+    /// old names, and the map came without it.
+    pub looks: usize,
     /// Map items of the patch whose new picture is in the copy.
     pub pictures: usize,
     /// Those the map has no place for: none of its map items looks like what
@@ -240,6 +248,7 @@ impl Patch {
                     key: place_key(&file.source_path, key).into_owned(),
                     digest: digest(own),
                     text: (text != own).then(|| text.clone()),
+                    look: false,
                 });
             }
         }
@@ -262,11 +271,24 @@ impl Patch {
         Ok(patch)
     }
 
+    /// The patch with the rows marked that are among a map's `looks`.
+    pub fn with_looks(mut self, looks: &BTreeSet<String>) -> Self {
+        let looks: HashSet<String> = looks.iter().map(|text| digest(text)).collect();
+        for row in self.rows.iter_mut().filter(|row| is_rows(&row.file)) {
+            row.look = looks.contains(&row.digest);
+        }
+        self
+    }
+
     /// The patch with `tiles`, as [`super::translate`] puts them into a copy
     /// of the map at `source`.
     #[cfg(feature = "native")]
-    pub fn with_pictures(mut self, source: &Path, tiles: &[MapTile]) -> Result<Self> {
-        let save = Save::open(source)?;
+    pub fn with_pictures<'m>(
+        mut self,
+        source: impl Into<MapSource<'m>>,
+        tiles: &[MapTile],
+    ) -> Result<Self> {
+        let save = Save::of(source.into())?;
         let files = pictures::files(&save);
         let new: BTreeMap<i32, &MapTile> = tiles.iter().map(|tile| (tile.map, tile)).collect();
         let files = new.keys().filter_map(|map| Some((*map, *files.get(map)?)));
@@ -284,8 +306,8 @@ impl Patch {
     /// The cells its pictures have for the map at `source`, for
     /// [`super::translate`], and how many of them have no place there.
     #[cfg(feature = "native")]
-    pub fn tiles(&self, source: &Path) -> Result<(Vec<MapTile>, usize)> {
-        let painted = Painted::new(&Save::open(source)?, &self.pictures)?;
+    pub fn tiles<'m>(&self, source: impl Into<MapSource<'m>>) -> Result<(Vec<MapTile>, usize)> {
+        let painted = Painted::new(&Save::of(source.into())?, &self.pictures)?;
         Ok((painted.tiles, painted.unmatched))
     }
 
@@ -293,7 +315,7 @@ impl Patch {
     pub fn way(&self) -> MapWay {
         match self.pictures.is_empty() && !self.rows.iter().any(|row| is_rows(&row.file)) {
             true => MapWay::Pack,
-            false => MapWay::Copy,
+            false => MapWay::Overwrite,
         }
     }
 
@@ -609,7 +631,7 @@ impl Open {
             let own = own.and_then(|(path, bytes)| entries(path, bytes));
             let mut own = own.unwrap_or_default();
             let mut work = source.clone();
-            scan::drop_games_lines(path, &patch.source, &mut work, games);
+            scan::drop_idle_lines(path, &patch.source, &mut work, games);
             let games = source.iter().filter(|(key, _)| !work.contains_key(*key));
             own.extend(games.map(|(key, text)| (key.clone(), text.clone())));
             said.push(own);
@@ -637,9 +659,15 @@ impl Open {
             !key.is_some_and(|key| said[*file].contains_key(key))
         });
         let missing = missing.count();
+        let known = self.scanned.plan.looks();
+        let mut looks = 0;
         for (file, at, row) in fits {
             let output = &mut files[file];
             if let Some((key, own)) = output.source.get_index(at) {
+                if row.look && row.text.is_some() && !known.contains(own) {
+                    looks += 1;
+                    continue;
+                }
                 let text = row.text.as_ref().unwrap_or(own);
                 output.full.insert(key.clone(), text.clone());
                 output.fresh.insert(key.clone(), text.clone());
@@ -662,9 +690,10 @@ impl Open {
             pictures: patch.pictures.len() - painted.unmatched,
             painted,
             same,
-            translated: translated + words,
+            translated: translated + words - looks,
             unmatched,
             missing,
+            looks,
         })
     }
 }
@@ -681,6 +710,7 @@ struct Fitted {
     translated: usize,
     unmatched: usize,
     missing: usize,
+    looks: usize,
 }
 
 impl Fitted {
@@ -688,6 +718,8 @@ impl Fitted {
         Changes {
             files: &self.files,
             tiles: &self.painted.tiles,
+            packs: const { &PackFiles::new() },
+            kept_fonts: const { &BTreeSet::new() },
             locales: (&patch.source, &patch.target),
         }
     }
@@ -698,6 +730,7 @@ impl Fitted {
             written: self.translated.saturating_sub(copied.refused.len()),
             unmatched: self.unmatched,
             missing: self.missing,
+            looks: self.looks,
             pictures: self.pictures,
             pictures_unmatched: self.painted.unmatched,
             copied,
@@ -714,13 +747,13 @@ const MISMATCH: &str =
 pub fn apply<'m>(
     source: impl Into<MapSource<'m>>,
     patch: &Patch,
-    destination: &Path,
+    to: impl Into<disk::Place<'m>>,
 ) -> Result<Applied> {
-    let open = Open::new(Save::of(source.into())?, &Inventory)?;
-    let destination = copy::disk::place(&open.save, destination)?;
+    let open = Open::new(Save::open_for(source.into(), Access::Copy)?, &Inventory)?;
+    let to = copy::disk::place(&open.save, to.into())?;
     let fit = open.fit(patch, &vanilla::lang_file)?;
     let (save, scanned) = (&open.save, &open.scanned);
-    let copied = copy::disk::write(save, scanned, fit.changes(patch), destination, &|_| ())?;
+    let copied = copy::disk::write(save, scanned, fit.changes(patch), to, &|_| ())?;
     Ok(fit.applied(copied))
 }
 

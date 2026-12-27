@@ -1,5 +1,22 @@
 use super::*;
 
+#[test]
+fn a_value_written_out_leaves_the_others_their_places() {
+    for (text, read) in [
+        ("%s point%s", "%s points"),
+        ("%s point%s in %s", "%1$s points in %3$s"),
+        ("%.1f point%s, %d%%", "%1$.1f points, %3$d%%"),
+        ("§a%1$s point%2$s§r", "§a%1$s points§r"),
+        ("%s points", "%s points"),
+    ] {
+        let read_out = written_out(text, |place| (place == 2).then_some("s"));
+        assert_eq!(read_out, read);
+        // The model gives them back where the game counts them.
+        let shown = shield(&read_out);
+        assert_eq!(shown.restore(&shown.protected).unwrap(), read);
+    }
+}
+
 fn tokens_by_literal(protected: &ProtectedText) -> Vec<(&str, &str)> {
     let mut pairs: Vec<(usize, &str, &str)> = protected
         .placeholders
@@ -204,10 +221,20 @@ fn a_word_in_brackets_that_formats_nothing_is_text() {
         "<이름 없음>",
         "対象: <未設定>",
         "Цель: <нет>",
+        "<-Exit->",
+        "Mirror <--Flip--> Turn",
+        "{-----\nTHE MILL\n-----}",
     ] {
         assert!(protect(text).placeholders.is_empty(), "{text}");
     }
-    for text in ["<br>", "<red>", "<gold>Name", "<item:sword>", "</gold>"] {
+    for text in [
+        "<br>",
+        "<red>",
+        "<gold>Name",
+        "<item:sword>",
+        "</gold>",
+        "<-->",
+    ] {
         assert_eq!(protect(text).placeholders.len(), 1, "{text}");
     }
 }

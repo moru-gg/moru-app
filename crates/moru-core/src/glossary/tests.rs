@@ -310,6 +310,10 @@ fn a_mined_name_never_takes_the_place_of_a_word_of_the_game() {
 
 // --- names of one word --------------------------------------------------------
 
+fn said<'t>(by: &'t str, key: Option<&'t str>, text: &'t str) -> one_word::Said<'t> {
+    one_word::Said { by, key, text }
+}
+
 /// What `names` (`source`, its mods) come to in a pack of `texts`: the keys a
 /// rule holds on, or `hint`.
 fn confined(names: &[(&str, &[&str])], texts: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -317,7 +321,8 @@ fn confined(names: &[(&str, &[&str])], texts: &[(&str, &str)]) -> Vec<(String, S
         let rule = TermRule::new(*source, "이름", TermOrigin::Extracted);
         (rule, homes.iter().map(|home| home.to_string()).collect())
     });
-    let rules = one_word::confined(names.collect(), texts.iter().copied(), || false).unwrap();
+    let texts = texts.iter().map(|&(by, text)| said(by, None, text));
+    let rules = one_word::confined(names.collect(), texts, || false).unwrap();
     let held = |rule: &TermRule| match (rule.hint, rule.key_scope.is_empty()) {
         (true, _) => "hint".to_owned(),
         (_, true) => "everywhere".to_owned(),
@@ -396,14 +401,47 @@ fn a_mods_word_holds_on_its_own_keys_and_is_only_told_elsewhere() {
         TermRule::new("Altar", "마법 부여기", TermOrigin::Extracted),
         ["aether".to_owned()].into(),
     )];
-    let rules = one_word::confined(names, [], || false).unwrap();
+    // The keys of a guide book say nothing about whose it is.
+    let texts = [
+        said("aether", Some("pages[3].text"), "Two Altars"),
+        said("aether", Some("pages[4].text"), "Nothing"),
+        said("neovitae", Some("pages[5].text"), "One Altar"),
+    ];
+    let rules = one_word::confined(names, texts, || false).unwrap();
     let on = |key: &str| {
         let found = select_terms(&rules, [(key, "Altar")]);
         assert_eq!(found.len(), 1);
         found[0].hint
     };
-    assert!(!on("block.aether.altar") && !on("aether.jei.altar"));
-    assert!(on("quests[0].title") && on("block.neovitae.altar"));
+    assert!(!on("block.aether.altar") && !on("aether.jei.altar") && !on("pages[3].text"));
+    assert!(on("quests[0].title") && on("block.neovitae.altar") && on("pages[5].text"));
+}
+
+#[test]
+fn a_word_a_model_named_holds_where_the_pack_writes_it_as_a_name() {
+    let texts = [
+        said(
+            "signs",
+            Some("pages.1.0001"),
+            "Here the Seekers met their end",
+        ),
+        said(
+            "ruins",
+            Some("pages.2.0001"),
+            "Not one of the Seekers came back",
+        ),
+        said("tiles", Some("block.tiles.a"), "Copper Lines"),
+        said("tiles", Some("lore.1"), "Lines cross here"),
+        said("power", Some("gui.power.a"), "Lines"),
+        said("power", None, "Connect all power lines first"),
+        said("rails", None, "Both lines have to end here"),
+        said("text", None, "How many lines a sign has"),
+    ];
+    let found = one_word::reach(&["Seeker", "Lines"], texts, || false).unwrap();
+    assert!(found[0].everywhere);
+    let keys = ["*.tiles.*", "lore.1", "tiles.*"].map(str::to_owned);
+    assert!(!found[1].everywhere && !found[1].hint);
+    assert_eq!(found[1].scope, keys);
 }
 
 #[test]
@@ -503,6 +541,18 @@ fn harvesting_replaces_the_index_without_mutating_existing_readers() {
 }
 
 #[test]
+fn a_name_in_wide_letters_or_small_capitals_is_found() {
+    let rules = [term("아펠리온", "Aphelion", &[]), term("체력", "ＨＰ", &[])];
+    for text in [
+        "ＡＢＯＡＲＤ ＴＨＥ ＡＰＨＥＬＩＯＮ／／",
+        "ᴀʙᴏᴀʀᴅ ᴛʜᴇ ᴀᴘʜᴇʟɪᴏɴ",
+    ] {
+        assert_eq!(targets(&rules, "", text), ["아펠리온"], "{text}");
+    }
+    assert_eq!(targets(&rules, "", "ＨＰ 100"), ["체력"]);
+}
+
+#[test]
 fn scope_selection_and_binding_lookup_are_interruptible() {
     let mut rule = term("시듦", "Withering", &["effect.*"]);
     rule.aliases.push("Rot".to_owned());
@@ -558,6 +608,7 @@ fn the_game_names_its_content_not_its_interface() {
     }
     assert_eq!(game.kind("Creative Mode"), Some("game mode"));
     assert!(game.is_everyday("Mason") && !game.is_everyday("Villager"));
+    assert!(game.is_everyday("The End") && !game.is_everyday("End Stone"));
     // Options, colours, menus and pieces under content keys
     // (`item.minecraft.firework_star.red`, `item.minecraft.bundle.empty`).
     for text in [
@@ -1098,6 +1149,7 @@ fn whoever_settles_names_sees_a_phrase_said_once_beside_the_name_it_shares() {
         ("quest.5", "Forge Dark Iron at home. > Melt Dark Iron there"),
     ];
     let mined = |alone| {
+        let rows = rows.map(|(key, text)| ("", key, text));
         let found =
             miner::mine_candidates_controlled(rows, [], None, DEFAULT_MIN_COUNT, alone, || false);
         let mut terms: Vec<String> = found.unwrap().into_iter().map(|name| name.term).collect();
@@ -1190,6 +1242,48 @@ fn a_word_many_names_share_is_settled_for_all_of_them() {
     assert_eq!(
         found[0].contexts,
         ["Dread Hound, Dread Knight, Dread Lord's Crown"]
+    );
+}
+
+/// Whoever sees a gear in one mod alone calls the armour of the next a cog.
+#[test]
+fn a_word_of_several_mods_is_shown_in_each_of_them() {
+    let rows = [
+        ("quiet", "item.quiet.a", "Made the best Gear in town!"),
+        (
+            "quiet",
+            "item.quiet.b",
+            "Nobody needs other Gear than this.",
+        ),
+        ("rails", "item.rails.gear", "Gear"),
+        ("rails", "item.rails.iron", "Iron Gear"),
+        ("rails", "item.rails.gold", "Gold Gear"),
+        ("quests", "quest.1", "Take the Lonely Lantern with you."),
+        ("rails", "quest.2", "The Lonely Lantern shines."),
+        ("quiet", "entity.quiet.a", "Dread Hound"),
+        ("quiet", "entity.quiet.b", "Dread Knight"),
+        ("quiet", "entity.quiet.c", "Dread Lord"),
+        ("rails", "item.rails.x", "Dread Rail"),
+        ("rails", "item.rails.y", "Dread Cart"),
+        ("rails", "item.rails.z", "Dread Lamp"),
+    ];
+    let found = miner::mine_candidates_controlled(rows, [], None, 2, false, || false).unwrap();
+    let shown = |term: &str| {
+        let candidate = found.iter().find(|candidate| candidate.term == term);
+        candidate.unwrap().shown()
+    };
+    assert_eq!(
+        shown("Gear"),
+        r#": in quiet "Made the best Gear in town!" / in rails "Iron Gear""#
+    );
+    assert_eq!(
+        shown("Dread"),
+        r#": in quiet "Dread Hound, Dread Knight" / in rails "Dread Rail, Dread Cart""#
+    );
+    // A name of two words is one thing wherever it stands.
+    assert_eq!(
+        shown("Lonely Lantern"),
+        r#": "Take the Lonely Lantern with you." / "The Lonely Lantern shines.""#
     );
 }
 

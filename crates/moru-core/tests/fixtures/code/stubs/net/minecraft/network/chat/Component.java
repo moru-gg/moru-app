@@ -8,4 +8,10 @@ public interface Component {
     static MutableComponent translatable(String key) {
         return null;
     }
+
+    static MutableComponent translatable(String key, Object... values) {
+        return null;
+    }
+
+    MutableComponent copy();
 }

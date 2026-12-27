@@ -1,12 +1,15 @@
 //! What a world's own resource pack says, and draws.
 
 use super::*;
+use crate::archive::{NewMember, write_zip};
 use crate::scanner::Scanner;
-use crate::world::{MapSource, MapWay};
+use crate::world::{
+    Asset, MapSource, MapWay, Place, cover, find_pack, holds_save, is_map, pack_has, packs_in,
+};
 
 const TEXTS: &str = "assets/minecraft/texts";
 
-fn members(pack: Vec<u8>) -> BTreeMap<String, Vec<u8>> {
+pub(super) fn members(pack: Vec<u8>) -> BTreeMap<String, Vec<u8>> {
     let files = crate::archive::Archive::from_bytes(pack)
         .unwrap()
         .files()
@@ -217,11 +220,13 @@ fn a_maps_own_fonts_get_the_letters_a_translation_needs() {
         ("assets/p/font/icons.json", font("ABC")),
         ("assets/p/font/broken.json", "{\"providers\": [".to_owned()),
     ];
+    let picture = written(letters, [255; 3]);
     let files: Vec<(&str, &[u8])> = fonts
         .iter()
         .map(|(name, font)| (*name, font.as_bytes()))
+        .chain([("assets/p/textures/f.png", &picture[..])])
         .collect();
-    let reference = "{\"type\":\"reference\",\"id\":\"minecraft:include/unifont\"}";
+    let reference = "{\"type\":\"reference\",\"id\":\"minecraft:default\"}";
     let pages = "{\"type\":\"legacy_unicode\",\"sizes\":\"minecraft:font/glyph_sizes.bin\",\"template\":\"minecraft:font/unicode_page_%s.png\"}";
     for (version, translation, provider) in [
         (3465, "안녕", Some(reference)),
@@ -251,6 +256,86 @@ fn a_maps_own_fonts_get_the_letters_a_translation_needs() {
     }
 }
 
+/// A font of a few letters gets the game's behind its own when words of the
+/// translation stand in it, unless a person wants it as it is, and keeps all
+/// it has.
+#[test]
+fn a_font_with_words_of_the_translation_gets_the_games_letters() {
+    let shouted = r#"{"note":"keep","providers":[{"type":"bitmap","file":"p:f.png","ascent":7,"chars":["HELO"],"extra":42}]}"#;
+    let fonts: [(&str, &str); 7] = [
+        ("assets/p/font/shouted.json", shouted),
+        ("assets/minecraft/font/none.json", r#"{"providers":[]}"#),
+        // Only a line of the pack is in it.
+        ("assets/p/font/lines.json", shouted),
+        // The game's own is made of it, and can't be made of itself.
+        ("assets/p/font/games.json", shouted),
+        (
+            "assets/minecraft/font/default.json",
+            r#"{"providers":[{"type":"reference","id":"p:games"}]}"#,
+        ),
+        // Nothing stands in it, or a person wants it so.
+        ("assets/p/font/other.json", shouted),
+        ("assets/p/font/kept.json", shouted),
+    ];
+    let picture = written("HELO", [255; 3]);
+    let members_of: Vec<(&str, &[u8])> = fonts
+        .iter()
+        .map(|(name, font)| (*name, font.as_bytes()))
+        .chain([
+            ("assets/p/textures/f.png", &picture[..]),
+            ("assets/p/lang/en_us.json", &br#"{"p.gate":"HOLE"}"#[..]),
+        ])
+        .collect();
+    let function = ["p:shouted", "none", "p:games", "p:kept"]
+        .map(|font| format!(r#"tellraw @a {{"text":"HELLO","font":"{font}"}}"#))
+        .join("\n")
+        + r#"
+tellraw @a {"translate":"p.gate","font":"p:lines"}"#;
+    let kept: BTreeSet<String> = ["p:kept".to_owned()].into();
+    let reference = r#"{"type":"reference","id":"minecraft:default"}"#;
+    let pages = r#"{"type":"legacy_unicode","sizes":"minecraft:font/glyph_sizes.bin","template":"minecraft:font/unicode_page_%s.png"}"#;
+    for (version, games) in [(3465, Some(reference)), (3105, Some(pages))] {
+        let world = small(version, "1", "", &function);
+        world.file("resources.zip", zipped(&members_of));
+        let files = outputs(&scan(&world.root), |_, _| Some("문".to_owned()));
+        let changes = Changes {
+            kept_fonts: &kept,
+            ..changes(&files, &[])
+        };
+        let with_games = |name: &str, font: &str, in_map: bool| match (name, games) {
+            ("assets/p/font/lines.json", Some(games)) => {
+                font.replace("}]}", &format!("}},{games}]}}"))
+            }
+            ("assets/p/font/shouted.json", Some(games)) if in_map => {
+                font.replace("}]}", &format!("}},{games}]}}"))
+            }
+            ("assets/minecraft/font/none.json", Some(games)) if in_map => {
+                font.replace("[]", &format!("[{games}]"))
+            }
+            _ => font.to_owned(),
+        };
+
+        // A pack of its own has the whole font: were it only the game's
+        // letters, they would hide those of the one below.
+        let pack = crate::world::pack(&world.root, changes).unwrap().unwrap();
+        let mut pack = members(pack.bytes);
+        for (name, font) in fonts {
+            let new = with_games(name, font, false);
+            let written = pack
+                .remove(name)
+                .map(|font| String::from_utf8(font).unwrap());
+            assert_eq!(written, (new != font).then_some(new), "{name} {version}");
+        }
+
+        let copy = translate(&world.root, changes, &world.out.join("copy"), &|_| ()).unwrap();
+        let copied = members(std::fs::read(copy.path.join("resources.zip")).unwrap());
+        for (name, font) in fonts {
+            let written = String::from_utf8(copied[name].clone()).unwrap();
+            assert_eq!(written, with_games(name, font, true), "{name} {version}");
+        }
+    }
+}
+
 /// A map with a line of its own in the world and others in its pack.
 fn lined(version: i32, release: &str, pack: &[(&str, &[u8])]) -> World {
     let function = "tellraw @a {\"translate\":\"castle.gate\"}\nsay hi\n";
@@ -268,7 +353,9 @@ fn line_pack(
     let found = scan(&world.root);
     let files = outputs(&found, translation);
     let before = files_below(&world.root);
-    let pack = crate::world::pack(&world.root, &files, ("en_us", "ko_kr")).unwrap();
+    let pack = crate::world::pack(&world.root, changes(&files, &[]))
+        .unwrap()
+        .unwrap();
     assert_eq!(files_below(&world.root), before);
     let of = found.map.unwrap().pack_rows;
     (members(pack.bytes), pack.translated, of)
@@ -277,7 +364,10 @@ fn line_pack(
 #[test]
 fn the_lines_of_a_maps_own_files_need_only_a_pack() {
     let own = br#"{"castle.gate":"The gate is open","castle.bell":"The bell rings","castle.moat":"Mind the moat"}"#;
-    let runes = r#"{"providers":[{"type":"bitmap","file":"castle:font/runes.png","ascent":7,"chars":["abcdefghijklm","nopqrstuvwxyz"]}]}"#;
+    let letters = "abcdefghijklmnopqrstuvwxyz";
+    let runes = format!(
+        r#"{{"providers":[{{"type":"bitmap","file":"castle:font/runes.png","ascent":7,"chars":["{letters}"]}}]}}"#
+    );
     let world = lined(
         4189,
         "1.21.4",
@@ -289,6 +379,7 @@ fn the_lines_of_a_maps_own_files_need_only_a_pack() {
             ("winter/assets/castle/lang/en_us.json", br#"{"castle.bell":"The bell is frozen"}"#),
             ("old/assets/castle/lang/en_us.json", br#"{"castle.bell":"An old bell"}"#),
             ("assets/castle/font/runes.json", runes.as_bytes()),
+            ("assets/castle/textures/font/runes.png", &written(letters, [255; 3])),
             ("assets/castle/textures/item/key.png", b"\x89PNG"),
         ],
     );
@@ -305,9 +396,10 @@ fn the_lines_of_a_maps_own_files_need_only_a_pack() {
         text("assets/castle/lang/ko_kr.json"),
         "{\n    \"castle.gate\": \"문이 열렸다\",\n    \"castle.bell\": \"종이 얼었다\"\n}"
     );
+    let games = r#"},{"type":"reference","id":"minecraft:default"}]}"#;
     assert_eq!(
         text("assets/castle/font/runes.json"),
-        r#"{"providers":[{"type":"reference","id":"minecraft:include/unifont"}]}"#
+        runes.replace("}]}", games)
     );
     let about: serde_json::Value = serde_json::from_str(&text("pack.mcmeta")).unwrap();
     assert_eq!(about["pack"]["pack_format"], 46);
@@ -355,8 +447,8 @@ fn a_pack_is_written_as_the_maps_release_reads_it() {
     // Nothing to put into one.
     let none = lined(5023, "26.3", &[("pack.mcmeta", br#"{"pack":{}}"#)]);
     let files = outputs(&scan(&none.root), line);
-    let error = crate::world::pack(&none.root, &files, ("en_us", "ko_kr")).unwrap_err();
-    assert!(error.starts_with("pack-empty: "), "{error}");
+    let pack = crate::world::pack(&none.root, changes(&files, &[])).unwrap();
+    assert!(pack.is_none());
 }
 
 #[test]
@@ -426,17 +518,23 @@ fn a_pack_beside_a_map_goes_into_the_maps_own() {
             let rows = rows(&found);
             let mut texts: Vec<&str> = rows.iter().map(|(_, text)| text.as_str()).collect();
             texts.sort_unstable();
-            assert_eq!(texts, ["The bell rings", "The gate is open", "Welcome"]);
+            assert_eq!(
+                texts,
+                ["Old Key", "The bell rings", "The gate is open", "Welcome"]
+            );
             let map = found.map.as_ref().unwrap();
             assert_eq!(map.pack_rows, 2);
-            assert!(map.left.iter().any(|left| left.reason == Reason::Texture));
+            assert_eq!(map.left, []);
 
             let out = tempfile::tempdir().unwrap();
             let copy = copy_to(&source, out.path(), "copy", |_, text| Some(loud(text)));
             let covered = usize::from(own.is_some());
-            assert_eq!((copy.changed, copy.translated), (2, 3 - covered));
+            assert_eq!((copy.changed, copy.translated), (2, 4 - covered));
             let pack = std::fs::read(copy.path.join("resources.zip")).unwrap();
             let pack = members(pack);
+            let key = &pack["assets/minecraft/optifine/cit/key.properties"];
+            let key = String::from_utf8(key.clone()).unwrap();
+            assert!(key.contains("nbt.display.Name=regex:(?:Old Key|OLD KEY)\n"));
             let lines = &pack["assets/castle/lang/ko_kr.json"];
             let lines: BTreeMap<String, String> = serde_json::from_slice(lines).unwrap();
             // What the map has in the language itself stays.
@@ -445,7 +543,9 @@ fn a_pack_beside_a_map_goes_into_the_maps_own() {
             assert_eq!(lines["castle.bell"], bell);
             assert_eq!(pack.contains_key("pack.mcmeta"), own.is_none());
             let files = outputs(&found, |_, text| Some(loud(text)));
-            let small = crate::world::pack(&source, &files, ("en_us", "ko_kr")).unwrap();
+            let small = crate::world::pack(&source, changes(&files, &[]))
+                .unwrap()
+                .unwrap();
             assert_eq!(small.translated, 2 - covered);
             let small = members(small.bytes);
             let about: serde_json::Value = serde_json::from_slice(&small["pack.mcmeta"]).unwrap();
@@ -481,7 +581,9 @@ fn a_line_the_map_has_untranslated_in_the_language_needs_a_copy() {
             file.full.extend([own]);
         }
     }
-    let pack = crate::world::pack(&world.root, &files, ("en_us", "ko_kr")).unwrap();
+    let pack = crate::world::pack(&world.root, changes(&files, &[]))
+        .unwrap()
+        .unwrap();
     let lines = members(pack.bytes).remove("assets/castle/lang/ko_kr.json");
     assert_eq!(
         String::from_utf8(lines.unwrap()).unwrap(),
@@ -575,16 +677,22 @@ fn a_chosen_pack_is_read_and_written_instead_of_the_maps_own() {
 
                 let files = outputs(&found, |_, text| Some(loud(text)));
                 let source = MapSource {
-                    save: &world.root,
                     pack: Some(pack),
+                    ..(&world.root).into()
                 };
                 let out = tempfile::tempdir().unwrap();
-                let locales = ("en_us", "ko_kr");
-                let copy = out.path().join("copy");
-                let copy =
-                    translate(source, &files, &[], &copy, "en_us", "ko_kr", &|_| ()).unwrap();
-                assert_eq!((copy.changed, copy.translated), (2, 2));
-                let written = members(std::fs::read(copy.path.join(place)).unwrap());
+                let (copy, new_pack) = (out.path().join("copy"), out.path().join("pack.zip"));
+                let to = Place {
+                    map: &copy,
+                    pack: Some(&new_pack),
+                };
+                let copy = translate(source, changes(&files, &[]), to, &|_| ()).unwrap();
+                assert_eq!((copy.changed, copy.translated), (1, 2));
+                // The map keeps the pack it has, or none.
+                let kept = std::fs::read(copy.path.join(place)).ok();
+                assert_eq!(kept.as_deref(), own.as_deref());
+                let corrected = copy.pack.unwrap();
+                let written = members(std::fs::read(&corrected).unwrap());
                 let names: Vec<&str> = written.keys().map(String::as_str).collect();
                 assert_eq!(
                     names,
@@ -597,20 +705,22 @@ fn a_chosen_pack_is_read_and_written_instead_of_the_maps_own() {
                 );
                 let line = String::from_utf8_lossy(&written["assets/castle/lang/ko_kr.json"]);
                 assert!(line.contains("THE GATE IS OPEN"), "{line}");
-                let small = crate::world::pack(source, &files, locales).unwrap();
+                let small = crate::world::pack(source, changes(&files, &[]))
+                    .unwrap()
+                    .unwrap();
                 assert_eq!(small.translated, 1);
 
-                // It is in the copy whatever of it is translated.
-                let nothing = out.path().join("same.zip");
-                let same =
-                    translate(source, &[], &[], &nothing, "en_us", "ko_kr", &|_| ()).unwrap();
+                // Nothing of it is translated, so there is nothing to correct.
+                let zip = out.path().join("same.zip");
+                let to = Place {
+                    map: &zip,
+                    pack: Some(&out.path().join("none.zip")),
+                };
+                let same = translate(source, changes(&[], &[]), to, &|_| ()).unwrap();
+                assert_eq!(same.pack, None);
                 let same = members(std::fs::read(same.path).unwrap());
-                let own = same.keys().filter(|name| name.ends_with(place));
-                assert_eq!(own.count(), 1);
-                let within = members(same[&format!("same/{place}")].clone());
-                assert!(within.contains_key("assets/castle/textures/key.png"));
-                let line = String::from_utf8_lossy(&within["assets/castle/lang/en_us.json"]);
-                assert!(line.contains("The gate is open"), "{line}");
+                let kept = same.get(&format!("same/{place}"));
+                assert_eq!(kept.map(Vec::as_slice), own.as_deref());
             }
         }
     }
@@ -633,10 +743,12 @@ fn a_line_a_chosen_pack_has_untranslated_needs_no_copy() {
     assert_eq!(found.map.as_ref().unwrap().pack_rows, 1);
     let files = outputs(&found, |_, text| Some(loud(text)));
     let source = MapSource {
-        save: &world.root,
         pack: Some(&pack),
+        ..(&world.root).into()
     };
-    let small = crate::world::pack(source, &files, ("en_us", "ko_kr")).unwrap();
+    let small = crate::world::pack(source, changes(&files, &[]))
+        .unwrap()
+        .unwrap();
     assert_eq!(small.translated, 1);
 }
 
@@ -686,6 +798,177 @@ fn a_pack_for_another_game_version_is_told_and_read_as_the_map_does() {
     }
 }
 
+/// How a map is shared that needs mods: with a modpack that has its pack.
+#[test]
+fn a_pack_is_read_out_of_a_modpacks_file() {
+    let world = small(4189, "1.21.4", "", "say Welcome\n");
+    let out = world.out.canonicalize().unwrap();
+    let files: [(&str, &[u8]); 2] = [
+        ("pack.mcmeta", br#"{"pack":{"pack_format":46}}"#),
+        (
+            "assets/castle/lang/en_us.json",
+            br#"{"castle.gate":"The gate is open"}"#,
+        ),
+    ];
+    let pack = zipped(&files);
+    let one = ("overrides/resourcepacks/Castle.zip", pack.as_slice());
+    let index = ("modrinth.index.json", b"{}".as_slice());
+    let mods = ("overrides/mods/doors.jar", b"".as_slice());
+    let alone = out.join("Alone.mrpack");
+    std::fs::write(&alone, zipped(&[index, mods, one])).unwrap();
+    let inside =
+        |file: &str, pack: &str| out.join(format!("{file}!/overrides/resourcepacks/{pack}"));
+    assert_eq!(find_pack(&alone), Ok(inside("Alone.mrpack", "Castle.zip")));
+
+    let folder = files.map(|(name, bytes)| (format!("overrides/resourcepacks/Keep/{name}"), bytes));
+    let folder = folder.iter().map(|(name, bytes)| (&**name, *bytes));
+    let both: Vec<(&str, &[u8])> = [index, one].into_iter().chain(folder).collect();
+    let file = out.join("Both.mrpack");
+    std::fs::write(&file, zipped(&both)).unwrap();
+    let error = find_pack(&file).unwrap_err();
+    assert!(error.starts_with("map-pack-several: "), "{error}");
+    assert!(error.contains("Castle.zip, Keep"), "{error}");
+    let packs = packs_in(&file).unwrap();
+    let names: Vec<&str> = packs.iter().map(|pack| &*pack.name).collect();
+    assert_eq!(names, ["Castle.zip", "Keep"]);
+    for pack in packs {
+        assert_eq!(pack.path, inside("Both.mrpack", &pack.name));
+        assert_eq!(find_pack(&pack.path), Ok(pack.path.clone()));
+        let scan = scan_with(&world, &pack.path).unwrap();
+        assert_eq!(
+            scan.map.as_ref().unwrap().pack.as_ref().unwrap().name,
+            pack.name
+        );
+        assert!(
+            rows(&scan)
+                .iter()
+                .any(|(_, text)| text == "The gate is open")
+        );
+    }
+}
+
+/// How a pack that came apart is known: by lines, fonts and looks it has.
+#[test]
+fn a_map_asks_for_what_is_in_its_pack_by_name() {
+    let sign = r#"{id:"minecraft:sign",x:1,y:64,z:1,front_text:{messages:[{translate:"castle.door"},"","",""]}}"#;
+    let function = r#"tellraw @a {"translate":"castle.gate","font":"castle:runes"}
+give @s stick[item_model='castle:key',custom_name='{"translate":"item.minecraft.stick"}']
+tellraw @a {translate:"Go on, %s!",with:["you"],font:"minecraft:uniform"}
+say translate: castle.nothing
+"#;
+    let world = small(4440, "1.21.7", sign, function);
+    let map = scan(&world.root).map.unwrap();
+    let asks = map.asks.iter().map(|(what, name)| (*what, &**name));
+    assert_eq!(
+        asks.collect::<Vec<_>>(),
+        [
+            (Asset::Line, "castle.door"),
+            (Asset::Line, "castle.gate"),
+            (Asset::Font, "castle:runes"),
+            (Asset::Look, "castle:key")
+        ]
+    );
+    assert!(map.bytes > map.text_bytes && map.text_bytes > 0);
+
+    let about = ("pack.mcmeta", br#"{"pack":{"pack_format":64}}"#.as_slice());
+    let lines = br#"{"castle.gate":"The gate is open"}"#.as_slice();
+    let own = [
+        about,
+        ("assets/castle/lang/en_us.json", lines),
+        ("assets/castle/font/runes.json", b"{}"),
+    ];
+    let other = [about, ("assets/minecraft/lang/en_us.json", b"{}")];
+    let zip = world.out.join("Castle.zip");
+    std::fs::write(&zip, zipped(&own)).unwrap();
+    assert_eq!(pack_has(&zip, &map.asks), Ok(2));
+    let folder = world.out.join("Castle");
+    for (name, bytes) in own {
+        let file = folder.join(name);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, bytes).unwrap();
+    }
+    assert_eq!(pack_has(&folder, &map.asks), Ok(2));
+    let stones = world.out.join("Stones.zip");
+    std::fs::write(&stones, zipped(&other)).unwrap();
+    assert_eq!(pack_has(&stones, &map.asks), Ok(0));
+
+    // With it, the map asks for the rest alone.
+    let left = scan_with(&world, &zip).unwrap().map.unwrap().asks;
+    assert!(!left.iter().any(|(_, name)| name == "castle.gate"));
+    assert!(left.iter().any(|(_, name)| name == "castle.door"));
+}
+
+/// The mods of 1.12 that load what lies in `resources` have it described like
+/// a pack.
+#[test]
+fn a_modpack_with_a_pack_in_its_folder_is_no_map() {
+    let out = tempfile::tempdir().unwrap();
+    let pack = out.path().join("resources");
+    std::fs::create_dir_all(pack.join("assets/castle/lang")).unwrap();
+    std::fs::write(
+        pack.join("pack.mcmeta"),
+        r#"{"pack":{"pack_format":3,"description":""}}"#,
+    )
+    .unwrap();
+    assert_eq!(is_map(out.path()), Ok(true));
+    std::fs::create_dir(out.path().join("mods")).unwrap();
+    assert_eq!(is_map(out.path()), Ok(false));
+    assert_eq!(is_map(&pack), Ok(true));
+
+    let zip = out.path().join("castle.zip");
+    let mut names = vec![
+        "resources/pack.mcmeta",
+        "resources/assets/castle/lang/en_us.lang",
+    ];
+    for is_pack in [true, false] {
+        let members: Vec<_> = names
+            .iter()
+            .map(|name| NewMember {
+                name,
+                data: b"{}",
+                deflate: false,
+            })
+            .collect();
+        std::fs::write(&zip, write_zip(&members).unwrap()).unwrap();
+        assert_eq!(is_map(&zip), Ok(is_pack));
+        names.push("mods/castle.jar");
+    }
+}
+
+#[test]
+fn a_pack_without_its_map_is_translated_by_itself() {
+    let out = tempfile::tempdir().unwrap();
+    let pack = out.path().join("Castle Pack.zip");
+    let files: [(&str, &[u8]); 2] = [
+        ("pack.mcmeta", br#"{"pack":{"pack_format":46}}"#),
+        (
+            "assets/castle/lang/en_us.json",
+            br#"{"castle.gate":"The gate is open"}"#,
+        ),
+    ];
+    std::fs::write(&pack, zipped(&files)).unwrap();
+    assert_eq!(holds_save(&pack), Ok(false));
+    assert_eq!(is_map(&pack), Ok(true));
+    assert_eq!(cover(&pack).unwrap().name, "Castle Pack");
+    let found = scan(&pack);
+    let map = found.map.as_ref().unwrap();
+    assert!(map.alone);
+    assert_eq!(
+        (&*map.name, map.release.as_deref()),
+        ("Castle Pack", Some("1.21.4"))
+    );
+    assert_eq!((map.pack_rows, &map.map_rows), (1, &BTreeMap::new()));
+    let made = crate::world::pack(
+        &pack,
+        changes(&outputs(&found, |_, text| Some(loud(text))), &[]),
+    );
+    let made = made.unwrap().unwrap();
+    assert_eq!(made.translated, 1);
+    let mut made = members(made.bytes);
+    let text = |bytes: Option<Vec<u8>>| String::from_utf8(bytes.unwrap()).unwrap();
+    assert!(text(made.remove("assets/castle/lang/ko_kr.json")).contains("THE GATE IS OPEN"));
+}
+
 #[test]
 fn what_is_no_resource_pack_is_refused_with_its_reason() {
     let world = small(4189, "1.21.4", "", "say Welcome\n");
@@ -727,7 +1010,7 @@ fn a_shared_line_finds_its_place_in_whatever_pack_it_is() {
     };
     assert_eq!(
         (patch(true).way(), patch(false).way()),
-        (MapWay::Copy, MapWay::Pack)
+        (MapWay::Overwrite, MapWay::Pack)
     );
 
     // Beside the world, and in it.

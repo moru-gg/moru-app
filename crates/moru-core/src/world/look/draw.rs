@@ -1,10 +1,10 @@
 //! From what a visitor kept of a place to its look. The numbers here and in
 //! the files beside are the game's own, read off its screens and renderers.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 
-use super::fonts::Fonts;
+use super::fonts::InUse;
 use super::layout::{Letters, Origin, Paint};
 use super::runs::{Run, Said, Style, Value, ValueKind};
 use super::said::{Languages, LineAt};
@@ -27,7 +27,9 @@ pub(super) const TOOLTIP_LINE: u32 = 10;
 pub(super) struct Drawing<'d> {
     pub plan: &'d Plan,
     pub languages: &'d Languages,
-    pub fonts: &'d Fonts,
+    pub fonts: InUse<'d>,
+    /// Those a copy leaves without the game's letters.
+    pub kept_fonts: &'d BTreeSet<String>,
     /// As the map has it.
     pub document: &'d Document,
     /// Of the game the map is played in.
@@ -100,6 +102,7 @@ impl<'d> Drawing<'d> {
     /// The place that was asked for in a document with these `sketches` and
     /// `bytes`.
     pub fn look(&mut self, sketches: &Sketches, bytes: &[u8], answers: Option<&Answers>) -> Look {
+        self.fonts.kept = answers.map(|_| self.kept_fonts);
         let own = &self.document.sketches().all;
         let Asked {
             place,

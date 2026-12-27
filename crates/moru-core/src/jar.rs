@@ -9,7 +9,10 @@ pub mod fingerprint;
 #[cfg(feature = "native")]
 pub mod launcher;
 
-pub use code_text::{CodeMod, CodeText, TextUse};
+pub use code_text::{
+    Answer, CodeMod, CodeText, Given, InFile, LineValue, Place, ReadKey, ReadText, Reads, TextUse,
+    values_note,
+};
 #[cfg(feature = "native")]
 pub use fingerprint::{curseforge_fingerprint, curseforge_fingerprint_of, curseforge_fingerprints};
 #[cfg(feature = "native")]

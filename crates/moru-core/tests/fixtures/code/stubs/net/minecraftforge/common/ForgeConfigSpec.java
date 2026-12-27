@@ -9,5 +9,15 @@ public class ForgeConfigSpec {
         public Builder define(String path, int value) {
             return this;
         }
+
+        public <T> ConfigValue<T> define(String path, T value) {
+            return null;
+        }
+    }
+
+    public static class ConfigValue<T> {
+        public T get() {
+            return null;
+        }
     }
 }

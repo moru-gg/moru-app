@@ -11,7 +11,8 @@ use super::{
     ControlledScanError, LanguageFilePair, Observer, ScanPhase, SourceOverride, TranslationFile,
 };
 use crate::archive;
-use crate::handlers::Handler;
+use crate::handlers::{Handler, SCRIPT_FOLDERS, in_script_folder};
+use crate::jar::code_text;
 use crate::text;
 use crate::textures::Texture;
 
@@ -19,54 +20,80 @@ const OPTIONS_FILE: &str = "options.txt";
 
 /// `(options.txt folder, game directory)`: the installed options outrank
 /// configured defaults shipped by the pack.
-const OPTIONS_CANDIDATES: [(&str, &str); 5] = [
+const OPTIONS_CANDIDATES: [(&str, &str); 6] = [
     ("", ""),
     (".minecraft", ".minecraft"),
     ("minecraft", "minecraft"),
     ("configureddefaults", ""),
     ("config/defaultoptions", ""),
+    ("config/yosbr", ""),
 ];
 
 const RESOURCE_PACKS_PREFIX: &str = "resourcePacks:";
 const PACK_FILE_PREFIX: &str = "file/";
 
-const LOADER_PACK_ROOTS: [&str; 4] = [
+const LOADER_PACK_ROOTS: [&str; 5] = [
     "openloader/resources",
     "config/openloader/resources",
     "paxi/resourcepacks",
     "config/paxi/resourcepacks",
+    "global_packs/required_resources",
 ];
 
-/// Pack path → whether it is a folder, in lowest to highest priority order.
-pub(super) type EnabledPacks = IndexMap<String, bool>;
+/// The packs that are on: path → whether it is a folder, in lowest to highest
+/// priority order.
+#[derive(Default)]
+pub(crate) struct EnabledPacks {
+    packs: IndexMap<String, bool>,
+    /// The options say which. Until a game was started nobody may know, and
+    /// some mods put packs on by themselves.
+    is_known: bool,
+}
 
-/// Pack names on the `resourcePacks:` line, lowest priority first. A line
-/// that is not a JSON list of names enables nothing.
-pub fn parse_enabled_packs(text: &str) -> Vec<String> {
-    let Some(payload) = text
-        .split(['\n', '\r'])
-        .find_map(|line| line.strip_prefix(RESOURCE_PACKS_PREFIX))
-    else {
-        return Vec::new();
-    };
-    match serde_json::from_str::<serde_json::Value>(payload.trim()) {
-        Ok(serde_json::Value::Array(items)) => items
-            .into_iter()
-            .filter_map(|item| match item {
-                serde_json::Value::String(name) if !name.is_empty() => Some(name),
-                _ => None,
-            })
-            .collect(),
-        _ => Vec::new(),
+impl std::ops::Deref for EnabledPacks {
+    type Target = IndexMap<String, bool>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.packs
     }
 }
 
-pub(super) fn enabled_packs(
+impl IntoIterator for EnabledPacks {
+    type Item = (String, bool);
+    type IntoIter = indexmap::map::IntoIter<String, bool>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.packs.into_iter()
+    }
+}
+
+impl EnabledPacks {
+    /// Whether the game shows nothing of the pack at `path`.
+    pub(super) fn is_off(&self, path: &str) -> bool {
+        self.is_known && !self.contains_key(path)
+    }
+}
+
+/// Pack names on the `resourcePacks:` line, lowest priority first. `None`
+/// without such a line, and when it is not a JSON list.
+pub fn parse_enabled_packs(text: &str) -> Option<Vec<String>> {
+    let payload = text
+        .split(['\n', '\r'])
+        .find_map(|line| line.strip_prefix(RESOURCE_PACKS_PREFIX))?;
+    let items: Vec<serde_json::Value> = serde_json::from_str(payload.trim()).ok()?;
+    let names = items.into_iter().filter_map(|item| match item {
+        serde_json::Value::String(name) if !name.is_empty() => Some(name),
+        _ => None,
+    });
+    Some(names.collect())
+}
+
+pub(crate) fn enabled_packs(
     modpack: &Path,
     overlay: Option<&archive::Overlay>,
     observer: &impl Observer,
 ) -> Result<EnabledPacks, ControlledScanError> {
-    let Some((relative, game_dir)) = OPTIONS_CANDIDATES.iter().find_map(|&(dir, game)| {
+    let options = OPTIONS_CANDIDATES.iter().find_map(|&(dir, game)| {
         let relative = if dir.is_empty() {
             OPTIONS_FILE.to_owned()
         } else {
@@ -77,38 +104,60 @@ pub(super) fn enabled_packs(
             None => modpack.join(&relative).is_file(),
         };
         present.then_some((relative, game))
-    }) else {
-        return Ok(EnabledPacks::new());
-    };
-    let Ok(bytes) = archive::read_path_over(modpack, &relative, overlay) else {
-        return Ok(EnabledPacks::new());
-    };
-    let mut packs = EnabledPacks::new();
-    for id in parse_enabled_packs(&text::decode(&bytes)) {
+    });
+    let mut packs = IndexMap::new();
+    let game_dir = options.as_ref().map_or("", |(_, game_dir)| *game_dir);
+    let bytes = options
+        .and_then(|(options, _)| archive::read_path_over(modpack, &options, overlay).ok())
+        .unwrap_or_default();
+    let named = parse_enabled_packs(&text::decode(&bytes));
+    let is_known = named.is_some();
+    for id in named.unwrap_or_default() {
         observer.check()?;
         if let Some((path, folder)) = resolve_pack(modpack, game_dir, &id) {
             packs.insert(path, folder);
         }
     }
-    Ok(packs)
+    // The loaders' packs cannot be put off. One that the options say nothing
+    // of, as in a pack nobody has started yet, comes on top of the others.
+    for root in LOADER_PACK_ROOTS {
+        observer.check()?;
+        let folder = modpack.join(game_dir).join(root);
+        let mut names: Vec<_> = std::fs::read_dir(folder)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| entry.ok()?.file_name().into_string().ok())
+            .collect();
+        names.sort_unstable();
+        let found = names
+            .iter()
+            .filter_map(|name| pack_at(modpack, game_dir, root, name));
+        for (path, folder) in found {
+            packs.entry(path).or_insert(folder);
+        }
+    }
+    Ok(EnabledPacks { packs, is_known })
+}
+
+/// The pack called `name` in the folder `parent`, and whether it is a folder.
+fn pack_at(modpack: &Path, game_dir: &str, parent: &str, name: &str) -> Option<(String, bool)> {
+    if name.starts_with('.') || !archive::portable_component(name) {
+        return None;
+    }
+    let relative = if game_dir.is_empty() {
+        format!("{parent}/{name}")
+    } else {
+        format!("{game_dir}/{parent}/{name}")
+    };
+    let path = archive::confined_path(modpack, &modpack.join(&relative)).ok()?;
+    let folder = path.is_dir();
+    let archive = name.ends_with(".zip")
+        || (parent.ends_with("openloader/resources") && name.ends_with(".jar"));
+    (folder || archive && path.is_file()).then_some((relative, folder))
 }
 
 fn resolve_pack(modpack: &Path, game_dir: &str, id: &str) -> Option<(String, bool)> {
-    let resolve = |parent: &str, name: &str| {
-        if name.starts_with('.') || !archive::portable_component(name) {
-            return None;
-        }
-        let relative = if game_dir.is_empty() {
-            format!("{parent}/{name}")
-        } else {
-            format!("{game_dir}/{parent}/{name}")
-        };
-        let path = archive::confined_path(modpack, &modpack.join(&relative)).ok()?;
-        let folder = path.is_dir();
-        let archive = name.ends_with(".zip")
-            || (parent.ends_with("openloader/resources") && name.ends_with(".jar"));
-        (folder || archive && path.is_file()).then_some((relative, folder))
-    };
+    let resolve = |parent: &str, name: &str| pack_at(modpack, game_dir, parent, name);
     if let Some(name) = id.strip_prefix(PACK_FILE_PREFIX) {
         return resolve("resourcepacks", name);
     }
@@ -123,15 +172,14 @@ fn resolve_pack(modpack: &Path, game_dir: &str, id: &str) -> Option<(String, boo
     ) {
         return None;
     }
-    // Open Loader publishes `resources/<name>` IDs; Paxi uses the bare
-    // name. Do not infer activation/order from the presence of folders.
+    // Open Loader publishes `resources/<name>` IDs; Paxi uses the bare name.
     let (roots, name) = if let Some(name) = id
         .strip_prefix("resources/")
         .or_else(|| id.strip_prefix("openloader/resources/"))
     {
         (&LOADER_PACK_ROOTS[..2], name)
     } else {
-        (&LOADER_PACK_ROOTS[2..], id)
+        (&LOADER_PACK_ROOTS[2..4], id)
     };
     let mut mounted = roots.iter().filter_map(|root| resolve(root, name));
     if let Some(first) = mounted.next() {
@@ -145,9 +193,17 @@ pub(super) fn is_pack_root(root: &str) -> bool {
     root == "resourcepacks" || LOADER_PACK_ROOTS.contains(&root)
 }
 
+/// The pack that the file at `path` is of, when a player can put it on and off.
+pub(super) fn resource_pack(path: &str) -> Option<&str> {
+    const FOLDER: &str = "resourcepacks/";
+    let (name, _) = path.strip_prefix(FOLDER)?.split_once('/')?;
+    let name = name.strip_suffix('!').unwrap_or(name);
+    Some(&path[..FOLDER.len() + name.len()])
+}
+
 /// The layer an active asset file belongs to and its path below `assets/`,
-/// which names the same resource in every layer. `None` for a pack that is
-/// installed but not selected.
+/// which names the same resource in every layer. `None` for a pack that may
+/// not be on.
 pub(super) fn mounted<'a>(path: &'a str, enabled: &EnabledPacks) -> Option<(usize, &'a str)> {
     if let Some(asset) = path.strip_prefix("resources/") {
         return Some((OVERLAY, asset));
@@ -159,7 +215,7 @@ pub(super) fn mounted<'a>(path: &'a str, enabled: &EnabledPacks) -> Option<(usiz
             enabled.get_index_of(archive)? + FIRST_PACK
         };
         (layer, member)
-    } else if let Some(member) = path.strip_prefix("kubejs/") {
+    } else if let Some(member) = in_script_folder(path) {
         (OVERLAY, member)
     } else {
         enabled
@@ -187,7 +243,8 @@ pub fn asset(path: &str) -> Option<&str> {
         return member.strip_prefix("assets/");
     }
     let folder = path.strip_prefix("resources/");
-    if let Some(asset) = folder.or_else(|| path.strip_prefix("kubejs/assets/")) {
+    let scripts = || in_script_folder(path)?.strip_prefix("assets/");
+    if let Some(asset) = folder.or_else(scripts) {
         return Some(asset);
     }
     let (pack, asset) = path.split_once("/assets/")?;
@@ -257,6 +314,16 @@ pub(crate) fn asset_language(path: &str) -> Option<(&str, &str, &str, &'static s
     ))
 }
 
+/// The language table a mod has in its `data`, for what it says from a server.
+/// Many are a copy of the one for the player, who sees that.
+pub(super) fn server_language(path: &str) -> Option<(&str, &str, &'static str)> {
+    let member = path.rsplit(archive::MEMBER_SEPARATOR).next()?;
+    let (namespace, file) = member.strip_prefix("data/")?.split_once("/lang/")?;
+    let locale = file.strip_suffix(".json")?;
+    let is_table = !namespace.contains('/') && !locale.contains('/');
+    is_table.then_some((namespace, locale, "json"))
+}
+
 /// Whether the jar of a mod is mounted there, or one inside it, and not a
 /// pack the mod brings.
 fn is_mod_jar(mount: &str) -> bool {
@@ -264,15 +331,19 @@ fn is_mod_jar(mount: &str) -> bool {
     jar.is_some_and(|jar| jar.to_ascii_lowercase().ends_with(".jar"))
 }
 
-/// KubeJS mounts `kubejs/assets` and Resource Loader `resources` over every
-/// mod, below the selected packs, whether or not options.txt names them.
-const ALWAYS_ON: [&str; 2] = ["kubejs", "resources"];
+/// Whether a language table in the jar of a mod is that of a pack among the
+/// assets of the mod. The mod opens such a pack itself, so that no translation
+/// gets into it, and says all of its lines in its own table, too.
+pub(super) fn is_of_pack_in_assets(member: &str) -> bool {
+    asset_language(member).is_some_and(|(mount, ..)| mount.starts_with("assets/"))
+}
 
 /// The language table an always-on folder holds, as [`asset_language`] names it.
 fn always_on_language(path: &str) -> Option<(&str, &str, &'static str)> {
     if let Some((mount, namespace, locale, format)) = asset_language(path) {
-        return ALWAYS_ON
-            .contains(&mount)
+        // Over every mod and below the selected packs, whether or not
+        // options.txt names them.
+        return (SCRIPT_FOLDERS.contains(&mount) || mount == "resources")
             .then_some((namespace, locale, format));
     }
     // Resource Loader's folder is an assets folder itself.
@@ -326,8 +397,13 @@ const FIRST_PACK: usize = 2;
 #[derive(Clone, Copy)]
 struct Layer {
     file: usize,
-    /// `None` for an unselected pack.
+    /// `None` for a pack nobody may have put on: one that is only there, as
+    /// far as anybody knows, or one that a mod has in its jar for who wants it.
+    /// The same goes for what only a server says.
     priority: Option<usize>,
+    /// Of a mod in the jar of another one. The game takes the newest it finds,
+    /// which is the one the pack has by itself. These come last in a scan.
+    is_nested: bool,
 }
 
 #[derive(Default)]
@@ -365,28 +441,35 @@ pub(super) fn resolve<'a>(
         if file.handler != Handler::Language || file.entries.as_ref().is_none_or(|e| e.is_empty()) {
             continue;
         }
+        let layer = |priority, is_nested| Layer {
+            file: index,
+            priority,
+            is_nested,
+        };
         let in_pack = || {
-            let (mount, namespace, locale, format) = asset_language(&file.input_path)?;
+            let path = &file.input_path;
+            if let Some((namespace, locale, format)) = server_language(path) {
+                return Some((namespace, locale, format, layer(None, false)));
+            }
+            let (mount, namespace, locale, format) = asset_language(path)?;
             let parent = mount.rsplit_once('/').map(|(parent, _)| parent);
             let priority = if file.file_type == "mod" && is_mod_jar(mount) {
                 Some(MOD)
             } else if let Some(index) = enabled.get_index_of(mount) {
                 Some(index + FIRST_PACK)
-            } else if parent.is_some_and(is_pack_root) {
+            } else if file.file_type == "mod" || parent.is_some_and(is_pack_root) {
                 None
             } else {
                 return None;
             };
-            Some((namespace, locale, format, priority))
+            let is_nested = archive::split_member(mount).is_some();
+            Some((namespace, locale, format, layer(priority, is_nested)))
         };
-        let always_on = always_on_language(&file.input_path)
-            .map(|(namespace, locale, format)| (namespace, locale, format, Some(OVERLAY)));
-        let Some((namespace, locale, format, priority)) = always_on.or_else(in_pack) else {
+        let always_on = always_on_language(&file.input_path).map(|(namespace, locale, format)| {
+            (namespace, locale, format, layer(Some(OVERLAY), false))
+        });
+        let Some((namespace, locale, format, layer)) = always_on.or_else(in_pack) else {
             continue;
-        };
-        let layer = Layer {
-            file: index,
-            priority,
         };
         if locale.eq_ignore_ascii_case(source_locale) {
             slots
@@ -394,7 +477,7 @@ pub(super) fn resolve<'a>(
                 .or_default()
                 .sources
                 .push(layer);
-        } else if priority.is_some() && locale.eq_ignore_ascii_case(target_locale) {
+        } else if layer.priority.is_some() && locale.eq_ignore_ascii_case(target_locale) {
             slots
                 .entry((namespace, format))
                 .or_default()
@@ -420,9 +503,10 @@ pub(super) fn resolve<'a>(
             observer.advance();
             continue;
         }
-        let order = |layer: &Layer| (layer.priority, layer.file);
-        slot.sources.sort_unstable_by_key(order);
-        slot.targets.sort_unstable_by_key(order);
+        slot.sources
+            .sort_unstable_by_key(|layer| (layer.priority, layer.file));
+        slot.targets
+            .sort_unstable_by_key(|layer| (layer.priority, !layer.is_nested, layer.file));
         resolve_slot(
             slot,
             &pair_indices,
@@ -477,37 +561,41 @@ fn resolve_slot(
     observer: &impl Observer,
 ) -> Result<(), ControlledScanError> {
     let entries = |file: usize| files[file].entries.as_ref().unwrap();
-    let mut targets = HashMap::new();
-    for layer in &slot.targets {
+    // Up through the layers. One that calls a thing otherwise ends what those
+    // below have for it: that is the translation of the old name.
+    let mut targets: HashMap<&str, Row> = HashMap::new();
+    let mut names: HashMap<&str, &str> = HashMap::new();
+    // What a mod says in its own jar goes over the copy in another one.
+    let active = |layers: &[Layer], is_target: bool| {
+        let order = |layer: &Layer| {
+            let is_own = !layer.is_nested;
+            Some((layer.priority?, is_target, is_own, layer.file))
+        };
+        layers.iter().filter_map(order).collect::<Vec<_>>()
+    };
+    let mut layers = active(&slot.sources, false);
+    layers.extend(active(&slot.targets, true));
+    layers.sort_unstable();
+    for (priority, is_target, _, file) in layers {
         observer.check()?;
-        for (entry, key) in entries(layer.file).keys().enumerate() {
+        let is_refused = files[file].parse_error.is_some();
+        for (entry, (key, name)) in entries(file).iter().enumerate() {
             if entry.is_multiple_of(128) {
                 observer.check()?;
             }
-            targets.insert(
-                key.as_str(),
-                (
-                    Row {
-                        file: layer.file,
-                        entry,
-                    },
-                    layer.priority,
-                ),
-            );
+            if is_target && is_refused {
+                // The game has no such line from here, and another one may.
+                targets.entry(key).or_insert(Row { file, entry });
+            } else if is_target {
+                targets.insert(key, Row { file, entry });
+            } else if let Some(before) = names.insert(key, name)
+                && priority > MOD
+                && !text::has_same_words(before, name)
+            {
+                targets.remove(key.as_str());
+            }
         }
     }
-    // A resource pack that says a line otherwise mostly means the same, but a
-    // modpack that does it in its own folder made another thing of it. What
-    // the mod has for the line is the name of the old one.
-    let is_renamed = |key: &str, text: &str| {
-        let mut before = slot
-            .sources
-            .iter()
-            .filter(|layer| layer.priority == Some(MOD))
-            .filter_map(|layer| entries(layer.file).get(key))
-            .peekable();
-        before.peek().is_some() && before.all(|old| old != text)
-    };
     let mut owners = HashMap::new();
     for layer in &slot.sources {
         observer.check()?;
@@ -523,7 +611,12 @@ fn resolve_slot(
                 entry,
             };
             if let Some(priority) = layer.priority {
-                owners.insert(key.as_str(), Owner::Active(row, priority));
+                // The texts in its code are the same in every jar of a mod.
+                let gives_way = layer.is_nested && !code_text::is_key(key);
+                let is_owned = matches!(owners.get(key.as_str()), Some(Owner::Active(..)));
+                if !(gives_way && is_owned) {
+                    owners.insert(key.as_str(), Owner::Active(row, priority));
+                }
             } else {
                 owners
                     .entry(key.as_str())
@@ -559,13 +652,7 @@ fn resolve_slot(
             let Some(&paired_target) = pair else {
                 continue;
             };
-            let mut target = targets.get(key.as_str()).copied();
-            if (layer.priority, target.map(|(_, at)| at)) == (Some(OVERLAY), Some(Some(MOD)))
-                && is_renamed(key, value)
-            {
-                target = None;
-            }
-            let target = target.map(|(row, _)| row);
+            let target = targets.get(key.as_str()).copied();
             let owns_output = match owner {
                 Some(Owner::Active(row, _)) => row.file == layer.file,
                 Some(Owner::Optional(file)) => *file == layer.file && target.is_none(),
@@ -599,13 +686,20 @@ mod tests {
     #[test]
     fn incompatible_pack_line_is_not_the_enabled_list() {
         let text = "incompatibleResourcePacks:[\"file/Old.zip\"]\nresourcePacks:[\"vanilla\",\"file/New.zip\"]\n";
-        assert_eq!(parse_enabled_packs(text), ["vanilla", "file/New.zip"]);
+        let names = parse_enabled_packs(text).unwrap();
+        assert_eq!(names, ["vanilla", "file/New.zip"]);
+        assert_eq!(parse_enabled_packs("resourcePacks:[]"), Some(Vec::new()));
     }
 
     #[test]
-    fn a_line_that_is_not_a_list_enables_nothing() {
-        assert!(parse_enabled_packs("resourcePacks:[\"vanilla\",\n").is_empty());
-        assert!(parse_enabled_packs("resourcePacks:5").is_empty());
-        assert!(parse_enabled_packs("resourcePacks:\"ab\"").is_empty());
+    fn a_line_that_is_not_a_list_says_nothing() {
+        for text in [
+            "resourcePacks:[\"vanilla\",\n",
+            "resourcePacks:5",
+            "resourcePacks:\"ab\"",
+            "lang:ko_kr",
+        ] {
+            assert_eq!(parse_enabled_packs(text), None, "{text}");
+        }
     }
 }

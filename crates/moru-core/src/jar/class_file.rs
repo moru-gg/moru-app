@@ -13,7 +13,9 @@ const MAGIC: [u8; 4] = [0xCA, 0xFE, 0xBA, 0xBE];
 /// Annotations within annotations; real ones go two or three deep.
 const MAX_NESTED: usize = 8;
 
+pub const ACC_PUBLIC: u16 = 0x0001;
 pub const ACC_STATIC: u16 = 0x0008;
+pub const ACC_ABSTRACT: u16 = 0x0400;
 
 #[derive(Clone)]
 struct Reader<'a> {
@@ -220,6 +222,8 @@ pub struct Method<'a> {
     pub name: &'a str,
     pub desc: &'a str,
     pub code: Option<Code<'a>>,
+    /// Those that `wanted` asked for.
+    pub annotations: Vec<Annotation<'a>>,
 }
 
 pub struct Code<'a> {
@@ -284,18 +288,32 @@ pub struct Annotation<'a> {
     pub values: Vec<(&'a str, Value<'a>)>,
 }
 
+pub struct Field<'a> {
+    pub access: u16,
+    pub name: &'a str,
+    pub desc: &'a str,
+    /// Its type with those in it, `Ljava/util/List<Lsample/Reward;>;`; empty
+    /// without any.
+    pub signature: &'a str,
+    /// Those that `wanted` asked for.
+    pub annotations: Vec<Annotation<'a>>,
+}
+
 pub struct ClassFile<'a> {
     pub pool: Pool<'a>,
+    /// What it is: public, abstract, an interface.
+    pub access: u16,
     pub name: &'a str,
     /// Empty for `java/lang/Object`.
     pub superclass: &'a str,
     pub interfaces: Vec<&'a str>,
-    /// Their names.
-    pub fields: Vec<&'a str>,
+    pub fields: Vec<Field<'a>>,
     pub methods: Vec<Method<'a>>,
     pub links: Vec<Link<'a>>,
     /// Those of the class that `wanted` asked for.
     pub annotations: Vec<Annotation<'a>>,
+    /// What it is made from, with the types in it; empty without any.
+    pub signature: &'a str,
 }
 
 impl<'a> ClassFile<'a> {
@@ -308,7 +326,7 @@ impl<'a> ClassFile<'a> {
         }
         reader.take(4)?; // the version
         let pool = Pool::read(&mut reader)?;
-        reader.take(2)?; // what it is: public, an interface, an enum
+        let access = reader.u16()?;
         let name = pool.class(reader.u16()?);
         if name.is_empty() {
             return None;
@@ -320,19 +338,37 @@ impl<'a> ClassFile<'a> {
         }
         let mut fields = Vec::new();
         for _ in 0..reader.u16()? {
-            reader.take(2)?;
-            fields.push(pool.name(reader.u16()?));
-            reader.take(2)?;
-            attributes(&mut reader, &pool, |_, _| Some(()))?;
+            let access = reader.u16()?;
+            let (name, desc) = (pool.name(reader.u16()?), pool.name(reader.u16()?));
+            let mut signature = "";
+            let mut found = Vec::new();
+            attributes(&mut reader, &pool, |kind, mut value| {
+                match kind {
+                    "Signature" => signature = pool.name(value.u16()?),
+                    ANNOTATIONS => annotations(&mut value, &pool, &wanted, &mut found)?,
+                    _ => {}
+                }
+                Some(())
+            })?;
+            fields.push(Field {
+                access,
+                name,
+                desc,
+                signature,
+                annotations: found,
+            });
         }
         let mut methods = Vec::new();
         for _ in 0..reader.u16()? {
             let access = reader.u16()?;
             let (name, desc) = (pool.name(reader.u16()?), pool.name(reader.u16()?));
             let mut code = None;
-            attributes(&mut reader, &pool, |kind, value| {
-                if kind == "Code" {
-                    code = Some(Code::read(value)?);
+            let mut found = Vec::new();
+            attributes(&mut reader, &pool, |kind, mut value| {
+                match kind {
+                    "Code" => code = Some(Code::read(value)?),
+                    ANNOTATIONS => annotations(&mut value, &pool, &wanted, &mut found)?,
+                    _ => {}
                 }
                 Some(())
             })?;
@@ -341,10 +377,12 @@ impl<'a> ClassFile<'a> {
                 name,
                 desc,
                 code,
+                annotations: found,
             });
         }
         let mut links = Vec::new();
-        let mut annotations = Vec::new();
+        let mut found = Vec::new();
+        let mut signature = "";
         attributes(&mut reader, &pool, |kind, mut value| {
             match kind {
                 "BootstrapMethods" => {
@@ -355,27 +393,43 @@ impl<'a> ClassFile<'a> {
                         links.push(Link { method, args });
                     }
                 }
-                "RuntimeVisibleAnnotations" | "RuntimeInvisibleAnnotations" => {
-                    for _ in 0..value.u16()? {
-                        let found = annotation(&mut value, &pool, &wanted, MAX_NESTED)?;
-                        annotations.extend(found);
-                    }
+                ANNOTATIONS | "RuntimeInvisibleAnnotations" => {
+                    annotations(&mut value, &pool, &wanted, &mut found)?;
                 }
+                "Signature" => signature = pool.name(value.u16()?),
                 _ => {}
             }
             Some(())
         })?;
         Some(ClassFile {
             pool,
+            access,
             name,
             superclass,
             interfaces,
             fields,
             methods,
             links,
-            annotations,
+            annotations: found,
+            signature,
         })
     }
+}
+
+/// Those a mod can ask for while it runs.
+const ANNOTATIONS: &str = "RuntimeVisibleAnnotations";
+
+/// Adds those that are `wanted` to `found`.
+fn annotations<'a>(
+    reader: &mut Reader<'a>,
+    pool: &Pool<'a>,
+    wanted: &dyn Fn(&str) -> bool,
+    found: &mut Vec<Annotation<'a>>,
+) -> Option<()> {
+    for _ in 0..reader.u16()? {
+        found.extend(annotation(reader, pool, wanted, MAX_NESTED)?);
+    }
+    Some(())
 }
 
 /// Shows `each` attribute, by its name, and passes them.

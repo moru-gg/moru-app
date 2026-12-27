@@ -6,11 +6,12 @@
 //! (`method_…`) and Mojang's own, which NeoForge and everybody from 26.1 on
 //! use. The first two are unique in the whole game; Mojang's need the class.
 
-use std::collections::HashMap;
 use std::sync::LazyLock;
 
+use super::quick::{HashMap, HashSet};
+
 /// Everything that can become of a text, one bit each: it can meet several.
-pub type Uses = u8;
+pub type Uses = u32;
 /// Somebody playing reads it.
 pub const SHOWN: Uses = 1;
 /// It is among the lines of F3.
@@ -26,6 +27,80 @@ pub const READ: Uses = 1 << 4;
 pub const COMPARED: Uses = 1 << 5;
 /// Values are put where it has `%s`.
 pub const FORMAT: Uses = 1 << 6;
+/// It stands on a button.
+pub const BUTTON: Uses = 1 << 7;
+/// It is a line of what comes up beside the mouse.
+pub const TOOLTIP: Uses = 1 << 8;
+/// It is shown somewhere else, or nobody here knows where.
+pub const ELSEWHERE: Uses = 1 << 9;
+/// It is a component, written as JSON.
+pub const WRITTEN: Uses = 1 << 10;
+/// It is a document that is read further: all of a JSON file.
+pub const DOCUMENT: Uses = 1 << 11;
+/// It goes where nobody can follow it: to a library that is not known here, or
+/// into a document somebody else reads.
+pub const LOST: Uses = 1 << 12;
+/// The same three in the answer to a command. A value out of a file is there
+/// what whoever typed the command calls the thing: "Granted bulbasaur to
+/// Steve".
+pub const ANSWERED: Uses = 1 << 16;
+const KEY_ANSWERED: Uses = 1 << 17;
+const WRITTEN_ANSWERED: Uses = 1 << 18;
+const ANSWERS: [(Uses, Uses); 3] = [
+    (SHOWN, ANSWERED),
+    (KEY, KEY_ANSWERED),
+    (WRITTEN, WRITTEN_ANSWERED),
+];
+/// The same as [`SHOWN`], [`KEY`] and [`WRITTEN`], but only of things of one
+/// kind: `themeKey.getName()`, where every key has a name.
+const SHOWN_OF_KIND: Uses = 1 << 13;
+const KEY_OF_KIND: Uses = 1 << 14;
+const WRITTEN_OF_KIND: Uses = 1 << 15;
+pub const OF_KIND: Uses = SHOWN_OF_KIND | KEY_OF_KIND | WRITTEN_OF_KIND;
+const KINDS: [(Uses, Uses); 3] = [
+    (SHOWN, SHOWN_OF_KIND),
+    (KEY, KEY_OF_KIND),
+    (WRITTEN, WRITTEN_OF_KIND),
+];
+
+/// These uses, with others for some.
+fn instead(uses: Uses, others: &[(Uses, Uses)]) -> Uses {
+    others
+        .iter()
+        .fold(uses, |uses, &(one, other)| match uses & one {
+            0 => uses,
+            _ => uses & !one | other,
+        })
+}
+
+/// What is left of these uses for what has them only for things of one kind.
+pub fn only_of_kind(uses: Uses) -> Uses {
+    instead(uses, &KINDS)
+}
+
+/// These uses of what somebody gives who answers a command.
+pub fn as_answer(uses: Uses) -> Uses {
+    instead(of_any_kind(uses), &ANSWERS)
+}
+
+/// These uses, whatever kind of thing they are of.
+pub fn of_any_kind(uses: Uses) -> Uses {
+    KINDS
+        .iter()
+        .fold(uses, |uses, &(all, one)| match uses & one {
+            0 => uses,
+            _ => uses | all,
+        })
+}
+
+/// The uses of a text that the code has.
+pub fn of_text(uses: Uses) -> Uses {
+    instead(of_any_kind(uses), &ANSWERS.map(|(all, one)| (one, all)))
+}
+
+/// Where a text stands. A text hears it of the component it is made into, and
+/// nothing else of that.
+pub const PLACES: Uses = BUTTON | TOOLTIP | ELSEWHERE;
 
 /// What a call does with the texts it gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,6 +138,8 @@ pub enum Rule {
 
 const SHOW: Rule = Rule::Uses(&[SHOWN]);
 const NAME: Rule = Rule::Uses(&[READ]);
+/// The first is a component, written as JSON; what comes behind is not.
+const JSON: Rule = Rule::Uses(&[READ | WRITTEN, READ]);
 
 /// By the names Forge and Fabric give.
 const BY_ID: &[(&str, Rule)] = &[
@@ -167,8 +244,9 @@ const BY_ID: &[(&str, Rule)] = &[
     ("func_78271_c", Rule::Through),
     // Component.Serializer.fromJson
     (
-        "func_240643_a_ m_130701_ method_10877 func_240644_b_ m_130714_ method_10873 func_150699_a",
-        NAME,
+        "func_240643_a_ m_130701_ method_10877 func_240644_b_ m_130714_ method_10873 func_240641_a_ m_130691_ \
+         method_10872 func_150699_a func_186877_b",
+        JSON,
     ),
     // Names: commands and what runs them, what players say, block states, saves, packets, keys, settings
     (
@@ -246,6 +324,7 @@ fn game(class: &str, name: &str) -> Option<Rule> {
             }
             ("Component" | "MutableComponent", "keybind") => Rule::Component(&[READ]),
             ("Component" | "MutableComponent", "empty") => Rule::Component(&[]),
+            ("Serializer", "fromJson" | "fromJsonLenient") if class.contains("Component$") => JSON,
             ("MutableComponent", "append") => Rule::Append,
             (
                 "Component" | "MutableComponent",
@@ -318,6 +397,7 @@ fn java(owner: &str, name: &str, desc: &str) -> Option<Rule> {
     let rest = owner.strip_prefix("java/")?;
     Some(match rest {
         "lang/String" | "lang/CharSequence" => match name {
+            "<init>" => Rule::Into,
             "equals"
             | "equalsIgnoreCase"
             | "contentEquals"
@@ -360,6 +440,16 @@ fn java(owner: &str, name: &str, desc: &str) -> Option<Rule> {
             _ => Rule::Runs,
         },
         "util/concurrent/Callable" | "util/Comparator" => Rule::Runs,
+        "util/regex/Pattern" if matches!(name, "matcher" | "split" | "splitAsStream") => {
+            Rule::Through
+        }
+        "util/regex/Matcher" => match name {
+            "group" | "toMatchResult" | "results" | "reset" => Rule::Through,
+            "replaceAll" | "replaceFirst" => Rule::Through,
+            "appendReplacement" | "appendTail" => Rule::Through,
+            _ => Rule::Uses(&[]),
+        },
+        "util/regex/MatchResult" => Rule::Through,
         _ if rest.starts_with("util/regex/") || rest == "util/ResourceBundle" => NAME,
         _ if rest.starts_with("util/") || rest == "lang/Iterable" || rest == "lang/ThreadLocal" => {
             match name {
@@ -403,9 +493,17 @@ fn library(owner: &str, name: &str, desc: &str) -> Option<Rule> {
             _ => return None,
         });
     }
+    if is_tuple(owner) {
+        return Some(match name {
+            "<init>" => Rule::Into,
+            "equals" | "hashCode" => Rule::Equals,
+            _ => Rule::Through,
+        });
+    }
     let first = owner.split('/').next().unwrap_or(owner);
     Some(match first {
         "kotlin" | "scala" => match name {
+            "<init>" => Rule::Into,
             "areEqual" | "equals" => Rule::Equals,
             _ if owner.starts_with("kotlin/jvm/internal/Intrinsics") && name != "stringPlus" => {
                 Rule::Uses(&[])
@@ -528,9 +626,9 @@ fn loader(owner: &str, name: &str, desc: &str) -> Option<Rule> {
         },
         ("LanguageRegistry", "addName") => SHOW,
         ("LanguageRegistry", _) => Rule::Uses(&[READ, READ, SHOWN]),
-        ("ItemTooltipEvent", "getToolTip") => Rule::Lines(SHOWN),
+        ("ItemTooltipEvent", "getToolTip") => Rule::Lines(SHOWN | TOOLTIP),
         (_, "getLeft" | "getRight") if outer.starts_with("RenderGameOverlayEvent$Text") => {
-            Rule::Lines(SHOWN)
+            Rule::Lines(SHOWN | ELSEWHERE)
         }
         (_, "getLeft" | "getRight") if outer.ends_with("$DebugText") => Rule::Lines(DEBUG),
         (
@@ -539,6 +637,32 @@ fn loader(owner: &str, name: &str, desc: &str) -> Option<Rule> {
         ) => SHOW,
         _ => NAME,
     })
+}
+
+/// What somebody else calls a function by that a mod gives as an object.
+pub fn is_run(name: &str) -> bool {
+    matches!(
+        name,
+        "apply" | "accept" | "get" | "invoke" | "run" | "call" | "test" | "applyAsInt"
+    )
+}
+
+/// Whether this is a function in the shape of a class: `Supplier`, or what
+/// Scala and Kotlin have for it.
+pub fn is_function(class: &str) -> bool {
+    class.starts_with("java/util/function/")
+        || class.starts_with("scala/Function")
+        || class.starts_with("scala/runtime/AbstractFunction")
+        || class.starts_with("scala/runtime/AbstractPartialFunction")
+        || class.starts_with("kotlin/jvm/functions/Function")
+        || matches!(
+            class,
+            "java/lang/Runnable"
+                | "java/util/concurrent/Callable"
+                | "com/google/common/base/Function"
+                | "com/google/common/base/Supplier"
+                | "com/google/common/base/Predicate"
+        )
 }
 
 /// What a method of an unknown library most likely does with a text.
@@ -551,14 +675,117 @@ pub fn guess(name: &str) -> Option<Rule> {
     }
 }
 
+/// Calls that show what they are given beside the mouse, by the names Forge
+/// and Fabric give: Tooltip.create, Screen.renderTooltip and its kin,
+/// setTooltipForNextRenderPass, GuiGraphics.renderTooltip, what those are
+/// called since 1.21.6, and GuiScreen.drawHoveringText.
+const TOOLTIPS: &str = "m_257550_ m_257563_ method_47407 method_47408 \
+    func_238652_a_ func_243308_b func_238654_b_ m_96602_ m_96597_ m_96617_ m_169388_ \
+    method_25424 method_30901 method_25417 method_32634 \
+    m_257404_ m_257959_ m_262861_ method_47415 method_47414 method_47942 \
+    m_280557_ m_280666_ m_280677_ m_280245_ m_280547_ method_51438 method_51434 method_51437 method_51447 \
+    method_51436 method_64038 method_64235 method_64236 method_64037 method_71274 method_71276 \
+    func_146279_a func_146283_a";
+
+static TOOLTIP_IDS: LazyLock<HashSet<&'static str>> =
+    LazyLock::new(|| TOOLTIPS.split_whitespace().collect());
+
+/// Where a call to a method outside the jar puts the texts and components it
+/// is given.
+pub fn place(owner: &str, name: &str) -> Uses {
+    let simple = owner.rsplit('/').next().unwrap_or(owner);
+    // A builder is within what it builds.
+    let outer = simple.split('$').next().unwrap_or(simple);
+    let is_the_games = ["net/minecraft", "net/neoforged/", "cpw/mods/"]
+        .iter()
+        .any(|prefix| owner.starts_with(prefix));
+    let is_button = is_the_games
+        && matches!(
+            outer,
+            "Button"
+                | "AbstractButton"
+                | "Checkbox"
+                | "CheckboxButton"
+                | "CycleButton"
+                | "PlainTextButton"
+                | "SpriteIconButton"
+                | "TextAndImageButton"
+                | "ExtendedButton"
+                | "GuiButton"
+                | "GuiOptionButton"
+                | "GuiButtonExt"
+                | "GuiCheckBox"
+                | "class_4185"
+                | "class_4264"
+                | "class_4286"
+                | "class_5676"
+                | "class_7077"
+                | "class_8084"
+                | "class_8662"
+        );
+    let is_tooltip = TOOLTIP_IDS.contains(name)
+        || matches!(
+            name,
+            "setTooltip" | "setToolTip" | "addTooltip" | "addToolTip"
+        )
+        || is_the_games
+            && (outer == "Tooltip" && name == "create"
+                || outer == "GuiUtils" && name == "drawHoveringText"
+                || matches!(
+                    name,
+                    "renderTooltip"
+                        | "renderComponentTooltip"
+                        | "setTooltipForNextRenderPass"
+                        | "setTooltipForNextFrame"
+                        | "setComponentTooltipForNextFrame"
+                ))
+        || owner.contains("/lib/gui/widgets/")
+            && matches!(
+                name,
+                "tooltips" | "setTooltips" | "choiceTooltip" | "setChoiceTooltip"
+            );
+    if is_tooltip {
+        TOOLTIP
+    } else if is_button
+        || owner.contains("/lib/gui/widgets/")
+            && matches!(outer, "Button" | "ToggleButton")
+            && matches!(name, "text" | "setText")
+    {
+        BUTTON
+    } else {
+        ELSEWHERE
+    }
+}
+
+/// Whether a mod's own method is given the lines of a tooltip to add to: a
+/// list, or since 1.20.5 a function that takes them one by one.
+pub fn is_tooltip(name: &str) -> bool {
+    matches!(
+        name,
+        // Item.appendHoverText, Block.appendHoverText, TooltipProvider.addToTooltip
+        "func_77624_a"
+            | "m_7373_"
+            | "method_7851"
+            | "method_67187"
+            | "func_190948_a"
+            | "m_5871_"
+            | "method_9568"
+            | "method_57409"
+            | "appendHoverText"
+            | "addToTooltip"
+    )
+}
+
 /// What becomes of what the game puts into a field of its own.
 pub fn field(owner: &str, name: &str) -> Option<Uses> {
     match name {
         // GuiButton.displayString
-        "field_146126_j" | "displayString" => Some(SHOWN),
+        "field_146126_j" | "displayString" => Some(SHOWN | BUTTON),
         // ItemTooltipEvent.toolTip and the lines of the overlay, before 1.8
-        "toolTip" if owner.ends_with("ItemTooltipEvent") => Some(SHOWN),
-        "left" | "right" if owner.ends_with("RenderGameOverlayEvent$Text") => Some(SHOWN),
+        "toolTip" if owner.ends_with("ItemTooltipEvent") => Some(SHOWN | TOOLTIP),
+        "left" | "right" if owner.ends_with("RenderGameOverlayEvent$Text") => {
+            Some(SHOWN | ELSEWHERE)
+        }
         _ => None,
     }
 }
@@ -615,10 +842,32 @@ pub fn filled(name: &str) -> Option<(usize, Uses)> {
     }
 }
 
+/// Two or three values of any kind as one. Nearly every library has its own.
+fn is_tuple(class: &str) -> bool {
+    let simple = class.rsplit('/').next().unwrap_or(class);
+    matches!(
+        simple,
+        "Pair"
+            | "ImmutablePair"
+            | "MutablePair"
+            | "Tuple"
+            | "Tuple2"
+            | "Tuple3"
+            | "Triple"
+            | "Triplet"
+            | "ImmutableTriple"
+            | "MutableTriple"
+            | "Quartet"
+            | "Either"
+            | "class_3545"
+    )
+}
+
 /// Whether a value of this class can have texts put into it or taken out of
 /// it: a list, a builder, a function.
 pub fn holds(class: &str) -> bool {
     class.starts_with('[')
+        || is_tuple(class)
         || class.starts_with("java/util/")
         || class.starts_with("java/lang/StringBu")
         || class.starts_with("kotlin/")

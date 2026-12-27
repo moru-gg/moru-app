@@ -219,6 +219,18 @@ pub(crate) fn confined_path(root: &Path, candidate: &Path) -> io::Result<std::pa
     }
 }
 
+/// A member of the archive, or one of an archive inside it.
+#[cfg(feature = "native")]
+fn read_member<R: Read + Seek>(zip: &mut Archive<R>, member: &str) -> io::Result<Option<Vec<u8>>> {
+    let Some((nested, member)) = split_member(member) else {
+        return zip.read(member);
+    };
+    match zip.read(nested)? {
+        Some(bytes) => read_member(&mut Archive::from_bytes(bytes)?, member),
+        None => Ok(None),
+    }
+}
+
 /// The bytes behind a scan path: a file below `root`, or a member of an
 /// archive below `root`. Absolute paths are taken as they are.
 #[cfg(feature = "native")]
@@ -232,16 +244,13 @@ pub fn read_path(root: &Path, path: &str) -> io::Result<Vec<u8>> {
         }
     };
     match split_member(path) {
-        Some((archive, member)) => {
-            Archive::open(&resolve(archive)?)?
-                .read(member)?
-                .ok_or_else(|| {
-                    io::Error::new(
-                        io::ErrorKind::NotFound,
-                        format!("{archive} has no member {member}"),
-                    )
-                })
-        }
+        Some((archive, member)) => read_member(&mut Archive::open(&resolve(archive)?)?, member)?
+            .ok_or_else(|| {
+                io::Error::new(
+                    io::ErrorKind::NotFound,
+                    format!("{archive} has no member {member}"),
+                )
+            }),
         None => std::fs::read(resolve(path)?),
     }
 }

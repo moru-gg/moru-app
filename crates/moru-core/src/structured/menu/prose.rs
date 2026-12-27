@@ -114,7 +114,11 @@ impl Part {
         if self.marks.is_empty() {
             Cow::Borrowed(translation)
         } else {
-            Cow::Owned(inline::restore(translation, String::push_str))
+            Cow::Owned(inline::restore(
+                translation,
+                String::push_str,
+                inline::markdown,
+            ))
         }
     }
 }

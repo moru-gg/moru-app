@@ -1,6 +1,6 @@
 #!/bin/sh
-# Compiles the mods in src against the names in stubs and packs sample.jar. The tests read the jar; run this after
-# a change to the sources, with a JDK of 21 or newer.
+# Compiles the mods in src against the names in stubs and packs sample.jar and reads.jar. The tests read the jars; run
+# this after a change to the sources, with a JDK of 21 or newer.
 set -e
 cd "$(dirname "$0")"
 OUT="$(mktemp -d)"
@@ -18,6 +18,10 @@ printf '[[mods]]\nmodId = "sample"\nversion = "1.2"\n' > "$OUT/sample/META-INF/m
     grep -io '"[^"]*gem[^"]*"' src/sample/Gems.java | awk '{ printf ", \"gem.%d\": %s", NR, $0 }'
     printf '}\n'
 } > "$OUT/sample/assets/sample/lang/en_us.json"
+mkdir -p "$OUT/reads/META-INF"
+javac --release 17 -cp "$OUT/stubs" -d "$OUT/reads" src/reads/*.java
+printf '[[mods]]\nmodId = "reads"\nversion = "1.0"\n' > "$OUT/reads/META-INF/mods.toml"
 DATE=2020-01-01T00:00:00Z
 jar --create --no-manifest --date=$DATE --file "$OUT/sample/META-INF/jarjar/inner.jar" -C "$OUT/inner" .
 jar --create --no-manifest --date=$DATE --file sample.jar -C "$OUT/sample" .
+jar --create --no-manifest --date=$DATE --file reads.jar -C "$OUT/reads" .

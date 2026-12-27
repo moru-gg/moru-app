@@ -55,9 +55,19 @@ fn unescape(text: &str) -> Cow<'_, str> {
     })
 }
 
-/// Translated text back to Markdown. Links whose tags came back out of order
-/// lose the link, never the words. `prose` writes what is between the tags.
-pub(super) fn restore(text: &str, prose: impl Fn(&mut String, &str)) -> String {
+/// A link in Markdown.
+pub(super) fn markdown(out: &mut String, words: &str, target: &str) {
+    let _ = write!(out, "[{words}]({target})");
+}
+
+/// Translated text back to what the page has. Links whose tags came back out
+/// of order lose the link, never the words. `prose` writes what is between the
+/// tags, and `link` the words of a link and where it leads.
+pub(super) fn restore(
+    text: &str,
+    prose: impl Fn(&mut String, &str),
+    link: impl Fn(&mut String, &str, &str),
+) -> String {
     let mut depth = 0i32;
     let mut ordered = true;
     for caps in MARKUP.captures_iter(text) {
@@ -71,7 +81,7 @@ pub(super) fn restore(text: &str, prose: impl Fn(&mut String, &str)) -> String {
     }
     ordered &= depth == 0;
     let mut out = String::with_capacity(text.len());
-    let mut target = None;
+    let mut open = None;
     let mut last = 0;
     for caps in MARKUP.captures_iter(text) {
         let whole = caps.get(0).expect("a match has a whole");
@@ -80,11 +90,11 @@ pub(super) fn restore(text: &str, prose: impl Fn(&mut String, &str)) -> String {
             out.push_str(&unescape(raw.as_str()));
         } else if let Some(to) = caps.get(2) {
             if ordered {
-                out.push('[');
-                target = Some(unescape(to.as_str()).into_owned());
+                open = Some((out.len(), unescape(to.as_str())));
             }
-        } else if ordered && let Some(to) = target.take() {
-            let _ = write!(out, "]({to})");
+        } else if ordered && let Some((start, to)) = open.take() {
+            let words = out.split_off(start);
+            link(&mut out, &words, &to);
         }
         last = whole.end();
     }

@@ -1680,6 +1680,7 @@ dependencies = [
  "atomicwrites",
  "base64",
  "flate2",
+ "foldhash",
  "indexmap",
  "json5",
  "lz4_flex",

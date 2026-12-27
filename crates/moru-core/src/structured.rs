@@ -1,7 +1,8 @@
 //! Extract translatable text slots from game data, and apply edits to the original template.
 
 pub(crate) mod datapack;
-mod ftb;
+mod emphasis;
+pub(crate) mod ftb;
 pub(crate) mod guide;
 mod inline;
 #[cfg(feature = "native")]
@@ -75,6 +76,21 @@ pub(crate) fn apply(
         taken: picks.taken,
         refused: picks.refused,
     })
+}
+
+/// The rows [`apply`] would leave out, with why.
+#[cfg(feature = "native")]
+pub(crate) fn refused(
+    handler: Handler,
+    path: &str,
+    translated: &Entries,
+    sources: &Entries,
+) -> Vec<(String, Vec<String>)> {
+    let mut picks = Picks::new(handler, path, translated, sources);
+    for (key, source) in sources {
+        picks.take(key, source);
+    }
+    picks.refused
 }
 
 /// What `apply` writes, or the first refused row as its error.

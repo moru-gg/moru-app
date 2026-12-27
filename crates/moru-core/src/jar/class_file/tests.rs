@@ -21,7 +21,7 @@ fn a_class_is_read_with_its_code() {
         (ways.name, ways.superclass),
         ("sample/Ways", "java/lang/Object")
     );
-    assert!(ways.fields.contains(&"LABELS"));
+    assert!(ways.fields.iter().any(|field| field.name == "LABELS"));
     let branches = ways
         .methods
         .iter()

@@ -15,7 +15,6 @@ use sha2::{Digest, Sha256};
 pub use lettered::lettered;
 
 use crate::handlers::is_locale_part;
-use crate::world::PICTURES;
 
 /// Files and pictures larger than this are not looked at.
 pub(crate) const MAX_BYTES: u64 = 24 * 1024 * 1024;
@@ -98,12 +97,6 @@ impl Rgba {
 fn fits(width: u32, height: u32) -> bool {
     let pixels = u64::from(width) * u64::from(height);
     width >= MIN_SIDE && height >= MIN_SIDE && (MIN_PIXELS..=MAX_PIXELS).contains(&pixels)
-}
-
-/// Whether the rows of the file `path` are the words in a picture: in one of
-/// a modpack, or in those on a map's map items.
-pub fn is_picture(path: &str) -> bool {
-    path == PICTURES || path.to_ascii_lowercase().ends_with(".png")
 }
 
 /// What a picture is known by, wherever it is.
@@ -448,6 +441,24 @@ mod tests {
         ] {
             assert!(!may_be_read(path, true), "{path}");
         }
+    }
+
+    /// Reading a picture is paid for. The smallest letters anybody can read take
+    /// eleven pixels of it with an empty one above and below, so nothing lower
+    /// is worth that, whoever drew it.
+    #[test]
+    fn a_picture_too_low_for_letters_is_not_looked_at() {
+        let look = |height| {
+            let picture = Rgba {
+                width: 256,
+                height,
+                pixels: vec![[60, 60, 60, 255]; 256 * height as usize],
+            };
+            look("config/fancymenu/assets/line.png", &picture.png(), true)
+        };
+        assert_eq!(look(11), None);
+        assert_eq!(look(15), None);
+        assert!(look(16).is_some());
     }
 
     #[test]

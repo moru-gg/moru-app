@@ -5,15 +5,16 @@ use serde_json::Value;
 
 use super::*;
 use crate::archive::{Archive, NewMember};
+use crate::scanner::Scanner;
 
-fn write(path: &Path, text: &str) -> String {
+pub(crate) fn write(path: &Path, text: &str) -> String {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, text).unwrap();
     path.to_string_lossy().into_owned()
 }
 
 /// A jar at `modpack/mods/<name>` holding `members`.
-fn jar(tmp: &Path, name: &str, members: &[(&str, &str)]) {
+pub(crate) fn jar(tmp: &Path, name: &str, members: &[(&str, &str)]) {
     let members: Vec<NewMember<'_>> = members
         .iter()
         .map(|(name, data)| NewMember {
@@ -27,14 +28,14 @@ fn jar(tmp: &Path, name: &str, members: &[(&str, &str)]) {
     fs::write(path, archive::write_zip(&members).unwrap()).unwrap();
 }
 
-fn entries(pairs: &[(&str, &str)]) -> Entries {
+pub(crate) fn entries(pairs: &[(&str, &str)]) -> Entries {
     pairs
         .iter()
         .map(|&(k, v)| (k.to_owned(), v.to_owned()))
         .collect()
 }
 
-fn file(
+pub(crate) fn file(
     source: &str,
     fresh: &[(&str, &str)],
     full: &[(&str, &str)],
@@ -49,7 +50,7 @@ fn file(
     }
 }
 
-fn config(tmp: &Path) -> OutputConfig {
+pub(crate) fn config(tmp: &Path) -> OutputConfig {
     OutputConfig::new(
         &tmp.join("modpack").to_string_lossy(),
         &tmp.join("out").to_string_lossy(),
@@ -112,6 +113,42 @@ fn routes_by_where_the_file_lives() {
     }
     assert_eq!(jar_name_for("mods/m.jar!/data/x.json"), "m.jar");
     assert_eq!(jar_name_for("config/x.json"), "");
+}
+
+#[test]
+fn of_two_language_files_only_the_one_the_game_reads_is_translated() {
+    let tmp = tempfile::tempdir().unwrap();
+    jar(
+        tmp.path(),
+        "m.jar",
+        &[
+            (
+                "assets/m/lang/en_us.json",
+                r#"{"item.m.wand": "Brass Wand"}"#,
+            ),
+            ("assets/m/lang/en_US.lang", "item.wand.name=Copper Wand\n"),
+            ("assets/alone/lang/en_us.lang", "name=Something Else\n"),
+        ],
+    );
+    let scanner = Scanner::new("en_us", "ko_kr", &[]);
+    let scan = scanner.scan(&tmp.path().join("modpack")).unwrap();
+    let paths = |version: Option<&str>| -> Vec<String> {
+        let found = installable(&scan, version, &|| false).unwrap().pairs;
+        let paths = found.iter().map(|pair| pair.source_path.as_str());
+        let mut paths: Vec<String> = paths
+            .map(|path| path.trim_start_matches("mods/m.jar!/assets/").to_owned())
+            .collect();
+        paths.sort_unstable();
+        paths
+    };
+    let (alone, lines, json) = (
+        "alone/lang/en_us.lang",
+        "m/lang/en_US.lang",
+        "m/lang/en_us.json",
+    );
+    assert_eq!(paths(Some("1.21.1")), [alone, json]);
+    assert_eq!(paths(Some("1.12.2")), [alone, lines]);
+    assert_eq!(paths(None), [alone, lines, json]);
 }
 
 #[test]
@@ -260,6 +297,55 @@ fn same_namespace_sources_merge_into_one_lang_file() {
         read_json(&result.resourcepack_files[0]),
         entries(&[("a", "알파"), ("b", "베타")])
     );
+}
+
+/// One file the game can't read, and it passes over every other one of that
+/// name, the resource pack's too.
+#[test]
+fn lines_the_game_would_pass_over_have_another_name_too() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut config = config(tmp.path());
+    config.passed_over = ["gears".to_owned()].into();
+    let all = [("cog", "톱니바퀴"), ("shaft", "축")];
+    let files = [
+        file(
+            "mods/gears.jar!/assets/gears/lang/en_us.json",
+            &all[..1],
+            &all,
+            "",
+        ),
+        // Its own translation has nothing wrong with it, but is lost as well.
+        file(
+            "mods/nuts.jar!/assets/gears/lang/en_us.json",
+            &[],
+            &[("nut", "너트")],
+            "",
+        ),
+        file(
+            "mods/other.jar!/assets/other/lang/en_us.json",
+            &all,
+            &all,
+            "",
+        ),
+    ];
+    generate(&config, &files).unwrap();
+    let assets = Path::new(&config.resourcepack_dir()).join("assets");
+    let read = |name: &str| read_json(&assets.join(name).to_string_lossy());
+    assert_eq!(read("gears/lang/ko_kr.json"), entries(&all[..1]));
+    assert_eq!(
+        read("moru.gears/lang/ko_kr.json"),
+        entries(&[all[0], ("nut", "너트"), all[1]])
+    );
+    let mut names: Vec<_> = fs::read_dir(assets)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["gears", "moru.gears", "other"]);
+
+    // What the mods say by themselves makes no pack.
+    let made = generate(&config, &files[1..2]).unwrap();
+    assert!(made.resourcepack_files.is_empty());
 }
 
 /// owo-lib reads such a line as a text component; one of its texts under a

@@ -2,7 +2,10 @@
 //!
 //! Only claim a path when a template-aware reader and writer can handle it.
 
-use crate::parsers::{Entries, Format, ParserError, SUPPORTED_EXTENSIONS};
+use crate::language_folder::of_language;
+use crate::parsers::{Entries, Format, ParserError, SUPPORTED_EXTENSIONS, json};
+use crate::text;
+use crate::world::PICTURES;
 
 /// One handler, in priority order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -25,13 +28,15 @@ pub enum Handler {
 }
 
 /// `(relative root, file_type)` for every place a pack can be installed.
-pub const PACK_ROOTS: [(&str, &str); 6] = [
+pub const PACK_ROOTS: [(&str, &str); 8] = [
     ("resourcepacks", "resourcepacks"),
     ("openloader/resources", "resourcepacks"),
     ("paxi/resourcepacks", "resourcepacks"),
+    ("global_packs/required_resources", "resourcepacks"),
     ("datapacks", "datapacks"),
     ("openloader/data", "datapacks"),
     ("paxi/datapacks", "datapacks"),
+    ("global_packs/required_data", "datapacks"),
 ];
 
 /// Directory fragments a jar member must contain to be read.
@@ -44,26 +49,29 @@ const DIR_FILTER_WHITELIST: [&str; 6] = [
     "patchouli_books/",
 ];
 
-/// Jar directories that never hold text, except in the advancements, loot
-/// tables and structures the datapack handler claims before this filter.
-const EXCLUDED_JAR_DIRS: [&str; 16] = [
-    "/recipes/",
-    "/tags/",
-    "/loot_tables/",
-    "/advancements/",
-    "/structures/",
-    "/worldgen/",
-    "/dimension/",
-    "/dimension_type/",
-    "\\recipes\\",
-    "\\tags\\",
-    "\\loot_tables\\",
-    "\\advancements\\",
-    "\\structures\\",
-    "\\worldgen\\",
-    "\\dimension\\",
-    "\\dimension_type\\",
+/// Folders of a mod's data that never hold text, except in the advancements,
+/// loot tables and structures the datapack handler claims before this filter.
+const TEXTLESS_DATA: [&str; 8] = [
+    "recipes",
+    "tags",
+    "loot_tables",
+    "advancements",
+    "structures",
+    "worldgen",
+    "dimension",
+    "dimension_type",
 ];
+
+/// The folders of the mods a pack's own scripts run in. Each has `assets` and
+/// `data` too, over those of every mod.
+pub const SCRIPT_FOLDERS: [&str; 2] = ["kubejs", "kubegroovy"];
+
+/// The path below the script folder it is in.
+pub(crate) fn in_script_folder(path: &str) -> Option<&str> {
+    SCRIPT_FOLDERS
+        .iter()
+        .find_map(|folder| path.strip_prefix(folder)?.strip_prefix('/'))
+}
 
 /// The last path component.
 pub fn file_name(path: &str) -> &str {
@@ -151,13 +159,25 @@ impl Handler {
                 path.to_lowercase().contains("/kubejs/")
                     && matches!(suffix().as_str(), ".js" | ".ts")
             }
-            Handler::Patchouli => any_in(&["/patchouli_books/"]),
-            Handler::Origins => any_in(&["/origins/", "/powers/", "/origin_layers/"]),
+            Handler::Patchouli => suffix() == ".json" && any_in(&["/patchouli_books/"]),
+            Handler::Origins => {
+                suffix() == ".json" && any_in(&["/origins/", "/powers/", "/origin_layers/"])
+            }
             Handler::PuffishSkills => {
                 any_in(&["/puffish_skills/categories/"])
                     && matches!(name, "definitions.json" | "category.json")
             }
-            Handler::TConstruct => any_in(&["/tconstruct/book/"]),
+            // Mantle has the books of other mods too, wherever those put them.
+            Handler::TConstruct => {
+                (suffix() == ".json" || name == "language.lang")
+                    && (any_in(&["/tconstruct/book/"])
+                        || of_language(path).is_some_and(|file| {
+                            let mut folders = file.folder.split('/');
+                            path[file.locale.end..].starts_with('/')
+                                && folders.any(|name| matches!(name, "book" | "books"))
+                                && !file.folder.ends_with("/test")
+                        }))
+            }
             Handler::TheVaultQuest => suffix() == ".json" && any_in(&["/config/the_vault/quest/"]),
             Handler::BetterQuesting => {
                 suffix() == ".json"
@@ -369,9 +389,21 @@ pub(crate) fn locale_at(bytes: &[u8], at: usize) -> bool {
     })
 }
 
+/// Whether the rows of the file `path` are the words in a picture: in one of
+/// a modpack, or in those on a map's map items.
+pub fn is_picture(path: &str) -> bool {
+    path == PICTURES || path.to_ascii_lowercase().ends_with(".png")
+}
+
 /// Whether a jar member is worth reading: a supported extension, inside a
 /// folder that can hold text, outside the data folders that never do.
 pub(crate) fn should_read_from_jar(entry: &str) -> bool {
+    // What a Mac puts beside each file it packs, and what only the website of a
+    // book is made of. The pages of the book are in a folder beside that,
+    // `.content`.
+    if entry.starts_with("__MACOSX/") || entry.contains("/.assets/") {
+        return false;
+    }
     if crate::structured::datapack::accepts(entry) || crate::structured::guide::accepts(entry) {
         return true;
     }
@@ -386,10 +418,24 @@ pub(crate) fn should_read_from_jar(entry: &str) -> bool {
         return false;
     }
     let lowered = entry.to_lowercase();
-    if EXCLUDED_JAR_DIRS.iter().any(|dir| lowered.contains(dir)) {
+    let mut data = lowered.split(['/', '\\']).skip_while(|&dir| dir != "data");
+    if data.nth(2).is_some_and(|dir| TEXTLESS_DATA.contains(&dir)) {
         return false;
     }
     DIR_FILTER_WHITELIST.iter().any(|dir| lowered.contains(dir))
+}
+
+/// Why the game passes over a file that there is one of for each language,
+/// though its text can be read here. Then nobody sees what it says.
+pub(crate) fn refusal(handler: Handler, name: &str, bytes: &[u8]) -> Option<&'static str> {
+    let has_one_each = matches!(
+        handler,
+        Handler::Language | Handler::Patchouli | Handler::TConstruct
+    );
+    let is_json = has_one_each && suffix(name) == ".json";
+    is_json
+        .then(|| json::refusal(&text::decode(bytes)))
+        .flatten()
 }
 
 /// The language handler's entries for a file's text; `name` picks the
@@ -404,6 +450,14 @@ pub fn extract_language_text(name: &str, text: &str) -> Result<Entries, ParserEr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_pages_of_a_book_are_read_and_not_what_its_website_shows() {
+        let read =
+            |path: &str| should_read_from_jar(&format!("assets/oracle_index/books/m/{path}"));
+        assert!(read(".content/blocks/projector.mdx"));
+        assert!(!read(".assets/m/lang/en_us.json"));
+    }
 
     #[test]
     fn extraction_from_contents_picks_the_parser_by_name() {
@@ -438,9 +492,10 @@ mod tests {
             Some(Handler::KubeJsDisplayName)
         );
         assert_eq!(
-            handler_for("mods/a.jar!/data/x/origins/a.png"),
+            handler_for("mods/a.jar!/data/x/origins/a.json"),
             Some(Handler::Origins)
         );
+        assert_eq!(handler_for("mods/a.jar!/data/x/origins/a.png"), None);
         assert_eq!(
             handler_for("mods/a.jar!/assets/origins/lang/en_us.json"),
             Some(Handler::Language)

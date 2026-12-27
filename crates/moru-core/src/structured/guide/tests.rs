@@ -177,6 +177,176 @@ stays as is.
 ![A diagram](../assets/diagrams/channels.png)
 ";
 
+const MANUAL: &str = "mods/ie.jar!/assets/immersiveengineering/manual/en_us/drill.txt";
+const BESTIARY: &str = "mods/fire.jar!/assets/iceandfire/lang/bestiary/en_us_0/egg_0.txt";
+
+#[test]
+fn a_page_in_a_folder_for_each_language_has_the_others_beside_it() {
+    let slot = |path: &str| locale_slot(path).unwrap();
+    for path in [MANUAL, BESTIARY, "assets/tomb/text/night_1_en_us.txt"] {
+        assert!(accepts(path), "{path}");
+        assert_eq!(slot(path).1, "en_us");
+        let korean = path.replace("en_us", "ko_kr");
+        assert_eq!(slot(&korean), (slot(path).0, "ko_kr".to_owned()));
+        // Its name says it all, so the file moves like any other.
+        assert_eq!(target_path(path, "ko_kr"), None);
+    }
+    assert!(!accepts("assets/a/textures/night.txt"));
+    assert!(!accepts("assets/a/manual/en_us/drill.json"));
+
+    let apples = "mods/t.jar!/assets/things/lavender/entries/almanac/items/apples.md";
+    assert_eq!(slot(apples).1, "en_us");
+    let korean = target_path(apples, "ko_kr").unwrap();
+    assert_eq!(
+        korean,
+        "mods/t.jar!/assets/things/lavender/entries/almanac/ko_kr/items/apples.md"
+    );
+    assert_eq!(slot(&korean), (slot(apples).0, "ko_kr".to_owned()));
+}
+
+/// As Immersive Engineering has them: title, subtitle and a line for each
+/// paragraph, with links to other pages.
+#[test]
+fn a_line_is_a_paragraph_and_keeps_its_marks() {
+    let page = "\u{feff}Core Drill\r\nDeep and slow\r\n<&recipes>\u{a7}lDrills\u{a7}r need <link;wires;copper wire;images> to run.\r\n\r\n<np>\r\n<config;i;drill.use> RF at a time.\r\n";
+    let found = extract(MANUAL, page.as_bytes()).unwrap();
+    let found: Vec<_> = found
+        .iter()
+        .map(|(k, v)| (k.as_str(), v.as_str()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("text.1.0", "Core Drill"),
+            ("text.2.0", "Deep and slow"),
+            (
+                "text.3.0",
+                "\u{a7}lDrills\u{a7}r need <md-link to=\"wires;images\">copper wire</md-link> to run."
+            ),
+            ("text.4.0", "RF at a time."),
+        ]
+    );
+    assert_eq!(
+        applied(
+            MANUAL,
+            page,
+            &[
+                ("text.1.0", "코어 드릴"),
+                (
+                    "text.3.0",
+                    "\u{a7}l드릴\u{a7}r에는 <md-link to=\"wires;images\">구리; 전선</md-link>이 있어야 해요."
+                ),
+            ]
+        ),
+        page.replace("Core Drill", "코어 드릴").replace(
+            "\u{a7}lDrills\u{a7}r need <link;wires;copper wire;images> to run.",
+            "\u{a7}l드릴\u{a7}r에는 <link;wires;구리, 전선;images>이 있어야 해요."
+        )
+    );
+}
+
+/// Ice and Fire draws each line as it is in the file.
+#[test]
+fn lines_broken_within_sentences_are_one_paragraph() {
+    let page = "    After warming the egg\r\nfor a day, it hatched and\r\nlooked at me.\r\n\r\n\r\nDragons grow for as long\r\nas they live.\r\n<NEWLINE>\r\nStay away.\r\n";
+    let found = extract(BESTIARY, page.as_bytes()).unwrap();
+    let keys: Vec<&str> = found.keys().map(String::as_str).collect();
+    assert_eq!(
+        keys,
+        [
+            "text.1.0", "text.1.1", "text.1.2", "text.2.0", "text.2.1", "text.3.0"
+        ]
+    );
+    let rows = found.iter().map(|(k, v)| (k.as_str(), v.as_str()));
+    assert_eq!(
+        crate::lines::texts(BESTIARY, rows),
+        [vec![0, 1, 2], vec![3, 4]]
+    );
+    assert_eq!(
+        applied(
+            BESTIARY,
+            page,
+            &[
+                ("text.1.0", "알을 하루 동안"),
+                ("text.1.1", "데웠더니 깨어나")
+            ]
+        ),
+        page.replace("After warming the egg", "알을 하루 동안")
+            .replace("for a day, it hatched and", "데웠더니 깨어나")
+    );
+}
+
+/// As in Corail Tombstone: what is around a whole line stays there.
+#[test]
+fn marks_around_a_line_are_none_of_its_words() {
+    let path = "assets/tomb/text/night_1_en_us.txt";
+    let page = "[c=#2dba69][i]The First Night\nBeneath the Sand[/i][/c]\n\n[sic] is no mark.\n";
+    let found = extract(path, page.as_bytes()).unwrap();
+    let texts: Vec<&str> = found.values().map(String::as_str).collect();
+    assert_eq!(
+        texts,
+        ["The First Night", "Beneath the Sand", "[sic] is no mark."]
+    );
+}
+
+/// As in Matter Overdrive.
+#[test]
+fn xml_has_its_text_between_the_tags() {
+    let path = "mods/m.jar!/assets/mo/info/en_us/drive.xml";
+    let page = "<!-- <title>Old</title> -->\n<entry>\n  <title size=\"2\">Pattern &amp; Drive</title>\n  <text>The $itemName holds\r\n      2 of [item name=pattern].</text>\n  <depth>16</depth>\n</entry>\n";
+    let found = extract(path, page.as_bytes()).unwrap();
+    assert_eq!(found["text.1"], "Pattern & Drive");
+    let text = &found["text.2"];
+    assert!(text.starts_with("The <md-keep raw="), "{text}");
+    assert!(text.contains(" holds 2 of <md-keep raw="), "{text}");
+    assert_eq!(found.len(), 2);
+    let translated = text
+        .replace("The ", "이 ")
+        .replace(" holds 2 of ", "에는 둘: ");
+    assert_eq!(
+        applied(
+            path,
+            page,
+            &[("text.1", "무늬 & <드라이브>"), ("text.2", &translated)]
+        ),
+        page.replace("Pattern &amp; Drive", "무늬 &amp; &lt;드라이브&gt;")
+            .replace(
+                "The $itemName holds\r\n      2 of [item name=pattern].",
+                "이 $itemName에는 둘: [item name=pattern]."
+            )
+    );
+}
+
+/// OpenComputers shows them while the pointer is on the picture.
+#[test]
+fn the_words_of_a_picture_count_where_they_show() {
+    let page = "# Charger\n\n![Here it goes.](item:oc:charger)\n\nIt charges.\n";
+    let manual = "mods/o.jar!/assets/oc/doc/en_us/block/charger.md";
+    let found = extract(manual, page.as_bytes()).unwrap();
+    let found: Vec<&str> = found.keys().map(String::as_str).collect();
+    assert_eq!(found, ["heading.1", "caption.1", "text.1"]);
+    assert_eq!(
+        applied(manual, page, &[("caption.1", "자, [시작]!")]),
+        page.replace("Here it goes.", "자, 시작!")
+    );
+    let guide = "mods/a.jar!/assets/ae2/ae2guide/charger.md";
+    let found = extract(guide, page.as_bytes()).unwrap();
+    assert!(!found.contains_key("caption.1"));
+}
+
+#[test]
+fn a_page_of_lavender_has_its_title_in_json() {
+    let path = "mods/t.jar!/assets/things/lavender/entries/almanac/items/apples.md";
+    let page = "```json\n{\n  \"icon\": \"minecraft:apple\",\n  \"title\": \"Apple\"\n}\n```\n\nA {gold}red{} fruit.\n\n;;;;;\n";
+    let found = extract(path, page.as_bytes()).unwrap();
+    assert_eq!(found["title"], "Apple");
+    assert_eq!(found.len(), 2);
+    assert_eq!(
+        applied(path, page, &[("title", "\"붉은\" 사과")]),
+        page.replace("\"Apple\"", "\"\\\"붉은\\\" 사과\"")
+    );
+}
+
 #[test]
 fn guideme_prose_is_text_and_markup_is_kept() {
     let found = extract(AE2, CHANNELS.as_bytes()).unwrap();
@@ -362,6 +532,32 @@ fn markup_reaches_the_model_as_whole_tokens() {
     assert_eq!(
         restore_inline(&text, false),
         "See <ModAsset location=\"a\" width={640} /> and `100%` here."
+    );
+}
+
+/// The list of a category shows it behind the page's title.
+#[test]
+fn a_description_in_the_front_matter_keeps_its_links() {
+    let page = "---\nnavigation:\n  title: Breaker\n  description: never shown\ndescription: copies [Cards](../cards.md) from a template\n---\nText.\n";
+    let found = extract(AE2, page.as_bytes()).unwrap();
+    assert_eq!(
+        found["description"],
+        "copies <md-link to=\"../cards.md\">Cards</md-link> from a template"
+    );
+    assert_eq!(found.len(), 3);
+    assert_eq!(
+        applied(
+            AE2,
+            page,
+            &[(
+                "description",
+                "빠르게: 틀에서 <md-link to=\"../cards.md\">카드</md-link>를 복사"
+            )]
+        ),
+        page.replace(
+            "copies [Cards](../cards.md) from a template",
+            "\"빠르게: 틀에서 [카드](../cards.md)를 복사\""
+        )
     );
 }
 

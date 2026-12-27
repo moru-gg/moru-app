@@ -8,7 +8,11 @@ use std::io::{Read, Seek};
 
 use crate::archive::Archive;
 use crate::entry::{EntryAction, classify_entry, in_target_language};
-use crate::handlers::{Handler, handler_for, locale_chunks, path_locale, should_read_from_jar};
+use crate::handlers::{
+    self, Handler, handler_for, locale_chunks, path_locale, should_read_from_jar,
+};
+#[cfg(feature = "code-text")]
+use crate::language_folder;
 use crate::lock;
 use crate::parsers::Entries;
 use crate::structured::{self, guide};
@@ -126,6 +130,21 @@ pub fn of_archive<R: Read + Seek>(
     Some(found)
 }
 
+/// Leaves out what a mod has in a folder for each language and never opens.
+#[cfg(feature = "code-text")]
+fn keep_opened<R: Read + Seek>(
+    zip: &mut Archive<R>,
+    sources: &mut Vec<(usize, String, Handler, String)>,
+) {
+    let ways = language_folder::ways(zip, sources.iter().map(|(_, path, ..)| path.as_str()));
+    sources.retain(|(_, path, ..)| {
+        let folder = language_folder::unproven(path);
+        folder.is_none_or(|(namespace, folder)| {
+            ways[&(namespace.to_owned(), folder.to_owned())].is_some()
+        })
+    });
+}
+
 fn look<R: Read + Seek>(
     zip: &mut Archive<R>,
     way: Way,
@@ -162,6 +181,8 @@ fn look<R: Read + Seek>(
             _ => {}
         }
     }
+    #[cfg(feature = "code-text")]
+    keep_opened(zip, &mut sources);
     let mut read = |index: usize| {
         let mut bytes = Vec::new();
         zip.read_index_into(index, &mut bytes, LIMIT).ok()?;
@@ -171,17 +192,17 @@ fn look<R: Read + Seek>(
         if interrupted() {
             return None;
         }
-        let mut rows = |index, path: &str| {
-            let bytes = read(index)?;
-            structured::extract(handler, path, &bytes).ok()
-        };
-        let Some(entries) = rows(index, &path) else {
+        let rows = |bytes: &[u8]| structured::extract(handler, &path, bytes).ok();
+        let Some(entries) = read(index).and_then(|bytes| rows(&bytes)) else {
             continue;
         };
         if entries.is_empty() {
             continue;
         }
-        let theirs = theirs.get(&base).and_then(|&index| rows(index, &path));
+        let theirs = theirs.get(&base).and_then(|&index| read(index));
+        // What the game refuses says nothing to anybody.
+        let theirs = theirs.filter(|bytes| handlers::refusal(handler, &path, bytes).is_none());
+        let theirs = theirs.and_then(|bytes| rows(&bytes));
         found.extend(Rows::of(
             &path,
             handler,
@@ -303,6 +324,57 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[test]
+    fn a_page_the_game_refuses_is_not_there() {
+        let entry = |end: &str| {
+            let text = br#"{"name": "First steps", "category": "a:b", "icon": "a:c", "pages": []"#;
+            [text, end.as_bytes()].concat()
+        };
+        let korean = |end: &str| {
+            let text = String::from_utf8(entry(end)).unwrap();
+            text.replace("First steps", "첫걸음").into_bytes()
+        };
+        for (end, is_there) in [("}", true), (",}", false)] {
+            let jar = zip(&[
+                (
+                    "assets/a/patchouli_books/b/en_us/entries/one.json",
+                    &entry("}"),
+                ),
+                (
+                    "assets/a/patchouli_books/b/ko_kr/entries/one.json",
+                    &korean(end),
+                ),
+            ]);
+            let [(_, _, rows)] = &found(jar)[..] else {
+                panic!("one page");
+            };
+            assert_eq!(rows[..], [is_there], "{end}");
+        }
+    }
+
+    /// Some folders with a language in them nobody opens any more.
+    #[cfg(feature = "code-text")]
+    #[test]
+    fn a_page_counts_when_the_code_opens_its_folder() {
+        const READS: &[u8] = include_bytes!("../tests/fixtures/code/reads.jar");
+        let mut mods = Archive::from_bytes(READS.to_vec()).unwrap();
+        let wiki = mods.read("reads/Wiki.class").unwrap().unwrap();
+        let opened = "assets/reads/wiki/en_us/first.txt";
+        let page = b"The first page\n";
+        let mut files: Vec<(&str, &[u8])> = vec![
+            (opened, page),
+            ("assets/reads/manual/en_us/first.txt", page),
+            ("reads/Wiki.class", &wiki),
+        ];
+        let paths = |files: &[(&str, &[u8])]| {
+            let pages = found(zip(files)).into_iter();
+            pages.map(|(path, ..)| path).collect::<Vec<_>>()
+        };
+        assert_eq!(paths(&files), [opened]);
+        files.pop();
+        assert_eq!(paths(&files), <[&str; 0]>::default());
     }
 
     #[test]

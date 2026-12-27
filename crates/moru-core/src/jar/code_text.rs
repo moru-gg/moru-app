@@ -13,9 +13,25 @@
 mod flow;
 mod gui_files;
 mod opcodes;
+mod reads;
 mod shape;
+mod source;
 mod uses;
+mod values;
 
+/// Maps with a hash that is quick for numbers and short names. The hash is most
+/// of what looking them up costs, and following a jar's code is little else.
+mod quick {
+    use foldhash::fast::RandomState;
+
+    pub type HashMap<K, V> = std::collections::HashMap<K, V, RandomState>;
+    pub type HashSet<K> = std::collections::HashSet<K, RandomState>;
+}
+
+pub use reads::{Answer, InFile, ReadKey, ReadText, Reads};
+pub use values::{LineValue, values_note};
+
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{Cursor, Read, Seek};
 use std::sync::LazyLock;
@@ -53,6 +69,9 @@ const MAX_TEXT_BYTES: usize = 4 * 1024 * 1024;
 /// So many single words in one method are a table: syllables that names are
 /// made of, chemical elements, keys of a keyboard.
 const TABLE: usize = 40;
+/// More letters than any text has that somebody wrote for a screen.
+const MAX_LETTERS: usize = 5_000;
+
 /// A mod with so many texts that its own language file has too writes that
 /// file with its code, and shows what is in the file. Only a text that is
 /// shown right where it is written stays English then.
@@ -64,10 +83,45 @@ const MADE_BY_CODE: usize = 50;
 pub enum TextUse {
     /// Everybody who plays.
     Shown,
+    /// Hardly anybody: it is longer than any screen, like the script of a film
+    /// that a mod hides. Nobody translates it, or pays for it, without asking
+    /// for it.
+    Long,
     /// Whoever looks for a bug: F3, commands for testing.
     Debug,
     /// Whoever edits a setting's file, where it stands as a comment.
     Setting,
+}
+
+/// Where a text stands on the screen.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    /// It has no more room than the button.
+    Button,
+    /// A line of its own, beside the mouse.
+    Tooltip,
+}
+
+impl Place {
+    /// Known only where every way a text goes ends at the same.
+    fn of(uses: uses::Uses) -> Option<Self> {
+        match uses & uses::PLACES {
+            uses::BUTTON => Some(Place::Button),
+            uses::TOOLTIP => Some(Place::Tooltip),
+            _ => None,
+        }
+    }
+
+    /// Where a text stands that is written twice: what fits on a button fits
+    /// everywhere.
+    fn both(one: Option<Self>, other: Option<Self>) -> Option<Self> {
+        if one == Some(Place::Button) || one == other {
+            one
+        } else {
+            other.filter(|place| *place == Place::Button)
+        }
+    }
 }
 
 /// One English text in the code of a mod.
@@ -81,10 +135,21 @@ pub struct CodeText {
     /// Where it is written first: `com/simibubi/create/Create`, `onLoad`.
     pub class: String,
     pub method: String,
+    /// Where it stands, `None` unless that is sure.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub place: Option<Place>,
     /// What it is a part of where the code puts several together, with `%s`
     /// for the values.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub whole: Option<String>,
+    /// What the code puts in for each `%s` of `text`, for `%1$s` first; empty
+    /// when nothing is known of any.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub values: Vec<LineValue>,
+    /// What the code calls the thing it is about, where it says both at once:
+    /// `greed_seal_discount` for `lower Seal costs`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
 }
 
 /// A mod with text in its code.
@@ -100,6 +165,25 @@ pub struct CodeMod {
     pub jar: String,
     /// By where they are written.
     pub texts: Vec<CodeText>,
+    /// What it reads out of files, by what it is called.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reads: Vec<ReadText>,
+    /// The folders it names for another mod that opens them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub given: Vec<Given>,
+    /// What its code puts into the lines of a language file for `%s`, in that
+    /// order, by the keys of the lines.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub values: BTreeMap<String, Vec<LineValue>>,
+}
+
+/// What a class of a mod gives another mod's class it is made from: the book
+/// of Alex's Mobs says in which folder Citadel finds its pages.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Given {
+    pub class: String,
+    pub method: String,
+    pub text: String,
 }
 
 /// The key a text in code has in the language files of its mod.
@@ -129,15 +213,20 @@ static LIBRARY: LazyLock<Regex> = LazyLock::new(|| {
     .expect("library pattern compiles")
 });
 
-/// Classes that write a mod's data files while it is built, and what is drawn
-/// over the game for whoever looks for a bug in the mod.
+/// Classes that write a mod's data files while it is built, or files for
+/// others to read, those that try the mod out in a game of their own, a library
+/// that runs scripts, and what is drawn over the game for whoever looks for a
+/// bug in the mod.
 static NOT_FOR_PLAYERS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?x)
         (?:^|/)(?i:datagen|data/(?:gen|generators?|recipes?|advancements?|providers?))/
         | DataGen\w*$
         | (?:Lang|Language|Recipe|Advancement|Model|BlockState|Tag|Loot\w*|Book)s?(?:Generator|Provider|Gen)$
-        | Debug\w*(?:Overlay|H(?i:ud))$",
+        | Debug\w*(?:Overlay|H(?i:ud))$
+        | (?:^|/)(?i:gametests?|aiexport)/
+        | (?:^|/)GameTest\w*$
+        | (?:^|/)org/mozilla/",
     )
     .expect("developer pattern compiles")
 });
@@ -185,16 +274,13 @@ fn find_in<R: Read + Seek>(
     let names = member_names(zip);
     let classes = read_classes(zip, &names, interrupted)?;
     let first = found.len();
-    if !classes.is_empty() {
-        let texts = texts_of(zip, &names, &classes, source_locale, interrupted)?;
-        if let Some((id, version, texts)) = texts {
-            found.push(CodeMod {
-                id,
-                version,
-                jar: inside.clone(),
-                texts,
-            });
-        }
+    if !classes.is_empty()
+        && let Some(one) = texts_of(zip, &names, &classes, source_locale, interrupted)?
+    {
+        found.push(CodeMod {
+            jar: inside.clone(),
+            ..one
+        });
     }
     drop(classes);
     add_screens(zip, &names, &inside, first, found);
@@ -206,7 +292,7 @@ fn find_in<R: Read + Seek>(
     })
 }
 
-fn member_names<R: Read + Seek>(zip: &Archive<R>) -> Vec<(usize, String)> {
+pub(crate) fn member_names<R: Read + Seek>(zip: &Archive<R>) -> Vec<(usize, String)> {
     (0..zip.member_count())
         .filter_map(|index| Some((index, zip.member_name(index)?.into_owned())))
         .collect()
@@ -240,7 +326,8 @@ fn read_classes<R: Read + Seek>(
 }
 
 /// Opens each jar in the jar for `each`, with where it is below the first.
-fn each_nested<R: Read + Seek>(
+/// `None` when interrupted.
+pub(crate) fn each_nested<R: Read + Seek>(
     zip: &mut Archive<R>,
     names: &[(usize, String)],
     inside: &str,
@@ -379,13 +466,15 @@ fn add_screens<R: Read + Seek>(
             }
             known
         });
-        for text in gui_files::texts(&crate::text::decode(&bytes)) {
+        for (text, place) in gui_files::texts(&crate::text::decode(&bytes)) {
             if !shape::is_translatable(&text) {
                 continue;
             }
             let row = (namespace.to_owned(), text);
             if let Some(&(of, at)) = known.get(&row) {
-                found[of].texts[at].used = TextUse::Shown;
+                let known = &mut found[of].texts[at];
+                known.used = TextUse::Shown;
+                known.place = Place::both(known.place, place);
                 continue;
             }
             let of = found.iter().skip(first).position(|of| of.id == namespace);
@@ -397,6 +486,9 @@ fn add_screens<R: Read + Seek>(
                     version: declared.and_then(|(_, version)| version),
                     jar: inside.to_owned(),
                     texts: Vec::new(),
+                    reads: Vec::new(),
+                    given: Vec::new(),
+                    values: BTreeMap::new(),
                 });
             }
             let texts = &mut found[of].texts;
@@ -408,14 +500,15 @@ fn add_screens<R: Read + Seek>(
                 used: TextUse::Shown,
                 class: name.rsplit('/').next().unwrap_or(name).to_owned(),
                 method: String::new(),
+                place,
                 whole: None,
+                values: Vec::new(),
+                id: None,
             });
             known.insert(row, (of, texts.len() - 1));
         }
     }
 }
-
-type OfOneMod = (String, Option<String>, Vec<CodeText>);
 
 fn texts_of<R: Read + Seek>(
     zip: &mut Archive<R>,
@@ -423,10 +516,10 @@ fn texts_of<R: Read + Seek>(
     classes: &[Vec<u8>],
     source_locale: &str,
     interrupted: &(dyn Fn() -> bool + Sync),
-) -> Option<Option<OfOneMod>> {
+) -> Option<Option<CodeMod>> {
     let classes: Vec<ClassFile> = classes
         .iter()
-        .filter_map(|bytes| ClassFile::read(bytes, |desc| desc == MIXIN || MOD.contains(&desc)))
+        .filter_map(|bytes| ClassFile::read(bytes, is_wanted))
         .collect();
     let declared = declared_mod(zip).or_else(|| Some((annotated_mod(&classes)?, None)));
     // A plain library: no loader knows it as a mod, so nobody asks for its rows.
@@ -434,7 +527,12 @@ fn texts_of<R: Read + Seek>(
         return Some(None);
     };
     let lang = Lang::read(zip, names, source_locale);
-    let mut texts: Vec<(TextUse, flow::Text)> = flow::texts(&classes, interrupted)?
+    let told = flow::texts(&classes, interrupted)?;
+    let reads = read_texts(&id, told.reads);
+    let values = values_of(told.values);
+    let given = given_texts(&classes);
+    let mut texts: Vec<(TextUse, flow::Text)> = told
+        .texts
         .into_iter()
         .filter_map(|text| Some((used(&text, &lang)?, text)))
         .collect();
@@ -453,15 +551,37 @@ fn texts_of<R: Read + Seek>(
     let mut rows: Vec<CodeText> = Vec::new();
     let mut known: HashMap<String, usize> = HashMap::new();
     let mut room = MAX_TEXT_BYTES;
-    for (used, text) in texts {
-        for row in row_texts(&text) {
+    'rows: for (used, text) in texts {
+        let place = Place::of(text.uses);
+        let of_text = row_texts(&text);
+        let is_one = of_text.len() == 1;
+        let is_known = |value: &LineValue| *value != LineValue::Unknown;
+        let mut values = text.values;
+        if !is_one || !values.iter().any(is_known) {
+            values.clear();
+        }
+        let id = text.id.filter(|_| is_one);
+        for row in of_text {
             if let Some(&at) = known.get(&row) {
                 let row = &mut rows[at];
                 row.used = row.used.min(used);
+                row.place = Place::both(row.place, place);
+                // What only one of the places knows nobody knows of the text.
+                let places = row.values.len().max(values.len());
+                row.values.resize(places, LineValue::Unknown);
+                values.resize(places, LineValue::Unknown);
+                values::both(&mut row.values, std::mem::take(&mut values));
+                if !row.values.iter().any(is_known) {
+                    row.values.clear();
+                }
+                row.id = row
+                    .id
+                    .take()
+                    .filter(|known| Some(known.as_str()) == id.as_deref());
                 continue;
             }
             if rows.len() == MAX_TEXTS || row.len() > room {
-                return Some(Some((id, version, rows)));
+                break 'rows;
             }
             room -= row.len();
             known.insert(row.clone(), rows.len());
@@ -470,11 +590,115 @@ fn texts_of<R: Read + Seek>(
                 used,
                 class: text.class.to_owned(),
                 method: text.method.to_owned(),
+                place,
                 whole: text.whole.as_deref().map(framed),
+                values: values.clone(),
+                id: id.as_deref().map(str::to_owned),
             });
         }
     }
-    Some((!rows.is_empty()).then_some((id, version, rows)))
+    let is_any = !(rows.is_empty() && reads.is_empty() && given.is_empty() && values.is_empty());
+    Some(is_any.then_some(CodeMod {
+        id,
+        version,
+        jar: String::new(),
+        texts: rows,
+        reads,
+        given,
+        values,
+    }))
+}
+
+/// The annotations that say something about a text.
+fn is_wanted(desc: &str) -> bool {
+    desc == MIXIN
+        || MOD.contains(&desc)
+        || desc == source::SERIALIZED_NAME
+        || desc == source::SETTING_NAME
+        || source::names_class(desc)
+        || source::is_config(desc)
+        || source::is_setting(desc)
+        || source::is_caster(desc)
+        || source::scripted(desc).is_some()
+}
+
+/// What the mod reads out of files, each text once and by what it is called.
+/// One that is shown anywhere is shown.
+fn read_texts(id: &str, reads: Vec<flow::Read>) -> Vec<ReadText> {
+    let mut found: BTreeMap<(ReadKey, Option<String>), ReadText> = BTreeMap::new();
+    for read in reads {
+        let is_shown = read.uses & flow::SHOWN != 0;
+        let path = read.origin.path;
+        let path = path.map(|path| path.replace(source::MOD_ID, id));
+        let place = Place::of(read.uses);
+        let known = found.entry((read.key.clone(), path.clone()));
+        let known = known.or_insert_with(|| ReadText {
+            path,
+            key: read.key,
+            is_shown: false,
+            is_component: false,
+            place,
+            class: read.class.to_owned(),
+            method: read.method.to_owned(),
+            drawn: None,
+        });
+        known.is_component |= read.uses & uses::WRITTEN != 0;
+        if is_shown {
+            known.place = match known.is_shown {
+                true => Place::both(known.place, place),
+                false => place,
+            };
+            if !known.is_shown {
+                known.is_shown = true;
+                known.class = read.class.to_owned();
+                known.method = read.method.to_owned();
+                known.drawn = read.drawn;
+            }
+        }
+    }
+    found.into_values().take(MAX_TEXTS).collect()
+}
+
+/// The values of each line, as far as every place that asks for it puts in the
+/// same.
+fn values_of(found: Vec<(Cow<str>, Vec<LineValue>)>) -> BTreeMap<String, Vec<LineValue>> {
+    let mut lines: BTreeMap<String, Vec<LineValue>> = BTreeMap::new();
+    for (key, values) in found {
+        match lines.get_mut(key.as_ref()) {
+            Some(known) => values::both(known, values),
+            None => {
+                lines.insert(key.into_owned(), values);
+            }
+        }
+    }
+    lines.retain(|_, values| values.iter().any(|value| *value != LineValue::Unknown));
+    lines
+}
+
+/// The folders the mod names for another mod that opens them.
+fn given_texts(classes: &[ClassFile]) -> Vec<Given> {
+    const NOT_MODS: [&str; 7] = [
+        "java/",
+        "kotlin/",
+        "scala/",
+        "net/minecraft/",
+        "net/minecraftforge/",
+        "net/neoforged/",
+        "net/fabricmc/",
+    ];
+    let own: HashSet<&str> = classes.iter().map(|class| class.name).collect();
+    let is_mods = |above: &str| {
+        !own.contains(above) && !NOT_MODS.iter().any(|start| above.starts_with(start))
+    };
+    let of_others = classes.iter().filter(|class| is_mods(class.superclass));
+    of_others
+        .flat_map(flow::given)
+        .map(|(class, method, text)| Given {
+            class: class.to_owned(),
+            method: method.to_owned(),
+            text: text.into_owned(),
+        })
+        .collect()
 }
 
 /// Who reads a text, `None` for one that no way leads from to the screen or
@@ -497,6 +721,7 @@ fn used(text: &flow::Text, lang: &Lang) -> Option<TextUse> {
     };
     if is(uses::KEY) && lang.keys.contains(text.text.as_ref())
         || !shape::is_translatable(&text.text)
+        || text.whole.as_deref().is_some_and(shape::is_command)
     {
         return None;
     }
@@ -504,7 +729,11 @@ fn used(text: &flow::Text, lang: &Lang) -> Option<TextUse> {
     if is_told && shape::is_single(&text.text) && !shape::is_word(&text.text) {
         return None;
     }
-    Some(used)
+    let is_long = text.text.len() > MAX_LETTERS && text.text.chars().nth(MAX_LETTERS).is_some();
+    Some(match used {
+        TextUse::Shown if is_long => TextUse::Long,
+        used => used,
+    })
 }
 
 /// Marks what nobody who plays can come across, going by the class it is in.

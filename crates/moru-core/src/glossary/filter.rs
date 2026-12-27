@@ -59,8 +59,34 @@ fn append_lowercase(out: &mut String, text: &str) {
 /// next line.
 fn append_read(out: &mut String, text: &str) {
     let seen = plain(text);
+    append_lines(out, &seen);
+    if !seen.is_ascii() && seen.chars().any(|c| unstyled(c) != c) {
+        out.push(' ');
+        append_lines(out, &seen.chars().map(unstyled).collect::<String>());
+    }
+}
+
+/// The letter that a wide one (`Ａ`) or a small capital (`ᴀ`) stands for.
+fn unstyled(c: char) -> char {
+    const SMALL: [char; 24] = [
+        'ᴀ', 'ʙ', 'ᴄ', 'ᴅ', 'ᴇ', 'ꜰ', 'ɢ', 'ʜ', 'ɪ', 'ᴊ', 'ᴋ', 'ʟ', 'ᴍ', 'ɴ', 'ᴏ', 'ᴘ', 'ʀ', 'ꜱ',
+        'ᴛ', 'ᴜ', 'ᴠ', 'ᴡ', 'ʏ', 'ᴢ',
+    ];
+    const PLAIN: &[u8; 24] = b"abcdefghijklmnoprstuvwyz";
+    match c {
+        '０'..='９' | 'Ａ'..='Ｚ' | 'ａ'..='ｚ' => {
+            char::from_u32(u32::from(c) - 0xfee0).unwrap_or(c)
+        }
+        _ => SMALL
+            .iter()
+            .position(|small| *small == c)
+            .map_or(c, |at| char::from(PLAIN[at])),
+    }
+}
+
+fn append_lines(out: &mut String, seen: &str) {
     if !seen.contains('\n') {
-        return append_lowercase(out, &seen);
+        return append_lowercase(out, seen);
     }
     for (at, line) in seen.split('\n').enumerate() {
         if at > 0 {

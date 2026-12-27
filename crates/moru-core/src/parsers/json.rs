@@ -1,32 +1,23 @@
 //! Lang JSON, flattened to dotted keys; write-back fills the original
 //! structure.
 //!
-//! Mod authors ship hand-edited JSON, so reading is lenient in the ways
-//! real files need: a byte-order mark is ignored, tabs read as spaces (a
-//! raw tab inside a string would otherwise reject the file), and when the
-//! text does not parse, trailing commas, then `//` comments, then both at
-//! once are removed before trying again. A key given twice keeps its first
-//! position and its last value, as Minecraft's own loader ends up with the
-//! last value.
+//! Mod authors ship hand-edited JSON, so a file that is none is read the way
+//! the game does: with comments, trailing commas, line breaks in its strings
+//! and words without quotes. There a tab reads as a space. A key given twice
+//! keeps its first position and its last value, as Minecraft's own loader
+//! ends up with the last value.
 
 use std::borrow::Cow;
 use std::collections::HashSet;
-use std::sync::LazyLock;
 
-use regex::Regex;
+use serde::de::IgnoredAny;
 use serde_json::{Map, Value};
 
 use super::{Entries, ParserError, is_metadata_key};
-use crate::structured::datapack::component;
-use crate::structured::datapack::value::{Kind, Parse, Value as Node, parse_json};
-
-/// A string (kept) or a comma right before `]`/`}` (dropped).
-static TRAILING_COMMA_RE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"("(?:\\?.)*?")|,\s*([\]}])"#).expect("trailing comma pattern compiles")
-});
-
-static COMMENT_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?m)^\s*//.*$|//.*$").expect("comment pattern compiles"));
+use crate::structured::datapack::component::{self, Said};
+use crate::structured::datapack::value::{
+    Kind, Parse, Value as Node, parse_as_game, parse_document, parse_json,
+};
 
 pub type Object = Map<String, Value>;
 
@@ -37,61 +28,69 @@ fn as_object(value: Value) -> Object {
     }
 }
 
-/// `content` without its comments; a `//` inside a string, such as a link,
-/// is text.
-fn without_comments(content: &str) -> String {
-    let mut out = String::with_capacity(content.len());
-    let mut chars = content.chars().peekable();
-    let mut quoted = false;
-    while let Some(c) = chars.next() {
-        match c {
-            '\\' if quoted => {
-                out.push(c);
-                out.extend(chars.next());
-                continue;
-            }
-            '"' => quoted = !quoted,
-            '/' if !quoted && chars.peek() == Some(&'/') => {
-                while chars.next_if(|&c| c != '\n').is_some() {}
-                continue;
-            }
-            '/' if !quoted && chars.peek() == Some(&'*') => {
-                chars.next();
-                let mut last = ' ';
-                for c in chars.by_ref() {
-                    if last == '*' && c == '/' {
-                        break;
-                    }
-                    last = c;
-                }
-                continue;
-            }
-            _ => {}
-        }
-        out.push(c);
-    }
-    out
+fn without_mark(content: &str) -> &str {
+    content.strip_prefix('\u{FEFF}').unwrap_or(content)
 }
 
-/// The document as an object: as written, then without trailing commas,
-/// then without `//` comments, then without either. A non-object root sits
-/// under `_root`, a metadata key, so it yields no entries.
+/// The document as written, or else as the game reads it and a little beyond:
+/// a mod whose English file has a mistake in it is still worth a translation.
+pub(crate) fn read(content: &str) -> Result<Value, serde_json::Error> {
+    let content = without_mark(content);
+    serde_json::from_str(content).or_else(|error| {
+        let content = content.replace('\t', " ");
+        match parse_document(&content) {
+            // To that reader any word is a value.
+            Ok(root) if matches!(root.kind, Kind::Object | Kind::List) => {
+                root.to_json().map_err(|_| error)
+            }
+            _ => Err(error),
+        }
+    })
+}
+
+/// The document as the game reads it. Of one it refuses the game has nothing at
+/// all, however little is wrong with it.
+#[cfg(feature = "native")]
+pub(crate) fn read_as_game(content: &str) -> Parse<Value> {
+    let content = without_mark(content);
+    serde_json::from_str(content).or_else(|_| parse_as_game(content)?.to_json())
+}
+
+/// The lines of a language file that the game refuses, each read by itself.
+/// Mostly there is a comma too few, and everything else is as somebody wrote it.
+/// 망치 reads them the same way.
+#[cfg(feature = "native")]
+pub(crate) fn whole_lines(content: &str) -> Entries {
+    let mut found = Entries::new();
+    for line in without_mark(content).lines().map(str::trim) {
+        let line = line.strip_suffix(',').unwrap_or(line);
+        if !line.starts_with('"') {
+            continue;
+        }
+        if let Ok(Value::Object(one)) = read_as_game(&format!("{{{line}}}")) {
+            let texts = one.into_iter().filter_map(|(key, line)| match line {
+                Value::String(line) => Some((key, line)),
+                _ => None,
+            });
+            found.extend(texts);
+        }
+    }
+    found
+}
+
+/// Why the game refuses the document.
+pub(crate) fn refusal(content: &str) -> Option<&'static str> {
+    let content = without_mark(content);
+    if serde_json::from_str::<IgnoredAny>(content).is_ok() {
+        return None;
+    }
+    parse_as_game(content).and_then(Node::to_json).err()
+}
+
+/// The document as an object. A non-object root sits under `_root`, a
+/// metadata key, so it yields no entries.
 pub fn load_json_content(content: &str) -> Result<Object, serde_json::Error> {
-    let content = content.strip_prefix('\u{FEFF}').unwrap_or(content);
-    let content = content.replace('\t', " ");
-    if let Ok(value) = serde_json::from_str(&content) {
-        return Ok(as_object(value));
-    }
-    let fixed = TRAILING_COMMA_RE.replace_all(&content, "${1}${2}");
-    if let Ok(value) = serde_json::from_str(&fixed) {
-        return Ok(as_object(value));
-    }
-    let cleaned = COMMENT_RE.replace_all(&content, "");
-    if let Ok(value) = serde_json::from_str(&cleaned) {
-        return Ok(as_object(value));
-    }
-    let bare = without_comments(&content);
-    serde_json::from_str(&TRAILING_COMMA_RE.replace_all(&bare, "${1}${2}")).map(as_object)
+    read(content).map(as_object)
 }
 
 /// String leaves under dotted / indexed keys, metadata subtrees pruned. Of a
@@ -135,8 +134,11 @@ fn parts(key: &str, line: &Value) -> Option<Vec<Part>> {
         return None;
     }
     let mut shown = HashSet::new();
-    component::visit(line, &mut |text| {
-        shown.insert(text.start);
+    component::visit(line, &mut |text, said| {
+        // Here the words may be the key of another line.
+        if said == Said::AsText {
+            shown.insert(text.start);
+        }
         Ok(())
     })
     .ok()?;
@@ -288,6 +290,18 @@ pub fn object_of<'a>(entries: impl IntoIterator<Item = (&'a String, &'a String)>
         .collect()
 }
 
+/// The keys of the texts in the components among the lines of a language
+/// file. The game never asks for one of them by itself.
+#[cfg(feature = "native")]
+pub(crate) fn component_parts(source: &str) -> HashSet<String> {
+    let Ok(source) = load_json_content(source) else {
+        return HashSet::new();
+    };
+    let parts = source.iter().filter_map(|(key, line)| parts(key, line));
+    let keys = parts.flatten().map(|part| part.key);
+    keys.filter(|key| !source.contains_key(key)).collect()
+}
+
 /// Makes the components among a language file's new `lines` whole again: the
 /// game never asks for one of their texts by itself. The other texts of such
 /// a line are as `full` has them, or else as in `source`.
@@ -405,6 +419,104 @@ mod tests {
             parse_text("{\"a\": }"),
             Err(ParserError::Syntax(_))
         ));
+    }
+
+    /// Shoulder Surfing, Hwyla and More Sniffer Flowers have such files.
+    #[test]
+    fn reads_what_the_games_own_reader_takes() {
+        let source = "# the menu\n{\n  \"a\": \"two\nlines\", /* { */\n  'b' = \"It\\'s\";\n  \"c\": [word, TRUE, 1.0.7, 3],\n}";
+        assert_eq!(
+            parse_text(source).unwrap(),
+            entries(&[
+                ("a", "two\nlines"),
+                ("b", "It's"),
+                ("c[0]", "word"),
+                ("c[2]", "1.0.7")
+            ])
+        );
+        let read = load_json_content(source).unwrap();
+        assert_eq!(read["c"], serde_json::json!(["word", true, "1.0.7", 3]));
+        assert!(matches!(
+            parse_text("{\"a\": \"x\" \"b\": \"y\"}"),
+            Err(ParserError::Syntax(_))
+        ));
+    }
+
+    /// Gson, which the game reads its files with, does the same with each.
+    #[test]
+    fn takes_no_more_than_the_games_own_reader() {
+        for (source, read) in [
+            (
+                "{\"a\"=>\"x\"; b: [,1,,2]}",
+                serde_json::json!({"a": "x", "b": [1, 2]}),
+            ),
+            (
+                "{'a': 01, // one\r'b': NaN, 'c': tru}",
+                serde_json::json!({"a": "01", "b": "NaN", "c": "tru"}),
+            ),
+        ] {
+            let found = Value::Object(load_json_content(source).unwrap());
+            assert_eq!(found, read, "{source}");
+        }
+        for source in [
+            "{\"a\": \"x\"} extra",
+            "{\"a\": \"x\"}}",
+            "{'a': 'x'} {'b': 'y'}",
+            "{'a': 'x'} /* no end",
+            "\u{c}{'a': 'x'}",
+            "{'a': '\\x'}",
+            "{'a': '\\u12'}",
+            "{'a': }",
+        ] {
+            assert!(load_json_content(source).is_err(), "{source}");
+        }
+    }
+
+    /// Every version of Gson that Minecraft has had says the same.
+    #[test]
+    fn knows_what_the_game_refuses() {
+        use serde_json::json;
+        for refused in [
+            r#"{"a": "x",}"#,
+            r#"{"a": "x";}"#,
+            r#"{"a": {"b": "x",}}"#,
+            "{\"a\": \"x\"} // a note",
+            "{\"a\": \"x\"}\n# a note\n",
+            "{\"a\": \"x\"} /* a note */",
+            r#"{"a": "x"} more"#,
+            r#"{"a": "x"}{"b": "y"}"#,
+            r#"{"a": "x"}}"#,
+            r#"{"a": "x""#,
+            r#"{"a": "x}"#,
+            "/* no end {\"a\": \"x\"}",
+            r#"{"a": }"#,
+            r#"{"a" "x"}"#,
+            r#"{"a": "x" "b": "y"}"#,
+            r#"{, "a": "x"}"#,
+            r#"{"a": "\q"}"#,
+            r#"{"a": "\u00g0"}"#,
+            r#"[{"a": "x",}]"#,
+            "",
+        ] {
+            assert!(refusal(refused).is_some(), "{refused}");
+            assert!(read_as_game(refused).is_err(), "{refused}");
+        }
+        for (taken, says) in [
+            ("\u{feff}{\"a\": \"x\"}\r\n\t \n", json!({"a": "x"})),
+            (
+                "{ // a note\n'a' = \"x\"; # more\n b: y /* and more */ }",
+                json!({"a": "x", "b": "y"}),
+            ),
+            ("{\"a\": \"x\ty\nz\\'\"}", json!({"a": "x\ty\nz'"})),
+            (
+                "{\"a\": [1, 2.5, TRUE, 1.0.7,], \"a\": {}}",
+                json!({"a": {}}),
+            ),
+            ("[{\"a\": '\\u0077\\ud83d\\ude00'},]", json!([{"a": "w😀"}])),
+        ] {
+            assert_eq!(refusal(taken), None, "{taken}");
+            assert_eq!(read_as_game(taken).unwrap(), says, "{taken}");
+        }
     }
 
     #[test]

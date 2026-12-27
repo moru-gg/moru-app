@@ -58,8 +58,21 @@ struct Component {
     version: Option<String>,
 }
 
+/// What moru's own launcher writes beside the folder a game runs in.
+#[derive(Deserialize)]
+struct Record {
+    game: String,
+}
+
+fn recorded(root: &Path) -> Option<String> {
+    let home = root.parent().filter(|_| root.ends_with("game"))?;
+    let file = crate::archive::confined_path(home, &home.join("instance.json")).ok()?;
+    let record: Record = read_launcher_file(File::open(file).ok()?)?;
+    (!record.game.trim().is_empty()).then_some(record.game)
+}
+
 pub fn detect(root: &Path) -> Option<String> {
-    if let Some(version) = crate::world::release(root) {
+    if let Some(version) = crate::world::release(root).or_else(|| recorded(root)) {
         return Some(version);
     }
     let dot = root.join(".minecraft");
@@ -141,6 +154,20 @@ mod tests {
         )
         .unwrap();
         assert_eq!(detect(&game).as_deref(), Some("1.19.2"));
+    }
+
+    #[test]
+    fn the_launchers_own_record_is_beside_its_game_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let game = tmp.path().join("game");
+        fs::create_dir(&game).unwrap();
+        fs::write(
+            tmp.path().join("instance.json"),
+            r#"{"format":1,"id":"a-bcde","name":"A","game":"1.21.1","created":0}"#,
+        )
+        .unwrap();
+        assert_eq!(detect(&game).as_deref(), Some("1.21.1"));
+        assert_eq!(detect(tmp.path()), None);
     }
 
     /// The app writes `installedAddons` before the fields read here, and a

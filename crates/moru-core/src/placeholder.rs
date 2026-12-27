@@ -120,8 +120,9 @@ static PATTERN_REGEXES: LazyLock<[Regex; 9]> = LazyLock::new(|| {
     let tag_name = format!(r"[A-Za-z][{word}:.\-]*");
     let xml_tags = [
         // whitespace-free tags: <b>, </b>, <color=red>, <#FF0000>, <br/>.
-        // A name begins in Latin letters: <未設定> is a word.
-        format!(r"<(?:[A-Za-z]|[^>{space}\p{{L}}])[^>{space}]*>"),
+        // A name begins in Latin letters: <未設定> is a word, and so is what
+        // stands between arrows, <-Exit->.
+        format!(r"<(?:[A-Za-z]|[^>{space}\p{{L}}-])[^>{space}]*>|<-[^>{space}\p{{L}}]*>"),
         // attribute tags — every attribute carries =value
         format!(
             r#"{tag_name}(?:[{space}]+{tag_name}[{space}]*=[{space}]*(?:"[^"]*"|'[^']*'|[^{space}>]+))+[{space}]*/?>"#
@@ -136,7 +137,8 @@ static PATTERN_REGEXES: LazyLock<[Regex; 9]> = LazyLock::new(|| {
         format!(r"%(?:\d+\$)?[{JAVA_CONVERSIONS}%]"),
         format!("§{MC_COLOR}"),
         format!("&{MC_COLOR}"),
-        r"\{[^}]+\}".to_owned(),
+        // On one line: what is between two lines of a sign is no value.
+        r"\{[^}\n]+\}".to_owned(),
         format!("{}|<{}|<{}", xml_tags[0], xml_tags[1], xml_tags[2]),
         r"\\[nrt]".to_owned(),
     ];
@@ -254,6 +256,13 @@ pub struct Placeholder {
     pub position: usize,
     /// Of a format specifier a model sees by its number.
     value: Option<Value>,
+}
+
+impl Placeholder {
+    /// Which of the values given to the text stands here, from 1.
+    pub fn place(&self) -> Option<usize> {
+        self.value.as_ref().map(|value| value.place)
+    }
 }
 
 /// Which value the game puts at a format specifier: the lines of a text are
@@ -860,6 +869,39 @@ fn values_of(text: &str, spans: &[(usize, &str, Kind)], by_line: bool) -> Vec<Op
         })
     };
     spans.iter().map(value).collect()
+}
+
+/// `text` with the values that `known` tells by their places. The others keep
+/// theirs: behind one that is gone the game would count wrong without numbers.
+pub(crate) fn written_out<'t>(
+    text: &'t str,
+    known: impl Fn(usize) -> Option<&'t str>,
+) -> Cow<'t, str> {
+    let spans = wide_spans(text);
+    let values = values_of(text, &spans, false);
+    let is_known: Vec<bool> = values
+        .iter()
+        .flatten()
+        .map(|value| known(value.place).is_some())
+        .collect();
+    let Some(first) = is_known.iter().position(|is_known| *is_known) else {
+        return Cow::Borrowed(text);
+    };
+    let needs_numbers = is_known[first..].contains(&false);
+    let mut out = String::with_capacity(text.len());
+    let mut read = 0;
+    for ((start, literal, _), value) in spans.iter().zip(&values) {
+        let Some(value) = value else { continue };
+        out.push_str(&text[read..*start]);
+        match known(value.place) {
+            Some(word) => out.push_str(word),
+            None if needs_numbers => out.push_str(&format!("%{}${}", value.place, value.form)),
+            None => out.push_str(literal),
+        }
+        read = start + literal.len();
+    }
+    out.push_str(&text[read..]);
+    Cow::Owned(out)
 }
 
 /// Whether the game puts the same values into both, each as often and written

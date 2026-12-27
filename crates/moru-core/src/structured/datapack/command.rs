@@ -17,22 +17,51 @@ pub(crate) enum SourceMap<'a> {
     Nested(&'a Layer<'a>),
 }
 
+/// What of a command a player reads.
+pub(super) enum Argument<'a> {
+    /// A text component.
+    Text(Value<'a>),
+    /// An item with what it has, `id[component=value]` or `id{tag}`, and where
+    /// it starts in the line.
+    Item(&'a str, usize),
+    /// What an entity has, and its kind where the command says that.
+    Entity(Option<&'a str>, Value<'a>),
+    /// What an entity is called from now on.
+    Name(Value<'a>),
+}
+
 pub(super) fn visit(
     source: &str,
-    mut visit: impl FnMut(usize, Value<'_>, SourceMap<'_>) -> Result<(), String>,
+    mut visit: impl FnMut(usize, Argument<'_>, SourceMap<'_>) -> Result<(), String>,
 ) -> Result<(), String> {
     let mut broken = None;
     lines(source, |number, line, map, whole| {
-        let Some(argument) = component_argument(line) else {
+        let Some((kind, argument)) = argument(line) else {
             return Ok(());
         };
         if !whole {
             broken = Some(number);
             return Ok(());
         }
-        let component = value::parse_command(argument, line.len() - argument.len())
-            .map_err(|error| format!("mcfunction line {number}: {error}"))?;
-        visit(number, component, map)
+        let at = argument.as_ptr() as usize - line.as_ptr() as usize;
+        let value = || value::parse_command(argument, at);
+        let argument = match kind {
+            Of::Text => {
+                let text = value().map_err(|error| format!("mcfunction line {number}: {error}"))?;
+                Argument::Text(text)
+            }
+            Of::Item => Argument::Item(argument, at),
+            // Data this reader can't follow stays as it is.
+            Of::Entity(id) => match value() {
+                Ok(data) => Argument::Entity(id, data),
+                Err(_) => return Ok(()),
+            },
+            Of::Name => match value() {
+                Ok(name) => Argument::Name(name),
+                Err(_) => return Ok(()),
+            },
+        };
+        visit(number, argument, map)
     })?;
     match broken {
         Some(number) => Err(format!(
@@ -107,24 +136,33 @@ fn physical_line(source: &str) -> (&str, &str) {
     (line, tail)
 }
 
-fn component_argument(line: &str) -> Option<&str> {
+/// What the words of an [`Argument`] are.
+enum Of<'a> {
+    Text,
+    Item,
+    Entity(Option<&'a str>),
+    Name,
+}
+
+/// The part of a command that a player reads or that has something to read.
+fn argument(line: &str) -> Option<(Of<'_>, &str)> {
     if line.starts_with(['#', '$']) {
         return None;
     }
     let mut args = Arguments(line);
-    loop {
+    let kind = loop {
         match args.take()? {
             "execute" => args.execute_prefix()?,
             "tellraw" => {
                 args.take()?;
-                break;
+                break Of::Text;
             }
             "title" => {
                 args.take()?;
                 if !matches!(args.take()?, "title" | "subtitle" | "actionbar") {
                     return None;
                 }
-                break;
+                break Of::Text;
             }
             "bossbar" => {
                 match args.take()? {
@@ -139,13 +177,52 @@ fn component_argument(line: &str) -> Option<&str> {
                     }
                     _ => return None,
                 }
-                break;
+                break Of::Text;
             }
+            "give" => {
+                args.take()?;
+                return Some((Of::Item, args.take()?));
+            }
+            "item" => {
+                if args.take()? != "replace" {
+                    return None;
+                }
+                args.place()?;
+                args.take()?;
+                return (args.take()? == "with").then_some((Of::Item, args.take()?));
+            }
+            "replaceitem" => {
+                args.place()?;
+                args.take()?;
+                return Some((Of::Item, args.take()?));
+            }
+            "summon" => {
+                let id = args.take()?;
+                args.skip(3)?;
+                break Of::Entity(Some(id));
+            }
+            "data" => match (args.take()?, args.take()?) {
+                ("merge", "entity") => {
+                    args.take()?;
+                    break Of::Entity(None);
+                }
+                ("modify", "entity") => {
+                    args.take()?;
+                    if args.take()? != "CustomName" {
+                        return None;
+                    }
+                    if (args.take()?, args.take()?) != ("set", "value") {
+                        return None;
+                    }
+                    break Of::Name;
+                }
+                _ => return None,
+            },
             _ => return None,
         }
-    }
+    };
     let argument = args.0.trim_ascii_start();
-    (!argument.starts_with('$')).then_some(argument)
+    (!argument.is_empty() && !argument.starts_with('$')).then_some((kind, argument))
 }
 
 /// A command's arguments, taken one at a time.
@@ -176,6 +253,15 @@ impl<'a> Arguments<'a> {
             self.take()?;
         }
         Some(())
+    }
+
+    /// Whose slot an item goes to.
+    fn place(&mut self) -> Option<()> {
+        match self.take()? {
+            "block" => self.skip(3),
+            "entity" => self.skip(1),
+            _ => None,
+        }
     }
 
     // Consume operands in their actual positions: `run` can be the name of

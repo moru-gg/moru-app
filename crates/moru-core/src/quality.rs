@@ -8,9 +8,11 @@ mod korean;
 mod left_out;
 mod letters;
 mod names;
+mod room;
 mod spacing;
 #[cfg(test)]
 mod tests;
+mod unlike;
 mod values;
 
 use std::collections::HashMap;
@@ -18,14 +20,18 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::entry::{TranslationFiller, translation_filler};
 use crate::glossary::miner::{is_name_key, name_key_prefix};
 use crate::glossary::{LangPair, TermRule};
 use crate::order;
 use crate::placeholder::plain;
+use crate::script::Script;
 
 pub use left_out::left_out;
-pub use letters::is_mixed;
+pub use letters::{is_mixed, strange};
 pub use names::{Mention, inflects, mention, says};
+pub use room::{letters, room};
+pub use unlike::{Said, unlike};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -132,7 +138,7 @@ pub fn flaws(pair: &LangPair, source: &str, translated: &str, terms: &[TermRule]
                 about: format!("{turned} (the values stand the wrong way round)"),
             });
         }
-        for (range, _) in korean::particles(translated) {
+        for (range, _) in korean::particles(source, translated) {
             let word = translated[..range.end].rsplit(char::is_whitespace).next();
             flaws.push(Flaw {
                 kind: FlawKind::Grammar,
@@ -150,6 +156,51 @@ fn copied(pair: &LangPair, source: &str, translated: &str) -> bool {
         && source.split_whitespace().eq(translated.split_whitespace())
         && translated.split_whitespace().count() >= 3
         && translated.split_whitespace().filter(small).count() >= 2
+}
+
+/// Whether `translated` answers `source`, so that nobody has to ask for it
+/// again. The name of a mod, a code or a command may say the same in both
+/// languages; a sentence that came back as it was is one nobody has translated.
+pub fn is_answer(target_locale: &str, source: &str, translated: &str) -> bool {
+    match translation_filler(target_locale, source, translated) {
+        None => true,
+        Some(TranslationFiller::EnglishProse) => false,
+        Some(TranslationFiller::BlankOrCopied) => {
+            !translated.trim().is_empty() && !is_sentence(source)
+        }
+    }
+}
+
+/// Three words or more, not all but one of them with a capital like a name.
+/// What has no capitals is no name anybody could tell.
+fn is_sentence(text: &str) -> bool {
+    let text = plain(text);
+    if text.trim_start().starts_with('/') {
+        return false;
+    }
+    if text
+        .chars()
+        .any(|c| c.is_alphabetic() && !c.is_uppercase() && !c.is_lowercase())
+    {
+        return true;
+    }
+    let (mut words, mut small) = (0, 0);
+    for word in text.split_whitespace() {
+        let word = word.trim_matches(|c: char| !c.is_alphanumeric());
+        let mut letters = word.chars();
+        let first = letters.next();
+        // `items:`, and neither `function(job:` nor `x4`.
+        let rest = letters.as_str();
+        let is_word = !rest.is_empty()
+            && rest
+                .chars()
+                .all(|c| c.is_alphabetic() || matches!(c, '\'' | '’' | '-'));
+        if is_word && first.is_some_and(char::is_alphabetic) {
+            words += 1;
+            small += usize::from(first.is_some_and(char::is_lowercase));
+        }
+    }
+    words >= 3 && small >= 2
 }
 
 /// Whether `source` reads the same in every language: codes, addresses,
@@ -302,7 +353,7 @@ pub fn tidied(pair: &LangPair, source: &str, translated: String) -> String {
     let mut text = spacing::tidy(pair, source, translated);
     if pair.target == "ko_kr" {
         text = korean::mended(text);
-        for (range, right) in korean::particles(&text).into_iter().rev() {
+        for (range, right) in korean::particles(source, &text).into_iter().rev() {
             text.replace_range(range, right);
         }
         if let Some(at) = korean::lost_stop(source, &text) {
@@ -310,6 +361,29 @@ pub fn tidied(pair: &LangPair, source: &str, translated: String) -> String {
         }
     }
     text
+}
+
+/// What of the blanks around a piece of a line, `before` and `after` it in the
+/// source, its translation `text` has around it. A particle or a unit stands
+/// right behind the value before it, and Japanese and Chinese have no blanks
+/// between words.
+pub fn blanks<'b>(target: &str, around: (&'b str, &'b str), text: &str) -> (&'b str, &'b str) {
+    let unspaced = |c: Option<char>| {
+        c.is_some_and(|c| {
+            matches!(Script::of_char(c), Some(Script::Han | Script::Kana))
+                || "、。，！？：；「」『』（）".contains(c)
+        })
+    };
+    let (leans, ends) = match Script::of(target) {
+        Some(Script::Hangul) => (korean::leans(text), false),
+        Some(Script::Han | Script::Kana) => (
+            unspaced(text.chars().next()),
+            unspaced(text.chars().next_back()),
+        ),
+        _ => (false, false),
+    };
+    let own = |blank: &'b str, goes: bool| if goes && blank == " " { "" } else { blank };
+    (own(around.0, leans), own(around.1, ends))
 }
 
 /// A row as [`uneven`] compares them.
@@ -336,8 +410,8 @@ pub fn sense(key: &str) -> Option<String> {
 
 /// The rows that say the same as others and are translated another way than
 /// most of those: names of the same kind of thing, texts long enough to mean
-/// one thing only, and rows of a series, `Row 1` and `Row 2`. In a `map` only
-/// the last ones, since its scenes give the same words different meanings.
+/// one thing only, and rows of a series, `Row 1` and `Row 2`. In a `map` no
+/// names, since its scenes give the same words different meanings.
 pub fn uneven<'a>(
     locale: &str,
     map: bool,
@@ -352,7 +426,7 @@ pub fn uneven<'a>(
         let series = !inflects(locale) && row.source.chars().any(|c| c.is_ascii_digit());
         let sense = sense(row.key);
         let long = row.source.split_whitespace().count() >= MIN_WORDS;
-        if !series && (map || sense.is_none() && !long) {
+        if !series && !long && (map || sense.is_none()) {
             continue;
         }
         let (source, _) = numberless(row.source, series);
@@ -388,7 +462,7 @@ pub fn uneven<'a>(
                         about.push_str(rest);
                     }
                     if locale == "ko_kr" {
-                        for (range, right) in korean::particles(&about).into_iter().rev() {
+                        for (range, right) in korean::particles("", &about).into_iter().rev() {
                             about.replace_range(range, right);
                         }
                     }

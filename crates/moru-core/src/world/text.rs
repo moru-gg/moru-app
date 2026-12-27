@@ -84,7 +84,7 @@ impl Unit {
     }
 
     /// Where its only text is, when the rest of its pieces are empty.
-    fn only(&self) -> Option<(usize, usize)> {
+    pub fn only(&self) -> Option<(usize, usize)> {
         let mut found = None;
         for (line, parts) in self.lines.iter().enumerate() {
             for (index, part) in parts.iter().enumerate() {
@@ -141,6 +141,19 @@ pub(super) struct NewLine {
 impl NewLine {
     pub fn is_kept(&self) -> bool {
         self.texts.iter().all(Option::is_none) && self.order.is_empty() && self.added.is_empty()
+    }
+
+    /// What a line of `parts` says with it.
+    pub fn said(&self, parts: &[Part]) -> String {
+        let mut said = String::new();
+        for at in 0..parts.len() {
+            let piece = self.order.get(at).copied().unwrap_or(at);
+            let text = self.texts[piece].as_deref().or(parts[piece].text());
+            said.push_str(text.unwrap_or_default());
+            let added = self.added.iter().filter(|(after, _)| *after == at);
+            said.extend(added.map(|(_, words)| words.as_str()));
+        }
+        said
     }
 }
 
@@ -204,9 +217,23 @@ impl Answers {
 /// path or an ID, as map makers name what no one is meant to see, is none.
 pub(super) fn worded(text: &str) -> bool {
     let id = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit() || "_-./:".contains(c);
-    if text.trim_end_matches(':').contains(['/', ':']) && text.chars().all(id) {
-        return false;
-    }
+    let is_id = text.trim_end_matches(':').contains(['/', ':']) && text.chars().all(id);
+    !is_id && has_word(text)
+}
+
+/// [`worded`] for a text of `class`: `on/off` is no path where all there is
+/// is for people to read.
+pub(super) fn is_read(class: Class, text: &str) -> bool {
+    let word = |word: &str| !word.is_empty() && word.chars().all(char::is_alphabetic);
+    worded(text)
+        || (matches!(class, Class::Sign(_))
+            && text.contains('/')
+            && text.trim().split('/').all(word))
+}
+
+/// Whether there is a word in `text` besides format codes and arguments,
+/// whatever it is.
+pub(super) fn has_word(text: &str) -> bool {
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
@@ -846,6 +873,35 @@ pub(super) fn same_lines(source: &str, text: &str) -> bool {
         .split('\n')
         .map(blank)
         .eq(text.split('\n').map(blank))
+}
+
+/// How much of `text` is beyond the room it has, for the model that is to make
+/// it shorter. `None` where that is said by the [`Refusal`] itself.
+pub(super) fn measured(class: Class, text: &str) -> Option<String> {
+    let (size, letters) = match class {
+        Class::Sign(board) => {
+            let (pen, room) = (Pen::new(board.bold), board.width());
+            let lines = spill_sign(board, text);
+            let widths: Vec<u32> = lines.iter().map(|line| pen.width(line)).collect();
+            let over = lines.iter().zip(&widths).map(|(line, width)| {
+                let letters = pen.glyphs(line).count() as u32;
+                (letters * width.saturating_sub(room)).div_ceil((*width).max(1)) as usize
+            });
+            let taken: Vec<String> = widths.iter().map(|width| (width / 2).to_string()).collect();
+            let taken = taken.join(", ");
+            let size = format!("a line holds {} pixels, and these take {taken}", room / 2);
+            (size, over.sum())
+        }
+        Class::Page | Class::Quill => {
+            let lines = page_lines(text);
+            let over = lines.saturating_sub(PAGE_LINES);
+            let letters = (text.chars().count() * over).div_ceil(lines);
+            let size = format!("a page holds {PAGE_LINES} lines, and this takes {lines}");
+            (size, letters)
+        }
+        _ => return None,
+    };
+    (letters > 0).then(|| format!("{size}: about {letters} characters have to go"))
 }
 
 /// What a text can break where its source was.

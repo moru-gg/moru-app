@@ -59,12 +59,17 @@ static CODE: LazyLock<Regex> = LazyLock::new(|| {
           | [a-z]+(?:[A-Z][a-z0-9]*)+                      # camelCase
           | [a-z0-9]+(?:[_\-][a-z0-9\x01]+)+               # snake_case
           | [A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+                  # A_CONSTANT
+          | [\w%\x01.\-\[\]\#]*_[\w%\x01.\-\[\]\#]*          # Kit_%s, [#random_uuid]
+          | \W*[A-Za-z]\w*(?:[\[({]\w+=|=\{)[\s\S]*         # what an object says of itself
+          | [a-z]\w*(?:\.[a-z]\w*){2,}\s*=.*               # a key and what is behind it
           | [\w\-%\x01]*\*?\.[a-z0-9]{2,5}                 # files of a kind
           | [IVXLCDM]{1,6}                                 # a Roman number
+          | st|nd|rd|th                                    # behind a number
           | [\#0-9A-Fa-f\x01x]*[\#0-9\x01][\#0-9A-Fa-f\x01x]* # a number, a colour
           | [A-F]+|[A-F][a-f]|[a-f]{1,2}|[a-f]{6}|[a-f]{8}      # and one without digits
           | (?:q|query|v|variable|t|temp|c|context|math)\.\w.*  # MoLang
           | (?:[^\s=,]+|\w+=[^\s,]+)(?:\ \w+=[^\s,]+)+          # properties
+          | (?:\w+:[\w.\-]+[,;]\s?)+\w+:[\w.\-]+              # what a setting is made of
         )$",
     )
     .expect("code pattern compiles")
@@ -76,10 +81,56 @@ pub fn is_translatable(text: &str) -> bool {
     (!CODE.is_match(text) || explains(text)) && has_word(&NO_WORDS.replace_all(text, " "))
 }
 
-/// A line of help that begins with its command: `/cu log: post links to logs`.
+/// What programs call something: `greed_seal_discount`, `magicShield`,
+/// `sample:shield`, `fireball`.
+pub fn is_id(text: &str) -> bool {
+    let is_between = |b: u8| matches!(b, b'_' | b'.' | b'/' | b':' | b'-');
+    let bytes = text.as_bytes();
+    let ends = |b: Option<&u8>| b.is_some_and(|&b| b.is_ascii_alphanumeric());
+    (3..=60).contains(&bytes.len())
+        && bytes[0].is_ascii_lowercase()
+        && !text.contains("//")
+        && ends(bytes.last())
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || is_between(b))
+}
+
+/// The same for the name of a constant: `GREED_SEAL`.
+pub fn is_constant(text: &str) -> bool {
+    let mut letters = text.bytes();
+    (3..=60).contains(&text.len())
+        && letters
+            .next()
+            .is_some_and(|letter| letter.is_ascii_uppercase())
+        && letters.all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// Whether a line is only what somebody types: `/cu help`, also where the name
+/// of the command is a value.
+pub fn is_command(line: &str) -> bool {
+    static COMMAND: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^/[a-z\x01].*$").expect("command pattern compiles"));
+    let line = NO_COLOURS.replace_all(line, "");
+    let line = line.trim();
+    COMMAND.is_match(line) && !explains(line)
+}
+
+static NO_COLOURS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("§.").expect("colour pattern compiles"));
+
+/// A line of help that begins with its command: `/cu log: post links to logs`,
+/// `/cu log posts a link to each of the logs`.
 fn explains(text: &str) -> bool {
+    const SENTENCE: usize = 6;
     let said = text.split_once(": ").or_else(|| text.split_once(" - "));
-    text.starts_with('/') && said.is_some_and(|(_, said)| said.trim().contains(' '))
+    let is_word = |word: &&str| {
+        let word = word.trim_end_matches(['.', ',', '!', '?']);
+        !word.is_empty() && word.chars().all(char::is_alphabetic)
+    };
+    text.starts_with('/')
+        && (said.is_some_and(|(_, said)| said.trim().contains(' '))
+            || text.split_whitespace().filter(is_word).count() >= SENTENCE)
 }
 
 #[cfg(test)]
@@ -106,6 +157,26 @@ mod tests {
     }
 
     #[test]
+    fn what_somebody_types_is_told_from_what_it_does() {
+        for command in [
+            "/\u{1} help",
+            "§a/cu <player> [duration]",
+            " /spark profiler open",
+        ] {
+            assert!(is_command(command), "{command:?}");
+        }
+        for line in [
+            "§a/cu log§7 - post links to logs",
+            "\u{1}/\u{1} players sleep",
+            "/cu log: post links\nto logs",
+            "/\u{1} list will show you a list of all types.",
+            "Use /cu help",
+        ] {
+            assert!(!is_command(line), "{line:?}");
+        }
+    }
+
+    #[test]
     fn only_words_are_translated() {
         for code in [
             "§a%s",
@@ -129,6 +200,12 @@ mod tests {
             "epicDrop",
             "armor_negation",
             "DAMAGE_LAYERS",
+            "Multiplayer_\u{1}",
+            "[#random_uuid]",
+            "Request[state={}, key={}]",
+            "  Tiles={",
+            "gui.config.name.general => \u{1}",
+            "Name:generic.armor, Amount:0.2, Operation:1",
             "*.png",
             "%s.csh",
             "Lcom/foo/Bar;",
@@ -137,6 +214,7 @@ mod tests {
             "minecraft:stone",
             "gui.%s.tab",
             "getName()Ljava/lang/String;",
+            "nd",
         ] {
             assert!(!is_translatable(code), "{code}");
         }

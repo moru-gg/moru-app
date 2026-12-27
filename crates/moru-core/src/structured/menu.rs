@@ -58,9 +58,14 @@ fn pack_member(path: &str) -> Option<(&str, Format)> {
             return None;
         }
         member.strip_prefix("assets/")?
-    } else if let Some(relative) = ["assets/", "kubejs/assets/", "resources/"]
-        .into_iter()
-        .find_map(|root| path.strip_prefix(root))
+    } else if let Some(relative) = [
+        "assets/",
+        "kubejs/assets/",
+        "kubegroovy/assets/",
+        "resources/",
+    ]
+    .into_iter()
+    .find_map(|root| path.strip_prefix(root))
     {
         // Resource Loader's root `resources/<namespace>` is implicit assets.
         relative
@@ -114,6 +119,12 @@ fn resource_part(part: &str) -> bool {
 
 pub(crate) fn accepts(path: &str) -> bool {
     format(path).is_some()
+}
+
+/// Whether it has the yellow lines on the title.
+#[cfg(feature = "native")]
+pub(crate) fn is_splashes(path: &str) -> bool {
+    matches!(format(path), Some(Format::Splashes))
 }
 
 #[derive(Clone, Copy)]

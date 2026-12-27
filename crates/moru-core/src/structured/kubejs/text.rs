@@ -18,10 +18,16 @@ pub(super) enum Field {
     MenuLabel,
     MenuTitle,
     HudText,
+    /// Of a [`Value::LaterBuilder`], as the next.
+    BuilderName,
+    BuilderTooltip,
+    Ponder,
+    MachineName,
+    Announcement,
 }
 
 impl Field {
-    pub(super) const COUNT: usize = Self::HudText as usize + 1;
+    pub(super) const COUNT: usize = Self::Announcement as usize + 1;
 
     pub(super) fn key(self) -> &'static str {
         match self {
@@ -36,12 +42,18 @@ impl Field {
             Self::MenuLabel => "menu_label",
             Self::MenuTitle => "menu_title",
             Self::HudText => "hud_text",
+            Self::BuilderName => "builder_name",
+            Self::BuilderTooltip => "builder_tooltip",
+            Self::Ponder => "ponder",
+            Self::MachineName => "machine_name",
+            Self::Announcement => "announcement",
         }
     }
 
     pub(super) fn review_name(self) -> &'static str {
         match self {
-            Self::DisplayNameComponent => Self::DisplayName.key(),
+            Self::DisplayNameComponent | Self::BuilderName => Self::DisplayName.key(),
+            Self::BuilderTooltip => Self::Tooltip.key(),
             _ => self.key(),
         }
     }
@@ -106,6 +118,14 @@ struct Collector<'tree, 'a> {
 impl<'tree> Collector<'tree, '_> {
     fn call(&mut self, call: Call<'tree>) {
         let Some((object, method)) = member(call.function, self.ctx.source) else {
+            // All the Mods 10 tells players in the chat what is new. Its own
+            // function has the version first.
+            if call.function.kind() == "identifier"
+                && &self.ctx.source[call.function.byte_range()] == "addAnnouncement"
+                && let Some([_, news]) = call.args::<2>()
+            {
+                self.text(Field::Announcement, news);
+            }
             return;
         };
         if !matches!(
@@ -140,6 +160,10 @@ impl<'tree> Collector<'tree, '_> {
                 | "notify"
                 | "button"
                 | "paint"
+                | "scene"
+                | "text"
+                | "createTag"
+                | "name"
         ) {
             return;
         }
@@ -169,15 +193,33 @@ impl<'tree> Collector<'tree, '_> {
                     self.text(field, arg);
                 }
             }
-            // Not among the numbers of the plain names, which finished
-            // translations know their lines by.
-            (Value::BuilderOn(_), "displayName" | "formattedDisplayName") => {
-                self.single(Field::DisplayNameComponent, call);
+            (Value::LaterBuilder(_), "displayName" | "formattedDisplayName") => {
+                self.single(Field::BuilderName, call);
             }
-            (
-                Value::Builder(ItemRegistry::Item) | Value::BuilderOn(ItemRegistry::Item),
-                "tooltip",
-            ) => self.single(Field::Tooltip, call),
+            (Value::PonderItem, "scene") => {
+                let title = call.args::<3>().map(|[_, title, _]| title);
+                if let Some(title) = title.or_else(|| call.args::<4>().map(|[_, title, ..]| title))
+                {
+                    self.text(Field::Ponder, title);
+                }
+            }
+            (Value::PonderScene, "text") => {
+                let text = call.args::<3>().map(|[_, text, _]| text);
+                if let Some(text) = text.or_else(|| call.args::<2>().map(|[_, text]| text)) {
+                    self.text(Field::Ponder, text);
+                }
+            }
+            (Value::PonderTags, "createTag") => {
+                if let Some([_, _, title, about, _]) = call.args::<5>() {
+                    self.text(Field::Ponder, title);
+                    self.text(Field::Ponder, about);
+                }
+            }
+            (Value::Machine, "name") => self.single(Field::MachineName, call),
+            (Value::Builder(ItemRegistry::Item), "tooltip") => self.single(Field::Tooltip, call),
+            (Value::LaterBuilder(ItemRegistry::Item), "tooltip") => {
+                self.single(Field::BuilderTooltip, call);
+            }
             // KubeJS 2001 ItemStackKJS; KubeJS 7.2+ /concepts/item-stack.
             (
                 Value::Stack,

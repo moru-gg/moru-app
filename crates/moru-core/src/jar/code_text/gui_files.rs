@@ -14,6 +14,8 @@
 use std::iter::Peekable;
 use std::str::Chars;
 
+use super::Place;
+
 /// The widgets that show what their second parameter says.
 const LABELS: [&str; 9] = [
     "label",
@@ -33,9 +35,9 @@ pub fn namespace(path: &str) -> Option<&str> {
     (below.starts_with("gui/") && below.ends_with(".gui")).then_some(namespace)
 }
 
-/// The texts of a screen in the file's order. A tooltip is one, with the line
-/// breaks it has.
-pub fn texts(file: &str) -> Vec<String> {
+/// The texts of a screen in the file's order, and where they stand. A tooltip
+/// is one, with the line breaks it has.
+pub fn texts(file: &str) -> Vec<(String, Option<Place>)> {
     let mut tokens = Tokens(file.chars().peekable());
     let mut found = Vec::new();
     // The commands the next one is in, and the one just read.
@@ -62,7 +64,12 @@ pub fn texts(file: &str) -> Vec<String> {
                     label if LABELS.contains(&label) => said.into_iter().nth(1),
                     _ => None,
                 };
-                found.extend(text);
+                let place = match last.as_str() {
+                    "tooltips" => Some(Place::Tooltip),
+                    "button" | "togglebutton" => Some(Place::Button),
+                    _ => None,
+                };
+                found.extend(text.map(|text| (text, place)));
             }
             Token::Sign('{') => around.push(std::mem::take(&mut last)),
             Token::Sign('}') => {
@@ -179,20 +186,23 @@ mod tests {
                 textfield('name','no label')
             }
         }";
+        let button = Some(Place::Button);
+        let tooltip = Some(Place::Tooltip);
+        let expected = [
+            ("Apply", button),
+            ("Press to apply the\nrecipe to the crafter", tooltip),
+            ("1", button),
+            ("Edit channel 1", tooltip),
+            ("Don't wait", None),
+            ("Ext", None),
+            ("It's in the\nexternal buffer\n§e(again)", tooltip),
+            ("Off", None),
+            ("Redstone mode:\nIgnored", tooltip),
+            (" RF", None),
+        ];
         assert_eq!(
             texts(file),
-            [
-                "Apply",
-                "Press to apply the\nrecipe to the crafter",
-                "1",
-                "Edit channel 1",
-                "Don't wait",
-                "Ext",
-                "It's in the\nexternal buffer\n§e(again)",
-                "Off",
-                "Redstone mode:\nIgnored",
-                " RF",
-            ]
+            expected.map(|(text, place)| (text.to_owned(), place))
         );
     }
 
@@ -202,7 +212,8 @@ mod tests {
         for end in (0..=file.len()).filter(|&end| file.is_char_boundary(end)) {
             texts(&file[..end]);
         }
-        assert_eq!(texts(file), ["One", "Two\nlabel\nb\nThree"]);
+        let said: Vec<String> = texts(file).into_iter().map(|(text, _)| text).collect();
+        assert_eq!(said, ["One", "Two\nlabel\nb\nThree"]);
         assert!(texts("}}}) ((( {{{ \\ / ' \u{0} label(").is_empty());
     }
 
