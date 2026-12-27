@@ -15,6 +15,7 @@ mod find;
 mod fonts;
 mod frame;
 mod label;
+mod least;
 mod line;
 mod mask;
 mod near;
@@ -180,8 +181,8 @@ pub struct Canvas<'a> {
 pub enum Outcome {
     /// Nothing was asked for it.
     Kept,
-    /// Set `height` pixels high; `tight` when that is hard to read.
-    Set { height: f32, tight: bool },
+    /// Set `height` pixels high.
+    Set { height: f32 },
     /// Its letters were not where it was said to be.
     NotFound,
     /// No font at hand has its letters.
@@ -193,6 +194,8 @@ pub enum Outcome {
     Unclear,
     /// New letters would hardly be seen.
     Faint,
+    /// New letters would be too small to be read in the room there is.
+    Small,
     /// It could be set, but a line it is read with stays as it was.
     Beside,
 }

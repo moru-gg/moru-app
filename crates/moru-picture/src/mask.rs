@@ -256,19 +256,53 @@ impl Mask {
         short * 4 <= all
     }
 
+    /// How long each piece of a line in its rows and columns is, and each gap
+    /// between two of them.
+    fn runs(&self) -> [Vec<usize>; 2] {
+        let rows = (0..self.height).map(|y| (y * self.width, 1, self.width));
+        let columns = (0..self.width).map(|x| (x, self.width, self.height));
+        let (mut lines, mut gaps) = (Vec::new(), Vec::new());
+        for (start, step, count) in rows.chain(columns) {
+            // Where the last piece began and ended.
+            let mut last: Option<(usize, usize)> = None;
+            for at in (0..count).filter(|at| self.on[start + at * step]) {
+                last = match last {
+                    Some((from, to)) if at == to => Some((from, at + 1)),
+                    Some((from, to)) => {
+                        lines.push(to - from);
+                        gaps.push(at - to);
+                        Some((at, at + 1))
+                    }
+                    None => Some((at, at + 1)),
+                };
+            }
+            lines.extend(last.map(|(from, to)| to - from));
+        }
+        [lines, gaps]
+    }
+
+    /// The side of the squares letters are made of: what is narrow in them, a
+    /// stroke or a gap, is mostly one square wide.
+    pub fn square(&self) -> f32 {
+        let [mut runs, gaps] = self.runs();
+        runs.extend(gaps);
+        if runs.is_empty() {
+            return 1.0;
+        }
+        let tenth = runs.len() / 10;
+        let small = *runs.select_nth_unstable(tenth).1 as f32;
+        // A square of three pixels and three quarters is now four of them wide
+        // and now three.
+        let ones = runs.iter().map(|run| *run as f32);
+        let ones = ones.filter(|run| (small * 0.7..small * 1.6).contains(run));
+        let (sum, count) = ones.fold((0.0, 0.0), |(sum, count), run| (sum + run, count + 1.0));
+        sum / count
+    }
+
     /// How wide the narrow gaps in its rows and columns are: of so many, one is
     /// no wider.
     pub fn gaps(&self, of: usize) -> f32 {
-        let rows = (0..self.height).map(|y| (y * self.width, 1, self.width));
-        let columns = (0..self.width).map(|x| (x, self.width, self.height));
-        let mut gaps = Vec::new();
-        for (start, step, count) in rows.chain(columns) {
-            let mut last = None;
-            for at in (0..count).filter(|at| self.on[start + at * step]) {
-                gaps.extend(last.map(|last| at - last - 1).filter(|gap| *gap > 0));
-                last = Some(at);
-            }
-        }
+        let [_, mut gaps] = self.runs();
         let narrow = gaps.len() / of;
         match gaps.is_empty() {
             true => f32::MAX,

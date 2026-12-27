@@ -52,6 +52,15 @@ pub(crate) struct Old {
 }
 
 impl Old {
+    /// The side of the squares its letters are made of, in pixels.
+    pub fn square(&self) -> f32 {
+        if self.is_squared {
+            self.letters.square()
+        } else {
+            1.0
+        }
+    }
+
     /// Whether much of a picture still has the letters' colours where they
     /// were.
     pub fn is_in(&self, image: &Image) -> bool {

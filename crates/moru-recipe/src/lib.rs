@@ -105,9 +105,11 @@ impl Recipe {
     }
 }
 
-/// Whether all new texts are in the picture.
+/// Whether all new texts are in the picture, but for those nobody could read
+/// there: where they belong, the old ones stay.
 pub fn is_whole(outcomes: &[Outcome]) -> bool {
-    let is_done = |outcome: &Outcome| matches!(outcome, Outcome::Set { .. } | Outcome::Kept);
+    use Outcome::{Kept, Set, Small};
+    let is_done = |outcome: &Outcome| matches!(outcome, Set { .. } | Kept | Small);
     outcomes.iter().all(is_done)
 }
 
@@ -146,10 +148,22 @@ pub fn draw(language: &str, png: &[u8], recipe: &Recipe, fonts: &Path) -> Result
         return Err(Undrawn::Stays("it is too large"));
     }
     let (new, outcomes) = recipe.draw(&old, &mut ready);
-    if !is_whole(&outcomes) {
-        return Err(Undrawn::Stays("some of its words can't be drawn"));
+    match stays(&outcomes) {
+        Some(why) => Err(Undrawn::Stays(why)),
+        None => Ok(png_of(new)),
     }
-    Ok(png_of(new))
+}
+
+/// Why a picture stays as it was after all, by what became of its pieces.
+fn stays(outcomes: &[Outcome]) -> Option<&'static str> {
+    let is_set = |outcome: &Outcome| matches!(outcome, Outcome::Set { .. });
+    if !is_whole(outcomes) {
+        Some("some of its words can't be drawn")
+    } else if outcomes.contains(&Outcome::Small) && !outcomes.iter().any(is_set) {
+        Some("its words would be too small to be read")
+    } else {
+        None
+    }
 }
 
 /// The SHA-256 of a file, in hex.

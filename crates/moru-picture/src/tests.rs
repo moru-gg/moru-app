@@ -9,6 +9,7 @@ mod odd;
 mod picture;
 mod set;
 mod settle;
+mod small;
 mod stay;
 
 use crate::set::{Boxes, olds};
@@ -17,7 +18,7 @@ use crate::{Canvas, Face, Fonts, Image, Outcome, Reading, fill, find, label, red
 fn fonts() -> Fonts {
     let mut fonts = Fonts::new(false);
     fonts.add(font::font(10), Face::Sans, None).unwrap();
-    fonts.add(font::font(8), Face::Pixel, Some(8.0)).unwrap();
+    fonts.add(font::font(10), Face::Pixel, Some(10.0)).unwrap();
     fonts
 }
 

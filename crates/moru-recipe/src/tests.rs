@@ -216,6 +216,20 @@ fn a_piece_stays_without_a_text_and_with_the_same_one() {
     }
 }
 
+/// Where nobody could read the new words the old ones stay, and with them the
+/// picture, unless others are drawn in it.
+#[test]
+fn a_picture_whose_words_would_be_too_small_stays() {
+    let (image, reading) = sign();
+    let long = "나무 다리 마을 ".repeat(6);
+    let recipe = Recipe::new(&png_of(image.clone()), false, &reading, &[Some(&long)]);
+    let (out, outcomes) = recipe.draw(&image, &mut fonts());
+    assert_eq!(outcomes, [Outcome::Small]);
+    assert!(out == image);
+    assert!(stays(&outcomes).is_some());
+    assert_eq!(stays(&[Outcome::Set { height: 9.0 }, Outcome::Small]), None);
+}
+
 #[test]
 fn a_picture_waits_for_its_fonts_and_is_the_one_that_was_read() {
     let (image, reading) = sign();
