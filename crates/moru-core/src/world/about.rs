@@ -5,10 +5,10 @@
 use super::flow::Beside;
 use super::graph::{Node, Way};
 use super::place::{Step, brief, order};
-use super::plan::{FoundIn, RowId, SiteRef};
+use super::plan::{FoundIn, SiteRef};
 use super::scan::Kind;
 use super::scenes::{
-    Group, Met, Teller, Together, Told, floats, item, outermost, speaker, visible_name,
+    Group, Met, Row, Teller, Together, Told, floats, item, outermost, speaker, visible_name,
 };
 use super::sentence::Part;
 use super::text::{Board, Class, Named};
@@ -34,6 +34,14 @@ pub(super) struct Facts {
     starts: String,
     when: Vec<String>,
     own: Vec<String>,
+}
+
+impl Facts {
+    /// `line`: the line it is a piece of.
+    pub fn stands(&mut self, line: Option<String>) {
+        let note = line.map(|line| format!("in the line \"{line}\""));
+        self.own.extend(note);
+    }
 }
 
 /// `3 s`, `0.5 s`, `2 min`.
@@ -175,6 +183,9 @@ impl Teller<'_, '_> {
         }
         if self.typed.contains(&at) {
             own.push(TYPED.to_owned());
+        }
+        if self.running.contains(&at) {
+            own.push("runs past in a small window, letter by letter".to_owned());
         }
         let to = match (&told.shown.to, order(&site.trail)) {
             (Some(to), _) => self.whom(to, told.way.as_ref()),
@@ -424,7 +435,7 @@ impl Teller<'_, '_> {
     pub fn about(
         &self,
         group: &Group,
-        part: &[(RowId, Met)],
+        part: &[(Row<'_>, Met)],
         facts: &[Facts],
     ) -> (String, Vec<String>) {
         let together = group.together;
@@ -452,10 +463,12 @@ impl Teller<'_, '_> {
                 about.push_str(&format!(" Only if {}.", told.join(", ")));
             }
         }
-        if facts.iter().any(|facts| facts.what == "title") && together != Together::Book {
+        let title = |facts: &Facts| facts.what == "title" || facts.what == "subtitle";
+        if facts.iter().any(title) && together != Together::Book {
             about.push_str(
-                " A title fits about 20 Latin, 15 Korean or 13 full-width characters, \
-                 a subtitle twice that.",
+                " A title fits about 20 Latin, 13 Korean or 13 full-width characters, \
+                 a subtitle twice that. Neither breaks its line: what is longer is cut \
+                 at both ends, even where the original is.",
             );
         }
         // What a page or a name is called stands at it even when it is alone.
@@ -498,7 +511,7 @@ impl Teller<'_, '_> {
     fn setting(
         &self,
         group: &Group,
-        part: &[(RowId, Met)],
+        part: &[(Row<'_>, Met)],
         facts: &[Facts],
         what: Option<&str>,
     ) -> String {
@@ -542,7 +555,7 @@ impl Teller<'_, '_> {
                 };
                 format!(
                     "{sort}: 14 lines a page, of about 19 Latin, 14 Korean or 12 full-width \
-                     characters."
+                     characters. The game breaks them itself: `\\n` only where the source has one."
                 )
             }
             Together::Items => format!(
@@ -582,7 +595,7 @@ impl Teller<'_, '_> {
         }
     }
 
-    fn near(&self, part: &[(RowId, Met)], found: &FoundIn) -> String {
+    fn near(&self, part: &[(Row<'_>, Met)], found: &FoundIn) -> String {
         let sites = || part.iter().map(|(_, met)| self.site(met.at));
         let boards: Vec<Board> = sites()
             .filter_map(|site| match site.unit.class {

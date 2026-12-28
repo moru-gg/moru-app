@@ -566,7 +566,8 @@ fn evidence(term: &Proposal, batch: &Batch) -> Option<TermEvidence> {
 }
 
 /// Whether moru.gg may take the batch later: it was not reached, was busy or
-/// rate limited, wants a fresh sign-in, or does not have the route yet.
+/// rate limited, wants a fresh sign-in, or does not have the route yet. While
+/// moru is only tried out it isn't asked.
 fn retry_later(error: &WebError) -> bool {
     match error {
         WebError::Http { status, .. } => matches!(status, 401 | 404 | 408 | 429) || *status >= 500,
@@ -574,6 +575,7 @@ fn retry_later(error: &WebError) -> bool {
         | WebError::Timeout(_)
         | WebError::Io { .. }
         | WebError::Cancelled
+        | WebError::OnlyTried
         | WebError::AuthenticationRequired => true,
         _ => false,
     }

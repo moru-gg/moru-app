@@ -1,0 +1,243 @@
+//! Whoever starts his games from another launcher's list only ever opens moru after an update, and nobody gets a mod he wasn't
+//! asked about.
+// What stands in for a game is found by its name, as on Linux.
+#![cfg(target_os = "linux")]
+
+mod apart;
+
+use std::{cell::RefCell, fs, os::unix::fs::symlink, path::Path, process::Command, rc::Rc, slice};
+
+use gpui::{AppContext as _, Entity, TestAppContext};
+use moru_engine::{Engine, HandsOver, Kept, Unanswered};
+use moru_frame::{Answer, Language};
+use moru_launcher::{
+    Config, Door, Instance, Launcher, LoaderKind, LoaderVersion, Mangchi, Version,
+};
+use moru_ui::Tone;
+use tokio::runtime::Runtime;
+
+/// Nobody answers there.
+const NOWHERE: &str = "http://127.0.0.1:9";
+
+/// Two builds, with the same name and equally long.
+const OLD: &str = "an old build";
+const NEW: &str = "the new one!";
+
+const JAR: &str = "mangchi-0.1.0.jar";
+
+/// The one whose packs lie in `folder`, with the Mangchi that is there.
+fn launcher(folder: &Path) -> Launcher {
+    let mangchi = Mangchi {
+        jar: folder.join(JAR),
+        files: None,
+        fonts: None,
+    };
+    let config = Config {
+        mangchi: Some(mangchi),
+        curseforge: Some(NOWHERE.to_owned()),
+        words: Some(NOWHERE.to_owned()),
+        ..Config::new(folder.join("moru"), "test")
+    };
+    Launcher::new(config).unwrap()
+}
+
+fn open(folder: &Path, cx: &mut TestAppContext) -> Entity<Engine> {
+    let kept = Kept::read(&folder.join("moru"));
+    cx.update(|cx| cx.new(|cx| Engine::new(launcher(folder), kept, cx)))
+}
+
+fn fabric() -> Version {
+    Version {
+        game: "1.20.1".to_owned(),
+        loader: Some(LoaderVersion {
+            kind: LoaderKind::Fabric,
+            version: "0.16.9".to_owned(),
+        }),
+    }
+}
+
+/// What lies among the mods of a pack under Mangchi's name.
+fn inside(launcher: &Launcher, pack: &Instance) -> Option<String> {
+    let there = launcher.game_folder(pack).join("mods").join(JAR);
+    fs::read_to_string(there).ok()
+}
+
+#[test]
+fn a_newer_moru_that_is_only_opened_brings_its_mangchi_into_the_packs() {
+    let folder = tempfile::tempdir().unwrap();
+    apart::start("a_start_after_an_update", folder.path(), NOWHERE);
+}
+
+#[gpui::test]
+#[ignore = "started by the test above"]
+fn a_start_after_an_update(cx: &mut TestAppContext) {
+    let Some(folder) = apart::folder(cx) else {
+        return;
+    };
+    cx.update(|cx| moru_frame::init(Tone::Dark, Language::Korean, cx).unwrap());
+    let jar = folder.join(JAR);
+    fs::write(&jar, OLD).unwrap();
+    let before = launcher(&folder);
+    let packs = ["Pack", "Played"].map(|name| Instance::new(name, &fabric()).unwrap());
+    Runtime::new().unwrap().block_on(async {
+        for pack in &packs {
+            before.save(pack).await.unwrap();
+            let answer = before.answer_mangchi(slice::from_ref(&pack.id), true);
+            answer.await.unwrap();
+        }
+    });
+    let has = |pack: &Instance, build: &str| inside(&before, pack).as_deref() == Some(build);
+    assert!(packs.iter().all(|pack| has(pack, OLD)));
+
+    // The official launcher has started one of them before moru was updated.
+    let [pack, played] = &packs;
+    let java = folder.join("java");
+    symlink("/bin/sleep", &java).unwrap();
+    let mut game = Command::new(java);
+    let game = game.arg("60").current_dir(before.game_folder(played));
+    let mut game = game.spawn().unwrap();
+
+    fs::write(&jar, NEW).unwrap();
+    let engine = open(&folder, cx);
+    apart::until(cx, || has(pack, NEW)).expect("it comes into the pack");
+    let runs = |engine: &Engine| {
+        engine
+            .pack(&played.id)
+            .is_some_and(|pack| pack.phase.is_on())
+    };
+    let is_seen = || engine.read_with(cx, |engine, _| runs(engine));
+    apart::until(cx, is_seen).expect("the game is seen");
+    assert!(has(played, OLD));
+    game.kill().unwrap();
+    game.wait().unwrap();
+    apart::until(cx, || has(played, NEW)).expect("it comes when the game has ended");
+}
+
+#[test]
+fn a_pack_starts_once_somebody_has_said_whether_it_gets_mangchi() {
+    let folder = tempfile::tempdir().unwrap();
+    apart::start("the_first_start_of_a_pack", folder.path(), NOWHERE);
+}
+
+/// Whoever starts packs here, where nobody has an account: every start that begins goes to the official launcher.
+struct Starts {
+    engine: Entity<Engine>,
+    begun: Rc<RefCell<Vec<String>>>,
+    cx: TestAppContext,
+}
+
+impl Starts {
+    fn new(engine: Entity<Engine>, cx: &mut TestAppContext) -> Self {
+        let begun = Rc::<RefCell<Vec<String>>>::default();
+        let hears = begun.clone();
+        let hear = move |_, HandsOver(pack): &HandsOver, _: &mut gpui::App| {
+            hears.borrow_mut().push(pack.to_string());
+        };
+        cx.update(|cx| cx.subscribe(&engine, hear).detach());
+        let starts = Self {
+            engine,
+            begun,
+            cx: cx.clone(),
+        };
+        starts.until("the packs are known", |engine| engine.knows_packs());
+        starts
+    }
+
+    fn until(&self, what: &str, is_so: impl Fn(&Engine) -> bool) {
+        let is_so = || self.engine.read_with(&self.cx, |engine, _| is_so(engine));
+        apart::until(&self.cx, is_so).unwrap_or_else(|()| panic!("it isn't so that {what}"));
+    }
+
+    fn play(&mut self, pack: &Instance) {
+        self.engine.update(&mut self.cx, |engine, cx| {
+            engine.play(&pack.id, Door::Title, cx)
+        });
+    }
+
+    fn question(&mut self) -> Option<Unanswered> {
+        self.engine
+            .update(&mut self.cx, |engine, _| engine.unanswered())
+    }
+
+    /// Plays it and is asked, before anything has begun.
+    fn asked(&mut self, pack: &Instance) -> Unanswered {
+        let before = self.begun.borrow().len();
+        self.play(pack);
+        for _ in 0..1000 {
+            if let Some(start) = self.question() {
+                assert_eq!(self.begun.borrow().len(), before);
+                return start;
+            }
+            apart::go_on(&self.cx);
+        }
+        panic!("nobody asks about {}", pack.name);
+    }
+
+    fn answer(&mut self, start: Unanswered, put: bool, always: bool) {
+        self.engine.update(&mut self.cx, |engine, cx| {
+            engine.go_on_starting(start, Answer { put, always }, cx)
+        });
+    }
+
+    /// Is there until these starts have begun, one after the other, and all are over.
+    fn have_begun(&mut self, packs: &[&Instance]) {
+        let ids: Vec<_> = packs.iter().map(|pack| pack.id.clone()).collect();
+        let begun = self.begun.clone();
+        self.until("they have begun, and are over", |engine| {
+            let mut all = engine.packs().iter();
+            *begun.borrow() == ids && !all.any(|pack| pack.phase.is_on())
+        });
+        assert!(self.question().is_none(), "it asks about one that starts");
+        self.begun.borrow_mut().clear();
+    }
+}
+
+#[gpui::test]
+#[ignore = "started by the test above"]
+fn the_first_start_of_a_pack(cx: &mut TestAppContext) {
+    let Some(folder) = apart::folder(cx) else {
+        return;
+    };
+    cx.update(|cx| moru_frame::init(Tone::Dark, Language::Korean, cx).unwrap());
+    fs::write(folder.join(JAR), NEW).unwrap();
+    let disk = launcher(&folder);
+    let named = |name, version: &Version| Instance::new(name, version).unwrap();
+    let plain = named("Without a loader", &Version::vanilla("1.20.1"));
+    let packs = ["Yes", "No", "Always", "Unasked"].map(|name| named(name, &fabric()));
+    Runtime::new().unwrap().block_on(async {
+        for pack in packs.iter().chain([&plain]) {
+            disk.save(pack).await.unwrap();
+        }
+    });
+    let engine = open(&folder, cx);
+    let mut starts = Starts::new(engine, cx);
+    let [yes, no, always, unasked] = &packs;
+
+    // Mangchi doesn't run in there.
+    starts.play(&plain);
+    starts.have_begun(&[&plain]);
+
+    // Whoever closes the question hasn't answered it.
+    drop(starts.asked(yes));
+    let start = starts.asked(yes);
+    starts.answer(start, true, false);
+    starts.have_begun(&[yes]);
+    assert_eq!(inside(&disk, yes).as_deref(), Some(NEW));
+    starts.play(yes);
+    starts.have_begun(&[yes]);
+
+    let start = starts.asked(no);
+    starts.answer(start, false, false);
+    starts.have_begun(&[no]);
+    starts.play(no);
+    starts.have_begun(&[no]);
+    assert_eq!(inside(&disk, no), None);
+
+    let start = starts.asked(always);
+    starts.answer(start, true, true);
+    starts.have_begun(&[always]);
+    starts.play(unasked);
+    starts.have_begun(&[unasked]);
+    let both = [always, unasked].map(|pack| inside(&disk, pack));
+    assert_eq!(both, [Some(NEW.to_owned()), Some(NEW.to_owned())]);
+}

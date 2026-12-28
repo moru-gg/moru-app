@@ -6,9 +6,9 @@
 
 Translate Minecraft modpacks and maps into any language.
 
-[![Release](https://img.shields.io/github/v/release/kunho-park/moru-app?sort=semver)](https://github.com/kunho-park/moru-app/releases)
-[![Downloads](https://img.shields.io/github/downloads/kunho-park/moru-app/total)](https://github.com/kunho-park/moru-app/releases)
-[![License](https://img.shields.io/github/license/kunho-park/moru-app)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/moru-gg/moru-app?sort=semver)](https://github.com/moru-gg/moru-app/releases)
+[![Downloads](https://img.shields.io/github/downloads/moru-gg/moru-app/total)](https://github.com/moru-gg/moru-app/releases)
+[![License](https://img.shields.io/github/license/moru-gg/moru-app)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-moru-5865F2?logo=discord&logoColor=white)](https://discord.gg/UBkvjNgvYX)
 
 **[Download](https://moru.gg/ko/download-app)** · [moru.gg](https://moru.gg) · [Discord](https://discord.gg/UBkvjNgvYX) · [한국어](README.ko.md)
@@ -53,7 +53,7 @@ From any language into any other. The app itself speaks English, Korean, Japanes
   Apple developer ID, so macOS blocks the first launch: open System Settings → Privacy & Security and choose *Open Anyway*.
 - **Linux:** build it from source (below).
 
-Get them from the [download page](https://moru.gg/ko/download-app) or [Releases](https://github.com/kunho-park/moru-app/releases).
+Get them from the [download page](https://moru.gg/ko/download-app) or [Releases](https://github.com/moru-gg/moru-app/releases).
 The app installs as *moru 2* and keeps itself current: signed updates are downloaded in the background and installed when you
 restart it, never in the middle of a translation.
 
@@ -73,7 +73,7 @@ moru 1.x, the Electron app, is retired; 1.6.0 was its last update. moru 2 is a s
 - Translation memory comes over with *Settings → Toolbox → Import memory from moru v1*: pick 1.x's `tm.sqlite3`, under
   `%LOCALAPPDATA%\moru\moru` on Windows or `~/Library/Application Support/moru` on macOS. The old file isn't changed.
 - A pack you patched with 1.x keeps its translation: what is installed in your language counts as translated.
-- 1.x's source is at the [`v1.4.0`](https://github.com/kunho-park/moru-app/tree/v1.4.0) tag.
+- 1.x's source is at the [`v1.4.0`](https://github.com/moru-gg/moru-app/tree/v1.4.0) tag.
 
 ## What makes the translation good
 
@@ -117,10 +117,11 @@ many lines fit and translates the rest.
 ## Text in a modpack
 
 Mod language files, FTB Quests (legacy SNBT/NBT, 1.20 chapters, 1.21.1 locale tables), BetterQuesting, Heracles and Vault
-Hunters quests, Patchouli and Tinkers' Construct books, GuideME guides (AE2 and its addons) and Oracle Index books (Oritech),
-KubeJS display text, Origins, Puffish Skills, FancyMenu layouts, Darkhax Tips, advancements, `tellraw`/titles/bossbars, and
-the text in loot tables and structure templates (item names and lore, books, signs, lecterns, named mobs) under both the 1.21
-and the older folder names.
+Hunters quests, Patchouli, Lavender and Tinkers' Construct books, GuideME guides (AE2 and its addons) and Oracle Index books
+(Oritech), the manuals a mod has in a folder for each language (Immersive Engineering, Ice and Fire, Alex's Mobs, OpenComputers),
+KubeJS display text, Origins, Puffish Skills, FancyMenu layouts, Darkhax Tips, a pack's own title splashes, advancements,
+`tellraw`/titles/bossbars, and the text in loot tables and structure templates (item names and lore, books, signs, lecterns,
+named mobs and what they carry) under both the 1.21 and the older folder names.
 
 IDs, commands and actions stay as they are; script text put together at run time is listed for you to look at. Server text from a
 jar or ZIP goes into a translation datapack, into a global loader's folder (OpenLoader, Paxi, Global Packs) when the pack has one,
@@ -139,7 +140,8 @@ copied first, and nothing is written while the game runs.
   `dialog` …) in command blocks, command block minecarts and functions
 - the map's data packs, its name, scoreboard and the names on the sidebar, boss bars and command storage
 - its `resources.zip`: the language files, the text after the End, the credits, splashes and the description. A font of the map's
-  own that lacks the letters of the translation gets the game's plain ones behind its own
+  own that lacks the letters of the translation gets the game's behind its own, unless you switch that off in review. What a font
+  draws as pictures in the place of letters stays as it is
 
 moru follows which command block calls which function, so a dialogue is translated as one, in the order it is heard, and review
 shows where in the map a line belongs. A sentence in several colours is one line, with a mark where each piece begins
@@ -174,7 +176,7 @@ somebody else's work, so they never go to moru.gg. The start screen can leave pi
 - `moru review JOB list --filter failed` shows the lines that need work; `replace` and `edit` preview, `apply` saves and
   `undo` reverts a batch; `moru review JOB --all` has a model read a finished translation from start to end;
   `moru review JOB export OUTPUT` writes installable archives.
-- `moru publish JOB --name "Pack name"` uploads the reviewed files.
+- `moru publish JOB --name "Pack name" --web https://moru.gg` uploads the reviewed files.
 - `moru tm import-v1 [tm.sqlite3]` brings in 1.x's translation memory.
 
 *Settings → Toolbox* has the same in the app.
@@ -202,9 +204,11 @@ golden/             what 1.4.0 produced for hundreds of inputs; the Rust tests c
 contracts/          web-api.yaml, the API between the app and moru.gg
 ```
 
+[Mangchi](https://github.com/moru-gg/mangchi), the mod that translates inside the game, finds text in mods' code and draws pictures with the same `moru-core` and `moru-recipe`, on the branch [`mangchi`](https://github.com/moru-gg/moru-app/tree/mangchi).
+
 ## Bugs and pull requests
 
-Open an [issue](https://github.com/kunho-park/moru-app/issues) or ask on [Discord](https://discord.gg/UBkvjNgvYX). The raw
+Open an [issue](https://github.com/moru-gg/moru-app/issues) or ask on [Discord](https://discord.gg/UBkvjNgvYX). The raw
 error message and the modpack's name and version make a bug much quicker to find.
 
 Before a pull request, run `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and in `app/`

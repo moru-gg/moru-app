@@ -21,6 +21,7 @@ use moru_translate::prompt::{Asked, Messages, SpeechLevel, answer, asked};
 use moru_translate::review::{
     FindingCategory, ManualEdit, Review, ReviewFilter, ReviewRow, ReviewedBy,
 };
+use moru_translate::run::so_far;
 use moru_translate::{
     Brief, Budget, Crew, EntryStatus, JobControl, JobDir, JobGlossary, JobOptions, JobRecord,
     JobState, LaneEvent, LaneFile, LaneOutcome, PauseReason, Pictures, Quality, Reply, ReviewDepth,
@@ -529,6 +530,7 @@ async fn one_start_brings_a_pack_to_a_settled_translation() {
             redone: 2,
             names: 1,
             kept_source: 0,
+            in_pack: 0,
             open: BTreeMap::new(),
             declined: Vec::new(),
         }
@@ -793,6 +795,42 @@ async fn killed_at_any_moment_it_comes_to_the_same_end_and_asks_nothing_twice() 
         assert_eq!(calls, answered + asked.len(), "{moment}");
         assert_eq!(Review::new(&job).batches().unwrap().len(), 1, "{moment}");
     }
+}
+
+/// A game that runs shows it as it comes: more each time, never a line whose
+/// text is another by now, and nothing of a file that isn't there any more.
+#[tokio::test]
+async fn what_is_through_can_be_had_before_the_run_is() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = new_job(dir.path(), options());
+    let through = |files: &[LaneFile]| -> BTreeMap<String, String> {
+        // The run holds the job all the while.
+        let job = JobDir::open(dir.path(), "whole").unwrap();
+        let files = so_far(&job, files).into_iter();
+        files.flat_map(|file| file.fresh).collect()
+    };
+    let seen = Mutex::new(Vec::new());
+    let cast = Cast::new(&script());
+    let hear = |event: &LaneEvent| {
+        if matches!(event, LaneEvent::Progress { .. }) {
+            seen.lock().unwrap().push(through(&pack()).len());
+        }
+    };
+    cast.run(&mut job, &pack(), &JobControl::new(), &hear).await;
+    let mut seen = seen.into_inner().unwrap();
+    assert!(seen.is_sorted(), "{seen:?}");
+    seen.dedup();
+    assert!(seen.len() > 2, "{seen:?}");
+
+    let all = through(&pack());
+    assert_eq!(all["quest.1.title"], "첫 빛");
+    let mut later = pack();
+    later[0].source["tooltip.ember.core"] = "Hold %1$s to wake the Ember Core.".to_owned();
+    later.pop();
+    let left = through(&later);
+    assert!(!left.contains_key("tooltip.ember.core"));
+    assert!(!left.contains_key("quest.1.title"));
+    assert_eq!(left["item.ember.core"], all["item.ember.core"]);
 }
 
 #[tokio::test]

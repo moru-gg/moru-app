@@ -220,11 +220,14 @@ fn unusable_server_members_are_never_requested_and_lang_still_exports() {
     jar("gamma.jar", &[(legacy_duplicate, r#"{"criteria":{}}"#)]);
 
     let script = dir.path().join("script.json");
-    for version in [None, Some("1.21.1")] {
-        let mut forbidden = vec![
-            "First conflicting advancement",
-            "Second conflicting advancement",
-        ];
+    for version in [None, Some("1.21.3"), Some("1.21.1")] {
+        // Mangchi shows whichever of the two the game takes.
+        let is_shown = version.is_some_and(moru_core::mangchi::runs_in);
+        let mut forbidden = Vec::new();
+        if !is_shown {
+            forbidden.push("First conflicting advancement");
+            forbidden.push("Second conflicting advancement");
+        }
         if version.is_none() {
             forbidden.push("Unique unversioned advancement");
         }
@@ -258,7 +261,7 @@ fn unusable_server_members_are_never_requested_and_lang_still_exports() {
         assert_eq!(done["state"], "completed", "{done}");
         assert_eq!(
             done["stats"]["total_entries"],
-            if version.is_some() { 2 } else { 1 }
+            1 + usize::from(version.is_some()) + 2 * usize::from(is_shown)
         );
         assert_eq!(done["stats"]["failed_entries"], 0);
         let mut unsupported: Vec<_> = done["unsupported_files"]
@@ -268,14 +271,15 @@ fn unusable_server_members_are_never_requested_and_lang_still_exports() {
             .map(|path| path.as_str().unwrap())
             .collect();
         unsupported.sort_unstable();
-        let mut expected = vec![
-            "mods/alpha.jar!/data/trail/advancement/duplicate.json",
-            "mods/beta.jar!/data/trail/advancement/duplicate.json",
-            "mods/gamma.jar!/data/trail/advancements/duplicate.json",
-        ];
-        if version.is_none() {
-            expected.insert(1, "mods/alpha.jar!/data/trail/advancement/unique.json");
+        let mut expected = vec!["mods/gamma.jar!/data/trail/advancements/duplicate.json"];
+        if !is_shown {
+            expected.push("mods/alpha.jar!/data/trail/advancement/duplicate.json");
+            expected.push("mods/beta.jar!/data/trail/advancement/duplicate.json");
         }
+        if version.is_none() {
+            expected.push("mods/alpha.jar!/data/trail/advancement/unique.json");
+        }
+        expected.sort_unstable();
         assert_eq!(unsupported, expected);
         let files = done["export"]["resourcepack_files"].as_array().unwrap();
         assert_eq!(files.len(), 1);

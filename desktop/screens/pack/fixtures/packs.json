@@ -1,0 +1,910 @@
+[
+ {
+  "id": "prominence-2",
+  "name": "Prominence™ II: Hasturian Era",
+  "local_name": "프로미넌스 2",
+  "loader_name": "Fabric",
+  "loader_version": "0.16.9",
+  "minecraft": "1.20.1",
+  "version": "v4.2.0",
+  "newer": "v4.3.0",
+  "played": {
+   "ko": "42시간 15분",
+   "en": "42h 15m"
+  },
+  "art": "art/prominence-2-moru-hero.webp",
+  "icon": "art/prominence-2-fabric-icon.webp",
+  "mod_count": 418,
+  "translations": [
+   {
+    "id": "tr-p2-1",
+    "by": "dalbit_kr",
+    "way": "hand",
+    "model": null,
+    "version": "4.3.0",
+    "note": "4.3.0 퀘스트와 주요 아이템 용어를 손질했어요",
+    "rating": 5,
+    "reviews": 3,
+    "works": 100,
+    "downloads": 90,
+    "date": "2026-12-25",
+    "translated": 98
+   },
+   {
+    "id": "tr-p2-2",
+    "by": "dalbit_kr",
+    "way": "hand",
+    "model": null,
+    "version": "4.2.0",
+    "note": "현재 설치 버전과 맞는 4.2.0 기준 번역",
+    "rating": 4.9,
+    "reviews": 9,
+    "works": 100,
+    "downloads": 523,
+    "date": "2026-12-19",
+    "translated": 97
+   },
+   {
+    "id": "tr-p2-3",
+    "by": "dalbit_kr",
+    "way": "hand",
+    "model": null,
+    "version": "4.1.11",
+    "note": "장비 등급과 퀘스트 이름 통일",
+    "rating": 4.8,
+    "reviews": 25,
+    "works": 92,
+    "downloads": 908,
+    "date": "2026-12-05",
+    "translated": 95
+   },
+   {
+    "id": "tr-p2-4",
+    "by": "solnamu",
+    "way": "ai",
+    "model": "gpt-6-luna",
+    "version": "4.1.12",
+    "note": "4.1.12 추가 모드 위주로 빠르게 번역",
+    "rating": 4,
+    "reviews": 1,
+    "works": 0,
+    "downloads": 153,
+    "date": "2026-12-16",
+    "translated": 91
+   }
+  ],
+  "chosen": "tr-p2-1",
+  "side_by_side": false,
+  "quest_lines": 4820,
+  "lines_left": 1248,
+  "mods_translated": 312,
+  "mods_translatable": 320,
+  "estimate": {
+   "cost": {
+    "ko": "약 140원 (US$0.10)",
+    "en": "about US$0.10"
+   },
+   "time": {
+    "ko": "약 2~3분",
+    "en": "about 2–3 min"
+   },
+   "by": "ChatGPT"
+  },
+  "recent": [
+   {
+    "id": "w-p2-1",
+    "name": "하스투리안 생존",
+    "kind": {
+     "world": "survival"
+    },
+    "last_played": {
+     "ago": 120
+    }
+   },
+   {
+    "id": "w-p2-2",
+    "name": "보스 실험장",
+    "kind": {
+     "world": "creative"
+    },
+    "last_played": {
+     "ago": 4320
+    }
+   },
+   {
+    "id": "s0",
+    "name": "친구 서버 (moru.play)",
+    "kind": {
+     "server": {
+      "players": [
+       3,
+       12
+      ]
+     }
+    },
+    "last_played": {
+     "ago": 7200
+    }
+   }
+  ],
+  "worlds": [
+   {
+    "id": "w-p2-1",
+    "name": "하스투리안 생존",
+    "mode": "survival",
+    "size_mb": 412,
+    "played": 2040,
+    "last_played": {
+     "ago": 120
+    },
+    "backups": 3,
+    "map_lines": 0,
+    "map_translated": false
+   },
+   {
+    "id": "w-p2-2",
+    "name": "보스 실험장",
+    "mode": "creative",
+    "size_mb": 88,
+    "played": 300,
+    "last_played": {
+     "ago": 4320
+    },
+    "backups": 1,
+    "map_lines": 0,
+    "map_translated": false
+   },
+   {
+    "id": "w-p2-3",
+    "name": "Sunken Citadel 모험 맵",
+    "mode": "adventure",
+    "size_mb": 214,
+    "played": 360,
+    "last_played": {
+     "ago": 10080
+    },
+    "backups": 2,
+    "map_lines": 486,
+    "map_translated": false
+   }
+  ],
+  "servers": [
+   {
+    "id": "s0",
+    "name": "친구 서버",
+    "address": "moru.play:25565",
+    "players": [
+     3,
+     12
+    ],
+    "ping": 18,
+    "last_played": {
+     "ago": 7200
+    }
+   },
+   {
+    "id": "s1",
+    "name": "하스투리안 공개 서버",
+    "address": "p2.craft.kr",
+    "players": [
+     24,
+     60
+    ],
+    "ping": 31,
+    "last_played": {
+     "ago": 20160
+    }
+   }
+  ],
+  "screenshots": [
+   {
+    "picture": "art/prominence-2-moru-hero.webp",
+    "name": "대성당 입구",
+    "date": "2026-12-25"
+   },
+   {
+    "picture": "art/prominence-2-fabric-hero.webp",
+    "name": "공허 성채 전경",
+    "date": "2026-12-24"
+   },
+   {
+    "picture": "art/landscapes-reimagined-genesis-hero.webp",
+    "name": "하스투리안 마을",
+    "date": "2026-12-22"
+   },
+   {
+    "picture": "art/aged-hero.webp",
+    "name": "북부 숲 야영지",
+    "date": "2026-12-20"
+   }
+  ],
+  "settings": {
+   "memory": 8,
+   "memory_is_auto": true,
+   "java": "Mojang JRE 17.0.14",
+   "java_is_auto": true,
+   "group": "RPG",
+   "closes_window": true,
+   "account": "AnvilWalker"
+  }
+ },
+ {
+  "id": "craft-to-exile-2",
+  "name": "Craft to Exile 2",
+  "author": "mahjerion",
+  "local_name": "크래프트 투 엑자일 2",
+  "loader_name": "Forge",
+  "loader_version": "47.4.32",
+  "minecraft": "1.20.1",
+  "version": "2.1.4",
+  "newer": null,
+  "played": {
+   "ko": "68시간 40분",
+   "en": "68h 40m"
+  },
+  "art": "art/craft-to-exile-2-hero.webp",
+  "icon": "art/craft-to-exile-2-icon.webp",
+  "mod_count": 398,
+  "translations": [
+   {
+    "id": "tr-cte2-1",
+    "by": "maru_tr",
+    "way": "ai_checked",
+    "model": "gpt-6-luna",
+    "version": "2-2.1.4",
+    "note": "이전 판 용어집을 이어받아 새 퀘스트까지 맞췄어요",
+    "rating": 4.9,
+    "reviews": 74,
+    "works": 97,
+    "downloads": 3005,
+    "date": "2026-12-10",
+    "translated": 97
+   },
+   {
+    "id": "tr-cte2-2",
+    "by": "gureum_mc",
+    "way": "ai",
+    "model": "deepseek-v4-flash",
+    "version": "2-2.0.4",
+    "note": "2.0.4 추가 퀘스트와 아이템 설명 반영",
+    "rating": 4.8,
+    "reviews": 30,
+    "works": 97,
+    "downloads": 1061,
+    "date": "2026-08-14",
+    "translated": 95
+   },
+   {
+    "id": "tr-cte2-3",
+    "by": "byeolbit",
+    "way": "ai",
+    "model": "gemini-2.0-flash",
+    "version": "2-2.0.1",
+    "note": "스킬 툴팁과 상태 이상 이름 정리",
+    "rating": 4.9,
+    "reviews": 14,
+    "works": 100,
+    "downloads": 225,
+    "date": "2026-08-06",
+    "translated": 93
+   }
+  ],
+  "chosen": "tr-cte2-1",
+  "side_by_side": true,
+  "quest_lines": 3544,
+  "lines_left": 2069,
+  "mods_translated": 242,
+  "mods_translatable": 407,
+  "estimate": {
+   "cost": {
+    "ko": "약 210원 (US$0.15)",
+    "en": "about US$0.15"
+   },
+   "time": {
+    "ko": "약 3~5분",
+    "en": "about 3–5 min"
+   },
+   "by": "ChatGPT"
+  },
+  "recent": [
+   {
+    "id": "w-cte-1",
+    "name": "액트 3 하드코어",
+    "kind": {
+     "world": "hardcore"
+    },
+    "last_played": "now"
+   },
+   {
+    "id": "w-cte-2",
+    "name": "빌드 테스트",
+    "kind": {
+     "world": "creative"
+    },
+    "last_played": {
+     "ago": 5760
+    }
+   }
+  ],
+  "worlds": [
+   {
+    "id": "w-cte-1",
+    "name": "액트 3 하드코어",
+    "mode": "hardcore",
+    "size_mb": 640,
+    "played": 3060,
+    "last_played": "now",
+    "backups": 4,
+    "map_lines": 0,
+    "map_translated": false
+   },
+   {
+    "id": "w-cte-2",
+    "name": "빌드 테스트",
+    "mode": "creative",
+    "size_mb": 112,
+    "played": 1020,
+    "last_played": {
+     "ago": 5760
+    },
+    "backups": 1,
+    "map_lines": 0,
+    "map_translated": false
+   },
+   {
+    "id": "w-cte-3",
+    "name": "Exile Arena 커스텀 맵",
+    "mode": "adventure",
+    "size_mb": 185,
+    "played": 240,
+    "last_played": {
+     "ago": 20160
+    },
+    "backups": 2,
+    "map_lines": 612,
+    "map_translated": true
+   }
+  ],
+  "servers": [
+   {
+    "id": "s0",
+    "name": "액트 5 협동 서버",
+    "address": "cte2.moru.play:25565",
+    "players": [
+     6,
+     20
+    ],
+    "ping": 14,
+    "last_played": {
+     "ago": 1440
+    }
+   }
+  ],
+  "screenshots": [
+   {
+    "picture": "shots/rp-cte2-title.png",
+    "name": "타이틀 화면",
+    "date": "2026-12-26"
+   },
+   {
+    "picture": "shots/rp-cte2-items2.png",
+    "name": "상급 재생 물약",
+    "date": "2026-12-26"
+   },
+   {
+    "picture": "shots/rp-cte2-wheel.png",
+    "name": "캐릭터 스탯",
+    "date": "2026-12-26"
+   },
+   {
+    "picture": "shots/rp-cte2-chapters.png",
+    "name": "퀘스트 챕터",
+    "date": "2026-12-26"
+   }
+  ],
+  "settings": {
+   "memory": 10,
+   "memory_is_auto": true,
+   "java": "Mojang JRE 17.0.14",
+   "java_is_auto": true,
+   "group": "RPG",
+   "closes_window": true,
+   "account": "AnvilWalker"
+  }
+ },
+ {
+  "id": "bmc4",
+  "name": "Better MC [FORGE] - BMC4",
+  "local_name": "베터 엠씨 4",
+  "loader_name": "Forge",
+  "loader_version": "47.4.32",
+  "minecraft": "1.20.1",
+  "version": "v61",
+  "newer": null,
+  "played": {
+   "ko": "19시간 05분",
+   "en": "19h 05m"
+  },
+  "art": "art/bmc4-moru-hero.webp",
+  "icon": "art/better-mc-forge-bmc4-icon.webp",
+  "mod_count": 438,
+  "translations": [
+   {
+    "id": "tr-bmc4-1",
+    "by": "kkamang",
+    "way": "ai",
+    "model": "deepseek-v4-flash",
+    "version": "1.20.1 v61",
+    "note": "v61 변경 줄만 이어서 번역했어요",
+    "rating": 4.5,
+    "reviews": 53,
+    "works": 87,
+    "downloads": 1544,
+    "date": "2026-09-12",
+    "translated": 100
+   },
+   {
+    "id": "tr-bmc4-2",
+    "by": "namu_craft",
+    "way": "ai",
+    "model": "gemma-4-26b",
+    "version": "v60",
+    "note": "221,916줄 전체 번역",
+    "rating": 4.4,
+    "reviews": 12,
+    "works": 75,
+    "downloads": 719,
+    "date": "2026-08-03",
+    "translated": 99
+   }
+  ],
+  "chosen": "tr-bmc4-1",
+  "side_by_side": true,
+  "quest_lines": 399,
+  "lines_left": 0,
+  "mods_translated": 220,
+  "mods_translatable": 438,
+  "estimate": {
+   "cost": {
+    "ko": "0원",
+    "en": "US$0"
+   },
+   "time": {
+    "ko": "완료",
+    "en": "done"
+   },
+   "by": "ChatGPT"
+  },
+  "recent": [
+   {
+    "id": "w-bmc4-0",
+    "name": "벚꽃 호수 마을",
+    "kind": {
+     "world": "survival"
+    },
+    "last_played": {
+     "ago": 4320
+    }
+   }
+  ],
+  "worlds": [
+   {
+    "id": "w-bmc4-0",
+    "name": "벚꽃 호수 마을",
+    "mode": "survival",
+    "size_mb": 356,
+    "played": 1140,
+    "last_played": {
+     "ago": 4320
+    },
+    "backups": 1,
+    "map_lines": 0,
+    "map_translated": false
+   }
+  ],
+  "servers": [
+   {
+    "id": "s0",
+    "name": "친구 서버",
+    "address": "play.example.kr",
+    "players": [
+     2,
+     10
+    ],
+    "ping": 22,
+    "last_played": {
+     "ago": 10080
+    }
+   }
+  ],
+  "screenshots": [
+   {
+    "picture": "art/bmc4-moru-hero.webp",
+    "name": "호수 마을",
+    "date": "2026-12-23"
+   }
+  ],
+  "settings": {
+   "memory": 6,
+   "memory_is_auto": false,
+   "java": "Mojang JRE 17.0.14",
+   "java_is_auto": true,
+   "group": "모험",
+   "closes_window": true,
+   "account": "AnvilWalker"
+  }
+ },
+ {
+  "id": "fabulously-optimized",
+  "name": "Fabulously Optimized",
+  "local_name": "패뷸러슬리 옵티마이즈드",
+  "loader_name": "Fabric",
+  "loader_version": "0.19.3",
+  "minecraft": "1.21.1",
+  "version": "13.2.2",
+  "newer": null,
+  "played": {
+   "ko": "8시간 50분",
+   "en": "8h 50m"
+  },
+  "art": "art/fabulously-optimized-hero.webp",
+  "icon": "art/fabulously-optimized-icon.webp",
+  "mod_count": 44,
+  "translations": [
+   {
+    "id": "tr-fo-1",
+    "by": "moru",
+    "way": "ai",
+    "model": "gpt-6-luna",
+    "version": "13.2.2",
+    "note": "3,205줄 (언어 3,143 · 설정 62)",
+    "rating": 5,
+    "reviews": 12,
+    "works": 100,
+    "downloads": 71,
+    "date": "2026-11-18",
+    "translated": 100
+   }
+  ],
+  "chosen": "tr-fo-1",
+  "side_by_side": false,
+  "quest_lines": 0,
+  "lines_left": 0,
+  "mods_translated": 44,
+  "mods_translatable": 44,
+  "estimate": {
+   "cost": {
+    "ko": "0원",
+    "en": "US$0"
+   },
+   "time": {
+    "ko": "완료",
+    "en": "done"
+   },
+   "by": "ChatGPT"
+  },
+  "recent": [
+   {
+    "id": "w-fabulously-optimized-0",
+    "name": "야생 바닐라+",
+    "kind": {
+     "world": "survival"
+    },
+    "last_played": {
+     "ago": 10080
+    }
+   }
+  ],
+  "worlds": [
+   {
+    "id": "w-fabulously-optimized-0",
+    "name": "야생 바닐라+",
+    "mode": "survival",
+    "size_mb": 142,
+    "played": 480,
+    "last_played": {
+     "ago": 10080
+    },
+    "backups": 1,
+    "map_lines": 0,
+    "map_translated": false
+   }
+  ],
+  "servers": [
+   {
+    "id": "s0",
+    "name": "친구 서버",
+    "address": "play.example.kr",
+    "players": [
+     2,
+     10
+    ],
+    "ping": 22,
+    "last_played": {
+     "ago": 10080
+    }
+   }
+  ],
+  "screenshots": [
+   {
+    "picture": "art/fabulously-optimized-hero.webp",
+    "name": "일출 호수",
+    "date": "2026-12-19"
+   }
+  ],
+  "settings": {
+   "memory": 4,
+   "memory_is_auto": true,
+   "java": "Mojang JRE 21.0.13",
+   "java_is_auto": true,
+   "group": "최적화",
+   "closes_window": true,
+   "account": "AnvilWalker"
+  }
+ },
+ {
+  "id": "prominence-2-fabric",
+  "name": "Prominence II: Hasturian Era",
+  "local_name": null,
+  "loader_name": "Fabric",
+  "loader_version": "0.16.9",
+  "minecraft": "1.20.1",
+  "version": "v4.3.0",
+  "newer": null,
+  "played": {
+   "ko": "42시간 15분",
+   "en": "42h 15m"
+  },
+  "art": "art/prominence-2-fabric-hero.webp",
+  "icon": "art/prominence-2-fabric-icon.webp",
+  "mod_count": 465,
+  "translations": [],
+  "chosen": null,
+  "side_by_side": null,
+  "estimate": null,
+  "recent": [],
+  "worlds": [],
+  "servers": [],
+  "screenshots": [
+   {
+    "picture": "art/prominence-2-moru-hero.webp",
+    "name": "대성당 입구",
+    "date": "2026-12-25"
+   },
+   {
+    "picture": "art/prominence-2-fabric-hero.webp",
+    "name": "공허 성채 전경",
+    "date": "2026-12-24"
+   }
+  ],
+  "settings": {
+   "memory": 10,
+   "memory_is_auto": true,
+   "java": "Java 17",
+   "group": null
+  },
+  "author": "ElocinDev",
+  "with_offer": null,
+  "translated": null,
+  "lines": {
+   "done": 29863,
+   "all": 77555
+  },
+  "launcher": "Modrinth App"
+ },
+ {
+  "id": "cobbleverse",
+  "name": "COBBLEVERSE - Pokemon Adventure [Cobblemon]",
+  "local_name": null,
+  "loader_name": "Fabric",
+  "loader_version": "0.16.10",
+  "minecraft": "1.21.1",
+  "version": "1.8.1",
+  "newer": null,
+  "played": {
+   "ko": "42시간 15분",
+   "en": "42h 15m"
+  },
+  "art": "art/cobbleverse-hero.webp",
+  "icon": "art/cobbleverse-icon.webp",
+  "mod_count": 137,
+  "translations": [
+   {
+    "id": "dalbit",
+    "by": "dalbit_kr",
+    "way": null,
+    "model": null,
+    "version": "1.8.1",
+    "note": null,
+    "rating": null,
+    "reviews": null,
+    "works": null,
+    "downloads": null,
+    "date": null,
+    "translated": null,
+    "lines": 40446
+   },
+   {
+    "id": "maru",
+    "by": "maru_tr",
+    "way": null,
+    "model": null,
+    "version": "1.8.1",
+    "note": null,
+    "rating": null,
+    "reviews": null,
+    "works": null,
+    "downloads": null,
+    "date": null,
+    "translated": null,
+    "lines": 40446
+   }
+  ],
+  "chosen": null,
+  "side_by_side": false,
+  "estimate": null,
+  "recent": [],
+  "worlds": [],
+  "servers": [],
+  "screenshots": [
+   {
+    "picture": "art/prominence-2-moru-hero.webp",
+    "name": "대성당 입구",
+    "date": "2026-12-25"
+   },
+   {
+    "picture": "art/prominence-2-fabric-hero.webp",
+    "name": "공허 성채 전경",
+    "date": "2026-12-24"
+   }
+  ],
+  "settings": {
+   "memory": 8,
+   "memory_is_auto": true,
+   "java": "Mojang JRE 17.0.14",
+   "java_is_auto": true,
+   "group": "RPG",
+   "closes_window": true,
+   "account": "AnvilWalker"
+  },
+  "author": "LUMYVERSE",
+  "with_offer": 98,
+  "translated": null,
+  "lines": {
+   "done": 18072,
+   "all": 40175
+  },
+  "launcher": "CurseForge"
+ },
+ {
+  "id": "all-the-mods-10",
+  "name": "All the Mods 10",
+  "local_name": null,
+  "loader_name": "NeoForge",
+  "loader_version": "21.1.172",
+  "minecraft": "1.21.1",
+  "version": "5.4",
+  "newer": null,
+  "played": {
+   "ko": "42시간 15분",
+   "en": "42h 15m"
+  },
+  "art": "art/all-the-mods-10-hero.webp",
+  "icon": "art/all-the-mods-10-icon.webp",
+  "mod_count": 494,
+  "translations": [
+   {
+    "id": "atm",
+    "by": null,
+    "way": null,
+    "model": null,
+    "version": "5.4",
+    "note": null,
+    "rating": null,
+    "reviews": null,
+    "works": null,
+    "downloads": null,
+    "date": null,
+    "translated": null,
+    "lines": null
+   },
+   {
+    "id": "atm-2",
+    "by": null,
+    "way": null,
+    "model": null,
+    "version": "5.4",
+    "note": null,
+    "rating": null,
+    "reviews": null,
+    "works": null,
+    "downloads": null,
+    "date": null,
+    "translated": null,
+    "lines": null
+   }
+  ],
+  "chosen": null,
+  "side_by_side": null,
+  "estimate": null,
+  "recent": [],
+  "worlds": [],
+  "servers": [],
+  "screenshots": [
+   {
+    "picture": "art/prominence-2-moru-hero.webp",
+    "name": "대성당 입구",
+    "date": "2026-12-25"
+   },
+   {
+    "picture": "art/prominence-2-fabric-hero.webp",
+    "name": "공허 성채 전경",
+    "date": "2026-12-24"
+   }
+  ],
+  "settings": {
+   "memory": 8,
+   "memory_is_auto": true,
+   "java": "Mojang JRE 17.0.14",
+   "java_is_auto": true,
+   "group": "RPG",
+   "closes_window": true,
+   "account": "AnvilWalker"
+  },
+  "author": "ATMTeam",
+  "with_offer": null,
+  "translated": null,
+  "lines": {
+   "done": 54667,
+   "all": 189229
+  }
+ },
+ {
+  "id": "backroomsff",
+  "name": "Backrooms: Found Footage",
+  "local_name": null,
+  "loader_name": "Fabric",
+  "loader_version": "0.16.9",
+  "minecraft": "1.20.1",
+  "version": "1.1.8.2",
+  "newer": null,
+  "played": {
+   "ko": "42시간 15분",
+   "en": "42h 15m"
+  },
+  "art": "art/backroomsff-hero.webp",
+  "icon": "art/backroomsff-icon.webp",
+  "mod_count": 0,
+  "translations": [],
+  "chosen": null,
+  "side_by_side": null,
+  "estimate": null,
+  "recent": [],
+  "worlds": [],
+  "servers": [],
+  "screenshots": [
+   {
+    "picture": "art/prominence-2-moru-hero.webp",
+    "name": "대성당 입구",
+    "date": "2026-12-25"
+   },
+   {
+    "picture": "art/prominence-2-fabric-hero.webp",
+    "name": "공허 성채 전경",
+    "date": "2026-12-24"
+   }
+  ],
+  "settings": {
+   "memory": 8,
+   "memory_is_auto": true,
+   "java": "Mojang JRE 17.0.14",
+   "java_is_auto": true,
+   "group": "RPG",
+   "closes_window": true,
+   "account": "AnvilWalker"
+  },
+  "author": "onr23",
+  "with_offer": null,
+  "translated": null
+ }
+]

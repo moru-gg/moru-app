@@ -82,6 +82,24 @@ info:
     that leads outside its folder or a decompression bomb answers 400 with
     `refused` beside `error` (RefusedUpload) and is deleted from storage.
     Every translation the app exports passes.
+    Since app 3.0 a `resource_pack` may bring the words in pictures too: a
+    `moru.pictures.json` at its top says how to draw them over the player's
+    own pictures (PictureRecipes), and nothing of the pictures themselves is
+    uploaded. An older app sends none; a server that doesn't know the file
+    leaves it where it is, as the game does.
+    Contract v12 is additive: GET /api/packs/{id} says what a published
+    translation is, how large its files are and where its modpack can be
+    had, for the launcher that a link on moru.gg has opened.
+    Contract v13 is additive: a modpack's translation may bring its texts in
+    the form moru's game mod reads (file kind `moru_json`, ModpackTexts)
+    beside its archives. The site then hands them on as they are and takes
+    no archive apart for the mod. They hold all the archives do, and what no
+    archive has a place for: text inside a mod's code, and text the game
+    knows only by what it says. The archives stay what people download by
+    hand and lose nothing. `stats_v2.mangchi_only` says how many lines show
+    with the mod alone. An older app sends none of it, and its archives are
+    read as before; a server before v13 answers 400
+    `unknown file kind: moru_json`.
     Every `source_lang` / `target_lang` / `lang` / `source` locale is one of
     the locales Minecraft ships (any language to any other; the server keeps
     the list from the game's pack.mcmeta, currently 145 codes from 26.3,
@@ -89,8 +107,8 @@ info:
     subtags such as `be_latn`, `zlm_arab`); unknown codes get 400, and the
     source and target of one translation must differ. Before v8 only ko_kr,
     ja_jp, zh_cn and zh_tw were accepted as targets.
-  version: "0.11.0"
-  x-contract-version: 11
+  version: "0.13.0"
+  x-contract-version: 13
 servers:
   - url: "https://moru.gg"
 paths:
@@ -105,13 +123,16 @@ paths:
         calls are rejected with 401.
         Files sharing a group share one translations/{uuid} prefix.
         Ungrouped files share a separate prefix, as before. Without groups
-        the maximum is six files; with any group the maximum is 200 and
+        the maximum is seven files; with any group the maximum is 200 and
         only archive kinds are allowed. A `moru_lock` file (at most 64 MB,
         ungrouped only) is presigned as translations/{uuid}/moru.lock next to
         the archives of the same request. A `map_patch` (v11; gzip, at most
         5 MB, ungrouped only) is presigned as
         translations/{uuid}/map_patch.moru-map; its PUT carries
-        `Content-Type: application/gzip`.
+        `Content-Type: application/gzip`. A `moru_json` (v13; gzip, at most
+        16 MB, ungrouped only) is presigned as
+        translations/{uuid}/moru.json.gz next to the archives of the same
+        request, and its PUT carries `Content-Type: application/gzip` too.
         A URL takes one PUT body of exactly the `size` asked for, with the
         content type of its kind (application/zip for archives,
         application/json for a lock); storage answers 403 to anything else.
@@ -142,6 +163,7 @@ paths:
                           - resource_pack_bilingual
                           - overrides_bilingual
                           - moru_lock
+                          - moru_json
                           - map_patch
                         description: >
                           overrides = plain text override files layered onto
@@ -201,6 +223,10 @@ paths:
         without one leaves the pack without a lock. `stats_v2` is stored
         whole with the version (model names in maker form) and fills the
         pack's token, cost and duration columns.
+        v13: a modpack may bring a `moru_json`, from the same upload-url
+        request as its `resource_pack` and `overrides`. It counts for as long
+        as the translation has these very archives: once one of them is
+        replaced, the site reads the archives again.
       security: [{ apiToken: [] }]
       requestBody:
         required: true
@@ -226,6 +252,27 @@ paths:
         "401": { description: authentication required, including anonymous desktop mod registrations }
         "403":
           description: pack_id is not owned by the caller
+  /api/packs/{id}:
+    get:
+      summary: A published translation, its files and where its modpack can be had (v12)
+      description: >
+        Unauthenticated, and counts nothing. The translation page of a modpack
+        opens the launcher with
+        `moru://pack/<modrinth|ftb|curseforge>/<project>/<id>`: the first of
+        the three that the answer has, that project's number, and the
+        translation's. The link holds nothing else; the launcher asks here for
+        the rest. The 200 is edge-cached for five minutes, so its counters can
+        be that old. A server before v12 answers 405. Fields may be added.
+      security: []
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PublishedPack" }
+        "404": { description: no such translation }
+        "410": { description: it was taken down }
   /api/packs/{id}/lock:
     get:
       summary: The moru.lock uploaded with a published pack (v8)
@@ -539,7 +586,8 @@ paths:
         mod's `resource_pack` has a `moru.lock` at its top, with the rows of
         its own files: a digest of the source text beside each translation,
         and neither the modpack nor the model. A server that doesn't read it
-        leaves it where it is, as the game does.
+        leaves it where it is, as the game does. Since app 3.0 it may have
+        a `moru.pictures.json` there too (PictureRecipes).
       security: [{ apiToken: [] }]
       requestBody:
         required: true
@@ -901,11 +949,20 @@ paths:
         Unauthenticated. The 200 is edge-cached for a few minutes; the GitHub
         lookup behind it is cached for an hour in each server instance, one
         release list serving both this feed and the download page. Describes
-        the newest published release (not a draft or prerelease) of the app's
-        GitHub repository with major version 2 or later that has signed
-        updater bundles. An app whose `current` version is a prerelease
-        (2.0.0-beta.1) gets the newest release or prerelease instead, so a
-        beta moves on to the next beta or to the release after it. Versions
+        the release an app at version `current` goes to next, one of the
+        published ones of the app's GitHub repository with major version 2 or
+        later and signed updater bundles. Drafts never count, prereleases only
+        for a `current` that is a prerelease of the same major version
+        (3.0.0-beta.1): it moves on to the next beta or to the release after
+        it, and nobody else hears of one. A release needn't have files for
+        every system, `current` doesn't say which one is asking, and the
+        answer has one version for all of them. So of the releases that are
+        the newest for some system it is the oldest that is newer than
+        `current`; an app that has taken that step asks again and is told the
+        next. There is nothing to install for an app whose system is missing
+        here or whose version is no older. For a `current` of 2.x a release of
+        3.0 or later comes without its darwin platforms: moru 3 needs macOS
+        12, and nothing here says how old the asking system is. Versions
         compare by semver precedence (2.0.0-beta.9 < 2.0.0-beta.10 < 2.0.0),
         so a v1 bridge release published later never wins. A platform appears
         only with both its bundle and the bundle's `.sig`, each a download of
@@ -956,12 +1013,25 @@ components:
             kind: { type: string, description: the file kind as sent }
             reason:
               type: string
-              enum: [program, path, encrypted, bomb, format, size, missing]
+              enum: [program, path, encrypted, bomb, format, size, missing, pictures]
               description: >
                 format = another kind of archive or no gzip file; size = over
                 the limit of its kind; missing = nothing was uploaded under the
-                key.
-            path: { type: [string, "null"], description: "the file inside the archive, null when it is the archive itself" }
+                key; pictures = its `moru.pictures.json` breaks a rule of
+                PictureRecipes, and `error` says which. Of a `moru_json`:
+                format = no gzipped JSON object, or something in it is not of
+                the type ModpackTexts has there; path = a namespace, page or
+                file that leads elsewhere; bomb = more than 32 MB unpacked;
+                pictures = a recipe breaks a rule. The same registration
+                without the `moru_json` is taken then.
+            path:
+              type: [string, "null"]
+              description: >
+                The file inside the archive, null when it is the archive itself.
+                With `pictures` the picture the recipe is for,
+                `<namespace>/<path>` or its path in the game's folder, or
+                `moru.pictures.json` when it is about all of them. Of a
+                `moru_json` the place in it, `mods.create.lang.<key>`.
     CurseForgeSearchResult:
       type: object
       properties:
@@ -1179,6 +1249,78 @@ components:
         source: { type: string }
         target: { type: string }
         pack_id: { type: string, description: pack whose accepted correction produced it }
+    PublishedPack:
+      type: object
+      required: [id, kind, url, name, name_ko, author, icon, cover, game_versions, loader, curseforge, modrinth, ftb, source_lang, target_lang, modpack_version, by, uploader, updated_at, entries, downloads, reviews, files]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [modpack, mod], description: what was translated }
+        url: { type: string, format: uri, description: the translation's page }
+        name: { type: string, description: the modpack's or mod's name }
+        name_ko: { type: string, nullable: true, description: 'what Korean players call it, where the site knows' }
+        author: { type: string, nullable: true, description: who made the modpack or mod }
+        icon: { type: string, format: uri, nullable: true, description: its icon at CurseForge }
+        cover:
+          type: string
+          format: uri
+          nullable: true
+          description: >
+            The scene on the modpack's page, a WebP 1344 px wide; null for a
+            mod. The address changes when the picture does.
+        game_versions:
+          type: array
+          items: { type: string }
+          description: >
+            Newest first, and only for showing: the translation's own where
+            the uploader gave them, else every one its modpack or mod had.
+            Which one is played is in the modpack's files.
+        loader: { type: string, nullable: true, enum: [forge, neoforge, fabric, quilt] }
+        curseforge:
+          type: object
+          nullable: true
+          required: [project, file]
+          properties:
+            project: { type: integer }
+            file: { type: integer, nullable: true, description: 'the file it was made from; uploads of modpacks have never said' }
+        modrinth:
+          type: object
+          nullable: true
+          required: [project]
+          properties:
+            project: { type: string, description: 'its id (EGs3lC8D), which stays when its short name changes' }
+        ftb:
+          type: object
+          nullable: true
+          required: [pack]
+          properties:
+            pack: { type: integer }
+        source_lang: { type: string, example: en_us }
+        target_lang: { type: string, example: ko_kr }
+        modpack_version: { type: string, description: 'the version it was made for, as uploaded' }
+        by: { type: string, enum: [hand, model] }
+        uploader: { type: string, nullable: true, description: the name on its page; null when it was uploaded without an account }
+        updated_at: { type: string, format: date-time }
+        entries: { type: integer, nullable: true }
+        downloads: { type: integer }
+        reviews:
+          type: object
+          nullable: true
+          description: null while there is none
+          required: [count, works, stars]
+          properties:
+            count: { type: integer, minimum: 1 }
+            works: { type: integer, description: how many of them say that it works }
+            stars: { type: number, minimum: 1, maximum: 5, description: 'their average, to one decimal' }
+        files:
+          type: array
+          description: The plain archives as /api/packs/{id}/download hands them out by `kind`
+          items:
+            type: object
+            required: [kind, size, sha256]
+            properties:
+              kind: { type: string, enum: [resource_pack, overrides] }
+              size: { type: integer, nullable: true, description: 'in bytes; null, as is sha256, until the site has read the file' }
+              sha256: { type: string, nullable: true, pattern: '^[0-9a-f]{64}$' }
     TranslationPackCreate:
       type: object
       required: [modpack_name, target_lang, files, stats, engine_version]
@@ -1219,6 +1361,7 @@ components:
                   - resource_pack_bilingual
                   - overrides_bilingual
                   - moru_lock
+                  - moru_json
                 description: >
                   One entry per uploaded archive; at most one per kind. The
                   `_bilingual` kinds are optional - registering only
@@ -1230,7 +1373,11 @@ components:
                   variant with `?variant=plain|bilingual` (absent = plain).
                   v8 `moru_lock` is the run's lock file, not an archive: at
                   least one archive must come with it, and it does not carry
-                  forward to later versions.
+                  forward to later versions. Since app 3.0 `resource_pack`
+                  may have a `moru.pictures.json` at its top
+                  (PictureRecipes); the bilingual one doesn't get it.
+                  v13 `moru_json` is a modpack's texts for the game mod
+                  (ModpackTexts), not an archive either.
               object_key: { type: string }
               size:
                 type: integer
@@ -1243,6 +1390,189 @@ components:
           description: which compiled DSPy artifact produced this pack
         stats: { $ref: "#/components/schemas/PackStats" }
         stats_v2: { $ref: "#/components/schemas/StatsV2" }
+    PictureRecipes:
+      type: object
+      description: >
+        `moru.pictures.json` at the top of a plain `resource_pack`: JSON in
+        UTF-8, at most 8 MB. It says how to draw the words in pictures in the
+        target language, over the pictures the player has installed. A
+        registration with a recipe that breaks a rule below is refused
+        (RefusedUpload, reason `pictures`). Fields that are not listed here
+        are ignored. `pictures` and `files` have at most 2000 recipes
+        together. A translation without any picture leaves the file out.
+      required: [version]
+      properties:
+        version: { const: 1 }
+        pictures:
+          type: object
+          description: >
+            By namespace, then by the picture's path under
+            `assets/<namespace>/`. The game takes only such paths, and no `..`
+            or empty step may be in one.
+          additionalProperties:
+            type: object
+            propertyNames: { pattern: '^[a-z0-9_./-]{1,200}\.png$' }
+            additionalProperties: { $ref: "#/components/schemas/PictureRecipe" }
+        files:
+          type: object
+          description: >
+            Pictures in the game's folder that belong to no namespace, by their
+            path there in lower case, with `/`.
+          propertyNames: { maxLength: 204, example: config/fancymenu/assets/exit.png }
+          additionalProperties: { $ref: "#/components/schemas/PictureRecipe" }
+    PictureRecipe:
+      type: object
+      required: [of, pieces]
+      properties:
+        of:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+          description: sha256 of the original PNG file; the recipe is used for no other
+        coarse: { type: boolean, default: false, description: single pixels show in the picture }
+        pieces:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: "#/components/schemas/PicturePiece" }
+    PicturePiece:
+      type: object
+      description: Lettering of one look - a heading, a paragraph, a name.
+      required: [box, color, was]
+      properties:
+        box:
+          type: array
+          items: { type: number }
+          minItems: 4
+          maxItems: 4
+          description: >
+            Left, top, right and bottom in thousandths of the picture. A tilted
+            piece is measured upright, turned about its middle.
+        angle: { type: number, default: 0, description: degrees counter-clockwise }
+        align: { type: string, default: left, description: "left, center or right" }
+        role: { type: string, default: words, description: "words, title, name, code, number or unsure" }
+        face: { type: string, description: "the kind of lettering: pixel, sans, condensed, rounded, serif, blackletter, hand, brush, block" }
+        weight: { type: string, description: "regular, bold or black" }
+        color: { type: string, pattern: "^#[0-9a-fA-F]{6}$" }
+        outline: { type: [string, "null"], description: "a line around the letters, as #rrggbb" }
+        depth: { type: [string, "null"], description: "a shadow or the side of raised letters, as #rrggbb" }
+        was:
+          type: string
+          maxLength: 4000
+          description: >
+            The original with an `x` for every letter and digit of any script,
+            its spaces, line breaks and signs as they are. Any other letter or
+            digit gets the upload refused: the original's words stay with the
+            player.
+        text:
+          type: string
+          maxLength: 4000
+          description: >
+            The translation. Without it the piece stays as it is, and so do the
+            pieces that stand with it as one block. The same as `was`: its
+            pixels stay, and the others may change.
+    ModpackTexts:
+      type: object
+      description: >
+        v13, `moru.json.gz`: a modpack's translation in the form moru's game
+        mod reads, gzipped JSON in UTF-8, at most 16 MB and unpacked 32. The
+        original is never in it, only hashes of it. What is not listed here is
+        ignored, by the mod as well.
+      properties:
+        game: { type: string, example: 1.20.1, description: the Minecraft version it was made for }
+        mods:
+          type: object
+          description: By namespace.
+          propertyNames: { pattern: "^[a-z0-9_.-]{1,64}$" }
+          additionalProperties:
+            type: object
+            properties:
+              lang:
+                type: object
+                description: >
+                  By language key. `moru.<mod>.<hash>` is text inside the
+                  mod's code, or what the mod says from a server; the key
+                  names its original, so its rows don't. A line made of
+                  coloured parts has one for each of its texts, under the name
+                  moru.lock has for it: `key[1].text`.
+                additionalProperties: { $ref: "#/components/schemas/TextRows" }
+              pages:
+                type: object
+                description: >
+                  Whole guide pages by their path under `assets/<namespace>/`,
+                  where Patchouli, GuideME, Oracle Index and the like look for
+                  them in the target language. A page in another place is left
+                  out.
+                additionalProperties: { type: string }
+              pictures: { $ref: "#/components/schemas/RecipeLists" }
+        quests:
+          type: object
+          description: >
+            By the keys of FTB Quests' own language files, with `.<n>` for the
+            lines of a list: `quest.0A1B2C3D4E5F6071.quest_desc.0`. Of a list
+            with a translated line all lines with words are here, also those
+            that stay the same. Before Minecraft 1.13 an id is the eight
+            digits of the quest's file, in lower case.
+          additionalProperties: { $ref: "#/components/schemas/TextRows" }
+        shown:
+          type: object
+          description: Text the game has no key for, by the hash of its original.
+          propertyNames: { pattern: "^[0-9a-f]{16}$" }
+          additionalProperties: { type: string }
+        words:
+          type: object
+          description: >
+            Which of `shown` are a single word, by where the game reads them
+            from a datapack: advancement = titles and descriptions of
+            advancements, item = names and lore given to items, said = what
+            functions say. A word may as well be a name somebody gave, so the
+            mod takes it nowhere else. On the signs of a building one word is
+            known by the line above or below it: under sign are the hashes of
+            two such lines with a line break between them, and `shown` has each
+            by itself. A place the mod doesn't know is ignored.
+          additionalProperties:
+            type: array
+            items: { type: string, pattern: "^[0-9a-f]{16}$" }
+          example: { advancement: ["9f0c1b2a3d4e5f60"] }
+        files:
+          type: object
+          description: >
+            Such text whose original nobody noted, by the file in the game's
+            folder (in lower case) and its place there. The app knows its
+            originals and needs none of this.
+          additionalProperties:
+            type: object
+            additionalProperties: { type: string }
+        pictures: { $ref: "#/components/schemas/RecipeLists" }
+        own:
+          type: object
+          description: >
+            Guide pages of mods that the modpack changed itself, by namespace.
+            They stay with the modpack; all others are also for people who
+            only have the mod.
+          additionalProperties: { type: array, items: { type: string } }
+    TextRows:
+      type: array
+      minItems: 1
+      maxItems: 8
+      description: Translations of one line, the first that fits what is installed counts.
+      items:
+        type: array
+        minItems: 1
+        maxItems: 3
+        prefixItems:
+          - { type: string, description: the translation }
+          - { type: [string, "null"], pattern: "^[0-9a-f]{16}$", description: "xxh3-64 of the original, as moru.lock has it" }
+          - { const: 1, description: it goes over the translation the mod itself carries }
+        example: [["축", "9f0c1b2a3d4e5f60"]]
+    RecipeLists:
+      type: object
+      description: >
+        Recipes by the picture's path, as in PictureRecipes, but a list for
+        each: one recipe for every original, at most eight.
+      additionalProperties:
+        type: array
+        maxItems: 8
+        items: { $ref: "#/components/schemas/PictureRecipe" }
     MapTranslationCreate:
       type: object
       required: [target_lang]
@@ -1388,6 +1718,15 @@ components:
             failed: { type: integer }
             pending: { type: integer }
             coverage_percent: { type: number }
+        mangchi_only:
+          type: object
+          description: >
+            v13: translated lines that only show with moru's game mod, because
+            neither a resource pack nor a file of the game has a place for
+            them, by kind: code = text inside a mod's code, names = names in
+            settings of people's own.
+          additionalProperties: { type: integer, minimum: 0 }
+          example: { code: 1102, names: 14 }
         files:
           type: object
           properties:

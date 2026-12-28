@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use super::*;
-use crate::archive::{NewMember, write_zip};
+use crate::archive::{Archive, NewMember, write_zip};
 
 fn write(path: &Path, text: &str) {
     fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -104,6 +104,291 @@ fn zipped_packs_are_read_in_place() {
         assert_eq!(file.file_type, "resourcepacks");
         assert_eq!(file.entries.as_ref().unwrap()["smoke.key"], "Hello");
     }
+}
+
+fn paths(result: &ScanResult) -> Vec<&str> {
+    let files = result.translation_files.iter();
+    files.map(|file| file.input_path.as_str()).collect()
+}
+
+/// Global Packs has its packs in the folders of its config, each of which may
+/// be a pack itself. A zipped data pack is read like an unpacked one.
+#[test]
+fn packs_are_read_wherever_global_packs_looks_for_them() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path();
+    const POWER: &str = "data/trail/powers/swift.json";
+    write(
+        &modpack.join("config/global_packs.toml"),
+        "[datapacks]\nrequired = [\"datapacks/\", \"own/\", \"../outside/\"]\noptional = [\"datapacks/extra/\"]\n",
+    );
+    for pack in ["own/One", "global_packs/required_data/Two", "own"] {
+        write(
+            &modpack.join(pack).join(POWER),
+            r#"{"name": "Swift", "description": "Runs"}"#,
+        );
+    }
+    for pack in [
+        "datapacks/extra/Three.zip",
+        "own/Four.zip",
+        "unknown/Five.zip",
+    ] {
+        zip(
+            &modpack.join(pack),
+            &[
+                (POWER, r#"{"name": "Swift"}"#),
+                ("data/trail/recipe/a.json", "{}"),
+                ("assets/trail/lang/en_us.json", LANG),
+            ],
+        );
+    }
+    let result = scan(modpack, &[]);
+    assert_eq!(
+        paths(&result).into_iter().collect::<BTreeSet<_>>(),
+        BTreeSet::from([
+            "global_packs/required_data/Two/data/trail/powers/swift.json",
+            "own/data/trail/powers/swift.json",
+            "own/One/data/trail/powers/swift.json",
+            "own/Four.zip!/data/trail/powers/swift.json",
+            "datapacks/extra/Three.zip!/data/trail/powers/swift.json",
+        ])
+    );
+    assert_eq!(result.source_only_files.len(), 5);
+}
+
+/// `kubegroovy/assets` lies over the mods as `kubejs/assets` does.
+#[test]
+fn a_script_mods_own_language_files_count_for_every_mod() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path();
+    zip(
+        &modpack.join("mods/lantern.jar"),
+        &[(
+            "assets/lantern/lang/en_us.json",
+            r#"{"a": "Lamp", "b": "Oil"}"#,
+        )],
+    );
+    write(
+        &modpack.join("kubegroovy/assets/lantern/lang/ko_kr.json"),
+        r#"{"a": "등불"}"#,
+    );
+    write(
+        &modpack.join("kubegroovy/assets/pack/lang/en_us.json"),
+        r#"{"pack.title": "The Pack"}"#,
+    );
+    let result = scan(modpack, &[]);
+    let mods = pair_for(&result, "mods/lantern.jar!/assets/lantern/lang/en_us.json");
+    assert_eq!(result.target_entries(mods)["a"], "등불");
+    pair_for(&result, "kubegroovy/assets/pack/lang/en_us.json");
+}
+
+/// The mods a mod brings in its own jar.
+#[test]
+fn language_files_of_jars_in_a_jar_are_read() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path();
+    let jar = |members: &[(&str, &str)]| {
+        let path = tmp.path().join("nested.jar");
+        zip(&path, members);
+        std::fs::read(path).unwrap()
+    };
+    let wick = jar(&[
+        (
+            "assets/wick/lang/en_us.json",
+            r#"{"item.wick.wick": "Wick"}"#,
+        ),
+        (
+            "assets/wick/lang/ko_kr.json",
+            r#"{"item.wick.wick": "심지"}"#,
+        ),
+        (
+            "assets/wick/lang/de_de.json",
+            r#"{"item.wick.wick": "Docht"}"#,
+        ),
+        ("data/wick/advancement/a.json", "{}"),
+    ]);
+    let tags = jar(&[(
+        "assets/c/lang/en_us.json",
+        r#"{"tag.item.c.ingots": "Ingots"}"#,
+    )]);
+    pack(
+        &modpack.join("mods/lantern.jar"),
+        &[
+            ("assets/lantern/lang/en_us.json", LANG.as_bytes()),
+            ("META-INF/jarjar/wick-1.2.jar", &wick),
+            ("META-INF/jars/tags.jar", &tags),
+        ],
+    );
+    let cache = tempfile::tempdir().unwrap();
+    let options = ScanOptions {
+        cache_dir: Some(cache.path().to_owned()),
+    };
+    let scanner = Scanner::new("en_us", "ko_kr", &[]);
+    let (first, _) = scanner.scan_with(modpack, &options).unwrap();
+    let (result, timings) = scanner.scan_with(modpack, &options).unwrap();
+    assert_eq!((timings.archives_cached, &result), (1, &first));
+
+    let inside = "mods/lantern.jar!/META-INF/jarjar/wick-1.2.jar!/assets/wick/lang";
+    assert_eq!(
+        paths(&result),
+        [
+            "mods/lantern.jar!/assets/lantern/lang/en_us.json".to_owned(),
+            format!("{inside}/en_us.json"),
+            format!("{inside}/ko_kr.json"),
+            // Recipe viewers say what a tag is called.
+            "mods/lantern.jar!/META-INF/jars/tags.jar!/assets/c/lang/en_us.json".to_owned(),
+        ]
+    );
+    let source = format!("{inside}/en_us.json");
+    let pair = pair_for(&result, &source);
+    assert_eq!(
+        result
+            .source_entries(pair)
+            .unwrap()
+            .into_iter()
+            .collect::<Vec<_>>(),
+        [("item.wick.wick".to_owned(), "Wick".to_owned())]
+    );
+    assert_eq!(result.target_entries(pair)["item.wick.wick"], "심지");
+    assert_eq!(result.source_file(pair).category, "Mod: Wick");
+    let text = crate::archive::read_path(modpack, &source).unwrap();
+    assert!(String::from_utf8(text).unwrap().contains("Wick"));
+}
+
+/// Of a pack that works, a player misses nothing in most of what can't be read.
+#[test]
+fn only_a_file_somebody_would_read_counts_as_unread() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path();
+    let chest =
+        |name: &str| format!(r#"{{"pools": [{{"entries": [{{"functions": [{name}]}}]}}]}}"#);
+    let named = r#"{"function": "minecraft:set_name", "name": "Old
+Sword"},,"#;
+    zip(
+        &modpack.join("mods/tower-1.0.jar"),
+        &[
+            (
+                "fabric.mod.json",
+                r#"{"schemaVersion": 1, "id": "tower", "version": "1.0", "name": "Old Tower"}"#,
+            ),
+            ("assets/tower/lang/en_us.json", r#"{"tower.name": "Tower"}"#),
+            (
+                "assets/tower/lang/pt_br.json",
+                r#"{"tower.name": "Torre" "x": 1}"#,
+            ),
+            (
+                "assets/tower/lang/ko_kr.json",
+                r#"{"tower.name": "탑" "x": 1}"#,
+            ),
+            ("assets/empty/lang/en_us.json", " \n"),
+            ("data/tower/origins/placeholder.txt", "Keeps the folder"),
+            ("data/tower/loot_tables/chests/loose.json", &chest(named)),
+            (
+                "data/tower/loot_tables/chests/broken.json",
+                r#"{"pools": [{"rolls" 1}]}"#,
+            ),
+        ],
+    );
+    write(
+        &modpack.join("kubejs/assets/tconstruct/book/encyclopedia/sections/tools.json"),
+        r#"[{"name": "pickaxe", "type": "mantle:text", "data": "tools/pickaxe.json"}]"#,
+    );
+    let result = scan(modpack, &[]);
+    let unread: Vec<_> = result
+        .unread()
+        .map(|(file, _, name)| (file.input_path.as_str(), name))
+        .collect();
+    assert_eq!(
+        unread,
+        [(
+            "mods/tower-1.0.jar!/data/tower/loot_tables/chests/broken.json",
+            Some("Old Tower")
+        )]
+    );
+    let loose = pair_for(
+        &result,
+        "mods/tower-1.0.jar!/data/tower/loot_tables/chests/loose.json",
+    );
+    let texts = result.source_entries(loose).unwrap();
+    assert_eq!(texts.values().collect::<Vec<_>>(), ["Old\nSword"]);
+}
+
+/// The game takes the newest of several copies of a mod: the one the pack has
+/// by itself, not what another mod brought along.
+#[test]
+fn a_mods_own_jar_owns_its_lines_and_not_the_copy_in_another() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path();
+    let old = tmp.path().join("old.jar");
+    zip(
+        &old,
+        &[
+            (
+                "assets/wick/lang/en_us.json",
+                r#"{"a": "Wick", "old": "Gone"}"#,
+            ),
+            ("assets/wick/lang/ko_kr.json", r#"{"a": "옛 심지"}"#),
+        ],
+    );
+    let old = fs::read(old).unwrap();
+    for name in ["a-lantern.jar", "z-lantern.jar"] {
+        pack(
+            &modpack.join("mods").join(name),
+            &[("META-INF/jars/wick.jar", &old)],
+        );
+    }
+    zip(
+        &modpack.join("mods/wick.jar"),
+        &[
+            (
+                "assets/wick/lang/en_us.json",
+                r#"{"a": "Wick", "b": "Oil"}"#,
+            ),
+            ("assets/wick/lang/ko_kr.json", r#"{"a": "심지"}"#),
+        ],
+    );
+    let result = scan(modpack, &[]);
+    let lines = |path: &str| {
+        let pair = pair_for(&result, path);
+        let source = result.source_entries(pair).unwrap();
+        (
+            source.into_keys().collect::<Vec<_>>(),
+            result.target_entries(pair),
+        )
+    };
+    let (own, target) = lines("mods/wick.jar!/assets/wick/lang/en_us.json");
+    assert_eq!(own, ["a", "b"]);
+    assert_eq!(target["a"], "심지");
+    let copy = |jar: &str| {
+        lines(&format!(
+            "mods/{jar}!/META-INF/jars/wick.jar!/assets/wick/lang/en_us.json"
+        ))
+        .0
+    };
+    assert_eq!(copy("a-lantern.jar"), ["old"]);
+    assert_eq!(copy("z-lantern.jar"), Vec::<String>::new());
+}
+
+/// Apotheosis has pages in a folder called like the one of a mod's recipes.
+#[test]
+fn a_books_pages_are_read_whatever_their_folder_is_called() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path();
+    let page = "data/apotheosis/patchouli_books/chronicle/en_us/entries/recipes/a.json";
+    zip(
+        &modpack.join("mods/apotheosis.jar"),
+        &[
+            (page, r#"{"name": "Haste"}"#),
+            (
+                "data/apotheosis/recipes/patchouli_books/b.json",
+                r#"{"name": "No page"}"#,
+            ),
+        ],
+    );
+    assert_eq!(
+        paths(&scan(modpack, &[])),
+        [format!("mods/apotheosis.jar!/{page}")]
+    );
 }
 
 #[test]
@@ -254,6 +539,36 @@ fn mod_jar(path: &Path, mod_id: Option<&str>, metadata: &str, namespace: Option<
     zip(path, &members);
 }
 
+/// A line break in a string, and the list of an old mod inside an object.
+#[test]
+fn a_mod_is_known_by_what_its_loader_reads() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("lantern.jar");
+    for (file, about) in [
+        (
+            "fabric.mod.json",
+            "{\"id\": \"lantern\", \"name\": \"Lantern\", \"description\": \"Lights\nthe way\"}",
+        ),
+        (
+            "quilt.mod.json",
+            "{\"quilt_loader\": {\"id\": \"lantern\", \"metadata\": {\"name\": \"Lantern\", \
+             \"description\": \"Lights\nthe way\"}}}",
+        ),
+        (
+            "mcmod.info",
+            "{\"modListVersion\": 2, \"modList\": [{\"modid\": \"lantern\", \"name\": \"Lantern\", \
+             \"description\": \"Lights\nthe way\"}]}",
+        ),
+    ] {
+        zip(&path, &[(file, about)]);
+        let mut jar = Archive::open(&path).unwrap();
+        let named = BTreeMap::from([("lantern".to_owned(), Some("Lantern".to_owned()))]);
+        assert_eq!(declared_mods(&mut jar), named, "{file}");
+        let declared = code_text::declared_mod(&mut jar);
+        assert_eq!(declared, Some(("lantern".to_owned(), None)), "{file}");
+    }
+}
+
 #[test]
 fn no_blacklist_scans_every_mod() {
     let tmp = tempfile::tempdir().unwrap();
@@ -400,6 +715,20 @@ fn metadata_less_jar_falls_back_to_asset_namespace_and_spelling_is_relaxed() {
         .collect();
     assert_eq!(ids, set(&["clumps", "entityculling"]));
     assert_eq!(namespaces(&result, true), set(&["sodiumdynamiclights"]));
+}
+
+/// It lies among the mods of every pack that it shows a translation in.
+#[test]
+fn the_mod_that_shows_the_translations_is_not_translated() {
+    let dir = tempfile::tempdir().unwrap();
+    let modpack = dir.path().join("pack");
+    for id in ["mangchi", "create"] {
+        let jar = modpack.join(format!("mods/{id}.jar"));
+        mod_jar(&jar, Some(id), "fabric", None);
+    }
+    let result = scan(&modpack, &[]);
+    assert_eq!(namespaces(&result, true), set(&["create"]));
+    assert_eq!(result.mods.len(), 1);
 }
 
 #[test]
@@ -747,7 +1076,10 @@ fn active_layer_owns_duplicate_sources_and_optional_keys_cannot_shadow_it() {
     }
     assert!(result.source_entries(another).unwrap().is_empty());
     assert_eq!(result.source_entries(high).unwrap()["shared"], "High name");
-    assert_eq!(result.target_entries(high)["shared"], "사람 번역");
+    assert!(
+        !result.target_entries(high).contains_key("shared"),
+        "that is the name it had in the jar"
+    );
     let unused_korean = result.target_entries(unused);
     assert_eq!(unused_korean.len(), 1);
     assert_eq!(unused_korean["optional"], "따로 번역된 선택 키");
@@ -790,20 +1122,28 @@ fn legacy_lang_uses_a_target_only_pack_in_the_launcher_directory() {
 }
 
 #[test]
-fn an_explicit_config_pack_id_does_not_merge_unrelated_config_tables() {
+fn packs_of_a_loader_are_on_whatever_the_options_say_but_not_the_tables_of_settings() {
     let tmp = tempfile::tempdir().unwrap();
     let modpack = tmp.path();
     zip(
         &modpack.join("mods/demo.jar"),
-        &[("assets/demo/lang/en_us.json", r#"{"a":"Apple","b":"Book"}"#)],
+        &[(
+            "assets/demo/lang/en_us.json",
+            r#"{"a":"Apple","b":"Book","c":"Club"}"#,
+        )],
     );
     zip(
         &modpack.join("config/openloader/resources/Korean.zip"),
-        &[("assets/demo/lang/ko_kr.json", r#"{"a":"사과"}"#)],
+        &[("assets/demo/lang/ko_kr.json", r#"{"a":"사과","b":"책"}"#)],
+    );
+    let silent = "config/openloader/resources/Silent/assets/demo/lang";
+    write(
+        &modpack.join(silent).join("ko_kr.json"),
+        r#"{"b":"공책","c":"곤봉"}"#,
     );
     write(
-        &modpack.join("config/openloader/resources/Unselected/assets/demo/lang/ko_kr.json"),
-        r#"{"b":"꺼진 번역"}"#,
+        &modpack.join(silent).join("en_us.json"),
+        r#"{"a":"Orange"}"#,
     );
     write(
         &modpack.join("config/demo/lang/en_us.json"),
@@ -818,10 +1158,104 @@ fn an_explicit_config_pack_id_does_not_merge_unrelated_config_tables() {
     let result = scan(modpack, &[]);
     let jar = pair_for(&result, "mods/demo.jar!/assets/demo/lang/en_us.json");
     let config = pair_for(&result, "config/demo/lang/en_us.json");
+    assert_eq!(
+        result
+            .source_entries(jar)
+            .unwrap()
+            .keys()
+            .collect::<Vec<_>>(),
+        ["b", "c"]
+    );
     let jar_korean = result.target_entries(jar);
-    assert_eq!(jar_korean.len(), 1);
-    assert_eq!(jar_korean["a"], "사과");
+    assert_eq!(jar_korean["b"], "공책");
+    assert_eq!(jar_korean["c"], "곤봉");
+    let silent = pair_for(&result, &format!("{silent}/en_us.json"));
+    assert_eq!(result.source_entries(silent).unwrap()["a"], "Orange");
+    assert!(!result.target_entries(silent).contains_key("a"));
     assert_eq!(result.target_entries(config)["a"], "설정");
+}
+
+#[test]
+fn a_mod_inside_a_mod_has_lines_of_its_own() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path();
+    let jar = |members: &[(&str, &[u8])]| {
+        let members: Vec<NewMember<'_>> = members
+            .iter()
+            .map(|(name, data)| NewMember {
+                name,
+                data,
+                deflate: true,
+            })
+            .collect();
+        write_zip(&members).unwrap()
+    };
+    let deepest = jar(&[("assets/deep/lang/en_us.json", br#"{"deep":"Too deep"}"#)]);
+    let library = jar(&[
+        (
+            "assets/library/lang/en_us.json",
+            br#"{"map":"World map","pin":"Pin"}"#,
+        ),
+        (
+            "assets/library/lang/ko_kr.json",
+            r#"{"map":"세계 지도"}"#.as_bytes(),
+        ),
+        ("META-INF/jars/deepest.jar", &deepest),
+    ]);
+    let outer = jar(&[
+        ("assets/outer/lang/en_us.json", br#"{"outer":"Outer"}"#),
+        ("META-INF/jarjar/library.jar", &library),
+    ]);
+    fs::create_dir(modpack.join("mods")).unwrap();
+    fs::write(modpack.join("mods/outer.jar"), outer).unwrap();
+    let result = scan(modpack, &[]);
+    let path = "mods/outer.jar!/META-INF/jarjar/library.jar!/assets/library/lang/en_us.json";
+    let pair = pair_for(&result, path);
+    assert_eq!(result.source_entries(pair).unwrap().len(), 2);
+    assert_eq!(result.target_entries(pair)["map"], "세계 지도");
+    assert_eq!(result.all_translation_pairs().count(), 2);
+    let read = archive::read_path(modpack, path).unwrap();
+    assert!(read.starts_with(br#"{"map""#));
+}
+
+#[test]
+fn a_pack_inside_a_mod_does_not_say_what_the_mod_calls_a_thing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path();
+    zip(
+        &modpack.join("mods/coins.jar"),
+        &[
+            (
+                "assets/coins/lang/en_us.json",
+                r#"{"tab":"Coins","mint":"Mint"}"#,
+            ),
+            (
+                "RupeePack/assets/coins/lang/en_us.json",
+                r#"{"tab":"Rupees","green":"Green Rupee"}"#,
+            ),
+            (
+                "assets/coins/old/assets/coins/lang/en_us.json",
+                r#"{"tab":"Pennies"}"#,
+            ),
+        ],
+    );
+    let result = scan(modpack, &[]);
+    let lines = |path: &str| {
+        let lines = result.source_entries(pair_for(&result, path)).unwrap();
+        lines.into_iter().collect::<Vec<_>>()
+    };
+    let line = |key: &str, text: &str| (key.to_owned(), text.to_owned());
+    assert_eq!(
+        lines("mods/coins.jar!/assets/coins/lang/en_us.json"),
+        [line("tab", "Coins"), line("mint", "Mint")]
+    );
+    assert_eq!(
+        lines("mods/coins.jar!/RupeePack/assets/coins/lang/en_us.json"),
+        [line("green", "Green Rupee")]
+    );
+    // The mod opens this one itself, and no translation gets into it.
+    let own = "mods/coins.jar!/assets/coins/old/assets/coins/lang/en_us.json";
+    assert!(result.file(own).is_none());
 }
 
 fn fixture() -> std::path::PathBuf {
@@ -1225,124 +1659,293 @@ fn control_is_distinct_from_invalid_input_or_an_unparseable_file() {
     assert!(scan.file(path).unwrap().parse_error.is_some());
 }
 
-const BOOK_PAGE: &str =
-    r#"{"text":"The captain went down to the seabed at dawn and has not come back up."}"#;
+/// The sample mod whose code has text, by the name `id` and as `version`.
+fn code_jar(path: &Path, id: &str, version: &str) {
+    code_jar_with(path, id, version, |class| class);
+}
 
-fn class_jar(path: &Path, version: &str) {
-    let class = crate::jar::class_file::fixtures::literal_class(&[BOOK_PAGE, "pages"]);
-    let toml = format!("[[mods]]\nmodId=\"books\"\nversion=\"{version}\"\n");
-    let data = write_zip(&[
-        NewMember {
-            name: "META-INF/mods.toml",
-            data: toml.as_bytes(),
+/// The same with its class changed.
+fn code_jar_with(path: &Path, id: &str, version: &str, change: impl Fn(Vec<u8>) -> Vec<u8>) {
+    const SAMPLE: &[u8] = include_bytes!("../../tests/fixtures/code/sample.jar");
+    let mut zip = Archive::from_bytes(SAMPLE.to_vec()).unwrap();
+    let toml = format!("[[mods]]\nmodId=\"{id}\"\nversion=\"{version}\"\n");
+    let mut files = vec![("META-INF/mods.toml".to_owned(), toml.into_bytes())];
+    for name in [
+        "assets/sample/lang/en_us.json",
+        "META-INF/jarjar/inner.jar",
+        "sample/Shown.class",
+    ] {
+        let data = zip.read(name).unwrap().unwrap();
+        let is_class = name.ends_with(".class");
+        files.push((name.to_owned(), if is_class { change(data) } else { data }));
+    }
+    let members: Vec<NewMember> = files
+        .iter()
+        .map(|(name, data)| NewMember {
+            name,
+            data,
             deflate: true,
-        },
-        NewMember {
-            name: "assets/books/lang/en_us.json",
-            data: br#"{"item.books.log": "Logbook"}"#,
-            deflate: true,
-        },
-        NewMember {
-            name: "com/example/books/Pages.class",
-            data: &class,
-            deflate: true,
-        },
-    ])
-    .unwrap();
+        })
+        .collect();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
-    fs::write(path, data).unwrap();
+    fs::write(path, write_zip(&members).unwrap()).unwrap();
 }
 
 #[test]
-fn hardcoded_text_is_read_once_and_kept_with_the_jar_record() {
+fn text_in_code_is_in_the_language_file_a_mod_has_whatever_its_capitals() {
+    let root = tempfile::tempdir().unwrap();
+    code_jar(&root.path().join("mods/sample.jar"), "Sample", "2.0");
+    let result = scan(root.path(), &[]);
+    let of_the_mod =
+        |file: &&TranslationFile| file.input_path.starts_with("mods/sample.jar!/assets");
+    let tables: Vec<_> = result.translation_files.iter().filter(of_the_mod).collect();
+    let [table] = tables[..] else {
+        panic!("one language file, not {}", tables.len());
+    };
+    assert_eq!(
+        table.input_path,
+        "mods/sample.jar!/assets/sample/lang/en_us.json"
+    );
+    let mut keys = table.entries.as_ref().unwrap().keys();
+    assert!(keys.any(|key| key.starts_with("moru.Sample.")));
+}
+
+#[test]
+fn a_mod_with_capitals_in_its_name_has_a_folder_the_game_reads() {
+    let root = tempfile::tempdir().unwrap();
+    code_jar(&root.path().join("mods/old.jar"), "InfernalMobs", "1.7");
+    let result = scan(root.path(), &[]);
+    let table = result.file("mods/old.jar!/assets/infernalmobs/lang/en_us.json");
+    let mut keys = table.unwrap().entries.as_ref().unwrap().keys();
+    assert!(keys.all(|key| key.starts_with("moru.InfernalMobs.")));
+    let of_code = |file: &&TranslationFile| {
+        let mut keys = file.entries.iter().flat_map(|entries| entries.keys());
+        keys.any(|key| key.starts_with("moru.InfernalMobs."))
+    };
+    assert_eq!(result.translation_files.iter().filter(of_code).count(), 1);
+}
+
+/// Some mods still have the file of an older game beside the one that is read.
+#[test]
+fn text_in_code_goes_to_the_file_that_the_game_reads() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("mods/sample.jar");
+    code_jar(&path, "sample", "2.0");
+    let mut jar = Archive::open(&path).unwrap();
+    let read = "assets/sample/lang/en_us.json";
+    let mut files = ["META-INF/mods.toml", read, "sample/Shown.class"]
+        .map(|name| (name, jar.read(name).unwrap().unwrap()))
+        .to_vec();
+    drop(jar);
+    files.push(("assets/sample/lang/en_us.lang", b"old.title=Old\n".to_vec()));
+    let members: Vec<NewMember> = files
+        .iter()
+        .map(|(name, data)| NewMember {
+            name,
+            data,
+            deflate: true,
+        })
+        .collect();
+    fs::write(&path, write_zip(&members).unwrap()).unwrap();
+    let result = scan(root.path(), &[]);
+    let file = result.file(&format!("mods/sample.jar!/{read}")).unwrap();
+    let mut keys = file.entries.as_ref().unwrap().keys();
+    assert!(keys.any(|key| key.starts_with("moru.sample.")));
+}
+
+#[test]
+fn text_in_code_is_looked_for_once_and_kept_with_the_jar_record() {
     let root = tempfile::tempdir().unwrap();
     let cache = tempfile::tempdir().unwrap();
-    let jar = root.path().join("mods/books-2.0.jar");
-    class_jar(&jar, "2.0");
-    zip(
-        &root.path().join("mods/plain.jar"),
-        &[("assets/plain/lang/en_us.json", LANG)],
-    );
+    let jar = root.path().join("mods/sample-2.0.jar");
+    code_jar(&jar, "sample", "2.0");
     let options = ScanOptions {
         cache_dir: Some(cache.path().into()),
     };
-    let plain = Scanner::new("en_us", "ko_kr", &[]);
-    let classes = Scanner::new("en_us", "ko_kr", &[]).with_hardcoded_text(true);
-    let scan = |scanner: &Scanner| {
-        scanner
+    let scan = || {
+        Scanner::new("en_us", "ko_kr", &[])
             .scan_controlled(root.path(), &options, &|| false, &|_| {})
             .unwrap()
     };
+    let coupled = "Only Minecarts can be coupled";
+    let has =
+        |scan: &ScanResult, sought: &str| scan.code[0].texts.iter().any(|text| text.text == sought);
 
-    // A scan that does not read classes reports nothing and caches no verdict.
-    let (without, _) = scan(&plain);
-    assert!(without.hardcoded.is_empty());
-    // The next one reads classes from the cached archive and keeps the verdict.
-    let (found, timing) = scan(&classes);
-    assert_eq!(timing.archives_cached, 2);
-    assert_eq!(found.hardcoded.len(), 1);
-    let books = &found.hardcoded[0];
+    let (found, _) = scan();
+    let mods: Vec<_> = found
+        .code
+        .iter()
+        .map(|found| (&*found.id, found.version.as_deref(), &*found.jar))
+        .collect();
     assert_eq!(
-        (
-            books.mod_id.as_str(),
-            books.jar.as_str(),
-            books.version.as_deref(),
-            books.count
-        ),
-        ("books", "mods/books-2.0.jar", Some("2.0"), 1)
+        mods,
+        [
+            ("sample", Some("2.0"), "mods/sample-2.0.jar"),
+            (
+                "inner",
+                Some("0.3"),
+                "mods/sample-2.0.jar!/META-INF/jarjar/inner.jar"
+            ),
+        ]
     );
-    assert_eq!(
-        books.strings[0].text,
-        "The captain went down to the seabed at dawn and has not come back up."
-    );
-    // Everything else matches a scan that never looked at classes.
-    assert_eq!(
-        ScanResult {
-            hardcoded: Vec::new(),
-            ..found.clone()
-        },
-        without
-    );
+    assert!(has(&found, coupled));
 
-    // A hit answers from the record: an edited verdict comes back as written.
+    // What is known comes from the record, as it is written there.
     let record = cache_record(
         cache.path(),
-        &ScanCache::key("mods/books-2.0.jar", Stamp::of(&jar).unwrap()),
+        &ScanCache::key("mods/sample-2.0.jar", Stamp::of(&jar).unwrap()),
     );
     let stored = fs::read_to_string(&record).unwrap();
-    assert!(stored.contains("seabed"));
-    fs::write(&record, stored.replace("seabed", "harbour")).unwrap();
-    let (again, timing) = scan(&classes);
-    assert_eq!(timing.archives_cached, 2);
-    assert!(again.hardcoded[0].strings[0].text.contains("harbour"));
-    // A scan without classes ignores a kept verdict.
-    assert!(scan(&plain).0.hardcoded.is_empty());
-
-    // A new jar is read again.
-    class_jar(&jar, "2.1");
-    let (changed, timing) = scan(&classes);
+    assert!(stored.contains(coupled));
+    fs::write(&record, stored.replace(coupled, "From the record")).unwrap();
+    let (again, timing) = scan();
     assert_eq!(timing.archives_cached, 1);
-    assert_eq!(changed.hardcoded[0].version.as_deref(), Some("2.1"));
-    assert!(changed.hardcoded[0].strings[0].text.contains("seabed"));
+    assert!(has(&again, "From the record"));
+
+    // A new jar is looked through again.
+    code_jar(&jar, "sample", "2.1");
+    let (changed, timing) = scan();
+    assert_eq!(timing.archives_cached, 0);
+    assert_eq!(changed.code[0].version.as_deref(), Some("2.1"));
+    assert!(has(&changed, coupled));
+}
+
+/// Some mods hide the whole script of a film. It is found, but nobody
+/// translates it before somebody chooses it.
+#[test]
+fn a_text_longer_than_any_screen_is_a_row_only_for_who_asks() {
+    const COUPLED: &str = "Only Minecarts can be coupled";
+    let long = "The bee, of course, flies anyway. ".repeat(160);
+    // A text in a class is its length and its letters behind a 1.
+    let constant = |text: &str| {
+        let length = (text.len() as u16).to_be_bytes();
+        [&[1], &length[..], text.as_bytes()].concat()
+    };
+    let root = tempfile::tempdir().unwrap();
+    code_jar_with(
+        &root.path().join("mods/sample.jar"),
+        "sample",
+        "1.0",
+        |class| {
+            let before = constant(COUPLED);
+            let at = class
+                .windows(before.len())
+                .position(|bytes| bytes == before);
+            let (start, rest) = class.split_at(at.unwrap());
+            [start, &constant(&long), &rest[before.len()..]].concat()
+        },
+    );
+    let key = code_text::key("sample", &long);
+    let scan = |chosen: Option<&String>| {
+        Scanner::new("en_us", "ko_kr", &[])
+            .with_long_texts(chosen.cloned())
+            .scan(root.path())
+            .unwrap()
+    };
+    let is_row = |scan: &ScanResult| {
+        scan.all_translation_pairs().any(|pair| {
+            let (rows, _) = scan.lane_entries(pair, &|| false).unwrap().unwrap();
+            rows.contains_key(&key)
+        })
+    };
+    let found = scan(None);
+    let known: Vec<String> = found.long_texts().map(|(key, ..)| key).collect();
+    assert_eq!(known, [key.as_str()]);
+    assert!(!is_row(&found));
+    assert!(
+        !found
+            .scenes
+            .iter()
+            .any(|scene| scene.rows.iter().any(|row| row.key == key))
+    );
+    assert!(is_row(&scan(Some(&key))));
+}
+
+/// They are lines of the mod like any other: beside its own, with the
+/// translation a pack already has for them, and once for a mod that several
+/// jars bring along.
+#[test]
+fn text_in_code_is_among_the_rows_of_its_mod() {
+    let root = tempfile::tempdir().unwrap();
+    code_jar(&root.path().join("mods/sample.jar"), "sample", "1.0");
+    code_jar(&root.path().join("mods/also.jar"), "sample", "1.0");
+    let key = |id, text| code_text::key(id, text);
+    let coupled = key("sample", "Only Minecarts can be coupled");
+    let translated = serde_json::json!({ coupled.clone(): "광산 수레끼리만 이을 수 있어요" });
+    zip(
+        &root.path().join("resourcepacks/korean.zip"),
+        &[
+            ("pack.mcmeta", "{}"),
+            ("assets/sample/lang/ko_kr.json", &translated.to_string()),
+        ],
+    );
+    write(
+        &root.path().join("options.txt"),
+        "resourcePacks:[\"vanilla\",\"file/korean.zip\"]\n",
+    );
+    let (scan, _) = Scanner::new("en_us", "ko_kr", &[])
+        .scan_controlled(root.path(), &ScanOptions::default(), &|| false, &|_| {})
+        .unwrap();
+    let mut rows: Vec<(String, String, String)> = Vec::new();
+    let mut existing = Entries::new();
+    for pair in scan.all_translation_pairs() {
+        let (source, target) = scan.lane_entries(pair, &|| false).unwrap().unwrap();
+        rows.extend(
+            source
+                .into_iter()
+                .map(|(key, text)| (pair.source_path.clone(), key, text)),
+        );
+        existing.extend(target);
+    }
+    let of = |sought: &str| {
+        let mut found = rows.iter().filter(|(_, key, _)| key == sought);
+        let row = found.next().unwrap_or_else(|| panic!("{sought}"));
+        assert!(found.next().is_none(), "{sought} twice");
+        (row.0.as_str(), row.2.as_str())
+    };
+    // The mod has a file for it already; the one inside has none.
+    assert!(
+        of("sample.title")
+            .0
+            .ends_with(".jar!/assets/sample/lang/en_us.json")
+    );
+    assert_eq!(of(&coupled).0, of("sample.title").0);
+    assert_eq!(of(&key("sample", "Speed: %s%% RPM")).1, "Speed: %s%% RPM");
+    let (file, text) = of(&key("inner", "Said by the inner mod"));
+    assert!(file.ends_with("!/META-INF/jarjar/inner.jar!/assets/inner/lang/en_us.json"));
+    assert_eq!(text, "Said by the inner mod");
+    assert_eq!(
+        existing.get(&coupled).map(String::as_str),
+        Some("광산 수레끼리만 이을 수 있어요")
+    );
+    // A setting's explanation is nobody's to pay for.
+    assert!(!rows.iter().any(|(_, _, text)| text == "How fast trains go"));
+
+    let scene = scan
+        .scenes
+        .iter()
+        .find(|scene| scene.rows.iter().any(|row| row.key == coupled))
+        .unwrap();
+    assert_eq!(scene.about, "Text in the code of the mod sample");
+    assert_eq!(scene.notes[0], "in Shown");
+    assert_eq!(scene.rows.len(), scene.notes.len());
 }
 
 #[test]
-fn hardcoded_reading_stops_with_the_scan() {
+fn looking_through_code_stops_with_the_scan() {
     let root = tempfile::tempdir().unwrap();
-    class_jar(&root.path().join("mods/books.jar"), "1.0");
+    code_jar(&root.path().join("mods/sample.jar"), "sample", "1.0");
     let reading = std::sync::atomic::AtomicBool::new(false);
-    let stopped = Scanner::new("en_us", "ko_kr", &[])
-        .with_hardcoded_text(true)
-        .scan_controlled(
-            root.path(),
-            &ScanOptions::default(),
-            &|| reading.load(Ordering::Relaxed),
-            &|p| {
-                if p.phase == ScanPhase::Read {
-                    reading.store(true, Ordering::Relaxed);
-                }
-            },
-        );
+    let stopped = Scanner::new("en_us", "ko_kr", &[]).scan_controlled(
+        root.path(),
+        &ScanOptions::default(),
+        &|| reading.load(Ordering::Relaxed),
+        &|p| {
+            if p.phase == ScanPhase::Read {
+                reading.store(true, Ordering::Relaxed);
+            }
+        },
+    );
     assert!(matches!(stopped, Err(ControlledScanError::Interrupted)));
 }
 
@@ -1408,10 +2011,10 @@ fn a_mods_own_target_files_leave_only_the_lines_they_lack() {
                 "assets/forest/lang/en_us.json",
                 r#"{"block.oak":"Oak","block.root":"Root"}"#,
             ),
-            // Hand-edited: a comment, a link and a trailing comma at once.
+            // Hand-edited: a comment and a link.
             (
                 "assets/forest/lang/ko_kr.json",
-                "{\n  // https://example.net/forest\n  \"block.oak\": \"참나무 // 숲\",\n  \"block.root\": \"뿌리\",\n}",
+                "{\n  // https://example.net/forest\n  \"block.oak\": \"참나무 // 숲\",\n  \"block.root\": \"뿌리\"\n}",
             ),
             (
                 "assets/forest_extra/lang/en_us.json",
@@ -1436,6 +2039,97 @@ fn a_mods_own_target_files_leave_only_the_lines_they_lack() {
     ));
     assert_eq!(partial["item.map"], "지도");
     assert!(!partial.contains_key("item.key"));
+}
+
+/// The game shows none of it, so the mod is still to translate. A mistake in
+/// the English file is no reason to leave the mod out.
+#[test]
+fn a_file_of_the_target_language_the_game_refuses_translates_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = &tmp.path().join("pack");
+    let page = |name: &str| {
+        format!(r#"{{"name": "{name}", "icon": "a:b", "category": "a:c", "pages": []"#)
+    };
+    let lines = "assets/gears/lang";
+    let book = "assets/gears/patchouli_books/guide";
+    zip(
+        &modpack.join("mods/gears.jar"),
+        &[
+            (
+                &format!("{lines}/en_us.json"),
+                r#"{"cog": "Cogwheel", "shaft": "Shaft",}"#,
+            ),
+            (
+                &format!("{lines}/ko_kr.json"),
+                r#"{"cog": "톱니바퀴", "shaft": "축",}"#,
+            ),
+            (
+                &format!("{book}/en_us/entries/a.json"),
+                &(page("First steps") + "}"),
+            ),
+            (
+                &format!("{book}/ko_kr/entries/a.json"),
+                &(page("첫걸음") + ",}"),
+            ),
+            (
+                &format!("{book}/en_us/entries/b.json"),
+                &(page("The mill") + "}"),
+            ),
+            (
+                &format!("{book}/ko_kr/entries/b.json"),
+                &(page("방앗간") + "}"),
+            ),
+        ],
+    );
+    // Nothing at all is no language file either, and a pack nobody has put on
+    // takes nothing from the others.
+    zip(
+        &modpack.join("mods/empty.jar"),
+        &[
+            ("assets/empty/lang/en_us.json", r#"{"a": "One"}"#),
+            ("assets/empty/lang/ko_kr.json", "\n"),
+            ("assets/blank/lang/ja_jp.json", r#"{"a": "一",}"#),
+        ],
+    );
+    zip(
+        &modpack.join("resourcepacks/Off.zip"),
+        &[("assets/off/lang/ko_kr.json", r#"{"a": "하나",}"#)],
+    );
+    // One comma too few, and every other line is as somebody wrote it.
+    zip(
+        &modpack.join("mods/belts.jar"),
+        &[
+            (
+                "assets/belts/lang/en_us.json",
+                r#"{"belt": "Belt", "chain": "Chain", "drive": "Drive", "list": "List"}"#,
+            ),
+            (
+                "assets/belts/lang/ko_kr.json",
+                "{\n  \"belt\": \"벨트\"\n  \"chain\": \"사슬\",\n  \"drive\": \"Drive\",\n  \"list\": [\"목록\"]\n}",
+            ),
+        ],
+    );
+    let options = ScanOptions {
+        cache_dir: Some(tmp.path().join("cache")),
+    };
+    // The second time out of the cache.
+    for _ in 0..2 {
+        let scanner = Scanner::new("en_us", "ko_kr", &[]);
+        let (result, _) = scanner.scan_with(modpack, &options).unwrap();
+        assert_eq!(result.unread().count(), 0);
+        assert!(result.passed_over.iter().eq(["belts", "empty", "gears"]));
+        let belts = pair_for(&result, "mods/belts.jar!/assets/belts/lang/en_us.json");
+        let there: Vec<_> = result.target_entries(belts).values().cloned().collect();
+        assert_eq!(there, ["벨트", "사슬"]);
+        let of = |path: &str| {
+            let pair = pair_for(&result, &format!("mods/gears.jar!/{path}"));
+            let source = result.source_entries(pair).unwrap();
+            (source.len(), result.target_entries(pair).len())
+        };
+        assert_eq!(of(&format!("{lines}/en_us.json")), (2, 0));
+        assert_eq!(of(&format!("{book}/en_us/entries/a.json")), (1, 0));
+        assert_eq!(of(&format!("{book}/en_us/entries/b.json")), (1, 1));
+    }
 }
 
 #[test]
@@ -1482,6 +2176,63 @@ fn target_lines_in_always_on_folders_count_for_the_mods_they_translate() {
     ));
     assert_eq!(legacy["item.demo.wand.name"], "지팡이");
     assert!(!legacy.contains_key("item.demo.rod.name"));
+}
+
+#[test]
+fn a_thing_a_modpack_calls_otherwise_is_translated_by_its_new_name() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path();
+    zip(
+        &modpack.join("mods/demo.jar"),
+        &[
+            (
+                "assets/demo/lang/en_us.json",
+                r#"{"axe":"Fluix Axe","ore":"Quartz Ore","ram":"Mountain Ram"}"#,
+            ),
+            (
+                "assets/demo/lang/ko_kr.json",
+                r#"{"axe":"플루익스 도끼","ore":"석영 광석"}"#,
+            ),
+        ],
+    );
+    let pack = "kubejs/assets/demo/lang/en_us.json";
+    write(
+        &modpack.join(pack),
+        r#"{"axe":"Shimmer Axe","ore":"Quartz Ore"}"#,
+    );
+    let result = scan(modpack, &[]);
+    let lines = |path: &str| {
+        let lane = result.lane_entries(pair_for(&result, path), &|| false);
+        lane.unwrap().unwrap()
+    };
+    let (source, existing) = lines(pack);
+    assert_eq!(source["axe"], "Shimmer Axe");
+    assert!(!existing.contains_key("axe"), "that is the old name");
+    assert_eq!(existing["ore"], "석영 광석");
+    let (source, _) = lines("mods/demo.jar!/assets/demo/lang/en_us.json");
+    assert_eq!(source.keys().collect::<Vec<_>>(), ["ram"]);
+}
+
+#[test]
+fn the_games_own_lines_in_a_resource_pack_are_not_translated_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path();
+    let mut lines = vanilla::lang_file("en_us").unwrap();
+    lines.insert("menu.quit".to_owned(), "Back to the Desk".to_owned());
+    zip(
+        &modpack.join("resourcepacks/Menu.zip"),
+        &[(
+            "assets/minecraft/lang/en_us.json",
+            &serde_json::to_string(&lines).unwrap(),
+        )],
+    );
+    options(&modpack.join("options.txt"), &["file/Menu.zip"]);
+    let result = scan(modpack, &[]);
+    let kept = source_entries(
+        &result,
+        "resourcepacks/Menu.zip!/assets/minecraft/lang/en_us.json",
+    );
+    assert_eq!(kept.keys().collect::<Vec<_>>(), ["menu.quit"]);
 }
 
 #[test]
@@ -1584,6 +2335,16 @@ fn guide_pages_already_in_the_target_language_are_not_work() {
             ),
         ],
     );
+    zip(
+        &modpack.join("mods/mi.jar"),
+        &[
+            (
+                "assets/mi/mi_guidebook/index.md",
+                "---\nnavigation:\n  title: Start\n---\n\nAll about steam.\n",
+            ),
+            ("assets/mi/sounds/sources.md", "Recorded at home.\n"),
+        ],
+    );
     let result = scan(&modpack, &[]);
     let work: BTreeSet<&str> = result
         .source_only_files
@@ -1594,11 +2355,62 @@ fn guide_pages_already_in_the_target_language_are_not_work() {
         work,
         BTreeSet::from([
             "mods/ae2.jar!/assets/ae2/ae2guide/config/channels.md",
+            "mods/mi.jar!/assets/mi/mi_guidebook/index.md",
             "mods/oritech.jar!/assets/oracle_index/books/oritech/content/_meta.json",
         ])
     );
     assert!(result.paired_files.is_empty());
     assert!(result.target_only_files.is_empty());
+    let there = result.translated_pages();
+    let there = there.map(|(page, theirs)| [&*page.input_path, &*theirs.input_path]);
+    assert_eq!(
+        there.collect::<Vec<_>>(),
+        [
+            [
+                "mods/ae2.jar!/assets/ae2/ae2guide/index.md",
+                "mods/ae2.jar!/assets/ae2/ae2guide/_ko_kr/index.md",
+            ],
+            [
+                "mods/oritech.jar!/assets/oracle_index/books/oritech/content/motor.mdx",
+                "mods/oritech.jar!/assets/oracle_index/books/oritech/translated/ko_kr/content/motor.mdx",
+            ],
+        ]
+    );
+}
+
+/// The game opens the page on top, whichever the scan came to first.
+#[test]
+fn a_guide_page_the_pack_rewrote_is_the_one_to_translate() {
+    const PAGE: &str = "assets/ae2/ae2guide/index.md";
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path();
+    zip(
+        &modpack.join("mods/ae2.jar"),
+        &[
+            (PAGE, "# Start\n\nHello world.\n"),
+            ("assets/ae2/ae2guide/channels.md", "Cables.\n"),
+        ],
+    );
+    zip(
+        &modpack.join("resourcepacks/Off.zip"),
+        &[(PAGE, "# Not selected\n")],
+    );
+    write(
+        &modpack.join("kubejs").join(PAGE),
+        "# Start here\n\nWelcome to the pack.\n",
+    );
+    let work = || {
+        let result = scan(modpack, &[]);
+        let pairs = result.source_only_files.into_iter();
+        pairs.map(|pair| pair.source_path).collect::<BTreeSet<_>>()
+    };
+    let own = format!("kubejs/{PAGE}");
+    let other = "mods/ae2.jar!/assets/ae2/ae2guide/channels.md".to_owned();
+    assert_eq!(work(), BTreeSet::from([own, other.clone()]));
+
+    options(&modpack.join("options.txt"), &["file/Off.zip"]);
+    let selected = format!("resourcepacks/Off.zip!/{PAGE}");
+    assert_eq!(work(), BTreeSet::from([selected, other]));
 }
 
 /// `lines` in letters of five by seven dots, each two pixels wide, on grey.
@@ -1694,6 +2506,8 @@ fn pictures_a_player_reads_are_found_and_no_others() {
             ("assets/a/font/default.json", font),
             ("assets/a/textures/item/sword.png", &words),
             ("assets/a/textures/gui/broken.png", b"PNG"),
+            ("assets/a/ae2guide/pic/screen.png", &words),
+            ("assets/a/ae2guide/_es_es/pic/screen.png", &words),
         ],
     );
     // The pack's own are few and drawn in every style: somebody looks at all
@@ -1713,10 +2527,11 @@ fn pictures_a_player_reads_are_found_and_no_others() {
             pictures(&result),
             [
                 "mods/a.jar!/assets/a/textures/gui/title.png",
+                "mods/a.jar!/assets/a/ae2guide/pic/screen.png",
                 "config/fancymenu/assets/exit.png",
             ]
         );
-        let [title, exit] = &result.textures[..] else {
+        let [title, _, exit] = &result.textures[..] else {
             unreachable!()
         };
         assert_eq!((title.width, title.height), (160, 64));
@@ -1724,6 +2539,60 @@ fn pictures_a_player_reads_are_found_and_no_others() {
         assert_eq!(result.mods[0].name.as_deref(), Some("Anvil"));
     }
     assert!(scan(&modpack, &[]).textures.is_empty());
+}
+
+#[test]
+fn a_picture_that_quests_or_menus_name_counts_wherever_it_is() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path().join("modpack");
+    let plain = scenery(320, 64);
+    pack(
+        &modpack.join("mods/ours.jar"),
+        &[
+            ("fabric.mod.json", br#"{"id": "ours-of-them"}"#),
+            ("assets/ours/textures/text/notice.png", &plain),
+            ("assets/ours/textures/text/nobody_names_it.png", &plain),
+            ("assets/ours/textures/text/small.png", &scenery(32, 32)),
+            ("assets/ours/textures/text/moving.png", &plain),
+            ("assets/ours/textures/text/moving.png.mcmeta", b"{}"),
+            ("assets/ours/textures/item/coin.png", &plain),
+        ],
+    );
+    write(
+        &modpack.join("config/ftbquests/quests/chapters/start.snbt"),
+        r#"{ id: "1", images: [
+            { image: "ours:textures/text/notice.png" }
+            { image: "ours:textures/text/small.png" }
+            { image: "ours:textures/text/moving.png" }
+            { image: "ours:textures/item/coin.png" }
+        ] }"#,
+    );
+    write(
+        &modpack.join("kubejs/assets/questtexts/lang/en_us.json"),
+        r#"{"a.image0": "{image:ours:textures/pages/icons/map.png width:100}"}"#,
+    );
+    let map = "kubejs/assets/ours/textures/pages/icons/map.png";
+    put(&modpack.join(map), &plain);
+    write(
+        &modpack.join("config/fancymenu/customization/title.txt"),
+        "type = fancymenu_layout\nelement {\n  source = [source:local]/menu data/icons/Exit.png\n}\n",
+    );
+    put(&modpack.join("menu data/icons/Exit.png"), &plain);
+    let options = ScanOptions {
+        cache_dir: Some(tmp.path().join("cache")),
+    };
+    let expected = [
+        map,
+        "menu data/icons/Exit.png",
+        "mods/ours.jar!/assets/ours/textures/text/notice.png",
+    ];
+    // Read, and then kept from before; and the same when somebody translates.
+    for _ in 0..2 {
+        let (result, _) = with_pictures().scan_with(&modpack, &options).unwrap();
+        assert_eq!(pictures(&result), expected);
+        let scan = with_pictures().scan_controlled(&modpack, &options, &|| false, &|_| {});
+        assert_eq!(pictures(&scan.unwrap().0), expected);
+    }
 }
 
 #[test]

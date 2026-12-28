@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use serde::Deserialize;
+use url::Url;
 
 use super::{CUSTOM, CatalogEntry, Workbench, push_catalog, valid_model_id};
 
@@ -29,11 +30,23 @@ pub(super) async fn list(
 ) -> Result<(), String> {
     let base = wb.custom_server()?;
     let key = wb.custom_key().await?;
+    for id in served(wb, &base, key.as_deref()).await? {
+        push_catalog(out, CUSTOM, &id, &id, query, None);
+    }
+    Ok(())
+}
+
+/// The models of the server at `base`, whether or not it is the saved one.
+pub(super) async fn served(
+    wb: &Workbench,
+    base: &Url,
+    key: Option<&str>,
+) -> Result<Vec<String>, String> {
     let mut request =
         wb.0.model_transport
             .get(format!("{}/models", base.as_str().trim_end_matches('/')))
             .timeout(Duration::from_secs(10));
-    if let Some(key) = &key {
+    if let Some(key) = key {
         request = request.bearer_auth(key);
     }
     let mut response = request
@@ -60,8 +73,6 @@ pub(super) async fn list(
     }
     let list: List = serde_json::from_slice(&bytes)
         .map_err(|_| "커스텀 서버의 모델 목록 형식을 확인할 수 없어요.")?;
-    for row in list.data.into_iter().filter(|row| valid_model_id(&row.id)) {
-        push_catalog(out, CUSTOM, &row.id, &row.id, query, None);
-    }
-    Ok(())
+    let ids = list.data.into_iter().map(|row| row.id);
+    Ok(ids.filter(|id| valid_model_id(id)).collect())
 }

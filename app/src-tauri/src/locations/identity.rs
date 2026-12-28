@@ -17,6 +17,10 @@ const CURSEFORGE_MANIFEST: &str = "manifest.json";
 const MODRINTH_INDEX: &str = "modrinth.index.json";
 const PRISM_CONFIG: &str = "instance.cfg";
 const PRISM_COMPONENTS: &str = "mmc-pack.json";
+/// Where moru's own launcher keeps the game, and what it says of the pack
+/// beside it.
+const MORU_GAME: &str = "game";
+const MORU_RECORD: &str = "instance.json";
 /// Every file the reader may open, in each of [`folders`].
 pub(super) const FILES: [&str; 5] = [
     CURSEFORGE_INSTANCE,
@@ -40,8 +44,11 @@ const OS_DIRS: [&str; 6] = [
 
 #[derive(Debug, Default)]
 pub(crate) struct PackIdentity {
-    /// What its launcher or its own files call it.
+    /// What its launcher or its own files call it. It may be what the person
+    /// calls a pack of their own, so it stays here too.
     pub(crate) name: Option<String>,
+    /// What Modrinth calls it, where its launcher says that it is from there.
+    pub(crate) modrinth_name: Option<String>,
     /// What its folder is called. It may say who uses this computer, so it
     /// stays here.
     pub(crate) folder: Option<String>,
@@ -60,6 +67,24 @@ impl PackIdentity {
     pub(crate) fn called(&self) -> Option<&str> {
         self.name.as_deref().or(self.folder.as_deref())
     }
+
+    /// The loader's name alone, or `vanilla` where there is none. `None` when
+    /// nobody says so much as what game it is.
+    pub(crate) fn runs_under(&self) -> Option<&str> {
+        let loader = self.loader.as_deref();
+        let loader = loader.map(|loader| loader_kind(loader).unwrap_or(loader));
+        loader.or(self.minecraft_version.as_ref().map(|_| "vanilla"))
+    }
+}
+
+/// The loader as moru.gg files it, from a launcher's `neoforge-21.1.172`,
+/// `Forge 47.2.0` or `fabric-loader-0.16.5`.
+pub(crate) fn loader_kind(loader: &str) -> Option<&'static str> {
+    loader.split(['-', '_', ' ']).find_map(|token| {
+        ["neoforge", "forge", "fabric", "quilt"]
+            .into_iter()
+            .find(|kind| token.eq_ignore_ascii_case(kind))
+    })
 }
 
 /// The folders launchers keep these files in, seen from a pack folder: the
@@ -88,10 +113,18 @@ pub(crate) fn pack_identity(root: &Path) -> PackIdentity {
     read(root, home)
 }
 
-/// The first source found wins: a CurseForge app instance, a CurseForge
-/// export, a Modrinth index, then a Prism or MultiMC instance. A game folder
-/// goes by its instance folder; a vanilla one has no name at all.
+/// What the pack in `root` goes by, which stays the same wherever that lies.
+pub(crate) fn called(root: &Path) -> Option<String> {
+    pack_identity(root).called().map(str::to_owned)
+}
+
+/// The first source found wins: moru's own record, a CurseForge app instance,
+/// a CurseForge export, a Modrinth index, then a Prism or MultiMC instance. A
+/// game folder goes by its instance folder; a vanilla one has no name at all.
 fn read(root: &Path, home: impl FnOnce() -> Option<PathBuf>) -> PackIdentity {
+    if let Some(pack) = moru_instance(root) {
+        return pack;
+    }
     let [own, dot, plain, parent] = folders(root, home);
     let inside = [own.as_deref(), dot.as_deref(), plain.as_deref()];
     let around = [
@@ -131,6 +164,66 @@ fn instance_folder(root: &Path, home: impl FnOnce() -> Option<PathBuf>) -> Optio
 fn is_game_dir(path: &Path) -> bool {
     path.file_name()
         .is_some_and(|name| GAME_DIRS.iter().any(|dir| name == *dir))
+}
+
+#[derive(Deserialize)]
+struct MoruRecord {
+    name: String,
+    game: String,
+    loader: Option<MoruLoader>,
+    source: Option<MoruSource>,
+}
+
+#[derive(Deserialize)]
+struct MoruLoader {
+    kind: String,
+    version: String,
+}
+
+/// The version of a pack that a site has.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct MoruSource {
+    site: String,
+    project: Option<String>,
+    version: Option<String>,
+    name: String,
+    version_name: String,
+}
+
+/// A pack of moru's own launcher. It goes by its maker's name, whatever the
+/// person calls it: that is how the site finds it.
+fn moru_instance(root: &Path) -> Option<PackIdentity> {
+    let home = root.parent().filter(|_| root.ends_with(MORU_GAME))?;
+    let record: MoruRecord = read_launcher_file(open_file(&home.join(MORU_RECORD)).ok()?)?;
+    let loader = record.loader.map(|MoruLoader { kind, version }| {
+        let name = match kind.as_str() {
+            "neoforge" => "NeoForge",
+            "forge" => "Forge",
+            "fabric" => "Fabric",
+            "quilt" => "Quilt",
+            other => other,
+        };
+        format!("{name} {version}")
+    });
+    let mut pack = PackIdentity {
+        name: label(&record.name, NAME_UNITS),
+        minecraft_version: label(&record.game, NAME_UNITS),
+        loader: loader.and_then(|loader| label(&loader, NAME_UNITS)),
+        ..PackIdentity::default()
+    };
+    if let Some(source) = record.source {
+        pack.name = label(&source.name, NAME_UNITS).or(pack.name);
+        pack.version = version(Some(&source.version_name));
+        if source.site == "modrinth" && source.project.is_some() {
+            pack.modrinth_name = label(&source.name, NAME_UNITS);
+        }
+        if source.site == "curseforge" {
+            pack.curseforge_id = source.project.as_deref().and_then(positive);
+            pack.curseforge_file_id = source.version.as_deref().and_then(positive);
+        }
+    }
+    Some(pack)
 }
 
 // Only the fields read below: installedAddons and files lists are skipped unread.
@@ -272,8 +365,12 @@ fn prism_instance(folder: &Path) -> Option<PackIdentity> {
     if value("ManagedPack").eq_ignore_ascii_case("true") {
         let source = value("ManagedPackType");
         let flame = source.eq_ignore_ascii_case("flame");
-        if flame || source.eq_ignore_ascii_case("modrinth") {
+        let modrinth = source.eq_ignore_ascii_case("modrinth");
+        if flame || modrinth {
             pack.version = version(Some(value("ManagedPackVersionName")));
+        }
+        if modrinth && !value("ManagedPackID").is_empty() {
+            pack.modrinth_name = label(value("ManagedPackName"), NAME_UNITS);
         }
         if flame {
             pack.curseforge_id = positive(value("ManagedPackID"));
@@ -374,6 +471,40 @@ mod tests {
     }
 
     #[test]
+    fn every_launcher_loader_form_files_under_its_kind() {
+        for (loader, kind) in [
+            ("neoforge-21.1.172", Some("neoforge")),
+            ("forge-47.2.0", Some("forge")),
+            ("Forge 47.2.0", Some("forge")),
+            ("NeoForge 21.1.172", Some("neoforge")),
+            ("Fabric 0.16.5", Some("fabric")),
+            ("fabric-loader-0.15.11-1.20.1", Some("fabric")),
+            ("1.20.1-forge-47.2.0", Some("forge")),
+            ("quilt_loader 0.26.4", Some("quilt")),
+            ("liteloader-1.12.2", None),
+        ] {
+            assert_eq!(loader_kind(loader), kind, "{loader}");
+        }
+    }
+
+    #[test]
+    fn a_pack_whose_launcher_names_no_loader_is_the_game_alone() {
+        for (game, loader, under) in [
+            (Some("1.20.1"), Some("Fabric 0.16.5"), Some("fabric")),
+            (Some("1.12.2"), Some("LiteLoader"), Some("LiteLoader")),
+            (Some("1.20.1"), None, Some("vanilla")),
+            (None, None, None),
+        ] {
+            let pack = PackIdentity {
+                minecraft_version: game.map(str::to_owned),
+                loader: loader.map(str::to_owned),
+                ..PackIdentity::default()
+            };
+            assert_eq!(pack.runs_under(), under);
+        }
+    }
+
+    #[test]
     fn versions_drop_the_pack_name_the_archive_suffix_and_a_lone_v() {
         for (raw, cleaned) in [
             ("FTB Evolution-1.11.0", "1.11.0"),
@@ -437,6 +568,61 @@ mod tests {
         assert_eq!(pack(&root).version.as_deref(), Some("1.10.2"));
     }
 
+    /// What a person calls the pack is theirs; its maker's name finds it.
+    #[test]
+    fn a_pack_of_morus_launcher_goes_by_its_record() {
+        let temp = tempfile::tempdir().unwrap();
+        let game = temp.path().join("ftb-evolution-ab2c/game");
+        fs::create_dir_all(&game).unwrap();
+        let record = |source| {
+            json!({"format": 1, "id": "ftb-evolution-ab2c", "name": "With friends",
+                "game": "1.21.1", "loader": {"kind": "neoforge", "version": "21.1.172"},
+                "source": source, "created": 0})
+        };
+        let write = |source| write(&game.with_file_name(MORU_RECORD), record(source));
+        write(
+            json!({"site": "curseforge", "project": "1107203", "version": "6372421",
+            "name": "FTB Evolution", "versionName": "FTB Evolution-1.11.0"}),
+        );
+        let identity = pack(&game);
+        assert_eq!(
+            shown(&identity),
+            [
+                Some("FTB Evolution"),
+                Some("1.11.0"),
+                Some("1.21.1"),
+                Some("NeoForge 21.1.172")
+            ]
+        );
+        assert_eq!(
+            (identity.curseforge_id, identity.curseforge_file_id),
+            (Some(1107203), Some(6372421))
+        );
+        assert_eq!(identity.modrinth_name, None);
+        write(
+            json!({"site": "modrinth", "project": "1KVo5zza", "version": "9i5oDZWz",
+            "name": "Fabulously Optimized", "versionName": "v6.4.0"}),
+        );
+        let identity = pack(&game);
+        assert_eq!(identity.version.as_deref(), Some("6.4.0"));
+        assert_eq!(
+            (identity.modrinth_name.as_deref(), identity.curseforge_id),
+            (Some("Fabulously Optimized"), None)
+        );
+        // One of a person's own has no version, and no site knows it.
+        write(serde_json::Value::Null);
+        let identity = pack(&game);
+        assert_eq!(
+            (
+                identity.name.as_deref(),
+                identity.modrinth_name,
+                identity.version,
+                identity.curseforge_id
+            ),
+            (Some("With friends"), None, None, None)
+        );
+    }
+
     #[test]
     fn exports_and_modrinth_indexes_name_their_own_version_game_and_loader() {
         let temp = tempfile::tempdir().unwrap();
@@ -478,8 +664,9 @@ mod tests {
                 "name": "Fabulously Optimized", "files": [],
                 "dependencies": {"minecraft": "1.21.1", "fabric-loader": "0.16.5"}}),
         );
+        let identity = pack(&modrinth);
         assert_eq!(
-            shown(&pack(&modrinth)),
+            shown(&identity),
             [
                 Some("Fabulously Optimized"),
                 Some("6.4.0"),
@@ -487,6 +674,8 @@ mod tests {
                 Some("Fabric 0.16.5")
             ]
         );
+        // Anybody can write one, for a pack that is on no site.
+        assert_eq!(identity.modrinth_name, None);
     }
 
     /// A name is cleaned up and, past what moru.gg keeps, cut; never refused.
@@ -576,6 +765,22 @@ mod tests {
         );
         // The launcher list reads the instance folder itself.
         assert_eq!(shown(&pack(&instance)), expected);
+        assert_eq!(picked.modrinth_name, None);
+
+        // Somebody has a name of their own for a pack from Modrinth.
+        let of_modrinth = |id: &str| {
+            format!(
+                "ManagedPack=true\nManagedPackType=modrinth\nManagedPackID={id}\n\
+                 ManagedPackName=Fabulously Optimized\n\
+                 ManagedPackVersionName=v6.4.0\nname=Bob's evenings\n"
+            )
+        };
+        for (id, name) in [("1KVo5zza", Some("Fabulously Optimized")), ("", None)] {
+            write(&instance.join(PRISM_CONFIG), of_modrinth(id));
+            let picked = pack(&game);
+            assert_eq!(picked.name.as_deref(), Some("Bob's evenings"));
+            assert_eq!(picked.modrinth_name.as_deref(), name);
+        }
     }
 
     #[test]

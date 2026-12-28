@@ -86,6 +86,7 @@ fn native(root: &Path, shell: Arc<Prompts>) -> Workbench {
         root.join("data"),
         Environment::Native {
             example: root.join("example"),
+            site: Default::default(),
         },
         shell,
     )
@@ -205,6 +206,23 @@ async fn running_and_busy_jobs_stay_while_the_rest_go() {
     let deletion = f.wb.delete_jobs(ids(&["running"])).await.unwrap();
     assert!(deletion.deleted.is_empty());
     assert_eq!(f.asked().len(), 1);
+}
+
+#[tokio::test]
+async fn a_damaged_job_hides_no_other_and_its_folder_stays() {
+    let f = Fixture::new(true);
+    f.job("whole", JobState::Paused);
+    let damaged = [("empty", "{}"), ("cut", "{ \"id\": \"cut\", \"modp")];
+    for (id, text) in damaged {
+        let folder = f.wb.jobs_dir().join(id);
+        fs::create_dir(&folder).unwrap();
+        fs::write(folder.join("job.json"), text).unwrap();
+    }
+    assert_eq!(f.listed().await, ["whole"]);
+    for (id, text) in damaged {
+        let kept = fs::read_to_string(f.wb.jobs_dir().join(id).join("job.json"));
+        assert_eq!(kept.unwrap(), text, "{id}");
+    }
 }
 
 #[tokio::test]
@@ -459,6 +477,7 @@ async fn the_lock_beside_the_folder_is_held_until_the_job_is_gone() {
         root.join("data"),
         Environment::Native {
             example: root.join("example"),
+            site: Default::default(),
         },
         probe.clone(),
     )
@@ -581,4 +600,121 @@ async fn deleting_a_job_never_cancels_a_batch_it_has_not_verified() {
         ("unverified", 0, 1)
     );
     assert!(left.detail.is_empty());
+}
+
+fn thrown(all: &[Thrown]) -> Vec<(&str, &str)> {
+    all.iter().map(|job| (&*job.id, &*job.name)).collect()
+}
+
+#[tokio::test]
+async fn a_thrown_job_comes_back_whole_with_the_lines_somebody_changed() {
+    use moru_translate::job::source_digest;
+    use moru_translate::review::{ManualEdit, Review, ReviewFilter, RowId};
+
+    // Whoever throws it away has asked: a question here would be a second one.
+    let f = Fixture::new(false);
+    f.job("kept", JobState::Completed);
+    let job = f.job("mine", JobState::Completed);
+    f.wb.rename_job("mine".into(), "My pack".into())
+        .await
+        .unwrap();
+    let file = "kubejs/assets/pack/lang/en_us.json";
+    job.write_result(&serde_json::json!({
+        "job": "mine",
+        "entries": [{"file": file, "key": "gui.open", "source_text": "Open the gate",
+            "translated_text": "문 열기", "errors": [], "status": "passed"}],
+        "stats": moru_translate::Stats { total_entries: 1, ..Default::default() }
+    }))
+    .unwrap();
+    let row = RowId {
+        file: file.into(),
+        key: "gui.open".into(),
+        source_digest: source_digest("Open the gate"),
+    };
+    let review = Review::new(&job);
+    let preview = review
+        .propose_manual(&[ManualEdit {
+            id: row.clone(),
+            text: "성문을 열어요".into(),
+        }])
+        .unwrap();
+    review.commit(&preview, &[row]).unwrap();
+    fs::create_dir(job.dir.join("exports")).unwrap();
+    fs::write(job.dir.join("exports/pack.zip"), b"zip").unwrap();
+
+    assert!(f.wb.throw_job("mine".into()).await.unwrap().is_none());
+    assert!(f.asked().is_empty());
+    assert!(!job.dir.exists());
+    assert_eq!(f.listed().await, ["kept"]);
+    let listed = f.wb.thrown_jobs().await.unwrap();
+    assert_eq!(thrown(&listed), [("mine", "My pack")]);
+    assert!(listed[0].bytes > 0);
+    // Another start leaves it where it is.
+    drop(native(&f.root, prompts(false)));
+
+    let back = f.wb.take_job_back("mine".into()).await.unwrap();
+    assert_eq!(back.display_name.as_deref(), Some("My pack"));
+    assert!(f.listed().await.contains(&"mine".to_owned()));
+    let rows = f.wb.review_rows("mine".into(), ReviewFilter::All);
+    let rows = rows.await.unwrap();
+    assert_eq!(rows[0].translated_text.as_deref(), Some("성문을 열어요"));
+    assert_eq!(fs::read(job.dir.join("exports/pack.zip")).unwrap(), b"zip");
+    assert!(f.wb.thrown_jobs().await.unwrap().is_empty());
+    assert!(f.wb.take_job_back("mine".into()).await.is_err());
+}
+
+#[tokio::test]
+async fn what_was_thrown_away_long_ago_goes_for_good_with_its_notes() {
+    let f = Fixture::new(false);
+    for id in ["old", "new"] {
+        f.job(id, JobState::Paused);
+        f.wb.rename_job(id.into(), id.into()).await.unwrap();
+    }
+    let days = |days: u64| now_ms() - days * 24 * 60 * 60 * 1000;
+    for (id, at) in [("old", days(31)), ("new", days(29))] {
+        let Ok(mut target) = f.wb.deletable_job(id) else {
+            panic!("{id} may go");
+        };
+        f.wb.throw(&mut target, at).unwrap();
+    }
+    assert_eq!(f.notes(), 2);
+
+    let next = native(&f.root, prompts(false));
+    let listed = next.thrown_jobs().await.unwrap();
+    assert_eq!(thrown(&listed), [("new", "new")]);
+    assert_eq!(f.notes(), 1);
+    next.forget_thrown().await.unwrap();
+    assert!(next.thrown_jobs().await.unwrap().is_empty());
+    assert_eq!(f.notes(), 0);
+    let left = fs::read_dir(f.wb.jobs_dir()).unwrap();
+    let left = left.map(|entry| entry.unwrap().file_name());
+    assert_eq!(left.collect::<Vec<_>>(), [".locks"]);
+}
+
+#[tokio::test]
+async fn a_job_at_work_is_not_thrown_away() {
+    let f = Fixture::new(true);
+    let running = f.job("running", JobState::Running);
+    let _run =
+        f.wb.lease("running", Some((Uuid::new_v4(), JobControl::new())))
+            .unwrap();
+    let refused = f.wb.throw_job("running".into()).await.unwrap().unwrap();
+    assert_eq!(refused.reason, Reason::Running);
+    assert!(running.dir.join("job.json").is_file());
+}
+
+#[tokio::test]
+async fn a_pack_from_a_file_stays_unpacked_for_its_thrown_job() {
+    let f = Fixture::new(false);
+    let folder = f.wb.0.data.join("unpacked/a");
+    fs::create_dir_all(folder.join("pack")).unwrap();
+    let mut of_file = record("zip", &f.root, JobState::Completed);
+    of_file.modpack = folder.join("pack").to_string_lossy().into_owned();
+    JobDir::create(&f.wb.jobs_dir(), of_file).unwrap();
+
+    f.wb.throw_job("zip".into()).await.unwrap();
+    f.wb.forget_unpacked();
+    assert!(folder.is_dir());
+    f.wb.forget_thrown().await.unwrap();
+    assert!(!folder.exists());
 }

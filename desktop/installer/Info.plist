@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>gg.moru.workbench</string>
+  <key>CFBundleName</key>
+  <string>moru</string>
+  <key>CFBundleDisplayName</key>
+  <string>moru</string>
+  <key>CFBundleExecutable</key>
+  <string>moru2</string>
+  <key>CFBundleIconFile</key>
+  <string>moru.icns</string>
+  <key>CFBundlePackageType</key>
+  <string>APPL</string>
+  <key>CFBundleShortVersionString</key>
+  <string>@VERSION@</string>
+  <key>CFBundleVersion</key>
+  <string>@NUMBERS@</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+  <key>LSApplicationCategoryType</key>
+  <string>public.app-category.games</string>
+  <key>LSMinimumSystemVersion</key>
+  <string>12.0</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>gg.moru.workbench</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>moru</string>
+      </array>
+    </dict>
+  </array>
+  <key>NSHighResolutionCapable</key>
+  <true/>
+  <!-- A Mac asks the person in moru's name for what a game does that moru has started. -->
+  <key>NSMicrophoneUsageDescription</key>
+  <string>Mods with voice chat need the microphone.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Minecraft finds worlds that are open on your network.</string>
+</dict>
+</plist>

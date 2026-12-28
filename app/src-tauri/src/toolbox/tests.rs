@@ -320,6 +320,7 @@ fn a_saved_job_record_cannot_attach_a_different_modpack() {
         root.join("data"),
         Environment::Native {
             example: approved.clone(),
+            site: Default::default(),
         },
         Arc::new(NoShell),
     )

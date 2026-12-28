@@ -209,6 +209,7 @@ describe('pixel scaling, modpack origins, left reasons and errors', () => {
         'its letters have more colours than new ones could',
         "its letters can't be told from what they stand on",
         'a translation would hardly be seen in its place',
+        'a translation would be too small to be read in its place',
         'a line that belongs to it stays as it was',
       ]) {
         expect(pictureLeftReason(reason, locale)).not.toBe(pictureLeftReason('unknown reason', locale));

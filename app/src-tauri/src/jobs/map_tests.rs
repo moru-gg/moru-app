@@ -1,10 +1,12 @@
 //! A map through the app: chosen, checked, translated by an ordinary job,
-//! saved as a copy and shared without a word of the map.
+//! saved in each of the ways and shared without a word of the map.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use moru_core::archive::{Archive, NewMember, write_zip};
+use moru_core::world::{IfChanged, MapUndo};
+use moru_runtime::MapPlaces;
 use moru_runtime::pictures::FontShelf;
 use serde_json::{Value, json};
 use url::Url;
@@ -14,7 +16,7 @@ use super::fixtures::{
 };
 use super::privacy_tests::{listener, serve};
 use super::*;
-use crate::{Environment, Shell, ToolPickKind};
+use crate::{Environment, SaveTo, Shell, ToolPickKind};
 
 /// A `level.dat` that says 1.20.1 and nothing else.
 pub(crate) const LEVEL: &[u8] =
@@ -157,12 +159,13 @@ async fn a_map_is_translated_like_a_pack_and_saved_as_a_copy() {
             &wb,
             Order {
                 share: Some(false),
+                in_place: Some(false),
                 ..Order::default()
             },
         )
         .await;
         assert_eq!(done.state, JobState::Completed);
-        assert!(done.is_map && !done.auto_publish);
+        assert!(done.is_map && !done.in_place && !done.auto_publish);
         let id = done.id;
 
         let translated = INTRO
@@ -174,11 +177,22 @@ async fn a_map_is_translated_like_a_pack_and_saved_as_a_copy() {
         let beside = dunce::simplified(&root).join("Old Castle 한글패치");
         assert_eq!(after["place"]["state"], "done");
         assert_eq!(
-            after["copy"],
-            json!({"way": "copy", "directory": path_text(&beside), "path": path_text(&beside), "zip": false,
-                "behind": false})
+            after["made"],
+            json!([{"what": "map", "directory": path_text(&beside), "path": path_text(&beside),
+                "zip": false, "place": "new", "behind": false, "backup": null}])
         );
-        assert_eq!(after["pictures"], 0);
+        assert_eq!(
+            (&after["pictures"], &after["left"]),
+            (&json!(0), &json!([]))
+        );
+        // moru 2 wrote one thing for a map and kept it under another name.
+        let kept = wb.open_job(&id).unwrap().dir.join("after.json");
+        let mut old: Value = serde_json::from_slice(&fs::read(&kept).unwrap()).unwrap();
+        old["copy"] = old["made"][0].take();
+        old["copy"]["way"] = json!("copy");
+        old.as_object_mut().unwrap().remove("made");
+        fs::write(&kept, old.to_string()).unwrap();
+        assert_eq!(json!(now(&wb, &id).after)["made"], after["made"]);
         assert_eq!(
             (&after["files"]["state"], &after["share"]["state"]),
             (&json!("off"), &json!("off"))
@@ -200,16 +214,21 @@ async fn a_map_is_translated_like_a_pack_and_saved_as_a_copy() {
             (true, "Old Castle 한글패치.zip"),
             (false, "Old Castle 한글패치 (2)"),
         ] {
-            let copy = wb.export_map(id.clone(), zip).await.unwrap().unwrap();
-            let copy = json!(copy);
+            let to = if zip { SaveTo::Zip } else { SaveTo::Folder };
+            let saved = wb.save_map(id.clone(), MapWay::Overwrite, to).await;
+            let saved = json!(saved.unwrap().unwrap());
             let path = exports.join(name);
-            assert_eq!(copy["path"], path_text(dunce::simplified(&path)));
-            assert_eq!(copy["translated"], 2);
+            assert_eq!(saved["made"].as_array().unwrap().len(), 1);
             assert_eq!(
-                (&copy["left"], &copy["open_error"]),
+                saved["made"][0]["path"],
+                path_text(dunce::simplified(&path))
+            );
+            assert_eq!(saved["translated"], 2);
+            assert_eq!(
+                (&saved["left"], &saved["open_error"]),
                 (&json!([]), &Value::Null)
             );
-            assert_eq!(copy["withheld"], json!({"rows": [], "files": []}));
+            assert_eq!(saved["withheld"], json!({"rows": [], "files": []}));
             opened(if zip { &exports } else { &path });
             if !zip {
                 assert_eq!(fs::read_to_string(path.join(FUNCTION)).unwrap(), translated);
@@ -273,6 +292,7 @@ give @p written_book{title:\"The Long Road to the Old Castle\",author:\"Mira\",p
             &wb,
             Order {
                 scope: Some(scope),
+                in_place: Some(false),
                 ..unpriced()
             },
         )
@@ -299,9 +319,16 @@ give @p written_book{title:\"The Long Road to the Old Castle\",author:\"Mira\",p
         assert_eq!(done.state, JobState::Completed);
         assert!(!server.take_lines().contains("Open the map"));
         let job = wb.open_job(&id).unwrap();
-        let copy =
-            moru_runtime::export_map(&job, FontShelf::of(&root), &root.join("before"), &|_| ())
-                .unwrap();
+        let save = |name: &str| {
+            let places = MapPlaces {
+                map: Some(root.join(name)),
+                pack: None,
+                added: None,
+                in_place: false,
+            };
+            moru_runtime::save_map(&job, FontShelf::of(&root), &places, &|_| ()).unwrap()
+        };
+        let copy = save("before");
         assert_eq!(copy.withheld.rows.len(), 1);
         assert_eq!(
             copy.withheld.rows[0].reasons[0],
@@ -315,19 +342,23 @@ give @p written_book{title:\"The Long Road to the Old Castle\",author:\"Mira\",p
         };
         let rows = vec![edit.id.clone()];
         wb.finish_due(now_ms()).await;
-        let behind = |id: &str| json!(now(&wb, id).after)["copy"]["behind"].clone();
+        let behind = |id: &str| json!(now(&wb, id).after)["made"][0]["behind"].clone();
         assert_eq!(behind(&id), false);
         let preview = wb.review_edit(id.clone(), vec![edit]).await.unwrap();
         wb.review_commit(id.clone(), preview, rows).await.unwrap();
         assert_eq!(behind(&id), true);
         let placed = wb.take_step(id.clone(), FinishStep::Place, false).await;
-        assert_eq!(json!(placed.unwrap().after)["copy"]["behind"], false);
-        let copy =
-            moru_runtime::export_map(&job, FontShelf::of(&root), &root.join("after"), &|_| ())
-                .unwrap();
+        assert_eq!(json!(placed.unwrap().after)["made"][0]["behind"], false);
+        // A font that is to stay as the map has it changes the copy too.
+        for on in [true, false] {
+            let font = "minecraft:runes".to_owned();
+            wb.keep_map_font(id.clone(), font, on).await.unwrap();
+            assert_eq!(behind(&id), on);
+        }
+        let copy = save("after");
         assert!(copy.withheld.is_empty(), "{:?}", copy.withheld);
         assert_eq!(
-            fs::read_to_string(copy.path.join(FUNCTION)).unwrap(),
+            fs::read_to_string(copy.map.unwrap().path.join(FUNCTION)).unwrap(),
             story
                 .replace("Open the map", "번역 Open the map")
                 .replace("The Long Road to the Old Castle", "짧게")
@@ -395,13 +426,15 @@ async fn a_maps_own_lines_are_saved_as_a_resource_pack() {
             "Old Castle 한글패치 리소스팩.zip",
             "Old Castle 한글패치 리소스팩 (2).zip",
         ] {
-            let pack = json!(wb.export_map_pack(id.clone()).await.unwrap().unwrap());
+            let saved = wb.save_map(id.clone(), MapWay::Pack, SaveTo::Folder).await;
             let path = exports.join(name);
             assert_eq!(
-                pack,
-                json!({"directory": path_text(dunce::simplified(&exports)),
-                    "path": path_text(dunce::simplified(&path)), "translated": 1, "of": 1,
-                    "withheld": {"rows": [], "files": []}, "open_error": null})
+                json!(saved.unwrap().unwrap()),
+                json!({"made": [{"what": "added", "directory": path_text(dunce::simplified(&exports)),
+                        "path": path_text(dunce::simplified(&path)), "zip": true, "place": "new",
+                        "behind": false, "backup": null}],
+                    "translated": 1, "pictures": 0, "withheld": {"rows": [], "files": []}, "left": [],
+                    "open_error": null})
             );
             let opened = lock(&shell.opened).pop().unwrap();
             assert_eq!(dunce::simplified(&opened), dunce::simplified(&exports));
@@ -463,23 +496,54 @@ async fn a_map_goes_the_way_a_person_chose_and_the_other_one_later() {
     let scenario = async {
         wb.choose_map(false).await.unwrap();
         let alone = scan().await;
-        let nothing =
-            json!({"way": "pack", "lines": 0, "stays": {"functions": 1}, "blocked": "pack-empty"});
+        let said = |scan: &Value| {
+            let ways = scan["ways"].as_array().unwrap().iter();
+            let said = ways.map(|way| {
+                (
+                    way["way"].as_str().unwrap().to_owned(),
+                    way["lines"].as_u64().unwrap(),
+                    way["blocked"].as_str().map(str::to_owned),
+                )
+            });
+            said.collect::<Vec<_>>()
+        };
+        let way_of = |way: &str, lines, blocked: Option<&str>| {
+            (way.to_owned(), lines, blocked.map(str::to_owned))
+        };
+        let empty = Some("pack-empty");
         assert_eq!(
-            (&alone["map"]["pack"], &alone["ways"][0]),
-            (&Value::Null, &nothing)
+            said(&alone),
+            [
+                way_of("overwrite", 1, None),
+                way_of("pack", 0, empty),
+                way_of("both", 1, empty)
+            ]
         );
+        assert_eq!(
+            (&alone["pack"], &alone["ways"][1]["stays"]),
+            (
+                &Value::Null,
+                &json!([{"list": "functions", "why": "in_map", "count": 1}])
+            )
+        );
+        // It lies beside the map and has the one line the map asks for.
+        let offered = &alone["offered"];
+        assert_eq!(offered["path"], path_text(&pack));
+        assert_eq!((&offered["has"], &offered["of"]), (&json!(1), &json!(1)));
         let locales = || ("en_us".to_owned(), "ko_kr".to_owned());
         let preview = async |scope| {
             let (source, target) = locales();
-            wb.scope_preview(source, target, scope, None).await
+            wb.scope_preview(source, target, scope, None, None).await
         };
-        let refused = preview(way(MapWay::Pack)).await.err().unwrap();
-        assert!(refused.starts_with("pack-empty: "), "{refused}");
+        for refused in [MapWay::Pack, MapWay::Both] {
+            let refused = preview(way(refused)).await.err().unwrap();
+            assert!(refused.starts_with("pack-empty: "), "{refused}");
+        }
         let order = |scope| Order {
             share: Some(false),
             apply: Some(true),
             scope: Some(scope),
+            in_place: Some(false),
             ..Order::default()
         };
         let (source, target) = locales();
@@ -487,23 +551,29 @@ async fn a_map_goes_the_way_a_person_chose_and_the_other_one_later() {
         assert!(refused.err().unwrap().starts_with("pack-empty: "));
 
         let chosen = json!(wb.choose_map_pack(false).await.unwrap());
-        let told = json!({"name": "story-pack", "chosen": true, "fits": true});
-        assert_eq!(chosen, told);
+        assert_eq!(
+            (&chosen["name"], &chosen["chosen"], &chosen["fits"]),
+            (&json!("story-pack"), &json!(true), &json!(true))
+        );
         let found = scan().await;
         assert_eq!(found["map"]["pack"], chosen);
+        let told = json!({"name": "story-pack", "path": path_text(&pack), "from": "given",
+            "bytes": chosen["bytes"], "fits": true});
+        assert_eq!((&found["pack"], &found["offered"]), (&told, &Value::Null));
         assert_eq!(found["scope"], json!({}));
         assert_eq!(
-            found["ways"],
-            json!([
-                {"way": "pack", "lines": 1, "stays": {"functions": 1}, "blocked": null},
-                {"way": "copy", "lines": 2, "stays": {}, "blocked": null}
-            ])
+            said(&found),
+            [
+                way_of("overwrite", 2, None),
+                way_of("pack", 1, None),
+                way_of("both", 2, None)
+            ]
         );
         let less = json!(preview(way(MapWay::Pack)).await.unwrap());
         assert_eq!(less["pending"], 1);
         assert_eq!(less["left_out"], json!({"files": 1, "lines": 1}));
         assert_eq!(
-            json!(preview(way(MapWay::Copy)).await.unwrap())["pending"],
+            json!(preview(way(MapWay::Both)).await.unwrap())["pending"],
             2
         );
 
@@ -523,39 +593,80 @@ async fn a_map_goes_the_way_a_person_chose_and_the_other_one_later() {
         let after = json!(now(&wb, &id).after);
         let small = root.join("Old Castle 한글패치 리소스팩.zip");
         assert_eq!(after["place"]["state"], "done", "{after}");
-        assert_eq!(after["copy"]["way"], "pack");
-        assert_eq!(after["copy"]["path"], path_text(dunce::simplified(&small)));
-        let files = Archive::open(&small).unwrap().files().unwrap();
-        assert!(String::from_utf8_lossy(&files[0].2).contains("탐험 나침반"));
-        assert!(!root.join("Old Castle 한글패치").exists());
+        let made = |after: &Value| {
+            let made = after["made"].as_array().unwrap().iter();
+            let made = made.map(|made| [&made["what"], &made["path"]].map(|of| of.clone()));
+            made.collect::<Vec<_>>()
+        };
+        let at = |path: &Path| json!(path_text(dunce::simplified(path)));
+        assert_eq!(made(&after), [[json!("added"), at(&small)]]);
+        let has_line = |pack: &Path| {
+            let files = Archive::open(pack).unwrap().files().unwrap();
+            files.iter().any(|(name, _, text)| {
+                name.ends_with("ko_kr.json")
+                    && String::from_utf8_lossy(text).contains("탐험 나침반")
+            })
+        };
+        assert!(has_line(&small));
+        let copy = root.join("Old Castle 한글패치");
+        assert!(!copy.exists());
+        let left = json!(wb.map_ways_left(id.clone()).await.unwrap());
+        let left = left.as_array().unwrap().iter();
+        let left: Vec<_> = left.map(|left| (&left["way"], &left["lines"])).collect();
+        let lines = |way: &str, lines| (json!(way), json!(lines));
+        let own = [lines("overwrite", 1), lines("pack", 0), lines("both", 1)];
+        assert_eq!(left, own.each_ref().map(|(way, lines)| (way, lines)));
 
-        // Only what is left is sent when the map may change after all.
+        // The map as well needs what nobody translated yet, and only that is
+        // sent.
+        let refused = wb.save_map(id.clone(), MapWay::Both, SaveTo::Folder).await;
+        assert_eq!(refused.err().as_deref(), Some(scope::NEEDS_RUN));
         lock(&asked).clear();
         let more = Order {
             apply: Some(true),
-            ..order(way(MapWay::Copy))
+            ..order(way(MapWay::Both))
         };
         go_on(&wb, &id, more).await;
-        assert!(lock(&asked).contains("Open the map"));
+        let sent = lock(&asked).clone();
+        let asks = |line: &str| (1..=2).any(|row| sent.contains(&format!(r#"{row} \"{line}\""#)));
+        // The other one stands beside it with the translation it has.
+        assert!(asks("Open the map") && !asks("Trail Compass"), "{sent}");
         wb.finish_due(now_ms()).await;
         let after = json!(now(&wb, &id).after);
-        assert_eq!(after["copy"]["way"], "copy", "{after}");
-        let copy = root.join("Old Castle 한글패치");
+        let small = root.join("Old Castle 한글패치 리소스팩 (2).zip");
+        let corrected = root.join("story-pack 한글패치.zip");
+        assert_eq!(
+            made(&after),
+            [
+                [json!("map"), at(&copy)],
+                [json!("pack"), at(&corrected)],
+                [json!("added"), at(&small)]
+            ],
+            "{after}"
+        );
         let function = fs::read_to_string(copy.join(FUNCTION)).unwrap();
         assert!(function.contains("지도 열기"), "{function}");
-        let own = Archive::open(&copy.join("resources.zip")).unwrap().files();
-        let line = |(name, _, text): &(String, _, Vec<u8>)| {
-            name.ends_with("ko_kr.json") && String::from_utf8_lossy(text).contains("탐험 나침반")
-        };
-        assert!(own.unwrap().iter().any(line));
+        assert!(has_line(&small) && has_line(&corrected));
+        assert!(!copy.join("resources.zip").exists());
+
+        // Now that all of it is translated, it comes out in every way.
+        let exports = root.join("data/exports");
+        fs::create_dir_all(&exports).unwrap();
+        for (way, files) in [(MapWay::Overwrite, 2), (MapWay::Pack, 1), (MapWay::Both, 3)] {
+            let saved = wb.save_map(id.clone(), way, SaveTo::Zip).await;
+            assert_eq!(saved.unwrap().unwrap().made.len(), files);
+        }
 
         // The job goes on with the pack it was made with, or says it is gone.
         wb.clear_map_pack().await.unwrap();
         assert_eq!(scan().await["map"]["pack"], Value::Null);
-        fs::create_dir_all(root.join("data/exports")).unwrap();
-        wb.export_map_pack(id.clone()).await.unwrap().unwrap();
+        let again = async || {
+            let saved = wb.save_map(id.clone(), MapWay::Pack, SaveTo::Folder).await;
+            saved.map(drop)
+        };
+        again().await.unwrap();
         fs::rename(&pack, root.join("elsewhere")).unwrap();
-        let gone = wb.export_map_pack(id.clone()).await.err().unwrap();
+        let gone = again().await.err().unwrap();
         assert!(gone.starts_with("map-pack-gone: "), "{gone}");
         assert!(wb.choose_map_pack(false).await.is_err());
         fs::rename(root.join("elsewhere"), &pack).unwrap();
@@ -606,9 +717,8 @@ async fn shared(wb: &Workbench) -> Option<crate::SharedMap> {
     offered.unwrap()
 }
 
-fn copied(root: &Path) -> String {
-    let copy = root.join("pack 한글패치").join(FUNCTION);
-    fs::read_to_string(copy).unwrap()
+fn said_in(map: &Path) -> String {
+    fs::read_to_string(map.join(FUNCTION)).unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -672,11 +782,66 @@ async fn a_finished_map_goes_to_the_site_and_the_next_person_takes_it() {
         .unwrap();
     assert_eq!((taken.state, taken.is_map), (JobState::Completed, true));
     assert_eq!(taken.taken.unwrap().url, page);
-    let own = copied(theirs.path());
+    let own = said_in(&theirs.path().join("pack"));
     assert!(own.contains("번역 Open the map") && own.contains("번역 Trail Compass"));
     assert_eq!(server.requests(), 0);
     let error = wb.publish_job(taken.id).await.err().unwrap();
     assert!(error.starts_with("taken: "), "{error}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_map_is_read_once_for_all_that_is_looked_at_in_it() {
+    let site = Site::start().await;
+    let (_mine, _server, wb) = castle(INTRO, &site).await;
+    let id = run(&wb, Order::default()).await.id;
+    let told = Arc::new(Mutex::new(Vec::new()));
+    let open = |is_left: bool| {
+        let told = told.clone();
+        wb.open_map(
+            id.clone(),
+            move || is_left,
+            move |far| lock(&told).push(far),
+        )
+    };
+    // Whoever has left the page doesn't wait for it any more.
+    open(true).await.unwrap_err();
+    assert!(lock(&wb.0.looks).is_none());
+    lock(&told).clear();
+    open(false).await.unwrap();
+    assert_eq!(std::mem::take(&mut *lock(&told)).last(), Some(&99));
+    open(false).await.unwrap();
+    assert!(lock(&told).is_empty(), "it is there");
+
+    // Those who wait for a look before theirs leave the job to other work.
+    let row = wb.review_rows(id.clone(), Default::default());
+    let row = row.await.unwrap().remove(0).id;
+    let (has_turn, turn) = std::sync::mpsc::channel();
+    let (goes_on, waits) = std::sync::mpsc::channel::<()>();
+    let before = std::thread::spawn({
+        let wb = wb.clone();
+        move || {
+            let _turn = lock(&wb.0.looks);
+            has_turn.send(()).unwrap();
+            waits.recv().unwrap();
+        }
+    });
+    turn.recv().unwrap();
+    let looks = [(); 3].map(|()| {
+        let (wb, id, row) = (wb.clone(), id.clone(), row.clone());
+        tokio::spawn(async move { wb.map_look(id, row.file, row.key, Vec::new(), None).await })
+    });
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    drop(wb.lease(&id, None).expect("nobody has the job"));
+    goes_on.send(()).unwrap();
+    before.join().unwrap();
+    for look in looks {
+        assert!(!look.await.unwrap().unwrap().places.is_empty());
+    }
+
+    wb.close_map("another".into()).await.unwrap();
+    assert!(lock(&wb.0.looks).is_some());
+    wb.close_map(id).await.unwrap();
+    assert!(lock(&wb.0.looks).is_none());
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -691,7 +856,13 @@ async fn another_release_of_a_shared_map_costs_only_its_new_lines() {
     let offer = shared(&wb).await.expect("an earlier release is there");
     assert_eq!((offer.exact, offer.lines, offer.of), (false, 3, 4));
     let numbers = |shared: Option<String>| {
-        wb.scope_preview("en_us".into(), "ko_kr".into(), Scope::default(), shared)
+        wb.scope_preview(
+            "en_us".into(),
+            "ko_kr".into(),
+            Scope::default(),
+            shared,
+            None,
+        )
     };
     let kept = json!(numbers(Some(offer.id.clone())).await.unwrap());
     assert_eq!(kept["previous"]["reused"], 3);
@@ -712,7 +883,7 @@ async fn another_release_of_a_shared_map_costs_only_its_new_lines() {
         BTreeSet::from(["Turn back".to_owned()])
     );
     wb.finish_due(now_ms()).await;
-    let own = copied(theirs.path());
+    let own = said_in(&theirs.path().join("pack"));
     assert!(own.contains("번역 Open the map") && own.contains("번역 Turn back"));
     // The whole of it is the next one's.
     assert_eq!(site.maps().last().unwrap().0["rows"], 4);
@@ -737,4 +908,204 @@ async fn a_map_nobody_named_is_shared_once_the_person_names_it() {
     wb.finish_due(now_ms()).await;
     assert_eq!(share(&id)["state"], "done");
     assert_eq!(site.maps()[0].0["map_name"], "Castle of Mira");
+}
+
+fn files_below(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    for entry in fs::read_dir(root).unwrap() {
+        let path = entry.unwrap().path();
+        match path.is_dir() {
+            true => files.extend(files_below(&path)),
+            false => drop(files.insert(path.clone(), fs::read(&path).unwrap())),
+        }
+    }
+    files
+}
+
+/// A map where it is played, with the pack it came with among the game's.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_map_in_a_game_is_translated_where_it_is_and_put_back() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let game = root.join("game");
+    let map = game.join("saves/Old Castle");
+    let intro =
+        "tellraw @a {\"text\":\"Open the map\"}\ntellraw @a {\"translate\":\"story.compass\"}\n";
+    write_map(&map, intro);
+    let about = br#"{"pack":{"pack_format":15,"description":""}}"#;
+    let zip = |files: &[(&str, &[u8])]| {
+        let files = files.iter().map(|(name, data)| NewMember {
+            name,
+            data,
+            deflate: true,
+        });
+        write_zip(&files.collect::<Vec<_>>()).unwrap()
+    };
+    let packs = game.join("resourcepacks");
+    fs::create_dir_all(&packs).unwrap();
+    let own = packs.join("Castle.zip");
+    let lines = (
+        "assets/story/lang/en_us.json",
+        br#"{"story.compass":"Trail Compass"}"#.as_slice(),
+    );
+    fs::write(&own, zip(&[("pack.mcmeta", about), lines])).unwrap();
+    // One the player has for other reasons.
+    let texture = ("assets/minecraft/textures/block/stone.png", b"".as_slice());
+    fs::write(
+        packs.join("Stones.zip"),
+        zip(&[("pack.mcmeta", about), texture]),
+    )
+    .unwrap();
+    let options = "version:3465\nresourcePacks:[\"vanilla\",\"file/Stones.zip\"]\nlang:en_us\n";
+    fs::write(game.join("options.txt"), options).unwrap();
+    let before = files_below(&game);
+
+    let shell = Arc::new(MapShell {
+        map: map.clone(),
+        pack: own.clone(),
+        exports: root.join("data/exports"),
+        opened: Mutex::default(),
+    });
+    let (model, model_origin) = listener().await;
+    let environment = Environment::Portable {
+        fixture: root.clone(),
+        model_origin: Some(model_origin),
+        web_origin: None,
+    };
+    let wb = Workbench::new(root.join("data"), environment, shell).unwrap();
+    let scan = async || {
+        let scan = wb.scan_selected("en_us".into(), "ko_kr".into(), |_| {});
+        json!(scan.await.unwrap())
+    };
+    let scenario = async {
+        wb.save_settings(Settings {
+            translate_model: "ollama/fixture".into(),
+            review: Some(moru_translate::ReviewDepth::Off),
+            ..Settings::default()
+        })
+        .await
+        .unwrap();
+        wb.choose_map(false).await.unwrap();
+        let found = scan().await;
+        // Nobody named the pack: it has what the map asks for.
+        assert_eq!(
+            found["pack"],
+            json!({"name": "Castle.zip", "path": path_text(&own), "from": "instance",
+                "bytes": before[&own].len(), "fits": true})
+        );
+        assert_eq!(
+            (&found["offered"], &found["open"]),
+            (&Value::Null, &json!(false))
+        );
+        assert_eq!(found["pending"], 2);
+        let ways = &found["ways"];
+        assert_eq!(
+            ways[2]["makes"],
+            json!([{"what": "map", "place": "in_place"}, {"what": "pack", "place": "in_place"},
+                {"what": "added", "place": "new"}])
+        );
+        assert_eq!(ways[1]["makes"], json!([{"what": "added", "place": "new"}]));
+        assert_eq!(ways[1]["room"], Value::Null);
+        let room = |of: &str| ways[0]["room"][of].as_u64().unwrap();
+        assert!(room("needs") > 0 && room("needs") < room("free"));
+
+        let order = Order {
+            share: Some(false),
+            apply: Some(true),
+            scope: Some(Scope {
+                way: MapWay::Both,
+                ..Scope::default()
+            }),
+            ..Order::default()
+        };
+        let id = run(&wb, order).await.id;
+        wb.finish_due(now_ms()).await;
+        let job = now(&wb, &id);
+        assert!(job.in_place && job.applied);
+        // One line is the map's, and one its resource pack's.
+        let quality = job.quality.unwrap();
+        assert_eq!((quality.rows, quality.in_pack), (2, 1));
+        let after = json!(job.after);
+        assert_eq!(after["place"]["state"], "done", "{after}");
+        let added = packs.join("Old Castle 한글패치 리소스팩.zip");
+        let made = |what: &str, path: &Path, place: &str, files: usize| {
+            let backup = &after["made"].as_array().unwrap().iter();
+            let own = backup.clone().find(|made| made["what"] == what).unwrap();
+            assert_eq!(own["path"], path_text(path));
+            assert_eq!(
+                (&own["place"], &own["backup"]["files"]),
+                (&json!(place), &json!(files))
+            );
+        };
+        made("map", &map, "in_place", 1);
+        made("pack", &own, "in_place", 1);
+        made("added", &added, "new", 1);
+        assert!(said_in(&map).contains("지도 열기"));
+        let has_line = |pack: &Path| {
+            let files = Archive::open(pack).unwrap().files().unwrap();
+            files
+                .iter()
+                .any(|(_, _, text)| String::from_utf8_lossy(text).contains("탐험 나침반"))
+        };
+        assert!(has_line(&own) && has_line(&added));
+        let options = fs::read_to_string(game.join("options.txt")).unwrap();
+        let on = r#"["vanilla","file/Stones.zip","file/Old Castle 한글패치 리소스팩.zip"]"#;
+        assert!(options.contains(on), "{options}");
+
+        // It is still the map it was: its text is what it was made from.
+        let again = scan().await;
+        assert_eq!(
+            (&again["pack"]["path"], &again["pending"]),
+            (&found["pack"]["path"], &json!(2))
+        );
+        // Only the job can put it back.
+        let kept = json!(wb.delete_jobs(vec![id.clone()]).await.unwrap());
+        assert_eq!(kept["refused"][0]["reason"], "applied", "{kept}");
+
+        let undone = wb.undo_map(id.clone(), IfChanged::Ask).await.unwrap();
+        assert_eq!(undone, MapUndo::Undone { kept: 0 });
+        assert!(files_below(&game) == before);
+        let job = now(&wb, &id);
+        let after = json!(job.after);
+        assert_eq!(
+            (&after["place"]["state"], &after["made"]),
+            (&json!("off"), &json!([]))
+        );
+        assert!(!job.applied);
+
+        // It goes in again when the person says so. What somebody changed in it
+        // since stays in it when it goes out.
+        wb.take_step(id.clone(), FinishStep::Place, false)
+            .await
+            .unwrap();
+        let said = said_in(&map);
+        fs::write(map.join(FUNCTION), format!("{said}say Bye\n")).unwrap();
+        let asked = wb.undo_map(id.clone(), IfChanged::Ask).await.unwrap();
+        let MapUndo::Changed { files } = asked else {
+            panic!("{asked:?}")
+        };
+        assert_eq!((files.len(), &*files[0].path), (1, FUNCTION));
+        let undone = wb.undo_map(id.clone(), IfChanged::Keep).await.unwrap();
+        assert_eq!(undone, MapUndo::Undone { kept: 1 });
+        assert_eq!(said_in(&map), format!("{intro}say Bye\n"));
+
+        // Who doesn't wait for the game gets a copy, and the world stays.
+        fs::write(map.join(FUNCTION), intro).unwrap();
+        let world = files_below(&map);
+        let gate = wb.apply_gate().unwrap();
+        let job = wb.take_step(id.clone(), FinishStep::Place, false).await;
+        assert_eq!(json!(job.unwrap().after)["place"]["state"], "waiting");
+        let job = wb.put_beside(id.clone()).await.unwrap();
+        drop(gate);
+        let after = json!(job.after);
+        assert_eq!(after["place"]["state"], "done", "{after}");
+        assert_eq!(after["made"][0]["place"], "new", "{after}");
+        let copy = PathBuf::from(after["made"][0]["path"].as_str().unwrap());
+        assert!(copy != map && said_in(&copy).contains("지도 열기"));
+        assert!(!job.in_place && files_below(&map) == world);
+    };
+    tokio::select! {
+        () = serve(model, "200 OK", "application/x-ndjson", reply) => unreachable!(),
+        result = tokio::time::timeout(Duration::from_secs(120), scenario) => result.unwrap(),
+    }
 }

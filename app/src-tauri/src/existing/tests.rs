@@ -1,6 +1,6 @@
 use std::fs;
 use std::net::Ipv4Addr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use moru_web_client::DesktopToken;
@@ -11,7 +11,10 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::{Environment, FolderPurpose, Shell, ToolPickKind, lock};
+use crate::taken::SharedPack;
+use crate::{
+    Environment, FolderPurpose, LauncherId, LauncherInstance, Shell, ToolPickKind, lock, path_text,
+};
 
 /// Records the pages it is asked to open; a lookup never picks or asks.
 #[derive(Default)]
@@ -363,12 +366,12 @@ async fn a_private_job_sends_only_the_pack_identity_and_the_language() {
         assert!(!sent.contains(private), "{private} in {sent}");
     }
 
-    // Without a CurseForge id the launcher's name for the pack is asked instead.
+    // One from Modrinth goes by its name there, and not by what somebody here calls it.
     let modrinth = fixture.pack.with_file_name("bob-modrinth");
     fs::create_dir(&modrinth).unwrap();
-    let index = json!({"formatVersion": 1, "game": "minecraft", "versionId": "v6.4.0",
-        "name": "Fabulously Optimized", "files": [], "dependencies": {"minecraft": "1.21.1"}});
-    fs::write(modrinth.join("modrinth.index.json"), index.to_string()).unwrap();
+    let config = "ManagedPack=true\nManagedPackType=modrinth\nManagedPackID=1KVo5zza\n\
+        ManagedPackName=Fabulously Optimized\nManagedPackVersionName=v6.4.0\nname=Bob's evenings\n";
+    fs::write(modrinth.join("instance.cfg"), config).unwrap();
     let lookup = fixture.wb.existing_translation_at(modrinth, "ja_jp".into());
     assert_eq!(lookup.await, Ok(None));
     assert_eq!(
@@ -379,6 +382,45 @@ async fn a_private_job_sends_only_the_pack_identity_and_the_language() {
             ("modpack_version".into(), "6.4.0".into()),
         ]
     );
+}
+
+/// A pack that somebody has made here, with the index any tool writes for one.
+fn own_pack(fixture: &Fixture) -> PathBuf {
+    let own = fixture.pack.with_file_name("own");
+    fs::create_dir(&own).unwrap();
+    let index = json!({"formatVersion": 1, "game": "minecraft", "versionId": "1.0.0",
+        "name": "Alice and Bob", "files": [], "dependencies": {"minecraft": "1.21.1"}});
+    fs::write(own.join("modrinth.index.json"), index.to_string()).unwrap();
+    own
+}
+
+#[tokio::test]
+async fn a_pack_nobody_is_asked_about_keeps_no_other_from_being_found() {
+    let (origin, mut seen) = site(Some(json!({"candidates": []}))).await;
+    let fixture = fixture(Some(&origin));
+    let own = own_pack(&fixture);
+    let instance = |id: &str, path: &Path, version: &str| LauncherInstance {
+        id: id.into(),
+        launcher: LauncherId::Prism,
+        name: id.into(),
+        path: path_text(path),
+        version: Some(version.into()),
+        minecraft_version: None,
+        loader: None,
+        icon: None,
+        played_ms: None,
+    };
+    let all = vec![
+        instance("own", &own, "1.0.0"),
+        instance("evolution", &fixture.pack, "1.11.0"),
+    ];
+    let found = Mutex::new(Vec::new());
+    let tell = |pack: SharedPack| lock(&found).push(pack.id);
+    fixture.wb.shared_among(all, "ko_kr", tell).await.unwrap();
+    assert_eq!(*lock(&found), ["evolution"]);
+    let asked = seen.recv().await.unwrap().query();
+    assert_eq!(asked[1], ("curseforge_id".into(), "1107203".into()));
+    assert!(seen.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -401,6 +443,22 @@ async fn nothing_is_asked_when_the_lookup_is_off_or_nothing_identifies_the_pack(
         .change_settings(|settings| settings.check_existing = true)
         .unwrap();
 
+    // A pack somebody made has a name that nobody else needs to know.
+    let own = own_pack(&fixture);
+    let game = fixture.pack.with_file_name("own-ab2c").join("game");
+    fs::create_dir_all(&game).unwrap();
+    let source = json!({"site": "file", "project": null, "version": null,
+        "name": "Alice and Bob", "versionName": "1.0.0"});
+    let record =
+        json!({"name": "Our evenings", "game": "1.21.1", "loader": null, "source": source});
+    fs::write(game.with_file_name("instance.json"), record.to_string()).unwrap();
+    for pack in [&own, &game] {
+        let lookup = fixture
+            .wb
+            .existing_translation_at(pack.clone(), "ko_kr".into());
+        assert_eq!(lookup.await, Err(ON_NO_SITE.into()));
+    }
+
     // A folder no launcher describes has no version to match.
     let bare = fixture.pack.with_file_name("bare");
     fs::create_dir(&bare).unwrap();
@@ -416,6 +474,37 @@ async fn nothing_is_asked_when_the_lookup_is_off_or_nothing_identifies_the_pack(
         .wb
         .existing_translation_at(offline.pack.clone(), "ko_kr".into());
     assert_eq!(lookup.await, Err("No web origin is configured.".into()));
+}
+
+#[tokio::test]
+async fn a_pack_of_ones_own_is_asked_about_by_its_name_once_somebody_wants_that() {
+    let (origin, mut seen) = site(Some(json!({"candidates": []}))).await;
+    let fixture = fixture(Some(&origin));
+    let own = own_pack(&fixture);
+    let folder = fixture.wb.select(own.clone(), false).unwrap();
+    let by_name = async |folder: &str| {
+        let lookup = fixture.wb.existing_by_name(folder.into(), "ko_kr".into());
+        lookup.await
+    };
+    // What is pressed for one pack says nothing about another.
+    assert!(by_name("another").await.is_err());
+    let lookup = async || {
+        let lookup = fixture
+            .wb
+            .existing_translation(folder.clone(), "ko_kr".into());
+        lookup.await
+    };
+    assert_eq!(lookup().await, Err(ON_NO_SITE.into()));
+    assert!(seen.try_recv().is_err());
+
+    assert_eq!(by_name(&folder).await, Ok(None));
+    let named = ("modpack_name".into(), "Alice and Bob".into());
+    assert_eq!(seen.recv().await.unwrap().query()[1], named);
+    // It holds for as long as the pack is open.
+    assert_eq!(lookup().await, Ok(None));
+    assert_eq!(seen.recv().await.unwrap().query()[1], named);
+    fixture.wb.select(own, false).unwrap();
+    assert_eq!(lookup().await, Err(ON_NO_SITE.into()));
 }
 
 #[tokio::test]

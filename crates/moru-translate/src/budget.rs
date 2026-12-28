@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::job::{Checkpoint, UsageTotals};
 use crate::model::{BoxFuture, TranslationModel, fallback::ModelSwitch};
-pub use estimate::{Estimate, Part, Preset, Price, Reads, Strength, Work, estimate};
+pub use estimate::{Estimate, Part, Preset, Price, Reads, Strength, Work, estimate, pace};
 
 /// Float noise a reservation that exactly fills the cap may carry.
 const EPSILON: f64 = 1e-9;

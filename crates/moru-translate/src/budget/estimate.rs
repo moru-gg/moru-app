@@ -26,7 +26,7 @@ use crate::review::Review;
 use crate::sources::TmMemory;
 use crate::terms::curate::{self, MAX_MARKED, ROWS_PER_TABLE};
 use crate::terms::{CHUNK_SIZE, MAX_CANDIDATES};
-use crate::texts::{self, Texts};
+use crate::texts::{self, Known, Texts};
 
 /// How thorough a run is: which kind of model does what, and how much of the
 /// translation is read over.
@@ -77,6 +77,8 @@ pub struct Price {
     pub rates: TokenCost,
     /// Tokens of thinking its reasoning level allows each call at most.
     pub thinking: u64,
+    /// Tokens a second it answers with: [`pace`].
+    pub pace: f64,
 }
 
 /// One part of a run.
@@ -90,6 +92,8 @@ pub struct Part {
     pub output: u64,
     /// US dollars, as expected; `None` without a price.
     pub usd: Option<f64>,
+    /// How long it takes, as expected.
+    pub seconds: f64,
 }
 
 /// What a run is expected to take, and the most it may.
@@ -272,7 +276,8 @@ impl Work {
     ) -> Work {
         let Asking { pair, options, .. } = *asking;
         let growth = growth(&pair.source, &pair.target);
-        let texts = Texts::of(files, &pair.target, |_, _, _| false);
+        let known = Known::of(scenes);
+        let texts = Texts::of(files, &known, &pair.target, |_, _, _| false);
         let files = &*texts.files;
         let mut work = Work {
             brief: true,
@@ -282,7 +287,7 @@ impl Work {
         // What a review may read, and what of it no review can have seen.
         let mut open: HashSet<(&str, &str)> = HashSet::new();
         let mut new: HashSet<(&str, &str)> = HashSet::new();
-        let mut unsettled: Vec<(&str, &str)> = Vec::new();
+        let mut unsettled: Vec<(&str, &str, &str)> = Vec::new();
         let mut pending: HashSet<(&str, &str)> = HashSet::new();
         for file in files {
             for row in texts.rows_of(file) {
@@ -309,7 +314,7 @@ impl Work {
                 }
                 if state == Found::Open {
                     work.rows += row.count();
-                    unsettled.push((key, source));
+                    unsettled.push(("", key, source));
                     new.insert((&file.path, key));
                     pending.insert((&file.path, key));
                 }
@@ -474,10 +479,10 @@ fn looked_at(pictures: usize) -> f64 {
 const TRANSLATE_PROMPT: f64 = 2_700.0;
 const TERMS_PROMPT: f64 = 1_600.0;
 const REVIEW_PROMPT: f64 = 2_400.0;
-/// The brief: its instructions and at most this much of the pack in, a page
-/// out.
-const BRIEF_PROMPT: f64 = 900.0;
-const BRIEF_SAMPLE: f64 = 4_500.0;
+/// The brief: its instructions and some of the pack in, a page out.
+const BRIEF_PROMPT: f64 = 1_100.0;
+/// So many characters of the pack are a token.
+const SAMPLED: f64 = 3.1;
 const BRIEF: f64 = 1_300.0;
 /// One candidate of a curation with its samples, and its name with why.
 const CANDIDATE: f64 = 95.0;
@@ -516,8 +521,17 @@ const REPAIRS: f64 = 1.15;
 /// How much dearer than expected a run may turn out before its cap ends it.
 const AT_MOST: f64 = 2.0;
 
-/// Seconds until a call begins to answer, and tokens a second from there.
+/// Seconds until a call begins to answer.
 const LATENCY: f64 = 2.0;
+
+/// Tokens a second a model of `provider` answers with from there.
+pub fn pace(provider: &str) -> f64 {
+    match provider {
+        // Counted on a dozen runs through ChatGPT's plans, and the same for each of their models.
+        "openai-codex" | "chatgpt" => 55.0,
+        _ => PACE,
+    }
+}
 const PACE: f64 = 120.0;
 /// How much longer a run may take under a provider's rate limit.
 const SLOWEST: f64 = 3.0;
@@ -558,7 +572,8 @@ pub fn estimate(
     let work = &work.with_drawn();
     let reviews = !options.review.is_off();
     if work.brief && (work.rows > 0 || reviews && work.scenes.rows > 0) {
-        let sample = (work.tokens.max(work.scenes.tokens) * DENSE).min(BRIEF_SAMPLE);
+        let most = crate::brief::sample_chars(work.rows.max(work.scenes.rows)) as f64 / SAMPLED;
+        let sample = (work.tokens.max(work.scenes.tokens) * DENSE).min(most);
         add(Stage::Brief, Role::Terms, 1.0, BRIEF_PROMPT + sample, BRIEF);
     }
     if options.curate_terms && work.candidates > 0 {
@@ -667,14 +682,18 @@ pub fn estimate(
             usd = usd.zip(cost(expected).zip(cost(output + thinking))).map(
                 |((some, most), (more, fullest))| (some + more, most + fullest.max(more * AT_MOST)),
             );
-            // Names go before the lines that use them, and are given before
-            // they are read over.
-            let rounds: f64 = match stage {
-                Stage::Translate | Stage::Terms => 2.0,
+            // Names go before the lines that use them. They are given, read
+            // over, and some asked about once more, one after the other.
+            let rounds: f64 = match (stage, options.review) {
+                (Stage::Terms, ReviewDepth::Flagged) => 1.0,
+                (Stage::Terms, _) => 3.0,
+                (Stage::Translate, _) => 2.0,
                 _ => 1.0,
             };
-            let each = LATENCY + expected / calls / PACE;
-            seconds += (calls / at_once).ceil().max(rounds.min(calls)) * each;
+            let pace = price.map_or(PACE, |price| price.pace);
+            let each = LATENCY + expected / calls / pace;
+            let took = (calls / at_once).ceil().max(rounds.min(calls)) * each;
+            seconds += took;
             total += calls as usize;
             Part {
                 stage,
@@ -683,6 +702,7 @@ pub fn estimate(
                 input: input as u64,
                 output: expected as u64,
                 usd: cost(expected),
+                seconds: took,
             }
         })
         .collect();

@@ -22,7 +22,7 @@
 //! `redone`, `settled` and `pass_end` (the review, [`crate::finish`]) and
 //! `end` (the run stopped).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -33,7 +33,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use indexmap::IndexMap;
 use moru_core::glossary::{LangPair, TermRule, store::RunGlossary};
 use moru_core::scanner::Scanner;
-use moru_core::world::MapSource;
+use moru_core::world::{MapSource, Originals};
 use moru_llm::Effort;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
@@ -243,6 +243,62 @@ impl Pause {
     }
 }
 
+/// A scope as `job.json` keeps it. An older moru on the same machine reads
+/// every job to list them and gives up on a word it doesn't know. So what 2.2
+/// has none for stands beside the others: a kind of text, and a map that
+/// becomes both a copy and a resource pack, of which it hears of the copy.
+mod kept_scope {
+    use moru_core::world::MapWay;
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::Scope;
+    use crate::scope::TextKind;
+
+    #[derive(Serialize, Deserialize)]
+    struct Kept {
+        #[serde(flatten)]
+        scope: Scope,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exact_way: Option<serde_json::Value>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        more_kinds: Vec<serde_json::Value>,
+    }
+
+    pub fn serialize<S: Serializer>(scope: &Option<Scope>, out: S) -> Result<S::Ok, S::Error> {
+        let kept = scope.clone().map(|mut scope| {
+            let is_both = scope.way == MapWay::Both;
+            let exact_way = is_both.then(|| serde_json::json!(scope.way));
+            if is_both {
+                scope.way = MapWay::Overwrite;
+            }
+            let code = scope.kinds.take(&TextKind::Code);
+            Kept {
+                scope,
+                exact_way,
+                more_kinds: code
+                    .map(|code| serde_json::json!(code))
+                    .into_iter()
+                    .collect(),
+            }
+        });
+        kept.serialize(out)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Option<Scope>, D::Error> {
+        let kept = Option::<Kept>::deserialize(input)?;
+        Ok(kept.map(|kept| {
+            let mut scope = kept.scope;
+            let exact = kept.exact_way;
+            let exact = exact.and_then(|way| serde_json::from_value(way).ok());
+            scope.way = exact.unwrap_or(scope.way);
+            let more = kept.more_kinds.into_iter();
+            let more = more.filter_map(|kind| serde_json::from_value(kind).ok());
+            scope.kinds.extend::<Vec<TextKind>>(more.collect());
+            scope
+        }))
+    }
+}
+
 /// Translation settings are fixed for the life of a job, except how many
 /// calls it makes at once: a running job may change that, and the record
 /// keeps the last value for resume. Its separate sharing permission may
@@ -260,6 +316,10 @@ pub struct JobOptions {
     /// Release from the launcher or `--minecraft-version`. Without one the glossary uses the latest release.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub minecraft_version: Option<String>,
+    /// What the pack runs under, such as `fabric`, or `vanilla` for the game
+    /// alone. Without one nobody knows, as in jobs before desktop 3.0.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub loader: Option<String>,
     #[serde(default)]
     pub no_tm: bool,
     /// Freeze the selected provider/model's reasoning level on first approval.
@@ -317,19 +377,28 @@ pub struct JobOptions {
     pub slow: bool,
     /// What the person left out ([`crate::scope`]), changed between runs;
     /// `None` in jobs from before there was a choice.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default, with = "kept_scope", skip_serializing_if = "Option::is_none")]
     pub scope: Option<Scope>,
     /// What the last scan found in it, kept with every run.
     #[serde(default, skip_serializing_if = "LeftOut::is_empty")]
     pub left_out: LeftOut,
-    /// The source is a Minecraft map, not a modpack: its translation is a
-    /// copy of the map, and moru.gg gets the translated lines alone.
+    /// The source is a Minecraft map, not a modpack: what comes out of it is
+    /// up to [`Scope::way`], and moru.gg gets the translated lines alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub map: bool,
-    /// The resource pack a person chose for the map, a zip or a folder,
-    /// instead of the one it has itself.
+    /// The resource pack a person chose for the map, instead of the one it has
+    /// itself: a zip, a folder, or one in a modpack's file.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub map_pack: Option<String>,
+    /// Fonts of a map that a person wants to stay as they are, by their IDs.
+    /// The others get the game's letters behind their own, when a translation
+    /// has some they don't: the game draws a box for each of those.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub kept_fonts: BTreeSet<String>,
+    /// The map's own folder is changed, and a pack that is in the game, with
+    /// their originals kept in the job. Otherwise both come out as copies.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub in_place: bool,
     /// How much of the result reviewers read again before the job is done
     /// ([`crate::finish`]). Jobs before desktop 2.1 never did.
     #[serde(default, skip_serializing_if = "ReviewDepth::is_off")]
@@ -371,6 +440,7 @@ impl Default for JobOptions {
             speech_level: SpeechLevel::Auto,
             term_style: TermStyle::Auto,
             minecraft_version: None,
+            loader: None,
             no_tm: false,
             reasoning_effort: None,
             compact_short_batches: false,
@@ -393,6 +463,8 @@ impl Default for JobOptions {
             left_out: LeftOut::default(),
             map: false,
             map_pack: None,
+            kept_fonts: BTreeSet::new(),
+            in_place: false,
             review: ReviewDepth::Off,
             review_model: None,
             review_effort: None,
@@ -471,19 +543,6 @@ pub struct JobRecord {
 }
 
 impl JobRecord {
-    /// The job's map as it is to be read, with the pack that was chosen for it.
-    pub fn map_source(&self) -> MapSource<'_> {
-        MapSource {
-            save: Path::new(&self.modpack),
-            pack: self.options.map_pack.as_deref().map(Path::new),
-        }
-    }
-
-    /// What reads the job's modpack or map again.
-    pub fn scanner(&self) -> Scanner {
-        Scanner::new(&self.source, &self.target, &[]).with_map_pack(self.map_source().pack)
-    }
-
     /// Who is to read its pictures, `provider/model`.
     pub fn pictures_reader(&self) -> &str {
         let JobOptions {
@@ -586,6 +645,36 @@ struct SavedGlossary<V, R> {
 }
 
 impl JobDir {
+    /// The folder of the job whose translation is in this one's map now, which
+    /// may be this one. One from another language is none: what that says is
+    /// what this one translates.
+    pub fn in_its_map(&self) -> Option<PathBuf> {
+        let map = Path::new(&self.record.modpack);
+        let is_folder = self.record.options.map && map.is_dir();
+        let jobs = self.dir.parent().filter(|_| is_folder)?;
+        Originals::find(jobs, map, &self.record.source)
+    }
+
+    /// The job's map as it is to be read: with the pack that was chosen for
+    /// it, and without the translation of the job [`Self::in_its_map`].
+    pub fn map_source<'a>(&'a self, in_it: Option<&'a Path>) -> MapSource<'a> {
+        MapSource {
+            save: Path::new(&self.record.modpack),
+            pack: self.record.options.map_pack.as_deref().map(Path::new),
+            job: in_it,
+        }
+    }
+
+    /// What reads the job's modpack or map again.
+    pub fn scanner(&self) -> Scanner {
+        let record = &self.record;
+        let in_it = self.in_its_map();
+        let MapSource { pack, job, .. } = self.map_source(in_it.as_deref());
+        Scanner::new(&record.source, &record.target, &[])
+            .with_map_pack(pack)
+            .with_map_job(job)
+    }
+
     /// Another handle on the same job: its folder, its journal and a copy of
     /// its record as it is now.
     pub(crate) fn handle(&self) -> JobDir {
@@ -2084,6 +2173,7 @@ mod tests {
     };
     use crate::budget::{Attempt, Outcome};
     use crate::rules::LabelRule;
+    use crate::scope::{Scope, TextKind};
 
     #[test]
     fn replays_batches_and_skips_a_torn_line() {
@@ -2212,6 +2302,34 @@ mod tests {
         let later = json!({"reason": "quota", "exact": "weather", "resume_at_ms": null});
         assert_eq!(read(later).unwrap().reason, PauseReason::Quota);
         assert_eq!(read(json!(null)), None);
+    }
+
+    #[test]
+    fn a_job_without_the_text_in_code_is_listed_by_the_moru_before_this_one_too() {
+        let of = |kinds: &[TextKind]| JobOptions {
+            scope: Some(Scope {
+                kinds: kinds.iter().copied().collect(),
+                ..Scope::default()
+            }),
+            ..JobOptions::default()
+        };
+        let options = of(&[TextKind::Pictures, TextKind::Code]);
+        let kept = serde_json::to_value(&options).unwrap();
+        // 2.2 knows no other here, and one it doesn't know takes its whole
+        // job list down.
+        assert_eq!(kept["scope"]["kinds"], json!(["pictures"]));
+        assert_eq!(serde_json::from_value::<JobOptions>(kept).unwrap(), options);
+        // The builds before this wrote it among the others.
+        let mut kept = serde_json::to_value(of(&[])).unwrap();
+        kept["scope"] = json!({"kinds": ["code"]});
+        assert_eq!(
+            serde_json::from_value::<JobOptions>(kept).unwrap(),
+            of(&[TextKind::Code])
+        );
+        assert_eq!(
+            serde_json::from_value::<JobOptions>(json!(JobOptions::default())).unwrap(),
+            JobOptions::default()
+        );
     }
 
     #[test]

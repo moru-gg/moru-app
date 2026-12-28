@@ -67,7 +67,7 @@ async fn a_brief_is_asked_for_twice_at_most_and_kept_with_the_job() {
     let job = job(dir.path());
     let answers = Mutex::new(vec![
         r#"{"about": "A haunted mill.", "voices": [{"who": "Miller", "level": "-해라", "how": "Curt", "name": "방앗간 주인",
-            "tone": "짧은 반말"}, {"who": "Nobody"}], "rules": [], "told": "유령이 나오는 방앗간 이야기예요."}"#,
+            "tone": "짧은 반말"}, {"who": "Nobody"}], "rules": [], "words": {"lamp": "등불"}, "told": "유령이 나오는 방앗간 이야기예요."}"#,
         "Let me think.",
     ]);
     let model = ScriptedModel::new("test/lead", move |messages| {
@@ -76,7 +76,10 @@ async fn a_brief_is_asked_for_twice_at_most_and_kept_with_the_job() {
     });
     let brief = written(&job, &pack(30), &model).await.unwrap().unwrap();
     // What is for the person takes no room in a prompt.
-    assert_eq!(brief.text(), "A haunted mill.\n- Miller: -해라. Curt");
+    assert_eq!(
+        brief.text(),
+        "A haunted mill.\n- Miller: -해라. Curt\n- One word everywhere for: lamp: 등불"
+    );
     assert_eq!(brief.told, "유령이 나오는 방앗간 이야기예요.");
     assert_eq!(brief.voices[0].name, "방앗간 주인");
     assert_eq!(brief.voices[0].tone, "짧은 반말");
@@ -124,8 +127,49 @@ fn a_brief_stays_small_enough_for_every_prompt() {
         .collect();
     let answer =
         serde_json::json!({"about": long, "voices": voices, "rules": vec![long.clone(); 9]});
-    let brief = Brief::read(&answer.to_string()).unwrap();
+    let brief = Brief::read(&answer.to_string(), 14).unwrap();
+    assert_eq!(brief.voices.len(), 14);
     assert!(brief.text().chars().count() < 5_600);
     assert!(brief.about.ends_with('…'));
-    assert!(Brief::read(r#"{"about": ""}"#).is_err());
+    assert!(Brief::read(r#"{"about": ""}"#, 14).is_err());
+}
+
+#[test]
+fn everyone_who_talks_is_heard_from_the_first_line_to_the_last() {
+    let row = |at: usize| moru_core::scene::RowRef {
+        file: "talk".into(),
+        key: at.to_string(),
+    };
+    let scene = |who: &str, rows: std::ops::Range<usize>| Scene {
+        id: who.into(),
+        kind: SceneKind::Dialogue,
+        notes: rows
+            .clone()
+            .map(|_| format!("said by {who}; 3 s later"))
+            .collect(),
+        rows: rows.map(row).collect(),
+        about: String::new(),
+        shown: Vec::new(),
+        texts: Vec::new(),
+    };
+    let scenes = [
+        scene("Ann", 0..2),
+        scene("The King", 2..60),
+        scene("Ann", 60..61),
+    ];
+    let said = cast(&scenes, |_, key| Some(format!("line {key}")));
+    let lines: Vec<(&str, usize)> = said.iter().map(|(who, said)| (*who, said.len())).collect();
+    assert_eq!(lines, [("The King", 58), ("Ann", 3)]);
+    let text = heard(&said, 2_000);
+    assert!(
+        text.contains("The King, 58 lines:\n- line 2\n- line 9\n"),
+        "{text}"
+    );
+    assert!(text.contains("Ann, 3 lines:\n- line 0\n- line 1\n- line 60\n"));
+    // Who has no room is named at least.
+    let short = heard(&said, 120);
+    assert!(
+        short.contains("Others with their lines: Ann (3)"),
+        "{short}"
+    );
 }

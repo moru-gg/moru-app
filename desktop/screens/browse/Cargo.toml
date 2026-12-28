@@ -1,0 +1,37 @@
+[package]
+name = "moru-browse"
+description = "Finding a modpack and installing it"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# The design's own data behind it. No program that people get has it.
+sample = []
+shots = ["sample", "moru-frame/shots"]
+
+[dependencies]
+gpui.workspace = true
+moru-frame.workspace = true
+moru-ui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+
+[[example]]
+name = "browse-shots"
+path = "examples/shots.rs"
+required-features = ["shots"]
+
+[[example]]
+name = "browse-scroll"
+path = "examples/scroll.rs"
+required-features = ["shots"]
+
+[lints]
+workspace = true

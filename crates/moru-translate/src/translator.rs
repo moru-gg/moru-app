@@ -150,6 +150,9 @@ pub struct BatchAnswer {
 pub struct Verdict {
     /// Why the row cannot be used like this.
     pub errors: Vec<String>,
+    /// How much of it has no room where it goes, when that is why: whoever
+    /// makes it shorter has to know.
+    pub over: Option<String>,
     /// What should be better about it.
     pub flaws: Vec<String>,
     /// The source came back.
@@ -446,24 +449,37 @@ impl Translator<'_> {
 
     /// Translate the rows of `ask`, then repair what the checks refuse. A
     /// call that fails, fails the whole batch.
-    pub async fn run(&self, ask: &Ask) -> Result<BatchAnswer, CallError> {
-        self.run_observed(ask, WorkerStage::Translate, None, || false)
+    ///
+    /// `known` has the answers there are already, by row number and each with
+    /// its verdict. With any of them the rows are not translated anew: only
+    /// what is wrong with those is asked for, and the rows without one.
+    pub async fn run(
+        &self,
+        ask: &Ask,
+        known: IndexMap<String, (String, Verdict)>,
+    ) -> Result<BatchAnswer, CallError> {
+        self.run_observed(ask, known, WorkerStage::Translate, None, || false)
             .await
     }
 
     pub(crate) async fn run_observed(
         &self,
         ask: &Ask,
+        known: IndexMap<String, (String, Verdict)>,
         stage: WorkerStage,
         events: Option<&WorkerEvents<'_>>,
         admission_closed: impl Fn() -> bool + Sync,
     ) -> Result<BatchAnswer, CallError> {
         let call = Call { ask, stage, events };
-        let mut answers = self
-            .answers(call, self.prompts.translate(ask), IndexMap::new())
-            .await?;
+        let (mut answers, passes) = if known.is_empty() {
+            let translate = self.prompts.translate(ask);
+            let answers = self.answers(call, translate, IndexMap::new()).await?;
+            (answers, self.max_refine)
+        } else {
+            (known, self.max_refine.max(1))
+        };
         let mut retried = HashSet::new();
-        for pass in 0..self.max_refine {
+        for pass in 0..passes {
             // By number: what is wrong with it, nothing for a row that was
             // never answered.
             let wrong: IndexMap<String, Vec<String>> = ask
@@ -471,7 +487,10 @@ impl Translator<'_> {
                 .filter_map(|row| {
                     let problems = match answers.get(&row.id) {
                         None => Vec::new(),
-                        Some((_, verdict)) if !verdict.errors.is_empty() => verdict.errors.clone(),
+                        Some((_, verdict)) if !verdict.errors.is_empty() => {
+                            let errors = verdict.errors.iter().chain(&verdict.over);
+                            errors.cloned().collect()
+                        }
                         Some((_, verdict)) if pass == 0 && !verdict.flaws.is_empty() => {
                             verdict.flaws.clone()
                         }

@@ -1,0 +1,833 @@
+{
+	"language": "ko_kr",
+	"version": "1.20.1",
+	"phrases": {
+		"Fire": false,
+		"§6Fire": false,
+		"Fire!": false,
+		"Fire-proof": false,
+		"§aO§bK": false,
+		"12 34": false,
+		"불꽃": false,
+		"炎": false,
+		"溶岩洞窟": false,
+		"": false,
+		"Fire Sword": true,
+		"Speed: %s": true,
+		"불꽃 검": true,
+		"溶岩の洞窟": true,
+		"- a b": true,
+		"§6Fire§r Sword": true
+	},
+	"cases": [
+		{
+			"name": "a line goes where its English is the same",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"shaft\":\"Shaft\",\"cog\":\"Cogwheel\",\"speed\":\"Speed: %s\",\"half\":\"50% off\",\"belt\":\"Belt\",\"box\":\"Gearbox\",\"none\":\"Crank\"}",
+					"assets/gears/lang/ko_kr.json": "{\"belt\":\"벨트\",\"box\":\"Gear box\",\"none\":\"\"}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"lang": {
+							"belt": [["띠", "e5208a8505e27c5f"]],
+							"box": [["기어 상자", "068deaa5b83d6987"]],
+							"cog": [["큰 톱니", "41fcfd96696d8dea"]],
+							"gone": [["없음", "fa66cf867a60de44"]],
+							"half": [["50% 할인", "42b5e1f9c25dc784"]],
+							"none": [["크랭크", "53f9bb45076f50ac"]],
+							"shaft": [["축", "65e2ba56d21d5252"]],
+							"speed": [["속도", "3e830cbdabcb1107"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"gears": {
+					"box": "기어 상자",
+					"half": "50% 할인",
+					"none": "크랭크",
+					"shaft": "축"
+				}
+			},
+			"left": {
+				"missing": 1,
+				"changed": 1,
+				"own": 1,
+				"values": 1
+			}
+		},
+		{
+			"name": "the first row that fits is the one, and one without its original fits all",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"shaft\":\"Shaft\",\"cog\":\"Cogwheel\"}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"lang": {
+							"cog": [["옛 톱니", "a60641aadd0de080"], ["톱니바퀴"]],
+							"shaft": [["옛 축", "2febd8c8975836bd"], ["축", "65e2ba56d21d5252"], ["다른 축"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"gears": {
+					"cog": "톱니바퀴",
+					"shaft": "축"
+				}
+			}
+		},
+		{
+			"name": "what a person wrote goes over what the mod says itself",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"belt\":\"Belt\"}",
+					"assets/gears/lang/ko_kr.json": "{\"belt\":\"벨트\"}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"lang": {
+							"belt": [["띠", "e5208a8505e27c5f", 1]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"gears": {
+					"belt": "띠"
+				}
+			}
+		},
+		{
+			"name": "a modpack gives new names, and the old ones in the language are gone",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"belt\":\"Belt\",\"cog\":\"Cogwheel\",\"crank\":\"Crank\",\"shaft\":\"Shaft\"}",
+					"assets/gears/lang/ko_kr.json": "{\"belt\":\"벨트\",\"cog\":\"톱니바퀴\",\"crank\":\"크랭크\",\"shaft\":\"샤프트\"}"
+				},
+				"kubejs/assets/gears/lang/en_us.json": "{\"belt\":\"BELT\",\"cog\":\"Moon Gear\",\"crank\":\"§6Crank\",\"shaft\":\"Axle\"}"
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"lang": {
+							"shaft": [["차축", "44533dd6d00648e2"], ["축", "65e2ba56d21d5252"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"gears": {
+					"cog": "Moon Gear",
+					"shaft": "차축"
+				}
+			}
+		},
+		{
+			"name": "a resource pack counts where it is switched on",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"cog\":\"Cogwheel\",\"shaft\":\"Shaft\"}"
+				},
+				"options.txt": "lang:en_us\nresourcePacks:[\"vanilla\",\"file/On.zip\"]\n",
+				"resourcepacks/On.zip": {
+					"assets/gears/lang/en_us.json": "{\"shaft\":\"Moon Shaft\"}"
+				},
+				"resourcepacks/Off.zip": {
+					"assets/gears/lang/en_us.json": "{\"cog\":\"Moon Gear\"}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"lang": {
+							"cog": [["톱니바퀴", "87fd2cd559c13cf1"]],
+							"shaft": [["달의 축", "fadad6ec0937b49e"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"gears": {
+					"cog": "톱니바퀴",
+					"shaft": "달의 축"
+				}
+			}
+		},
+		{
+			"name": "a translation of the mod's own that has an error counts for nothing",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"cog\":\"Cogwheel\",\"shaft\":\"Shaft\"}",
+					"assets/gears/lang/ko_kr.json": "{\"cog\":\"기어\",\"shaft\":\"샤프트\",}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"lang": {
+							"cog": [["톱니바퀴", "87fd2cd559c13cf1"]],
+							"shaft": [["차축", "65e2ba56d21d5252"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"gears": {
+					"cog": "톱니바퀴",
+					"shaft": "차축"
+				}
+			}
+		},
+		{
+			"name": "a translation of the mod's own with a comma too few still counts line by line",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"belt\":\"Belt\",\"cog\":\"Cogwheel\",\"shaft\":\"Shaft\"}",
+					"assets/gears/lang/ko_kr.json": "{\n  \"belt\": \"Belt\",\n  \"cog\": \"기어\"\n  \"shaft\": \"샤프트\"\n}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"lang": {
+							"belt": [["띠", "e5208a8505e27c5f"]],
+							"cog": [["톱니바퀴", "87fd2cd559c13cf1"]],
+							"shaft": [["차축", "65e2ba56d21d5252"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"gears": {
+					"belt": "띠"
+				}
+			},
+			"left": {
+				"own": 2
+			}
+		},
+		{
+			"name": "a pack inside of a mod only adds what nobody else says",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"shaft\":\"Shaft\"}",
+					"packs/tooltips/assets/gears/lang/en_us.json": "{\"shaft\":\"Another One\",\"shaft.tip\":\"Hits twice\",\"shaft.tip.2\":\"Burns\"}",
+					"packs/tooltips/assets/gears/lang/ko_kr.json": "{\"shaft\":\"다른 하나\",\"shaft.tip.2\":\"불타요\"}",
+					"packs/tooltips/assets/minecraft/lang/en_us.json": "{\"menu.quit\":\"Leave\"}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"lang": {
+							"shaft": [["차축", "65e2ba56d21d5252"]],
+							"shaft.tip": [["두 번 때려요", "3bfae922ba9b93c7"]],
+							"shaft.tip.2": [["타올라요", "8cefa22b1e8252a3"]]
+						}
+					},
+					"minecraft": {
+						"lang": {
+							"menu.quit": [["떠나기", "6bbdb17d4d370a68"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"gears": {
+					"shaft": "차축",
+					"shaft.tip": "두 번 때려요"
+				}
+			},
+			"left": {"own": 1}
+		},
+		{
+			"name": "letters, icons and colors stay, and so does an abbreviation that the mod keeps",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"small\":\"S\",\"color\":\"abc123\",\"level\":\"Lv.\",\"quest\":\"Lv. 5\"}",
+					"assets/gears/lang/ko_kr.json": "{\"level\":\"Lv.\"}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"lang": {
+							"small": [["남"]],
+							"color": [["백룸"]],
+							"level": [["레벨"]],
+							"quest": [["레벨 5"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"gears": {
+					"quest": "레벨 5"
+				}
+			}
+		},
+		{
+			"name": "a sentence over several lines goes where all of them are the same",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"alone\":\"Apple\\nPear\",\"lore[0]\":\"One\",\"lore[1]\":\"Two\",\"tip.09\":\"Turns\",\"tip.10\":\"for %s\"}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"lang": {
+							"alone": [["사과\n배", "86b683406cb2e2a0"]],
+							"lore[0]": [["하나\n셋", "558276f79576a763"], ["일", "b84e82ae3e369934"]],
+							"tip.09": [["%s 동안\n돌아요", "749ed6fcaa1e1793"], ["돌아\n%s 동안", "749ed6fcaa1e1793"], ["돈다"]],
+							"tip.10": [["%s초"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"gears": {
+					"alone": "사과\n배",
+					"lore[0]": "일",
+					"tip.09": "돌아",
+					"tip.10": "%s 동안"
+				}
+			}
+		},
+		{
+			"name": "values that stand the wrong way round are put right",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"moved\":\"Moved %d of %d to %s\",\"page\":\"Page %s of %s\"}"
+				}
+			},
+			"order": {
+				"Page %s of %s": {
+					"페이지 %s 중 %s": "페이지 %2$s 중 %1$s"
+				},
+				"Moved %d of %d to %s": {
+					"%s에 %d개 중 %d개를 옮겼어요": null
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"lang": {
+							"moved": [["%s에 %d개 중 %d개를 옮겼어요", "907e4b877eaa0af5"]],
+							"page": [["페이지 %s 중 %s", "9c387b47740d5ba1"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"gears": {
+					"page": "페이지 %2$s 중 %1$s"
+				}
+			},
+			"left": {
+				"values": 1
+			}
+		},
+		{
+			"name": "texts in the code of a mod that is there, and in the jar inside of one",
+			"pack": {
+				"mods/gears.jar": {
+					"META-INF/mods.toml": "[[mods]]\nmodId = \"gears\"\n",
+					"META-INF/jarjar/cogs.jar": {
+						"assets/cogs/lang/en_us.json": "{\"cog\":\"Cogwheel\"}"
+					}
+				}
+			},
+			"file": {
+				"mods": {
+					"cogs": {
+						"lang": {
+							"cog": [["톱니바퀴", "87fd2cd559c13cf1"]]
+						}
+					},
+					"gears": {
+						"lang": {
+							"moru.gears.c5e638253be3044b": [["끝내기"]]
+						}
+					},
+					"levers": {
+						"lang": {
+							"moru.levers.c5e638253be3044b": [["끝내기"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"cogs": {
+					"cog": "톱니바퀴"
+				},
+				"gears": {
+					"moru.gears.c5e638253be3044b": "끝내기"
+				}
+			}
+		},
+		{
+			"name": "of a file that the game cannot read there is nothing",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"shaft\": \"Shaft\",}"
+				},
+				"mods/cogs.jar": {
+					"fabric.mod.json": "{\"id\":\"cogs\"}",
+					"assets/cogs/lang/en_us.json": "{\n  // By hand\n  cog: 'Cogwheel'\n}"
+				}
+			},
+			"file": {
+				"mods": {
+					"cogs": {
+						"lang": {
+							"cog": [["톱니바퀴", "87fd2cd559c13cf1"]]
+						}
+					},
+					"gears": {
+						"lang": {
+							"shaft": [["축", "65e2ba56d21d5252"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"cogs": {
+					"cog": "톱니바퀴"
+				}
+			},
+			"left": {
+				"missing": 1
+			}
+		},
+		{
+			"name": "the texts of a line that is made of coloured parts",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/en_us.json": "{\"saved\":[\"\",{\"text\":\"Saved at \",\"color\":\"gray\"},\" now\"],\"tab\":{\"text\":\"Tab\",\"color\":\"aqua\",\"hoverEvent\":{\"action\":\"show_text\",\"contents\":\"A tip\"}}}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"lang": {
+							"saved[1].text": [["저장한 곳: ", "a1e4663f9870661c"]],
+							"saved[2]": [[" 지금", "5fb9a639e5533d64"]],
+							"tab.hoverEvent.contents": [["도움말", "4c860497d061fdaa"]],
+							"tab.text": [["탭", "fa010f3558c1b059"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"gears": {
+					"saved[1].text": "저장한 곳: ",
+					"tab.text": "탭"
+				}
+			},
+			"left": {
+				"missing": 1,
+				"changed": 1
+			}
+		},
+		{
+			"name": "until 1.12 a language is a file of lines",
+			"version": "1.12.2",
+			"pack": {
+				"mods/1.12.2/gears.zip": {
+					"mcmod.info": "[{\"modid\":\"Gears\"}]",
+					"assets/gears/lang/en_US.lang": "# Gears\nshaft.name=Shaft\ncog.name = Cogwheel\ntip=One\\nTwo\n"
+				},
+				"mods/cogs.jar": {
+					"assets/cogs/lang/en_us.lang": "#PARSE_ESCAPES\ntip=One\\nTwo\n"
+				},
+				"resources/gears/lang/en_us.lang": "shaft.name=Axle\n"
+			},
+			"file": {
+				"mods": {
+					"cogs": {
+						"lang": {
+							"tip": [["하나\n둘", "8d453d3213f4b48d"]]
+						}
+					},
+					"gears": {
+						"lang": {
+							"cog.name": [["톱니바퀴", "87fd2cd559c13cf1"]],
+							"shaft.name": [["차축", "44533dd6d00648e2"]],
+							"tip": [["하나\\n둘", "9de029c66565ccab"]]
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"lines": {
+				"cogs": {
+					"tip": "하나\n둘"
+				},
+				"gears": {
+					"cog.name": " 톱니바퀴",
+					"shaft.name": "차축",
+					"tip": "하나\\n둘"
+				}
+			}
+		},
+		{
+			"name": "a page goes where there is one in English, with the names it has here",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/patchouli_books/guide/en_us/entries/start.json": "{\"name\":\"Getting Started\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"Turn it.\"},{\"type\":\"patchouli:text\",\"text\":\"Stop it.\"}]}",
+					"assets/gears/patchouli_books/guide/en_us/templates/start.json": "{\"components\":[{\"type\":\"patchouli:text\",\"text\":\"#title\"}]}",
+					"data/gears/patchouli_books/old/en_us/entries/start.json": "{\"name\":\"Getting Started\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"Turn it.\"},{\"type\":\"patchouli:text\",\"text\":\"Stop it.\"}]}",
+					"assets/gears/guides/gears/guide/start.md": "# Start"
+				},
+				"patchouli_books/pack/en_us/entries/start.json": "{\"name\":\"Getting Started\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"Turn it.\"},{\"type\":\"patchouli:text\",\"text\":\"Stop it.\"}]}",
+				"mods/patchouli.jar": {
+					"fabric.mod.json": "{\"id\":\"patchouli\"}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"pages": {
+							"guides/gears/guide/_ko_kr/start.md": "# 시작",
+							"patchouli_books/guide/ko_kr/entries/gone.json": "{\"name\":\"시작하기\",\"icon\":\"gears:old_shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌려요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"}]}",
+							"patchouli_books/guide/ko_kr/entries/start.json": "{\"name\":\"시작하기\",\"icon\":\"gears:old_shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌려요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"}]}",
+							"patchouli_books/guide/ko_kr/templates/start.json": "{\"components\":[{\"type\":\"patchouli:text\",\"text\":\"#제목\"}]}",
+							"patchouli_books/old/ko_kr/entries/start.json": "{\"name\":\"시작하기\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌려요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"}]}"
+						}
+					},
+					"patchouli": {
+						"pages": {
+							"patchouli_books/pack/ko_kr/entries/start.json": "{\"name\":\"시작하기\",\"icon\":\"gears:old_shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌려요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"}]}"
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"pages": {
+				"gears/guides/gears/guide/_ko_kr/start.md": "# 시작",
+				"gears/patchouli_books/guide/ko_kr/entries/start.json": "{\"name\":\"시작하기\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌려요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"}]}",
+				"gears/patchouli_books/old/ko_kr/entries/start.json": "{\"name\":\"시작하기\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌려요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"}]}",
+				"patchouli/patchouli_books/pack/ko_kr/entries/start.json": "{\"name\":\"시작하기\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌려요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"}]}"
+			}
+		},
+		{
+			"name": "a page the mod has half in the language gets the rest",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/patchouli_books/guide/en_us/entries/start.json": "{\"name\":\"Getting Started\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"Turn it.\"},{\"type\":\"patchouli:text\",\"text\":\"Stop it.\"}]}",
+					"assets/gears/patchouli_books/guide/ko_kr/entries/start.json": "{\"name\":\"첫걸음\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"Turn it.\"},{\"type\":\"patchouli:text\",\"text\":\"Stop it.\"}]}",
+					"assets/gears/patchouli_books/guide/en_us/entries/whole.json": "{\"name\":\"Getting Started\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"Turn it.\"},{\"type\":\"patchouli:text\",\"text\":\"Stop it.\"}]}",
+					"assets/gears/patchouli_books/guide/ko_kr/entries/whole.json": "{\"name\":\"첫걸음\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌리세요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈추세요.\"}]}",
+					"assets/gears/patchouli_books/guide/en_us/entries/short.json": "{\"name\":\"Getting Started\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"Turn it.\"},{\"type\":\"patchouli:text\",\"text\":\"Stop it.\"},{\"type\":\"patchouli:text\",\"text\":\"Turn it back.\"}]}",
+					"assets/gears/patchouli_books/guide/ko_kr/entries/short.json": "{\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌리세요.\"},{\"type\":\"patchouli:text\"}]}",
+					"assets/gears/patchouli_books/guide/en_us/entries/other.json": "{\"name\":\"Getting Started\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:crafting\",\"recipe\":\"gears:shaft\"},{\"type\":\"patchouli:text\",\"text\":\"Stop it.\"}]}",
+					"assets/gears/patchouli_books/guide/ko_kr/entries/other.json": "{\"name\":\"첫걸음\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"예전 쪽이에요.\"}]}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"pages": {
+							"patchouli_books/guide/ko_kr/entries/start.json": "{\"name\":\"시작하기\",\"icon\":\"gears:old_shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌려요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"}]}",
+							"patchouli_books/guide/ko_kr/entries/whole.json": "{\"name\":\"시작하기\",\"icon\":\"gears:old_shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌려요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"}]}",
+							"patchouli_books/guide/ko_kr/entries/short.json": "{\"name\":\"시작하기\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌려요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"},{\"type\":\"patchouli:text\",\"text\":\"되돌려요.\"}]}",
+							"patchouli_books/guide/ko_kr/entries/other.json": "{\"name\":\"시작하기\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:crafting\",\"recipe\":\"gears:shaft\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"}]}"
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"pages": {
+				"gears/patchouli_books/guide/ko_kr/entries/start.json": "{\"name\":\"첫걸음\",\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌려요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"}]}",
+				"gears/patchouli_books/guide/ko_kr/entries/short.json": "{\"icon\":\"gears:shaft\",\"pages\":[{\"type\":\"patchouli:text\",\"text\":\"돌리세요.\"},{\"type\":\"patchouli:text\",\"text\":\"멈춰요.\"},{\"type\":\"patchouli:text\",\"text\":\"되돌려요.\"}],\"name\":\"시작하기\"}"
+			}
+		},
+		{
+			"name": "a language file that the mod reads itself is a page",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/gears/journal_lang/en_us.json": "{\"title\":\"Gear\",\"text\":\"It turns by itself.\"}",
+					"assets/gears/gears/journal_lang/ko_kr.json": "{\"title\":\"Gear\",\"text\":\"혼자 돌아요.\"}",
+					"assets/gears/guide_lang/en_us.json": "{\"title\":\"Shaft\"}",
+					"assets/gears/pack/assets/gears/lang/en_us.json": "{\"title\":\"Shaft\"}"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"pages": {
+							"gears/journal_lang/ko_kr.json": "{\"title\":\"톱니바퀴\",\"text\":\"저절로 돌아요.\"}",
+							"guide_lang/ko_kr.json": "{\"title\":\"축\"}",
+							"gone/ko_kr.json": "{\"title\":\"축\"}",
+							"lang/ko_kr.json": "{\"title\":\"축\"}",
+							"pack/assets/gears/lang/ko_kr.json": "{\"title\":\"축\"}"
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"pages": {
+				"gears/gears/journal_lang/ko_kr.json": "{\"title\":\"톱니바퀴\",\"text\":\"혼자 돌아요.\"}",
+				"gears/guide_lang/ko_kr.json": "{\"title\":\"축\"}"
+			}
+		},
+		{
+			"name": "the guide of an AE2 without languages gets its pages where the English ones are",
+			"pack": {
+				"mods/ae2.jar": {
+					"fabric.mod.json": "{\"id\":\"ae2\"}",
+					"assets/ae2/ae2guide/index.md": "# Start"
+				}
+			},
+			"file": {
+				"mods": {
+					"ae2": {
+						"pages": {
+							"ae2guide/_ko_kr/index.md": "# 시작"
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"pages": {
+				"ae2/ae2guide/index.md": "# 시작"
+			}
+		},
+		{
+			"name": "the pages and titles of Oracle Index",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/oracle_index/books/gears/content/start.mdx": "# Start",
+					"assets/oracle_index/books/gears/content/_meta.json": "{\"start.mdx\":\"Getting Started\"}"
+				}
+			},
+			"file": {
+				"mods": {
+					"oracle_index": {
+						"pages": {
+							"books/gears/translated/ko_kr/content/_meta.json": "{\"gone.mdx\":\"없는 쪽\",\"start.mdx\":\"시작하기\"}",
+							"books/gears/translated/ko_kr/content/gone.mdx": "# 없는 쪽",
+							"books/gears/translated/ko_kr/content/start.mdx": "# 시작"
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"pages": {
+				"oracle_index/books/gears/translated/ko_kr/content/_meta.json": "{\"start.mdx\":\"시작하기\"}",
+				"oracle_index/books/gears/translated/ko_kr/content/start.mdx": "# 시작"
+			}
+		},
+		{
+			"name": "a page in whatever folder its mod has one in for each language",
+			"pack": {
+				"mods/gears.jar": {
+					"fabric.mod.json": "{\"id\":\"gears\"}",
+					"assets/gears/lang/beasts/en_us_0/mole.txt": "It digs, too.\n",
+					"assets/gears/lavender/entries/tools/drill.md": "It digs *deep*.",
+					"assets/gears/manual/en_us/drill.txt": "Core Drill\nIt digs deep.\n",
+					"assets/gears/manual/en_us/wire.txt": "Wire\n",
+					"assets/gears/manual/ko_kr/wire.txt": "모드의 전선\n",
+					"assets/gears/text/night_en_us.txt": "The First Night\n"
+				}
+			},
+			"file": {
+				"mods": {
+					"gears": {
+						"pages": {
+							"lang/beasts/ko_kr_0/mole.txt": "이것도 파요.\n",
+							"lavender/entries/tools/ko_kr/drill.md": "*깊이* 파요.",
+							"manual/ko_kr/drill.txt": "코어 드릴\n깊이 파요.\n",
+							"manual/ko_kr/gone.txt": "없는 쪽\n",
+							"manual/ko_kr/wire.txt": "전선\n",
+							"text/night_ko_kr.txt": "첫째 밤\n"
+						}
+					}
+				},
+				"quests": {},
+				"shown": {}
+			},
+			"pages": {
+				"gears/lang/beasts/ko_kr_0/mole.txt": "이것도 파요.\n",
+				"gears/lavender/entries/tools/ko_kr/drill.md": "*깊이* 파요.",
+				"gears/manual/ko_kr/drill.txt": "코어 드릴\n깊이 파요.\n",
+				"gears/text/night_ko_kr.txt": "첫째 밤\n"
+			}
+		},
+		{
+			"name": "quests by the hash of a line, and by its name where there is none",
+			"pack": {
+				"config/ftbquests/quests/data.snbt": "{\n\ttitle: \"The Book\"\n\tid: \"0000000000000001\"\n}\n",
+				"config/ftbquests/quests/chapters/start.snbt": "{\n\tid: \"0A1B2C3D4E5F6071\"\n\ttitle: \"First Steps\"\n\tquests: [{\n\t\tid: \"0A1B2C3D4E5F6072\"\n\t\ttitle: \"Wood\"\n\t\tsubtitle: \"Punch a tree\"\n\t\tdescription: [\"Trees give wood.\", \"\", \"{image:a:b.png}\", \"Wood gives planks.\"]\n\t\ttasks: [{ id: \"0A1B2C3D4E5F6073\", title: \"Get a log\", type: \"item\" }]\n\t}]\n}\n"
+			},
+			"file": {
+				"mods": {},
+				"quests": {
+					"chapter.0A1B2C3D4E5F6071.title": [["첫걸음"]],
+					"quest.0A1B2C3D4E5F6072.quest_desc.0": [["나무에서 목재가 나와요."]],
+					"quest.0A1B2C3D4E5F6072.quest_desc.3": [["목재로 판자를 만들어요."]],
+					"quest.0A1B2C3D4E5F6072.quest_subtitle": [["나무를 때려요", "e17537446a43b592"]],
+					"quest.0A1B2C3D4E5F6072.title": [["나무", "02a13509ba8980d5"]],
+					"task.0A1B2C3D4E5F6073.title": [["통나무를 구해요"]]
+				},
+				"shown": {}
+			},
+			"shown": {
+				"02a13509ba8980d5": "나무",
+				"3c92797f88935973": "나무에서 목재가 나와요.",
+				"5aa352ac70cc3c7a": "목재로 판자를 만들어요.",
+				"85e4dc2f4185fb03": "첫걸음",
+				"e17537446a43b592": "나무를 때려요",
+				"ed5b448c944f82fd": "통나무를 구해요"
+			}
+		},
+		{
+			"name": "a description with a line more is another one",
+			"pack": {
+				"config/ftbquests/quests/lang/en_us.snbt": "{\n\tquest.0A1B2C3D4E5F6072.quest_desc: [\"Trees give wood.\", \"Wood gives planks.\", \"And sticks.\"]\n\tquest.0A1B2C3D4E5F6072.title: \"Wood\"\n}\n"
+			},
+			"file": {
+				"mods": {},
+				"quests": {
+					"quest.0A1B2C3D4E5F6072.quest_desc.0": [["나무에서 목재가 나와요."]],
+					"quest.0A1B2C3D4E5F6072.quest_desc.1": [["목재로 판자를 만들어요.", "5aa352ac70cc3c7a"]],
+					"quest.0A1B2C3D4E5F6072.title": [["나무"]]
+				},
+				"shown": {}
+			},
+			"shown": {
+				"02a13509ba8980d5": "나무",
+				"5aa352ac70cc3c7a": "목재로 판자를 만들어요."
+			}
+		},
+		{
+			"name": "a sentence of a quest over several lines, and one in JSON",
+			"pack": {
+				"config/ftbquests/quests/lang/en_us/start.snbt": "{\n\tquest.0A1B2C3D4E5F6072.quest_desc: [\"Trees give you wood when\", \"you punch them.\", \"[\\\"\\\",{\\\"text\\\":\\\"Read \\\"},{\\\"text\\\":\\\"more\\\",\\\"color\\\":\\\"gold\\\"}]\"]\n}\n"
+			},
+			"file": {
+				"mods": {},
+				"quests": {
+					"quest.0A1B2C3D4E5F6072.quest_desc.0": [["나무를 때리면\n목재가 나와요.", "e85dd92f561ce0da"], ["나무를 때리면"]],
+					"quest.0A1B2C3D4E5F6072.quest_desc.1": [["목재가 나와요."]],
+					"quest.0A1B2C3D4E5F6072.quest_desc.2": [
+						["[\"\",{\"text\":\"더 \"},{\"text\":\"읽기\",\"color\":\"gold\"}]"]
+					]
+				},
+				"shown": {}
+			},
+			"shown": {
+				"4df0966275b77b61": "나무를 때리면",
+				"53809ce3c6709e63": "읽기",
+				"9750aa167cfc6b8f": "더 ",
+				"d1916e567ed4f2aa": "목재가 나와요.",
+				"e85dd92f561ce0da": "나무를 때리면\n목재가 나와요."
+			}
+		},
+		{
+			"name": "until 1.12 a quest is a file of its own",
+			"version": "1.12.2",
+			"pack": {
+				"config/ftbquests/normal/chapters/00000010/chapter.snbt": "{\n  title: \"First Steps\",\n  description: [\n    \"All begins here\"\n  ]\n}",
+				"config/ftbquests/normal/chapters/00000010/6ac67b94.snbt": "{\n  title: \"Wood\",\n  description: \"Punch a tree\",\n  text: [\n    \"Trees give wood.\"\n  ],\n  tasks: [\n    {\n      uid: \"000000ff\",\n      type: \"item\",\n      title: \"Get a log\"\n    }\n  ]\n}"
+			},
+			"file": {
+				"mods": {},
+				"quests": {
+					"chapter.00000010.chapter_subtitle.0": [["모두 여기서 시작해요"]],
+					"chapter.00000010.title": [["첫걸음"]],
+					"quest.6ac67b94.quest_desc.0": [["나무에서 목재가 나와요."]],
+					"quest.6ac67b94.quest_subtitle": [["나무를 때려요"]],
+					"quest.6ac67b94.title": [["나무"]],
+					"task.000000ff.title": [["통나무를 구해요"]]
+				},
+				"shown": {}
+			},
+			"shown": {
+				"02a13509ba8980d5": "나무",
+				"3c92797f88935973": "나무에서 목재가 나와요.",
+				"61b27075febd6afd": "모두 여기서 시작해요",
+				"6d40408ddf41181e": "나무를 때려요",
+				"85e4dc2f4185fb03": "첫걸음",
+				"ed5b448c944f82fd": "통나무를 구해요"
+			}
+		},
+		{
+			"name": "what scripts and data packs say goes in as it is",
+			"pack": {},
+			"file": {
+				"mods": {},
+				"quests": {},
+				"shown": {
+					"978693cde3b7731c": "달의 맹세",
+					"b987c68484e248ce": "다시 만나서 반가워요!"
+				}
+			},
+			"shown": {
+				"978693cde3b7731c": "달의 맹세",
+				"b987c68484e248ce": "다시 만나서 반가워요!"
+			}
+		}
+	]
+}

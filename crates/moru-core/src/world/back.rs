@@ -1,0 +1,142 @@
+//! A world that was played in after its translation went into it has both in
+//! its files. Its texts are turned back here into those the translation was
+//! made from, so the next one starts from them, and one can be taken out
+//! without what was played going with it.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use serde::{Deserialize, Serialize};
+
+use super::applied::{Originals, region_of};
+use super::copy::{self, Changes, PackFiles};
+use super::plan::{self, LaneRows};
+use super::save::Save;
+use super::save::disk::{Access, MapSource};
+use super::{all_rows, sentence};
+use crate::translated::FileOutput;
+
+/// What a map's translations said, by the list a text is in.
+#[derive(Default, Serialize, Deserialize)]
+pub(super) struct Said(BTreeMap<String, Vec<Line>>);
+
+#[derive(Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+struct Line {
+    key: String,
+    source: String,
+    text: String,
+}
+
+/// A text as it is found again, however its pieces and lines were put
+/// together.
+fn words(text: &str) -> String {
+    let visible = sentence::visible(text);
+    visible
+        .chars()
+        .filter(|char| !char.is_whitespace())
+        .collect()
+}
+
+impl Said {
+    /// Files that keep an earlier translation still say what that did.
+    pub fn add(&mut self, files: &[FileOutput]) {
+        for file in files.iter().filter(|file| plan::is_rows(&file.source_path)) {
+            let lines = self.0.entry(file.source_path.clone()).or_default();
+            let known: HashSet<Line> = lines.iter().cloned().collect();
+            let text = |key: &str, source: &String| {
+                let text = file.full.get(key).filter(|text| *text != source);
+                text.cloned()
+            };
+            let said = file
+                .source
+                .iter()
+                .filter_map(|(key, source)| text(key, source));
+            let said: HashSet<String> = said.map(|text| words(&text)).collect();
+            let new = file.source.iter().filter_map(|(key, source)| {
+                // One that was in the other language before stays in it.
+                let text = text(key, source)
+                    .or_else(|| said.contains(&words(source)).then(|| source.clone()))?;
+                let line = Line {
+                    key: key.clone(),
+                    source: source.clone(),
+                    text,
+                };
+                (!known.contains(&line)).then_some(line)
+            });
+            lines.extend(new);
+        }
+    }
+
+    /// The texts of a map in the language it was in.
+    fn back(&self, lanes: &[LaneRows]) -> Vec<FileOutput> {
+        let back = |lane: &LaneRows| {
+            let mut said: HashMap<String, Vec<&Line>> = HashMap::new();
+            for line in self.0.get(&lane.path)? {
+                said.entry(words(&line.text)).or_default().push(line);
+            }
+            let rows = lane.rows.iter().filter_map(|(key, text)| {
+                let lines = said.get(&words(text))?;
+                // Two texts can have one translation: the place tells them
+                // apart, and what a player took along has none.
+                let own = lines.iter().rfind(|line| line.key == *key);
+                let line = own.or_else(|| lines.iter().rfind(|line| line.source != line.text))?;
+                Some((key.clone(), line.source_of(text)))
+            });
+            Some(FileOutput {
+                source_path: lane.path.clone(),
+                full: rows.collect(),
+                ..FileOutput::default()
+            })
+        };
+        lanes.iter().filter_map(back).collect()
+    }
+}
+
+impl Line {
+    /// The source of `now`, the translation as it is found in the map.
+    fn source_of(&self, now: &str) -> String {
+        sentence::remarked(&self.source, &self.text, now)
+    }
+}
+
+/// Find out what the files are without the translation that somebody changed
+/// after `store`'s job put it into the map, for whoever reads the map as the
+/// job does.
+pub(super) fn bring_back(store: &Originals) -> Result<(), String> {
+    let Some(played) = store.played()? else {
+        return Ok(());
+    };
+    let said = store.said()?;
+    let save = Save::open_for(MapSource::from(&played.root), Access::Look)?;
+    let mut scanned = all_rows(&save)?;
+    scanned.touched.retain(|touched| {
+        let path = &save.files[touched.document.file].path;
+        played.changed.contains(path) || played.is_new(path)
+    });
+    let changes = Changes {
+        files: &said.back(&scanned.plan.lanes),
+        tiles: &[],
+        packs: &PackFiles::new(),
+        kept_fonts: &BTreeSet::new(),
+        locales: ("", ""),
+    };
+    let mut back = copy::in_memory(&save, &scanned, changes)?;
+    let mut reader = save.reader();
+    let mut files = BTreeMap::new();
+    for (index, file) in save.files.iter().enumerate() {
+        let bytes = match back.remove(&file.path) {
+            Some(bytes) => bytes,
+            None if played.changed.contains(&file.path) => reader
+                .read(index)
+                .map_err(|error| format!("world-changed: {}: {error}", file.path))?,
+            None => continue,
+        };
+        files.insert(file.path.clone(), bytes);
+    }
+    // A chunk that needs a file of its own only without the translation:
+    // there is no place for that, so its region stays as it is.
+    for region in back.keys().filter_map(|path| region_of(path)) {
+        files.retain(|path, _| *path != region && region_of(path).as_ref() != Some(&region));
+    }
+    save.verify()?;
+    store.rebase(&files)
+}

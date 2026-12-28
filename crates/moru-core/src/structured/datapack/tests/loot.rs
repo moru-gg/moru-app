@@ -39,6 +39,70 @@ fn formatting_codes_and_placeholders_reach_the_lane_as_written() {
     );
 }
 
+/// As in Integrated Stronghold and IDAS: a page has its line breaks as they
+/// are, and an apostrophe a backslash that JSON doesn't know.
+#[test]
+fn a_table_only_the_games_own_reader_takes_is_read_and_stays_as_it_was() {
+    let source = r#"{"pools": [ // the chest by the stairs
+  {"rolls": 1, "entries": [{"type": "item", "name": written_book, "functions": [
+    {"function": "set_nbt", "tag": "{title:\"Log\",pages:['{\"text\":\"Day 1
+It rains.\"}']}"},
+    {"function": 'set_name', "name": "The Cook\'s Log"},
+  ]}]}
+]}"#;
+    let expected = r#"{"pools": [ // the chest by the stairs
+  {"rolls": 1, "entries": [{"type": "item", "name": written_book, "functions": [
+    {"function": "set_nbt", "tag": "{title:\"일지\",pages:['{\"text\":\"1일째\\\\n비가 와요.\"}']}"},
+    {"function": 'set_name', "name": "요리사의 일지"},
+  ]}]}
+]}"#;
+    round_trip(
+        LEGACY,
+        source,
+        expected,
+        &[
+            ("Log", "일지"),
+            ("Day 1\nIt rains.", "1일째\n비가 와요."),
+            ("The Cook's Log", "요리사의 일지"),
+        ],
+    );
+    assert!(extract(LEGACY, br#"{"pools": [{"rolls": 1 "entries": []}]}"#).is_err());
+}
+
+/// As in Dungeons and Taverns and YUNG's mods: English where the key of a line
+/// should be. Such texts are counted by themselves.
+#[test]
+fn words_in_the_place_of_a_key_are_what_the_game_shows() {
+    let source = r#"{"functions":[{"function":"set_name","name":[{"translate":"Buried Mine Map"},{"text":" (old)"},{"translate":"item.minecraft.map"},{"translate":"Rusty %s","with":["Key"]}]},{"function":"set_lore","lore":[{"translate":"Any Lamp","fallback":"Lamp"},{"translate":"harbor.lore"}]}]}"#;
+    assert_eq!(
+        keys(MODERN, source),
+        [
+            "functions.0.name.t0001",
+            "functions.0.name.0001",
+            "functions.0.name.t0002",
+            "functions.0.name.0002",
+            "functions.1.lore.0.0001",
+        ]
+    );
+    round_trip(
+        MODERN,
+        source,
+        &source
+            .replace("Buried Mine Map", "묻힌 광산 지도")
+            .replace(" (old)", " (낡음)")
+            .replace("Rusty %s", "녹슨 %s")
+            .replace("[\"Key\"]", "[\"열쇠\"]")
+            .replace("\"Lamp\"", "\"등\""),
+        &[
+            ("Buried Mine Map", "묻힌 광산 지도"),
+            (" (old)", " (낡음)"),
+            ("Rusty %s", "녹슨 %s"),
+            ("Key", "열쇠"),
+            ("Lamp", "등"),
+        ],
+    );
+}
+
 #[test]
 fn legacy_set_nbt_names_lore_and_books_splice_through_every_escape() {
     let source = r#"{

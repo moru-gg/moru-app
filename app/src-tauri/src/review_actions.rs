@@ -17,6 +17,10 @@ impl Workbench {
         self.review(id, move |review| review.terms(&query)).await
     }
 
+    pub async fn all_review_terms(&self, id: String) -> Result<Vec<ReviewTerm>, String> {
+        self.look(id, |review| review.all_terms()).await
+    }
+
     pub async fn review_term_replace(
         &self,
         id: String,
@@ -270,6 +274,7 @@ mod tests {
             root.join("data"),
             Environment::Native {
                 example: root.join("example"),
+                site: Default::default(),
             },
             Arc::new(Silent),
         )

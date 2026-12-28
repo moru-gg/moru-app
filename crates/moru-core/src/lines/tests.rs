@@ -47,6 +47,56 @@ fn a_sentence_over_several_rows_is_one_text() {
 }
 
 #[test]
+fn a_sign_in_a_building_and_the_lore_of_an_item_are_one_text() {
+    let building = "datapacks/mill/data/mill/structure/old_mill.nbt";
+    let rows = [
+        ("container.4.0.lore.0.0001", "Lights up the cellar when the"),
+        ("container.4.0.lore.1.0001", "wind is strong."),
+        ("container.4.0.name.0001", "Old Lamp"),
+        ("lectern.3.pages.0.0001", "The wheel turns and"),
+        ("lectern.3.pages.1.0001", "turns."),
+        ("sign.7.Text1.0001", "GENERAL "),
+        ("sign.7.Text2.0001", "STORE"),
+        // The third line is blank.
+        ("sign.7.Text4.0001", "Closed"),
+        ("sign.9.back.0.0001", "Mind"),
+        ("sign.9.front.0.0001", "Mind"),
+        ("sign.9.front.1.0001", "the wheel"),
+        // Two colours in one line.
+        ("sign.12.front.0.0001", "Grain"),
+        ("sign.12.front.0.0002", " and"),
+        ("sign.12.front.1.0001", "flour"),
+    ];
+    assert_eq!(
+        found(building, &rows),
+        [
+            ["container.4.0.lore.0.0001", "container.4.0.lore.1.0001"],
+            ["sign.7.Text1.0001", "sign.7.Text2.0001"],
+            ["sign.9.front.0.0001", "sign.9.front.1.0001"],
+        ]
+    );
+}
+
+/// The first line has the name of the field alone.
+#[test]
+fn what_a_menu_says_begins_with_the_line_without_a_number() {
+    let menu = "config/fancymenu/customization/mill.txt";
+    let rows = [
+        (
+            "element[1].description",
+            "Turn the wheel of the old mill to",
+        ),
+        ("element[1].description.part[1]", "grind your grain."),
+        ("element[1].description.part[3]", "It takes a while."),
+        ("element[1].label", "Grind"),
+    ];
+    assert_eq!(
+        found(menu, &rows),
+        [["element[1].description", "element[1].description.part[1]"]]
+    );
+}
+
+#[test]
 fn lists_lines_of_dialogue_and_what_cannot_be_told_apart_stay_rows() {
     let lines = |lines: &[&str]| {
         let keys: Vec<String> = (0..lines.len()).map(|n| format!("text[{n}]")).collect();

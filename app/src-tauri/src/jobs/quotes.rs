@@ -1,21 +1,22 @@
 //! What a run may cost, how long it takes and who pays, for the button that
 //! starts it. The run holds to the same figures ([`super::budget`]).
 
-use moru_translate::TmMemory;
 use moru_translate::budget::Work;
 use moru_translate::previous::Previous;
 use moru_translate::prompt::style_directives;
+use moru_translate::{Stage, TmMemory};
 
 use super::budget::{Before, Chains, Member};
 use super::order::RunCrew;
 use super::*;
+use crate::locations::identity;
 use crate::models::{AiConnection, AiState};
 use crate::models::{free_api, in_use, is_local_provider, plan::is_plan};
 
 /// Who pays for a run's calls.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Pays {
+pub enum Pays {
     /// This computer or a free route.
     Nothing,
     /// A subscription's quota.
@@ -28,48 +29,69 @@ pub(crate) enum Pays {
 pub struct Quote {
     /// Lines that still get a translation, and how many of them the memory
     /// has: those cost nothing.
-    pub(crate) lines: usize,
-    pub(crate) remembered: usize,
-    pub(crate) pays: Pays,
+    pub lines: usize,
+    pub remembered: usize,
+    pub pays: Pays,
     /// What going on from here likely costs.
-    pub(crate) expected_usd: Option<f64>,
+    pub expected_usd: Option<f64>,
     /// The cap a click on it approves, over everything the job spends:
     /// `spent_usd` is in it.
-    pub(crate) cap_usd: Option<f64>,
-    pub(crate) spent_usd: f64,
+    pub cap_usd: Option<f64>,
+    pub spent_usd: f64,
     /// A model it may call whose price nobody knows: no figure and no cap
     /// hold for the total.
-    pub(crate) unpriced: Option<String>,
+    pub unpriced: Option<String>,
     /// As expected, and under a provider that slows it down; none for one in
     /// batches, which takes as long as the provider likes.
-    pub(crate) minutes: Option<(f64, f64)>,
+    pub minutes: Option<(f64, f64)>,
+    /// About how many seconds each part of it takes; none where `minutes` is
+    /// none.
+    pub parts: Vec<(Stage, f64)>,
     /// More than a chat may spend unseen: the person sees it on a button
     /// first.
-    pub(crate) asks_first: bool,
+    pub asks_first: bool,
     /// One of its models sees. Without one the pictures stay as they are.
-    pub(crate) sees: bool,
+    pub sees: bool,
 }
 
 /// One preset as the start screen offers it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct Offer {
-    pub(crate) preset: Preset,
+pub struct Offer {
+    pub preset: Preset,
     #[serde(flatten)]
-    pub(crate) crew: RunCrew,
+    pub crew: RunCrew,
     /// A model that reads pictures surer than the crew's.
-    pub(crate) better_reader: Option<String>,
-    pub(crate) quote: Quote,
+    pub better_reader: Option<String>,
+    pub quote: Quote,
     /// In batches at the batch price, where the translator's route has them.
-    pub(crate) slow: Option<Quote>,
+    pub slow: Option<Quote>,
+}
+
+/// Another AI that could translate the pack on the start page, with what that
+/// takes in each way it can.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct AiOffers {
+    pub provider: String,
+    pub offers: Vec<Offer>,
+}
+
+/// What is left of a job, and what the AI in use now would take for it.
+/// Without one there are only the lines.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct Rest {
+    pub lines: usize,
+    /// Those nobody has looked at, which may have words.
+    pub pictures: usize,
+    pub offers: Vec<Offer>,
 }
 
 /// Another AI that can go on with a job, and what is left at its price.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct JobAi {
     #[serde(flatten)]
-    pub(crate) ai: AiConnection,
-    pub(crate) crew: RunCrew,
-    pub(crate) quote: Quote,
+    pub ai: AiConnection,
+    pub crew: RunCrew,
+    pub quote: Quote,
 }
 
 impl Workbench {
@@ -80,18 +102,19 @@ impl Workbench {
         RunCrew::of(settings, pair.as_ref(), preset)
     }
 
-    /// What translating `scan` comes to with each preset, without the rows
-    /// `previous` keeps. Two that would run the same way are offered once,
-    /// as the first of them.
-    pub(super) fn offers(
-        &self,
-        scan: &Scan,
-        pair: &LangPair,
-        previous: Option<&Previous>,
-    ) -> Vec<Offer> {
-        let settings = self.settings();
+    /// What translating a scanned pack comes to with each preset, without the
+    /// rows its earlier version keeps. Two that would run the same way are
+    /// offered once, as the first of them.
+    pub(super) fn offers(&self, scanned: &Scanned) -> Vec<Offer> {
+        self.offers_with(scanned, &scanned.tone.over(self.settings()))
+    }
+
+    /// The same with the AI and the tone of `settings`.
+    fn offers_with(&self, scanned: &Scanned, settings: &Settings) -> Vec<Offer> {
+        let Scanned { scan, pair, .. } = scanned;
+        let previous = scanned.previous.as_ref();
         let limit = settings.translation.budget_usd;
-        let memory = self.remembered(scan, pair, previous, &settings);
+        let memory = self.remembered(scanned, settings);
         let mut work = Work::of(
             &scan.files,
             &scan.scenes,
@@ -103,7 +126,7 @@ impl Workbench {
         );
         let mut offers: Vec<Offer> = Vec::new();
         for preset in Preset::ALL {
-            let Some(crew) = self.run_crew(&settings, preset) else {
+            let Some(crew) = self.run_crew(settings, preset) else {
                 continue;
             };
             if offers.iter().any(|offer| offer.crew == crew) {
@@ -111,7 +134,7 @@ impl Workbench {
             }
             work.pictures = self.unread(None, &crew.pictures, scan);
             let quote = |slow| {
-                let options = crew.options(&settings, Some(slow));
+                let options = crew.options(settings, Some(slow));
                 let chains = self.chains(&crew.translate, &options).ok()?;
                 (chains.slow == slow)
                     .then(|| chains.quote(&work, &options, limit, &Before::default()))
@@ -128,6 +151,30 @@ impl Workbench {
             });
         }
         offers
+    }
+
+    /// What the selected pack comes to with each of these AIs instead, as it
+    /// is counted on the start page. One without a model for it is left out.
+    pub async fn offers_of(
+        &self,
+        source: String,
+        target: String,
+        providers: Vec<String>,
+    ) -> Result<Vec<AiOffers>, String> {
+        let pair = pair(source, target)?;
+        let selection = self.selection()?;
+        let this = self.clone();
+        blocking(move || {
+            let mut kept = lock(&this.0.scanned);
+            let scanned = this.scanned(&mut kept, selection.source(), &pair)?;
+            let quoted = providers.into_iter().filter_map(|provider| {
+                let settings = this.settings_with(&provider).ok()?;
+                let offers = this.offers_with(scanned, &scanned.tone.over(settings));
+                (!offers.is_empty()).then_some(AiOffers { provider, offers })
+            });
+            Ok(quoted.collect())
+        })
+        .await
     }
 
     /// What going on with a job costs from here: the lines its journal, its
@@ -176,7 +223,7 @@ impl Workbench {
             let before = Before::of(&job);
             let quoted = ready.into_iter().filter_map(|ai| {
                 let mut record = job.record.clone();
-                this.hand_over(&mut record, &ai.provider).ok()?;
+                this.hand_over(&mut record, &ai.provider, None).ok()?;
                 let chains = this.chains(&record.model, &record.options).ok()?;
                 work.pictures = this.unread(Some(&job), record.pictures_reader(), &scan);
                 Some(JobAi {
@@ -190,14 +237,63 @@ impl Workbench {
         .await
     }
 
+    /// What is left of a job, for each way to translate it with the AI that
+    /// is in use now. [`Workbench::resume_job`] goes on with it like that
+    /// once its order names that AI and the preset. `way`: of a map that is to
+    /// come out another way than it did, which its order names then, too.
+    pub async fn rest_offers(&self, id: String, way: Option<MapWay>) -> Result<Rest, String> {
+        let this = self.clone();
+        blocking(move || {
+            let mut job = this.open_job(&id)?;
+            if let Some(way) = way {
+                job.record.options.scope.get_or_insert_default().way = way;
+            }
+            let scan = this.scan_job(&job, job.record.options.scope.as_ref())?;
+            let mut work = this.work_left(&job, &scan, reads_again(&job))?;
+            let settings = this.settings();
+            let limit = settings.translation.budget_usd;
+            let before = Before::of(&job);
+            let mut offers: Vec<Offer> = Vec::new();
+            for preset in Preset::ALL {
+                let mut record = job.record.clone();
+                let handed = this.hand_over(&mut record, in_use(&settings), Some(preset));
+                let crew = RunCrew::of_job(&record);
+                if handed.is_err() || offers.iter().any(|offer| offer.crew == crew) {
+                    continue;
+                }
+                let chains = this.chains(&record.model, &record.options)?;
+                work.pictures = this.unread(Some(&job), record.pictures_reader(), &scan);
+                offers.push(Offer {
+                    preset,
+                    better_reader: this.better_reader(&crew.pictures),
+                    crew,
+                    quote: chains.quote(&work, &record.options, limit, &before),
+                    slow: None,
+                });
+            }
+            let (lines, pictures) = (work.rows + work.remembered, work.pictures);
+            Ok(Rest {
+                lines,
+                pictures,
+                offers,
+            })
+        })
+        .await
+    }
+
     /// `record` with `provider`'s models for all that is left. The person's
     /// own models are for the AI they use, and another one has its pair.
-    pub(super) fn hand_over(&self, record: &mut JobRecord, provider: &str) -> Result<(), String> {
+    pub(super) fn hand_over(
+        &self,
+        record: &mut JobRecord,
+        provider: &str,
+        preset: Option<Preset>,
+    ) -> Result<(), String> {
         let mut settings = self.settings();
         if in_use(&settings) != provider {
             settings = self.settings_with(provider)?;
         }
-        self.run_crew(&settings, settings.preset)
+        self.run_crew(&settings, preset.unwrap_or(settings.preset))
             .ok_or("ai-unknown: This AI lists no model for a translation.")?
             .take_over(&settings, record);
         Ok(())
@@ -224,29 +320,27 @@ impl Workbench {
         let previous = Previous::load(&job.dir).map_err(detail)?;
         let installed = installed(scan, previous.as_ref());
         let names = installed.as_deref().unwrap_or(&scan.files);
-        let memory = moru_runtime::job_memory(&self.0.data, job, names.iter().chain(&scan.left))?;
+        let pack = identity::called(Path::new(&job.record.modpack));
+        let names = names.iter().chain(&scan.left);
+        let memory = moru_runtime::job_memory(&self.0.data, job, pack.as_deref(), names)?;
         Work::left(job, &scan.files, &scan.scenes, memory.as_ref(), again).map_err(detail)
     }
 
-    /// The memory as a run over `scan` would ask it. Unreadable, it answers
-    /// nothing: the run says why.
-    fn remembered(
-        &self,
-        scan: &Scan,
-        pair: &LangPair,
-        previous: Option<&Previous>,
-        settings: &Settings,
-    ) -> Option<TmMemory> {
+    /// The memory as a run over a scanned pack would ask it. Unreadable, it
+    /// answers nothing: the run says why.
+    fn remembered(&self, scanned: &Scanned, settings: &Settings) -> Option<TmMemory> {
+        let Scanned { scan, pair, .. } = scanned;
         let options = &settings.translation;
         if options.no_tm {
             return None;
         }
-        let installed = installed(scan, previous);
+        let installed = installed(scan, scanned.previous.as_ref());
         let names = installed.as_deref().unwrap_or(&scan.files);
         let style = style_directives(&pair.target, options.speech_level, options.term_style);
         moru_runtime::pack_memory(
             &self.0.data,
             pair,
+            identity::called(&scanned.folder).as_deref(),
             scan.version.as_deref(),
             &style,
             names.iter().chain(&scan.left),
@@ -257,7 +351,7 @@ impl Workbench {
     }
 
     /// Pictures of `scan` that `reader`, a model, would have to look at.
-    fn unread(&self, job: Option<&JobDir>, reader: &str, scan: &Scan) -> usize {
+    pub(super) fn unread(&self, job: Option<&JobDir>, reader: &str, scan: &Scan) -> usize {
         let store = moru_runtime::pictures::readings_dir(&self.0.data, reader);
         moru_translate::pictures::unread(job, &scan.pictures, Some(&store))
     }

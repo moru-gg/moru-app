@@ -3,10 +3,11 @@
 
 use std::collections::BTreeSet;
 use std::net::Ipv4Addr;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use moru_core::archive::{NewMember, write_zip};
+use moru_core::mangchi::Translation;
 use moru_translate::prompt::{self, Asked};
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
@@ -180,6 +181,7 @@ async fn serve_site(mut stream: TcpStream, state: Arc<SiteState>, origin: Url) -
                     let kind = file["kind"].as_str().unwrap_or_default();
                     let name = match kind {
                         "moru_lock" => "moru.lock".to_owned(),
+                        "moru_json" => "moru.json.gz".to_owned(),
                         "map_patch" => "map_patch.moru-map".to_owned(),
                         _ => format!("{kind}.zip"),
                     };
@@ -477,6 +479,59 @@ pub(crate) fn write_pack(pack: &Path) {
 /// Notifications: title and body.
 pub(crate) type Told = Arc<Mutex<Vec<(String, String)>>>;
 
+/// The game as the launcher's mod shows it.
+#[derive(Default)]
+pub(crate) struct InGame {
+    has_mod: AtomicBool,
+    /// The translations it shows, the first first.
+    pub(crate) first: Mutex<Vec<PathBuf>>,
+    /// The launcher cannot tell the mod anything right now.
+    pub(crate) is_away: AtomicBool,
+    /// What the launcher has the game in; none where nobody chose one.
+    pub(crate) language: Mutex<Option<String>>,
+    /// What the launcher lays down where the game never ran.
+    pub(crate) options: Mutex<Option<&'static str>>,
+}
+
+impl InGame {
+    pub(crate) fn has_mod(&self) -> bool {
+        self.has_mod.load(Ordering::SeqCst)
+    }
+
+    /// Somebody puts the mod in, or takes it out.
+    pub(crate) fn put_mod(&self, there: bool) {
+        self.has_mod.store(there, Ordering::SeqCst);
+    }
+
+    pub(crate) fn show(&self, file: &Path, language: &str) -> Result<bool, String> {
+        assert!(self.has_mod(), "nobody is there to show {}", file.display());
+        if self.is_away.load(Ordering::SeqCst) {
+            return Err("away".into());
+        }
+        let mut first = lock(&self.first);
+        first.retain(|there| there != file);
+        first.insert(0, file.to_owned());
+        let before = lock(&self.language).replace(language.to_owned());
+        Ok(before.as_deref() != Some(language))
+    }
+
+    /// Whether it says something instead of `source`.
+    pub(crate) fn says(&self, source: &str) -> bool {
+        self.shows(&format!("번역 {source}"))
+    }
+
+    /// Whether `text` is in anything it shows.
+    pub(crate) fn shows(&self, text: &str) -> bool {
+        if !self.has_mod() {
+            return false;
+        }
+        let read = |file: &PathBuf| Translation::read(&fs::read(file).unwrap()).unwrap();
+        let all: Vec<_> = lock(&self.first).iter().map(read).collect();
+        all.iter()
+            .any(|translation| serde_json::to_string(translation).unwrap().contains(text))
+    }
+}
+
 /// The workbench on `root`'s data, `pack` chosen and `model` translating.
 /// Nothing it does asks a native question.
 pub(crate) async fn open(root: &Path, server: &ModelServer, model: &str) -> Workbench {
@@ -492,6 +547,18 @@ pub(crate) async fn open_told(
     told: Told,
     site: Option<&Site>,
 ) -> Workbench {
+    open_in(root, server, model, told, site, Arc::default()).await
+}
+
+/// The same with a mod that shows translations in the game, or none.
+pub(crate) async fn open_in(
+    root: &Path,
+    server: &ModelServer,
+    model: &str,
+    told: Told,
+    site: Option<&Site>,
+    game: Arc<InGame>,
+) -> Workbench {
     let pack = root.canonicalize().unwrap().join("pack");
     let wb = Workbench::new(
         root.join("data"),
@@ -500,7 +567,11 @@ pub(crate) async fn open_told(
             model_origin: Some(server.origin.clone()),
             web_origin: site.map(|site| site.origin.clone()),
         },
-        Arc::new(FixtureShell { folder: pack, told }),
+        Arc::new(FixtureShell {
+            folder: pack,
+            told,
+            game,
+        }),
     )
     .unwrap();
     // These runs are about something else: their pair counts as just synced.
@@ -511,6 +582,8 @@ pub(crate) async fn open_told(
         .unwrap();
     let mut settings = wb.settings();
     settings.translate_model = model.into();
+    // One of the mods of [`write_pack`].
+    settings.translation.skip_mods = vec!["jade".into()];
     wb.save_settings(settings).await.unwrap();
     wb
 }

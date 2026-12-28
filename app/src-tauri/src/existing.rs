@@ -1,25 +1,30 @@
 //! Whether moru.gg already has a pack in the target language, asked once the
-//! pack is checked and before anything is spent. Only what launcher files say
-//! about the pack goes out — its CurseForge id (else its name) and its version
-//! — with the language: never a path, a file, the person or the job. The offer
-//! is the translation made for the installed version, else the newest one made
-//! for an older version, which a run can reuse; never one for a newer version.
+//! pack is checked and before anything is spent. Of a pack that is on a site
+//! its CurseForge id (else its name on Modrinth) and its version go out with
+//! the language: never a path, a file, the person or the job. About a pack
+//! somebody made nobody is asked, and what they call it stays here, until they
+//! ask for it themselves. The offer is the translation made for the installed
+//! version, else the newest one made for an older version, which a run can
+//! reuse; never one for a newer version.
 
 use std::path::PathBuf;
 use std::time::Duration;
 
-use moru_web_client::{CancellationToken, CompatibleQuery, CompatibleTranslation, WebClient};
+use moru_web_client::{CancellationToken, CompatibleQuery, CompatibleTranslation};
 use serde::{Deserialize, Serialize};
 use url::Url;
 
 use crate::locations::identity::{pack_identity, version};
-use crate::{VERSION, Workbench, blocking, detail, path_text};
+use crate::{Workbench, blocking, detail, lock, path_text};
 
 #[cfg(test)]
 mod tests;
 
 /// Long enough for a slow line, short enough that nobody waits on it.
 const TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Why nobody was asked about a pack that is on no site.
+pub(crate) const ON_NO_SITE: &str = "This modpack is on no site, so nobody was asked about it.";
 
 /// A translation moru.gg published of a pack.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -61,6 +66,20 @@ impl Workbench {
         self.existing_translation_at(selection.path, target).await
     }
 
+    /// The same by the name the pack has here, now that the person wants it
+    /// asked for. Even one from a site may say no more than that: a file from
+    /// CurseForge has no id in it.
+    pub async fn existing_by_name(
+        &self,
+        folder: String,
+        target: String,
+    ) -> Result<Option<ExistingTranslation>, String> {
+        if let Some(selection) = lock(&self.0.selected).as_mut() {
+            selection.asks_by_name |= path_text(&selection.path) == folder;
+        }
+        self.existing_translation(folder, target).await
+    }
+
     /// Open the page of a translation of a pack or a map that
     /// [`Workbench::existing_translation`] or [`Workbench::shared_map`]
     /// offered.
@@ -74,7 +93,7 @@ impl Workbench {
 
     /// What moru.gg has of the pack in `root` in `target`. `Ok(None)`: the site
     /// answered and nothing fits. An error: nothing was asked — the lookup is
-    /// off, there is no site, or nothing names the pack or its version — or
+    /// off, there is no site, or the pack is on none or has no version — or
     /// the site did not answer in time. Never prompts and never signs in.
     pub(crate) async fn existing_translation_at(
         &self,
@@ -97,15 +116,20 @@ impl Workbench {
             .web_origin()
             .ok_or("No web origin is configured.")?
             .to_owned();
+        let asks_by_name = lock(&self.0.selected)
+            .as_ref()
+            .is_some_and(|selection| selection.asks_by_name && selection.path == root);
         let pack = blocking(move || Ok(pack_identity(&root))).await?;
         let installed = pack
             .version
             .ok_or("The modpack's version is unknown, so nothing can be matched.")?;
         // The site finds a pack by its CurseForge id alone when it has one.
         let curseforge_id = pack.curseforge_id.filter(|&id| i32::try_from(id).is_ok());
-        let modpack_name = pack.name.filter(|_| curseforge_id.is_none());
+        let its_own = pack.name.filter(|_| asks_by_name);
+        let modpack_name = pack.modrinth_name.or(its_own);
+        let modpack_name = modpack_name.filter(|_| curseforge_id.is_none());
         if curseforge_id.is_none() && modpack_name.is_none() {
-            return Err("Nothing names this modpack.".into());
+            return Err(ON_NO_SITE.into());
         }
         let query = CompatibleQuery {
             target_lang: target.clone(),
@@ -114,7 +138,7 @@ impl Workbench {
             modpack_version: Some(installed.clone()),
             mc_version: None,
         };
-        let web = WebClient::new(&origin, VERSION, None).map_err(detail)?;
+        let web = self.web_client(None)?;
         let found = tokio::time::timeout(limit, web.compatible(&query, &CancellationToken::new()))
             .await
             .map_err(|_| "moru.gg did not answer in time.")?

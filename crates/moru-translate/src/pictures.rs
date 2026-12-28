@@ -8,7 +8,7 @@ mod sheet;
 mod tests;
 
 use std::collections::hash_map::Entry;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -22,6 +22,7 @@ use indexmap::IndexMap;
 use moru_core::entry::in_target_language;
 use moru_core::handlers::Handler;
 use moru_core::scene::{RowRef, Scene, SceneKind, Shown};
+use moru_core::world::PICTURES;
 use moru_llm::Part;
 use moru_picture::{Colour, Image, Piece, Reading, Role as Kind};
 use serde::de::DeserializeOwned;
@@ -52,6 +53,8 @@ const TRIES: usize = 2;
 /// takes no pictures, whatever the catalog says.
 const GIVE_UP_AFTER: usize = 6;
 const MAX_PIECES: usize = 200;
+/// A longer row is one of buttons, or of frames.
+const MOST_PARTS: usize = 6;
 const MAX_ABOUT_CHARS: usize = 80;
 
 /// A picture that may have words in it.
@@ -145,16 +148,23 @@ impl Read {
         pieces.filter(|(_, piece)| is_translated(piece))
     }
 
-    /// The new text of each piece, for [`moru_picture::redraw`].
-    pub fn texts<'t>(&self, translated: impl Fn(&str) -> Option<&'t str>) -> Vec<Option<&'t str>> {
-        let mut texts = vec![None; self.reading.pieces.len()];
-        for (at, _) in self.words() {
-            texts[at] = translated(&self.row(at));
-        }
-        texts
+    /// The new text of each piece, for [`moru_picture::redraw`]. A mark is the
+    /// same in every language, and holds nothing back that is read with it.
+    pub fn texts<'a, 't: 'a>(
+        &'a self,
+        translated: impl Fn(&str) -> Option<&'t str>,
+    ) -> Vec<Option<&'a str>> {
+        let pieces = self.reading.pieces.iter().enumerate();
+        let text = |(at, piece): (usize, &'a Piece)| match piece.role {
+            Kind::Words if is_mark(&piece.text) => Some(piece.text.as_str()),
+            Kind::Words => translated(&self.row(at)),
+            _ => None,
+        };
+        pieces.map(text).collect()
     }
 
-    fn scene(&self, id: &str, target: &str) -> Option<Scene> {
+    /// `beside` is what the pictures of [`Readings::in_parts`] say.
+    fn scene(&self, id: &str, target: &str, beside: Option<&str>) -> Option<Scene> {
         // The letters of these scripts are about twice as wide as the others'.
         let wide = matches!(
             target.split('_').next(),
@@ -185,9 +195,10 @@ impl Read {
         Some(Scene {
             id: format!("{}#{id}", self.file),
             kind: SceneKind::World,
-            about: self.about(),
+            about: self.about(beside),
             notes,
             shown: shown.collect(),
+            texts: Vec::new(),
             rows: rows
                 .iter()
                 .map(|at| RowRef {
@@ -198,16 +209,53 @@ impl Read {
         })
     }
 
-    fn about(&self) -> String {
+    /// The only thing written in it.
+    fn only(&self) -> Option<&Piece> {
+        let pieces = self.reading.pieces.iter();
+        let mut written = pieces.filter(|piece| !is_mark(&piece.text));
+        written.next().filter(|_| written.next().is_none())
+    }
+
+    /// How the names of the pictures numbered with it begin, and its number:
+    /// `quests/title_` and 2 of `quests/title_2.png`.
+    fn numbered(&self) -> Option<(&str, u32)> {
+        let name = self.file.strip_suffix(".png")?;
+        let begin = name.trim_end_matches(|c: char| c.is_ascii_digit());
+        let number = name[begin.len()..].parse().ok()?;
+        (!begin.ends_with('/')).then_some((begin, number))
+    }
+
+    /// The rows of pictures it is in: those of its folder, and among them those
+    /// whose names begin like its own.
+    fn rows_of_pictures(&self) -> Option<[(&str, Option<&str>); 2]> {
+        let file = self.file.strip_suffix(".png")?;
+        let (folder, name) = file.rsplit_once('/')?;
+        let begin = name.rsplit_once('_').map_or(name, |(begin, _)| begin);
+        Some([(folder, None), (folder, Some(begin))])
+    }
+
+    fn about(&self, beside: Option<&str>) -> String {
         let Read { place, reading, .. } = self;
         let what = match reading.about.as_str() {
             "" => String::new(),
             about => format!(" ({about})"),
         };
+        // A map has posters and shops, a pack pictures of its own screens.
+        let names = match self.file == PICTURES {
+            true => "What a shop or a company is called keeps its sound, whatever it means",
+            false => {
+                "What a picture of a screen shows is called what the screen calls it in the game"
+            }
+        };
+        let beside = beside.map_or(String::new(), |all| {
+            format!(
+                ". The pictures numbered with it say {all}, one after the other. If that is one \
+                 title, give only the part of its translation that stands here"
+            )
+        });
         format!(
             "Lettering in one picture{what} {place}. The translation is drawn in its place, \
-             so keep it as short as the room for it. What a shop or a company is called keeps \
-             its sound, whatever it means"
+             so keep it as short as the room for it. {names}{beside}"
         )
     }
 }
@@ -219,12 +267,102 @@ impl Readings {
 
     /// The job's own; none before its pictures were read.
     pub fn load(job: &JobDir) -> Result<Readings, JobError> {
+        let mut readings = Self::as_read(job)?;
+        readings.settle();
+        Ok(readings)
+    }
+
+    /// What the job's file has: names aren't settled in it. A word that was
+    /// taken for one would speak for the next, each time it is read again.
+    fn as_read(job: &JobDir) -> Result<Readings, JobError> {
         let path = job.dir.join(FILE);
         match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes)
                 .map_err(|error| JobError::Corrupt(path, error.to_string())),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Readings::default()),
             Err(error) => Err(JobError::Io(path, error)),
+        }
+    }
+
+    fn settle(&mut self) {
+        self.settle_titles();
+        self.settle_names();
+    }
+
+    /// Pictures that are numbered one after the other and have one word each,
+    /// with their ids. A long title is often cut up like that.
+    fn in_parts(&self) -> Vec<Vec<(&str, &Piece)>> {
+        let mut rows: HashMap<&str, BTreeMap<u32, _>> = HashMap::new();
+        for (id, read) in &self.read {
+            if let Some((begin, number)) = read.numbered() {
+                let word = read.only().filter(|piece| {
+                    matches!(piece.role, Kind::Words | Kind::Title)
+                        && piece.text.split_whitespace().count() == 1
+                });
+                let word = word.map(|piece| (id.as_str(), piece));
+                rows.entry(begin).or_default().insert(number, word);
+            }
+        }
+        rows.retain(|_, row| {
+            let mut numbers = row.keys().zip(row.keys().skip(1));
+            (2..=MOST_PARTS).contains(&row.len()) && numbers.all(|(one, next)| one + 1 == *next)
+        });
+        let rows = rows.into_values();
+        rows.filter_map(|row| row.into_values().collect()).collect()
+    }
+
+    /// Of a title in several pictures one word looks like a logo, and the next
+    /// one like a word. It would be half in each language.
+    fn settle_titles(&mut self) {
+        let mut rows = self.in_parts();
+        rows.retain(|row| row.iter().any(|(_, piece)| piece.role == Kind::Words));
+        let parts = rows.iter().flatten();
+        let parts: Vec<String> = parts.map(|(id, _)| (*id).to_owned()).collect();
+        for id in parts {
+            let pieces = self.read[&id].reading.pieces.iter_mut();
+            let titles = pieces.filter(|piece| piece.role == Kind::Title);
+            titles.for_each(|piece| piece.role = Kind::Words);
+        }
+    }
+
+    /// From one picture alone nobody can tell a name from a word. In a row of
+    /// some that show one name each, as of all who built something, the others
+    /// do so too.
+    fn settle_names(&mut self) {
+        let mut rows: HashMap<_, [usize; 2]> = HashMap::new();
+        let only = self.read.values().filter_map(|read| {
+            let role = read.only()?.role;
+            if role == Kind::Unsure {
+                return None;
+            }
+            Some((read.rows_of_pictures()?, role))
+        });
+        for (row, role) in only.flat_map(|(rows, role)| rows.map(|row| (row, role))) {
+            let [names, all] = rows.entry(row).or_default();
+            *names += usize::from(role == Kind::Name);
+            *all += 1;
+        }
+        // What only lies in one folder has less in common.
+        let are_names = |row: &(&str, Option<&str>)| {
+            let [names, all] = rows[row];
+            names >= 3 && names * if row.1.is_some() { 4 } else { 2 } > all
+        };
+        let is_name = |read: &Read| {
+            let rows = read
+                .rows_of_pictures()
+                .filter(|_| read.only().is_some_and(|piece| piece.role == Kind::Words));
+            rows.is_some_and(|rows| rows.iter().any(are_names))
+        };
+        let found: Vec<bool> = self.read.values().map(is_name).collect();
+        for (read, _) in self
+            .read
+            .values_mut()
+            .zip(found)
+            .filter(|(_, found)| *found)
+        {
+            let pieces = read.reading.pieces.iter_mut();
+            let words = pieces.filter(|piece| is_translated(piece));
+            words.for_each(|piece| piece.role = Kind::Name);
         }
     }
 
@@ -259,15 +397,34 @@ impl Readings {
 
     /// One for each picture with words.
     pub fn scenes(&self, target: &str) -> Vec<Scene> {
+        let mut beside = HashMap::new();
+        for row in self.in_parts() {
+            let words = row.iter().map(|(_, piece)| piece.text.trim());
+            let all = format!("\"{}\"", words.collect::<Vec<_>>().join("\", \""));
+            beside.extend(row.iter().map(|(id, _)| (*id, all.clone())));
+        }
         let scenes = self.read.iter();
         scenes
-            .filter_map(|(id, read)| read.scene(id, target))
+            .filter_map(|(id, read)| {
+                let beside = beside.get(id.as_str()).map(String::as_str);
+                read.scene(id, target, beside)
+            })
             .collect()
     }
 }
 
 fn is_translated(piece: &Piece) -> bool {
-    piece.role == Kind::Words && piece.text.chars().any(char::is_alphabetic)
+    piece.role == Kind::Words && !is_mark(&piece.text)
+}
+
+/// Whether a text says nothing in any language: one without letters, or with
+/// one of an alphabet, as those of a compass. In a script without capitals one
+/// letter may be a word.
+fn is_mark(text: &str) -> bool {
+    let mut letters = text.chars().filter(|c| c.is_alphabetic());
+    let has_capitals = |c: char| c.is_uppercase() || c.is_lowercase();
+    let first = letters.next();
+    first.is_none_or(|first| has_capitals(first) && letters.next().is_none())
 }
 
 fn is_unsure(reading: &Reading) -> bool {
@@ -394,7 +551,7 @@ pub(crate) struct PicturesRun<'a> {
 /// `Err` when the provider or the budget ended the run; what was read until
 /// then is kept.
 pub(crate) async fn read(job: &JobDir, run: PicturesRun<'_>) -> Result<Readings, Pause> {
-    let mut readings = Readings::load(job).unwrap_or_default();
+    let mut readings = Readings::as_read(job).unwrap_or_default();
     let before = readings.clone();
     let open: Vec<&Drawn> = run
         .drawn
@@ -453,6 +610,7 @@ pub(crate) async fn read(job: &JobDir, run: PicturesRun<'_>) -> Result<Readings,
     {
         moru_core::warn!("keeping what pictures say: {error}");
     }
+    readings.settle();
     match pause {
         Some(pause) => Err(pause),
         None => Ok(readings),

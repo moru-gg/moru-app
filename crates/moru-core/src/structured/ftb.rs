@@ -2,6 +2,8 @@
 //! Reapplication edits only the source spans that contributed those keys.
 
 mod component;
+#[cfg(feature = "native")]
+pub(crate) mod keys;
 mod legacy_text;
 mod markup;
 mod nbt;
@@ -12,6 +14,7 @@ mod tests;
 
 use super::{Picks, Reasons};
 use crate::parsers::Entries;
+use component::Segment;
 use std::{borrow::Cow, fmt::Write as _, ops::Range};
 
 const MAX_DEPTH: usize = 64;
@@ -334,6 +337,7 @@ fn translatable(format: Format, path: &str, key: &str) -> bool {
             | "quest_desc"
             | "quest_subtitle"
             | "chapter_subtitle"
+            | "feedback_message"
             | "Lore"
             | "Name"
     ) && (format != Format::Json5
@@ -380,8 +384,11 @@ fn indexed_field(segment: &str) -> Option<&str> {
     (!index.is_empty() && index.bytes().all(|byte| byte.is_ascii_digit())).then_some(field)
 }
 
-fn segment_key(key: &str, index: usize) -> String {
-    format!("{key}{JSON_SEGMENT}{index}]")
+fn segment_key(key: &str, segment: Segment) -> String {
+    match segment {
+        Segment::Shown(index) => format!("{key}{JSON_SEGMENT}{index}]"),
+        Segment::Hover(index) => format!("{key}.hover[{index}]"),
+    }
 }
 
 // The v1 notation is intentionally not a path parser: dotted keys in JSON5

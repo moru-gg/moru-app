@@ -1,0 +1,38 @@
+[package]
+name = "moru-pack"
+description = "A modpack's page: its translation, mods, worlds, screenshots and settings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# The design's own data behind it. No program that people get has it.
+sample = ["moru-rate/sample"]
+shots = ["sample", "moru-frame/shots", "moru-rate/shots"]
+
+[dependencies]
+gpui.workspace = true
+moru-frame.workspace = true
+moru-rate.workspace = true
+moru-ui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+
+[dev-dependencies]
+anyhow.workspace = true
+
+[[example]]
+name = "pack-shots"
+path = "examples/shots.rs"
+required-features = ["shots"]
+
+[[example]]
+name = "pack-scroll"
+path = "examples/scroll.rs"
+required-features = ["shots"]
+
+[lints]
+workspace = true

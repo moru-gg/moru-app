@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex};
 
 use moru_translate::{Pause, PauseReason};
 use serde::Deserialize;
-use serde_json::Value;
 use tokio::sync::Notify;
 
 use super::order::Approved;
@@ -42,8 +41,8 @@ type Sink = Arc<dyn Fn(JobsEvent<'_>) + Send + Sync>;
 #[derive(Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum JobsEvent<'a> {
-    /// What the job's run says; `message` is a [`JobEvent`].
-    Run { id: &'a str, message: &'a Value },
+    /// What the job's run says.
+    Run { id: &'a str, message: &'a RunSays },
     /// That run ended.
     Done { id: &'a str, result: &'a JobResult },
     /// It ended in an error; `job` says what happens next.
@@ -55,6 +54,39 @@ pub enum JobsEvent<'a> {
     Placed { id: &'a str, file: &'a str },
     /// The person asked to see the job from outside the window.
     Open { id: &'a str },
+}
+
+/// A [`JobEvent`] that is kept, for a window that opens later.
+#[derive(Clone, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum RunSays {
+    /// It begins.
+    Job { job: Box<Job>, control_id: String },
+    #[serde(untagged)]
+    Lane(LaneEvent),
+}
+
+impl RunSays {
+    fn of(event: JobEvent<'_>) -> Self {
+        match event {
+            JobEvent::Started {
+                job, control_id, ..
+            } => Self::Job {
+                // Whoever hears this hears of a run under way.
+                job: Box::new(Job {
+                    state: JobState::Running,
+                    pause: None,
+                    now: Now::Running,
+                    ..job.clone()
+                }),
+                control_id: control_id.to_owned(),
+            },
+            JobEvent::Preparing {
+                phase, done, total, ..
+            } => Self::Lane(LaneEvent::Preparing { phase, done, total }),
+            JobEvent::Lane(event) => Self::Lane(event.clone()),
+        }
+    }
 }
 
 pub(crate) struct Keeper {
@@ -91,7 +123,7 @@ impl Default for Keeper {
 /// What only the person can put right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Need {
+pub enum Need {
     /// A price nobody showed them, or none on record.
     Approval,
     /// The cap is reached.
@@ -156,7 +188,7 @@ impl Need {
 /// What a job waits for that comes by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum WaitsFor {
+pub enum WaitsFor {
     /// The provider's limit.
     Limit,
     /// The way to the provider.
@@ -168,7 +200,7 @@ pub(crate) enum WaitsFor {
 /// Where a job stands, for a person.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-pub(crate) enum Now {
+pub enum Now {
     /// Its run is next once the one under way ends.
     Queued,
     Running,
@@ -317,8 +349,8 @@ struct Said {
     aloud: bool,
     count: u64,
     /// The last word on each thing, with its place among the others.
-    latest: HashMap<String, (u64, Value)>,
-    lines: VecDeque<Value>,
+    latest: HashMap<String, (u64, RunSays)>,
+    lines: VecDeque<RunSays>,
 }
 
 impl Said {
@@ -332,36 +364,40 @@ impl Said {
         }
     }
 
-    fn keep(&mut self, message: Value) {
-        let text = |name: &str| message[name].as_str().unwrap_or_default();
-        let thing = match text("event") {
-            "entry_done" | "entry_failed" | "corrected" => {
-                if self.lines.len() == LINES_KEPT {
-                    self.lines.pop_front();
+    fn keep(&mut self, message: RunSays) {
+        let batch = |id: &u64| format!("batch {id}");
+        let thing = match &message {
+            RunSays::Job { .. } => "job".to_owned(),
+            RunSays::Lane(event) => match event {
+                LaneEvent::EntryDone { .. }
+                | LaneEvent::EntryFailed { .. }
+                | LaneEvent::Corrected { .. } => {
+                    if self.lines.len() == LINES_KEPT {
+                        self.lines.pop_front();
+                    }
+                    self.lines.push_back(message);
+                    return;
                 }
-                self.lines.push_back(message);
-                return;
-            }
-            // The job keeps its own record of them.
-            "term_message" => return,
-            "batch_finished" => {
-                self.latest
-                    .remove(&format!("batch {}", message["request_id"]));
-                return;
-            }
-            "batch_started" => format!("batch {}", message["request_id"]),
-            event @ "progress" => format!("{event} {}", text("file")),
-            event @ "preparing" => format!("{event} {}", text("phase")),
-            event @ "stage" => format!("{event} {}", text("stage")),
-            event @ "model_switched" => format!("{event} {}", text("role")),
-            event => event.to_owned(),
+                // The job keeps its own record of them.
+                LaneEvent::TermMessage { .. } => return,
+                LaneEvent::BatchFinished { request_id, .. } => {
+                    self.latest.remove(&batch(request_id));
+                    return;
+                }
+                LaneEvent::BatchStarted { request_id, .. } => batch(request_id),
+                LaneEvent::Progress { file, .. } => format!("progress {file}"),
+                LaneEvent::Preparing { phase, .. } => format!("preparing {phase}"),
+                LaneEvent::Stage { stage, .. } => format!("stage {stage:?}"),
+                LaneEvent::ModelSwitched { switch } => format!("switch {:?}", switch.role),
+                event => format!("{:?}", std::mem::discriminant(event)),
+            },
         };
         self.count += 1;
         self.latest.insert(thing, (self.count, message));
     }
 
-    fn replay(&self, hear: impl Fn(&Value)) {
-        let mut messages: Vec<&(u64, Value)> = self.latest.values().collect();
+    fn replay(&self, hear: impl Fn(&RunSays)) {
+        let mut messages: Vec<&(u64, RunSays)> = self.latest.values().collect();
         messages.sort_unstable_by_key(|(place, _)| *place);
         messages
             .into_iter()
@@ -392,15 +428,7 @@ impl Voice<'_> {
             }
             _ => {}
         }
-        let Ok(mut message) = serde_json::to_value(&event) else {
-            return;
-        };
-        if let JobEvent::Started { .. } = event {
-            // Whoever hears this hears of a run under way.
-            message["job"]["state"] = "running".into();
-            message["job"]["pause"] = Value::Null;
-            message["job"]["now"] = serde_json::json!(Now::Running);
-        }
+        let message = RunSays::of(event);
         let mut said = lock(&self.keeper.said);
         let run = said.get_or_insert_with(|| Said::new(self.id));
         if run.aloud {
@@ -597,8 +625,7 @@ impl Workbench {
     pub(crate) fn job_found(&self, job: &JobDir) -> Result<(), String> {
         self.forget_tries(job)?;
         self.0.keeper.runs.notify_one();
-        self.0.keeper.steps.notify_one();
-        Ok(())
+        self.folder_found(job)
     }
 
     /// Settings no longer let jobs go on: neither do the tries that follow

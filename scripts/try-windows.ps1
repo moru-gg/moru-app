@@ -1,12 +1,12 @@
 # Does the installer give an app that starts and stays? Installs it without a
 # question, lets it run for a minute and takes a picture of its window.
 #
-#   scripts/try-windows.ps1 -Installer moru_2.2.0_x64-setup.exe -Version 2.2.0 `
-#     -Before moru_2.1.1_x64-setup.exe -Out pictures
+#   scripts/try-windows.ps1 -Installer moru_3.0.0_x64-setup.exe -Version 3.0.0 `
+#     -Before moru_2.2.0_x64-setup.exe -Out pictures
 #
 # With -Before that version is installed first, used, and replaced the way the
-# app's own updater replaces it. For a throwaway computer: it removes moru and
-# its data between the two.
+# app's own updater replaces it: once in vain, which has to change nothing, and
+# once for good. For a throwaway computer: it removes moru and its data.
 param(
     [Parameter(Mandatory)] [string] $Installer,
     [Parameter(Mandatory)] [string] $Version,
@@ -18,6 +18,7 @@ $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
 $Entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\moru 2'
+$Links = 'HKCU:\Software\Classes\moru'
 $Data = Join-Path $env:LOCALAPPDATA 'gg.moru.workbench'
 New-Item -ItemType Directory -Force $Out | Out-Null
 
@@ -32,19 +33,18 @@ public static class Window {
 }
 '@
 
-function Install([string] $File, [string[]] $How) {
+function Install([string] $File, [string[]] $How, [int] $Expected = 0) {
     Write-Host "Installing $(Split-Path $File -Leaf) $How"
     $setup = Start-Process $File -ArgumentList $How -PassThru
     [void] $setup.Handle # Without it the exit code is lost.
     # -Wait would also wait for the app the installer starts again.
     if (-not $setup.WaitForExit(180000)) { throw 'the installer did not end in three minutes' }
-    if ($setup.ExitCode -ne 0) { throw "the installer ended with $($setup.ExitCode)" }
+    if ($setup.ExitCode -ne $Expected) { throw "the installer ended with $($setup.ExitCode)" }
 }
 
-function Get-Program {
-    $folder = (Get-ItemProperty $Entry).InstallLocation.Trim('"')
-    Join-Path $folder 'moru2.exe'
-}
+function Get-Folder { (Get-ItemProperty $Entry).InstallLocation.Trim('"') }
+
+function Get-Program { Join-Path (Get-Folder) 'moru2.exe' }
 
 function Assert-Version([string] $Expected) {
     $shown = (Get-ItemProperty $Entry).DisplayVersion
@@ -89,11 +89,39 @@ function Close-App([Diagnostics.Process] $App) {
 
 # A panic doesn't always end the app.
 function Assert-Log([string] $Name) {
-    $log = Join-Path $Data 'logs\moru.log'
+    $log = Join-Path (Get-Folder) 'moru2.log'
     if (-not (Test-Path $log)) { throw "$Name`: wrote no log" }
     Copy-Item $log (Join-Path $Out "$Name.log")
     Get-Content $log -Tail 40 | Write-Host
     if (Select-String -Path $log -Pattern 'panicked at' -Quiet) { throw "$Name`: panicked" }
+}
+
+function Get-Shortcuts([string] $Place) {
+    @(Get-ChildItem ([Environment]::GetFolderPath($Place)) -Filter 'moru*.lnk' -Name)
+}
+
+# `moru://…` on a page opens this one, and the window that is there already.
+function Assert-Links([Diagnostics.Process] $App, [string] $Name) {
+    $opens = (Get-ItemProperty "$Links\shell\open\command").'(default)'
+    $expected = '"{0}" --open "%1"' -f (Get-Program)
+    if ($opens -ne $expected) { throw "$Name`: links open $opens" }
+    Start-Process 'moru://modpack/modrinth/1KVo5zza'
+    Start-Sleep 10
+    $running = @(Get-Process moru2 -ErrorAction SilentlyContinue)
+    if ($running.Count -ne 1 -or $running[0].Id -ne $App.Id) { throw "$Name`: after a link $($running.Count) of it run" }
+    Save-Picture $App "$Name-link"
+}
+
+# Nothing of an older version is left, and people see it once, as `moru`.
+function Assert-Tidy([string] $Name) {
+    $left = Get-ChildItem (Get-Folder) -Name | Where-Object { $_ -notin 'moru2.exe', 'moru2.log', 'uninstall.exe' }
+    if ($left) { throw "$Name`: left over are $left" }
+    foreach ($place in 'Desktop', 'Programs') {
+        $shortcuts = Get-Shortcuts $place
+        if ("$shortcuts" -ne 'moru.lnk') { throw "$Name`: in $place are '$shortcuts'" }
+    }
+    $listed = (Get-ItemProperty $Entry).DisplayName
+    if ($listed -ne 'moru') { throw "$Name`: Windows lists it as $listed" }
 }
 
 try {
@@ -102,12 +130,32 @@ try {
         $app = Start-Process (Get-Program) -PassThru
         Watch-App $app 'before' 20
         Close-App $app
+        $was = (Get-ItemProperty $Entry).DisplayVersion
+        $program = (Get-FileHash (Get-Program)).Hash
 
-        # What a person chose has to be there afterwards.
+        # What a person chose and had translated has to be there afterwards.
         $file = Join-Path $Data 'workbench.json'
         $kept = Get-Content $file -Raw | ConvertFrom-Json
         $kept.settings.ui_locale = 'ja'
-        [IO.File]::WriteAllText($file, ($kept | ConvertTo-Json -Depth 32))
+        $settings = $kept | ConvertTo-Json -Depth 32
+        $job = Join-Path $Data 'jobs\0123456789ab'
+        New-Item -ItemType Directory -Force $job | Out-Null
+        [IO.File]::WriteAllText("$job\job.json", (@{
+            id = '0123456789ab'; modpack = 'C:\packs\a'; source = 'en_us'; target = 'ko_kr'
+            model = 'openai/gpt'; state = 'completed'; created_ms = 1; updated_ms = 1
+            options = @{ batch_size = 30; max_batch_chars = 8000; max_concurrent = 4; max_refine = 2; use_graph = $true }
+        } | ConvertTo-Json))
+        $translated = (Get-FileHash "$job\job.json").Hash
+
+        # Settings the new version can't read keep it away.
+        [IO.File]::WriteAllText($file, '{ "settings": ')
+        Install $Installer '/S', '/UPDATE' -Expected 2
+        Assert-Version $was
+        if ((Get-FileHash (Get-Program)).Hash -ne $program) { throw 'refused: the program is another one' }
+        foreach ($name in 'next', 'before') {
+            if (Test-Path (Join-Path (Get-Folder) $name)) { throw "refused: $name is left" }
+        }
+        [IO.File]::WriteAllText($file, $settings)
 
         # The updater runs the installer with these; /R starts the app again.
         Install $Installer '/P', '/R', '/UPDATE'
@@ -121,13 +169,25 @@ try {
         Watch-App $app 'updated' $Seconds
         Close-App $app
         Assert-Log 'updated'
+        # All of it is as it was for whoever goes back. What somebody has seen may grow.
         $now = Get-Content $file -Raw | ConvertFrom-Json
-        if ($now.settings.ui_locale -ne 'ja' -or $now.installation_id -ne $kept.installation_id) {
-            throw 'updated: the settings are gone'
+        if ($now.installation_id -ne $kept.installation_id) { throw 'updated: the settings are gone' }
+        foreach ($part in 'settings', 'later') {
+            foreach ($name in $kept.$part.PSObject.Properties.Name | Where-Object { $_ -ne 'seen' }) {
+                $is, $chosen = $now, $kept | ForEach-Object { ConvertTo-Json $_.$part.$name -Depth 32 -Compress }
+                if ($is -cne $chosen) { throw "updated: $name is $is and was $chosen" }
+            }
         }
+        if ((Get-FileHash "$job\job.json").Hash -ne $translated) { throw 'updated: the job is another one' }
+        Assert-Tidy 'updated'
 
-        Start-Process (Join-Path (Split-Path (Get-Program)) 'uninstall.exe') -ArgumentList '/S' -Wait
+        $folder = Get-Folder
+        Start-Process (Join-Path $folder 'uninstall.exe') -ArgumentList '/S' -Wait
         for ($second = 0; $second -lt 30 -and (Test-Path $Entry); $second++) { Start-Sleep 1 }
+        if (Test-Path $folder) { throw "uninstalled: $folder is still there" }
+        if (Get-Shortcuts 'Desktop') { throw 'uninstalled: the shortcut is still there' }
+        if (Test-Path $Links) { throw 'uninstalled: links still lead to it' }
+        if (-not (Test-Path "$job\job.json")) { throw 'uninstalled: the translations are gone' }
         Remove-Item -Recurse -Force $Data
     }
 
@@ -135,8 +195,10 @@ try {
     Assert-Version $Version
     $app = Start-Process (Get-Program) -PassThru
     Watch-App $app 'installed' $Seconds
+    Assert-Links $app 'installed'
     Close-App $app
     Assert-Log 'installed'
+    Assert-Tidy 'installed'
     Write-Host 'It starts, stays and shows its window.'
 }
 catch {
@@ -144,7 +206,10 @@ catch {
     $screen = New-Object Drawing.Bitmap 1920, 1080
     [Drawing.Graphics]::FromImage($screen).CopyFromScreen(0, 0, 0, 0, $screen.Size)
     $screen.Save((Join-Path (Resolve-Path $Out) 'screen.png'))
-    $log = Join-Path $Data 'logs\moru.log'
-    if (Test-Path $log) { Copy-Item $log $Out; Get-Content $log -Tail 40 | Write-Host }
+    $logs = @(Join-Path $Data 'logs\moru.log')
+    if (Test-Path $Entry) { $logs += Join-Path (Get-Folder) 'moru2.log' }
+    foreach ($log in $logs) {
+        if (Test-Path $log) { Copy-Item $log $Out; Get-Content $log -Tail 40 | Write-Host }
+    }
     throw
 }

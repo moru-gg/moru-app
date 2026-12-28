@@ -1,13 +1,19 @@
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
+use serde_json::Value;
 use tokio::runtime::Handle;
 
 use super::super::fixtures::{
-    ModelServer, Refusal, Site, Told, go_on, now, open_told, react, run, unpriced, write_pack,
+    Heard, InGame, ModelServer, Refusal, Site, Told, go_on, listen, mod_jar, now, open_in,
+    open_told, react, run, unpriced, write_pack,
 };
+use super::super::lock::JobLock;
 use super::super::order::Order;
 use super::*;
+use crate::locations::Notes;
 
 const MODEL: &str = "ollama/fixture";
 const DOWN: Refusal = Refusal {
@@ -43,7 +49,7 @@ impl Finished {
         write_pack(&pack);
         fs::write(
             pack.join("manifest.json"),
-            r#"{"manifestType":"minecraftModpack","name":"Trail","version":"1.2","minecraft":{"version":"1.20.1"}}"#,
+            r#"{"manifestType":"minecraftModpack","projectID":7,"name":"Trail","version":"1.2","minecraft":{"version":"1.20.1"}}"#,
         )
         .unwrap();
         fs::write(pack.join("options.txt"), OPTIONS).unwrap();
@@ -216,6 +222,80 @@ async fn a_folder_that_is_away_keeps_it_waiting() {
     assert_eq!(done.stand(), [("done", None), ("done", None)]);
 }
 
+/// How often a step was begun since the last call, and what it waited for then.
+fn begun(heard: &Heard, step: &str) -> Vec<Value> {
+    std::mem::take(&mut *lock(heard))
+        .into_iter()
+        .map(|mut event| event["job"]["after"][step].take())
+        .filter(|step| step["state"] == "doing")
+        .map(|mut step| step["hold"].take())
+        .collect()
+}
+
+const LOOK_MS: u64 = LOOK.as_millis() as u64;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn files_that_wait_for_the_folder_begin_nothing_at_every_look() {
+    let done = Finished::new().await;
+    fs::rename(&done.pack, done.pack.with_extension("away")).unwrap();
+    let job = done.wb.open_job(&done.id).unwrap();
+    // The page of such a job once said for ever that it was going in.
+    let after = serde_json::json!({
+        "files": { "state": "todo", "hold": "folder", "tries": 1 },
+        "place": { "state": "failed", "error": "Choose a modpack folder first." },
+        "told": true,
+    });
+    write_json(&job.dir.join(AFTER_FILE), &after).unwrap();
+    let (heard, start) = (listen(&done.wb), now_ms());
+    for look in 0..4 {
+        done.wb.finish_due(start + look * LOOK_MS).await;
+    }
+    assert_eq!(begun(&heard, "files"), Vec::<Value>::new());
+    let after = now(&done.wb, &done.id).after.unwrap();
+    let files = (after.files.state, after.files.hold);
+    assert_eq!(files, ("waiting", Some(Hold::Folder)));
+    assert_eq!(after.place.state, "failed");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_folder_only_the_step_itself_misses_is_tried_less_and_less_until_it_is_shown() {
+    let done = Finished::new().await;
+    let job = done.wb.open_job(&done.id).unwrap();
+    // Which folder it is cannot be told any more, and none is chosen.
+    Notes::new(&done.wb, &job).unwrap().remove().unwrap();
+    *lock(&done.wb.0.selected) = None;
+    let (heard, start) = (listen(&done.wb), now_ms());
+    done.wb.finish_due(start).await;
+    assert_eq!(done.stand()[0], ("waiting", Some(Hold::Folder)));
+    assert_eq!(begun(&heard, "place"), [Value::Null]);
+    done.wb.finish_due(start + LOOK_MS).await;
+    assert_eq!(begun(&heard, "place"), Vec::<Value>::new());
+    // Tried again by itself, it still says what it waits for.
+    done.wb.finish_due(start + MINUTE_MS).await;
+    assert_eq!(begun(&heard, "place"), ["folder"]);
+    done.wb.finish_due(start + 2 * MINUTE_MS).await;
+    assert_eq!(begun(&heard, "place"), Vec::<Value>::new());
+
+    let found = done.wb.relocate_job(done.id.clone()).await.unwrap();
+    assert_eq!(found.unwrap().after.unwrap().place.hold, None);
+    done.wb.finish_due(start + 2 * MINUTE_MS).await;
+    assert_eq!(done.stand()[0], ("done", None));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_another_window_has_says_so_once_and_goes_in_after_that() {
+    let done = Finished::new().await;
+    let other = JobLock::try_take(&done.wb.jobs_dir(), &done.id).unwrap();
+    let heard = listen(&done.wb);
+    done.wb.finish_due(now_ms()).await;
+    assert_eq!(done.stand(), [("waiting", Some(Hold::Busy)); 2]);
+    assert_eq!((lock(&heard).len(), done.told()), (1, 0));
+    drop(other);
+    done.wb.finish_due(now_ms()).await;
+    assert_eq!(done.stand(), [("done", None); 2]);
+    assert_eq!(done.told(), 1);
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn a_newer_translation_takes_the_place_of_the_one_in_the_game() {
     let done = Finished::new().await;
@@ -230,6 +310,40 @@ async fn a_newer_translation_takes_the_place_of_the_one_in_the_game() {
     let undone = done.wb.undo_apply(newer.id, false).await.unwrap();
     assert!(matches!(undone, UndoOutcome::Undone { kept: 0 }));
     assert!(!done.quests().contains("번역"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn of_those_that_wait_for_the_game_the_last_one_stays() {
+    let done = Finished::new().await;
+    let playing = File::open(done.pack.join("logs/latest.log")).unwrap();
+    let mut all = vec![done.id.clone()];
+    // By their names another one would come last.
+    while all.last() == all.iter().max() {
+        all.push(run(&done.wb, unpriced()).await.id);
+    }
+    done.wb.finish_due(now_ms()).await;
+    drop(playing);
+    done.wb.finish_due(now_ms()).await;
+    let last = all.pop().unwrap();
+    assert!(now(&done.wb, &last).applied);
+    for id in &all {
+        assert!(!now(&done.wb, id).applied);
+    }
+}
+
+/// Somebody translates a pack before he plays it for the first time. The game
+/// then begins with the translation, not in English.
+#[tokio::test(flavor = "multi_thread")]
+async fn it_is_turned_on_in_a_game_that_never_ran() {
+    let shown = Shown::new(false).await;
+    fs::remove_file(shown.done.pack.join("options.txt")).unwrap();
+    *lock(&shown.game.options) = Some("version:3955\n");
+    shown.finish().await;
+    let options = shown.options();
+    assert!(
+        options.contains("lang:ko_kr") && options.contains(".zip"),
+        "{options}"
+    );
 }
 
 /// What the job translated cannot be read any more, so nothing goes in.
@@ -367,7 +481,11 @@ async fn a_window_that_reads_the_rows_stands_in_the_way_of_nothing() {
     let changing = options().unwrap();
     changing.lock().unwrap();
     let waits = place().await.unwrap().after.unwrap().place;
-    assert_eq!((waits.state, waits.hold), ("waiting", None), "{waits:?}");
+    assert_eq!(
+        (waits.state, waits.hold),
+        ("waiting", Some(Hold::Busy)),
+        "{waits:?}"
+    );
     drop(changing);
     done.wb.finish_due(now_ms()).await;
     assert_eq!(done.stand()[0], ("done", None));
@@ -419,6 +537,10 @@ async fn what_a_pack_got_since_costs_and_sends_its_own_lines_alone() {
     )
     .unwrap();
     assert_eq!(quote().await.unwrap().lines, 1);
+    let rest = done.wb.rest_offers(done.id.clone(), None).await.unwrap();
+    assert_eq!(rest.lines, 1);
+    let offered: Vec<_> = rest.offers.iter().map(|offer| offer.quote.lines).collect();
+    assert!(!offered.is_empty() && offered.iter().all(|lines| *lines == 1));
 
     done.server.take_lines();
     let more = go_on(&done.wb, &done.id, Order::default()).await;
@@ -555,4 +677,335 @@ async fn a_folder_the_person_points_at_is_the_jobs_from_then_on() {
     };
     let more = go_on(&done.wb, &done.id, more).await;
     assert_eq!(more.state, JobState::Completed);
+}
+
+/// A pack whose game may have the mod that shows translations.
+struct Shown {
+    done: Finished,
+    game: Arc<InGame>,
+    quest: PathBuf,
+    /// The quest as the pack has it.
+    original: String,
+}
+
+const QUEST: &str = "Punch a tree";
+
+impl Shown {
+    /// A translation that just finished. Nothing that follows it was done yet.
+    async fn new(has_mod: bool) -> Self {
+        let game = Arc::new(InGame::default());
+        game.put_mod(has_mod);
+        let mut done = Finished::with(Order {
+            share: Some(false),
+            ..Order::default()
+        })
+        .await;
+        let (root, told) = (done.root.path(), done.told.clone());
+        done.wb = open_in(root, &done.server, MODEL, told, None, game.clone()).await;
+        let quest = done.pack.join("config/ftbquests/quests/chapters/one.snbt");
+        let original = fs::read_to_string(&quest).unwrap();
+        Self {
+            done,
+            game,
+            quest,
+            original,
+        }
+    }
+
+    /// `(the mod says it, the game's own files do)`: never both.
+    fn ways(&self) -> (bool, bool) {
+        let files = fs::read_to_string(&self.quest).unwrap();
+        let ways = (self.game.says(QUEST), files.contains("번역"));
+        assert_ne!(ways, (true, true), "the translation is in the game twice");
+        ways
+    }
+
+    fn options(&self) -> String {
+        fs::read_to_string(self.done.pack.join("options.txt")).unwrap()
+    }
+
+    /// The game runs until this is dropped.
+    fn plays(&self) -> File {
+        File::open(self.done.pack.join("logs/latest.log")).unwrap()
+    }
+
+    /// Somebody puts the mod in, or takes it out.
+    async fn put_mod(&self, there: bool) {
+        self.game.put_mod(there);
+        let settled = self.done.wb.settle(self.done.pack.clone());
+        settled.await.unwrap();
+    }
+
+    async fn finish(&self) {
+        self.done.wb.finish_due(now_ms()).await;
+    }
+
+    fn place(&self) -> (&'static str, Option<Hold>) {
+        self.done.stand()[0]
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mod_shows_it_while_the_game_runs_and_no_file_changes() {
+    let shown = Shown::new(true).await;
+    let playing = shown.plays();
+    shown.finish().await;
+    assert_eq!(shown.place(), ("done", None));
+    assert_eq!(shown.ways(), (true, false));
+    assert_eq!(fs::read_to_string(&shown.quest).unwrap(), shown.original);
+    assert_eq!(shown.options(), OPTIONS);
+    let (wb, id) = (&shown.done.wb, &shown.done.id);
+    let applied = wb.apply_state(id.clone()).await.unwrap().applied.unwrap();
+    assert!(applied.by_mod && !applied.behind, "{applied:?}");
+    assert!(now(wb, id).applied);
+
+    // What a reviewer corrects later comes the same way.
+    shown.done.server.corrects(QUEST, "나무를 주먹으로 쳐요");
+    let review = wb.review_job(id.clone(), Order::default());
+    review.await.unwrap();
+    assert!(wb.run_due(now_ms()).await);
+    shown.finish().await;
+    assert!(shown.game.shows("나무를 주먹으로 쳐요"));
+    assert_eq!(fs::read_to_string(&shown.quest).unwrap(), shown.original);
+
+    // It goes the same way, and stays out.
+    let undone = wb.undo_apply(id.clone(), false).await.unwrap();
+    assert!(matches!(undone, UndoOutcome::Undone { kept: 0 }));
+    assert_eq!(shown.ways(), (false, false));
+    shown.put_mod(true).await;
+    shown.finish().await;
+    assert_eq!(
+        (shown.ways(), shown.place()),
+        ((false, false), ("off", None))
+    );
+    drop(playing);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_mod_takes_over_from_the_files_once_the_game_is_closed() {
+    let shown = Shown::new(false).await;
+    shown.finish().await;
+    assert_eq!(shown.ways(), (false, true));
+    let playing = shown.plays();
+    shown.put_mod(true).await;
+    // The game has the files open: nothing of it changes, and nothing is there twice.
+    assert_eq!(shown.place(), ("waiting", Some(Hold::Game)));
+    assert_eq!(shown.ways(), (false, true));
+    drop(playing);
+    shown.put_mod(true).await;
+    assert_eq!(
+        (shown.ways(), shown.place()),
+        ((true, false), ("done", None))
+    );
+    assert_eq!(fs::read_to_string(&shown.quest).unwrap(), shown.original);
+    assert_eq!(shown.options(), OPTIONS);
+    let packs = fs::read_dir(shown.done.pack.join("resourcepacks"));
+    assert_eq!(packs.map_or(0, Iterator::count), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn without_the_mod_the_files_go_in_and_back_again_as_often_as_it_comes() {
+    let shown = Shown::new(true).await;
+    shown.finish().await;
+    let (game, both) = (shown.game.clone(), Arc::new(Mutex::new(Vec::new())));
+    let seen = both.clone();
+    react(&shown.done.wb, move |event| {
+        // Not for a moment is it in there twice.
+        if event["event"] == "placed" {
+            lock(&seen).push(!lock(&game.first).is_empty());
+        }
+    });
+    for _ in 0..2 {
+        shown.put_mod(false).await;
+        assert_eq!(
+            (shown.ways(), shown.place()),
+            ((false, true), ("done", None))
+        );
+        assert!(lock(&shown.game.first).is_empty());
+        assert!(shown.options().contains("lang:ko_kr"));
+        shown.put_mod(true).await;
+        assert_eq!(
+            (shown.ways(), shown.place()),
+            ((true, false), ("done", None))
+        );
+        assert_eq!(fs::read_to_string(&shown.quest).unwrap(), shown.original);
+        assert_eq!(shown.options(), OPTIONS);
+    }
+    let both = lock(&both).clone();
+    assert!(!both.is_empty() && !both.contains(&true), "{both:?}");
+    // Nothing has changed, so nothing is done.
+    let before = fs::read(&lock(&shown.game.first)[0]).unwrap();
+    shown.put_mod(true).await;
+    assert_eq!(lock(&shown.game.first).len(), 1);
+    assert_eq!(fs::read(&lock(&shown.game.first)[0]).unwrap(), before);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_file_somebody_changed_in_between_stays_his_whichever_way_it_goes() {
+    let shown = Shown::new(false).await;
+    shown.finish().await;
+    let his = "{\n\ttitle: \"Punch a tree\"\n\ticon: \"minecraft:oak_log\"\n}\n";
+    fs::write(&shown.quest, his).unwrap();
+    shown.put_mod(true).await;
+    assert_eq!(fs::read_to_string(&shown.quest).unwrap(), his);
+    assert_eq!(shown.ways(), (true, false));
+    // His file is what the translation goes into, and what comes back.
+    shown.put_mod(false).await;
+    let there = fs::read_to_string(&shown.quest).unwrap();
+    assert!(
+        there.contains("번역") && there.contains("oak_log"),
+        "{there}"
+    );
+    assert_eq!(shown.ways(), (false, true));
+    let undone = shown.done.wb.undo_apply(shown.done.id.clone(), false).await;
+    assert!(matches!(undone, Ok(UndoOutcome::Undone { kept: 0 })));
+    assert_eq!(fs::read_to_string(&shown.quest).unwrap(), his);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_translation_is_shown_in_place_of_the_one_before() {
+    let shown = Shown::new(true).await;
+    shown.finish().await;
+    let playing = shown.plays();
+    let newer = run(&shown.done.wb, unpriced()).await;
+    shown.finish().await;
+    assert!(now(&shown.done.wb, &newer.id).applied);
+    assert!(!now(&shown.done.wb, &shown.done.id).applied);
+    let first = lock(&shown.game.first).clone();
+    assert_eq!(first.len(), 1, "{first:?}");
+    assert!(first[0].starts_with(shown.done.wb.open_job(&newer.id).unwrap().dir));
+    drop(playing);
+}
+
+/// As with files: what the game was in before comes back, and what somebody
+/// has chosen himself since stays.
+#[tokio::test(flavor = "multi_thread")]
+async fn taken_out_the_game_is_in_its_own_language_again() {
+    let shown = Shown::new(true).await;
+    let (wb, options) = (&shown.done.wb, shown.done.pack.join("options.txt"));
+    let played_in = |lang: &str| fs::write(&options, OPTIONS.replace("en_us", lang)).unwrap();
+    let said = || lock(&shown.game.language).clone();
+    shown.finish().await;
+    played_in("ko_kr");
+    // The one that takes its place knows of it too.
+    let newer = run(wb, unpriced()).await.id;
+    shown.finish().await;
+    assert_eq!(said().as_deref(), Some("ko_kr"));
+    wb.undo_apply(newer.clone(), false).await.unwrap();
+    assert_eq!(shown.options(), OPTIONS);
+    assert_eq!(said().as_deref(), Some("en_us"));
+
+    // By the files' way in between it is no other.
+    let again = || wb.take_step(newer.clone(), FinishStep::Place, false);
+    again().await.unwrap();
+    played_in("ko_kr");
+    shown.put_mod(false).await;
+    assert!(shown.options().contains("lang:ko_kr"));
+    wb.undo_apply(newer.clone(), false).await.unwrap();
+    assert_eq!(shown.options(), OPTIONS);
+
+    shown.game.put_mod(true);
+    again().await.unwrap();
+    played_in("ja_jp");
+    wb.undo_apply(newer.clone(), false).await.unwrap();
+    assert!(shown.options().contains("lang:ja_jp"));
+    assert_eq!(said().as_deref(), Some("ko_kr"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn one_that_is_shown_can_be_taken_out_whatever_failed_since() {
+    let shown = Shown::new(true).await;
+    shown.finish().await;
+    let (wb, id) = (&shown.done.wb, &shown.done.id);
+    shown.game.is_away.store(true, Ordering::SeqCst);
+    let again = wb.take_step(id.clone(), FinishStep::Place, false);
+    assert_eq!(again.await.unwrap().after.unwrap().place.state, "failed");
+    assert_eq!(shown.ways(), (true, false));
+    assert!(now(wb, id).applied);
+    let undone = wb.undo_apply(id.clone(), false).await.unwrap();
+    assert!(matches!(undone, UndoOutcome::Undone { kept: 0 }));
+    assert_eq!(shown.ways(), (false, false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_shows_of_a_job_that_was_stopped_goes_with_it() {
+    let shown = Shown::new(true).await;
+    shown.finish().await;
+    let (wb, id) = (&shown.done.wb, &shown.done.id);
+    // One that is through is taken out of the game before, as ever.
+    let kept = wb.delete_jobs(vec![id.clone()]).await.unwrap();
+    assert!(kept.deleted.is_empty());
+    assert_eq!(shown.ways(), (true, false));
+    let mut job = wb.open_job(id).unwrap();
+    job.record.state = JobState::Cancelled;
+    job.save().unwrap();
+    let gone = wb.delete_jobs(vec![id.clone()]).await.unwrap();
+    assert_eq!(gone.deleted, std::slice::from_ref(id));
+    assert_eq!(shown.ways(), (false, false));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_through_shows_before_the_run_is() {
+    assert!(shows_before_the_end(true, "ftbquests", "Punch a stone").await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn it_shows_too_when_the_mod_comes_while_the_run_goes_on() {
+    assert!(shows_before_the_end(false, "ftbquests", "Punch a stone").await);
+}
+
+/// The names and messages of all mods are one kind, and the longest one.
+#[tokio::test(flavor = "multi_thread")]
+async fn lines_show_before_their_kind_is_through() {
+    assert!(!shows_before_the_end(true, "bricks", "Brick number").await);
+}
+
+/// The run has the first lines of `file`, `source` among them, and the game
+/// shows them before it goes on. Whether that was the whole file.
+async fn shows_before_the_end(has_mod: bool, file: &'static str, source: &'static str) -> bool {
+    let mut shown = Shown::new(has_mod).await;
+    // The first translation leaves the game, so that only the next one can say it.
+    if file == "ftbquests" {
+        fs::write(&shown.quest, "{\n\ttitle: \"Punch a stone\"\n}\n").unwrap();
+    } else {
+        // Quests that are through would take the lines along that are there by then.
+        fs::remove_file(&shown.quest).unwrap();
+    }
+    let bricks: BTreeMap<_, _> = (0..600)
+        .map(|n| (format!("block.bricks.{n}"), format!("Brick number {n}")))
+        .collect();
+    let bricks = serde_json::to_string(&bricks).unwrap();
+    mod_jar(&shown.done.pack, "bricks", "Bricks", &bricks, None);
+    let game = shown.game.clone();
+    let seen = Arc::new(Mutex::new(None));
+    let told = seen.clone();
+    let (root, server) = (shown.done.root.path(), &shown.done.server);
+    let wb = open_in(root, server, MODEL, Told::default(), None, game.clone()).await;
+    shown.done.wb = wb;
+    react(&shown.done.wb, move |event| {
+        let said = &event["message"];
+        if said["event"] != "progress" {
+            return;
+        }
+        game.put_mod(true);
+        if said["done"] == 0 || !said["file"].as_str().unwrap().contains(file) {
+            return;
+        }
+        // The run stands still here until what it has is shown, or five seconds have gone.
+        for _ in 0..100 {
+            if game.says(source) {
+                lock(&told).get_or_insert(said["done"] == said["total"]);
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    });
+    let job = run(&shown.done.wb, unpriced()).await;
+    let was_whole = lock(&seen).expect("nothing was shown before the end");
+    assert_eq!(job.state, JobState::Completed);
+    // The first one's turn came late. It goes in before, and gives way.
+    shown.finish().await;
+    assert!(shown.game.says(source));
+    assert_eq!(lock(&shown.game.first).len(), 1);
+    was_whole
 }

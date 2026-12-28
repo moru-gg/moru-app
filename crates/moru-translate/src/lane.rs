@@ -28,8 +28,9 @@ use moru_core::batching::Entries;
 use moru_core::entry::{EntryAction, TranslationFiller, classify_entry, translation_filler};
 use moru_core::glossary::LangPair;
 use moru_core::glossary::filter::IndexedTerms;
+use moru_core::glossary::one_word::{Said, confined};
 use moru_core::output::RowRule;
-use moru_core::placeholder::{self, ProtectedText};
+use moru_core::placeholder::ProtectedText;
 use moru_core::quality;
 use moru_core::scene::Scene;
 use moru_core::validator::{IssueType, Severity, Validator};
@@ -56,8 +57,9 @@ use crate::slow::{Drive, Slow, SlowTask};
 use crate::sources::{TermSource, TmMemory, covering_rule};
 use crate::terms::desk::Desk;
 use crate::terms::ledger::LedgerView;
+use crate::terms::propose::owner;
 use crate::terms::{TermLog, TermMessage};
-use crate::texts::{self, Lines, Texts};
+use crate::texts::{self, Known, Lines, Texts};
 use crate::throttle::{self, Dropped};
 use crate::translator::{
     BatchAnswer, CallError, Check, OnKept, Pace, Translator, WorkerEvents, classify,
@@ -895,7 +897,7 @@ impl<'a> Lane<'a> {
         };
         // An older translation this file's writer would refuse is no
         // translation: the row goes to the model like a new one.
-        let writable = |row: texts::Row<'_>, text: &str| row.refusals(text).is_empty();
+        let fits = |row: texts::Row<'_>, text: &str| row.unfit(self.pair(), text).is_empty();
         let use_graph = self.config.options.use_graph;
         for start in (0..file.source.len()).step_by(PREP_CHUNK) {
             self.preparing("classify", Some(offset + start), Some(total));
@@ -941,7 +943,7 @@ impl<'a> Lane<'a> {
                     EntryAction::Translate => {
                         prepared.work_total += row.count();
                         let previous = self.previous.and_then(|previous| previous.text(row));
-                        if let Some(said) = previous.filter(|said| writable(row, said)) {
+                        if let Some(said) = previous.filter(|said| fits(row, said)) {
                             if use_graph {
                                 prepared.known.insert(key.clone(), said.clone());
                             }
@@ -965,11 +967,11 @@ impl<'a> Lane<'a> {
                                     let digest = source_digest(source);
                                     let hit = state.matches(&file.path, key, &digest)?;
                                     retried |= hit.retried;
-                                    Some(placeholder::repair(source, &hit.text))
+                                    Some(row.rule.repair(key, source, &hit.text))
                                 })
                             })
                             // A single row is judged with the fresh ones.
-                            .filter(|said| row.count() < 2 || writable(row, said));
+                            .filter(|said| row.count() < 2 || fits(row, said));
                         let Some(said) = journaled else {
                             pending.push((key, text));
                             continue;
@@ -1009,8 +1011,8 @@ impl<'a> Lane<'a> {
                     .swap_remove(key)
                     .or_else(|| row.whole(|key, _| line_hits.get(key)));
                 let Some(found) = found
-                    .map(|found| placeholder::repaired(text, found))
-                    .filter(|found| writable(row, found))
+                    .map(|found| row.repaired(found))
+                    .filter(|found| fits(row, found))
                 else {
                     let protected = row.shield();
                     prepared
@@ -1178,8 +1180,13 @@ impl<'a> Lane<'a> {
                     permit: Mutex::new(permit),
                 };
                 let translator = self.translator(task.as_ref(), &check, &on_call, &on_kept, &slot);
-                let run =
-                    translator.run_observed(&job.ask, job.stage, Some(&events), || self.stopping());
+                let run = translator.run_observed(
+                    &job.ask,
+                    IndexMap::new(),
+                    job.stage,
+                    Some(&events),
+                    || self.stopping(),
+                );
                 let result: Result<BatchAnswer, CallError> = tokio::select! {
                     biased;
                     () = self.control.cancelled() => Err(CallError::Aborted),
@@ -1386,6 +1393,30 @@ impl<'a> Lane<'a> {
                 }
             }
         }
+    }
+
+    /// Who says what `file` says. A map is one work, and a name in it holds
+    /// in all of it.
+    fn says<'f>(&self, file: &'f str) -> &'f str {
+        match self.config.options.map {
+            true => "",
+            false => owner(file),
+        }
+    }
+
+    /// Every text of the job's pack.
+    fn said<'p>(&'p self, prepared: &'p [Prepared<'_>]) -> impl Iterator<Item = Said<'p>> + Clone {
+        prepared.iter().flat_map(move |file| {
+            let by = self.says(file.rel);
+            file.source.iter().map(move |(key, text)| {
+                let open = file.to_translate.contains_key(key) || file.translated.contains_key(key);
+                Said {
+                    by,
+                    key: open.then_some(key.as_str()),
+                    text,
+                }
+            })
+        })
     }
 
     /// Whether nothing in `source` needs a translation.
@@ -1755,7 +1786,7 @@ impl<'a> Lane<'a> {
             let mut rows = Vec::new();
             for (key, translated) in part {
                 let source = &file.source[key];
-                let mut found = file.row(key).refusals(translated);
+                let mut found = file.row(key).unfit(self.pair(), translated);
                 found.extend(conflicts.get(key).cloned());
                 let refused = !found.is_empty();
                 found.extend(issues.remove(key.as_str()).unwrap_or_default());
@@ -1860,7 +1891,8 @@ impl<'a> Lane<'a> {
     // --- run ------------------------------------------------------------------------
 
     pub async fn run(&self, files: &[LaneFile]) -> LaneOutcome {
-        let texts = Texts::of(files, &self.pair().target, |file, key, source| {
+        let known = Known::of(self.scenes);
+        let texts = Texts::of(files, &known, &self.pair().target, |file, key, source| {
             self.is_held(file, key, source)
         });
         self.run_texts(&texts).await
@@ -2005,10 +2037,20 @@ impl<'a> Lane<'a> {
                 };
                 // A term the ledger decided binds as decided, not as named.
                 known.extend(self.desk.view().surfaces().cloned());
-                let rules = graph
+                let names: Option<Vec<_>> = graph
                     .lock()
                     .unwrap_or_else(|e| e.into_inner())
-                    .bindings_controlled(&known, self.probe("graph"));
+                    .bindings_controlled(&known, self.probe("graph"))
+                    .map(|names| {
+                        let homes = |files: Vec<&str>| {
+                            let homes = files.into_iter().map(|file| self.says(file).to_owned());
+                            homes.collect()
+                        };
+                        let names = names.into_iter();
+                        names.map(|(rule, files)| (rule, homes(files))).collect()
+                    });
+                let texts = self.said(&prepared);
+                let rules = names.and_then(|names| confined(names, texts, self.probe("graph")));
                 let Some(rules) = rules else {
                     return interrupted();
                 };

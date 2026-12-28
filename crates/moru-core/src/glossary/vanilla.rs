@@ -118,6 +118,44 @@ pub fn label(pair: &LangPair, text: &str) -> Option<String> {
     labels.get(text).cloned()
 }
 
+/// Beginnings of the keys of what the game writes under an item's name: where
+/// it is worn, and what that gives.
+const TOOLTIPS: [&str; 3] = ["item.modifiers.", "item.unbreakable", "attribute.name."];
+
+static ALL_TOOLTIPS: LazyLock<Mutex<HashMap<String, Labels>>> = LazyLock::new(Mutex::default);
+
+/// What the game shows for `text` under an item's name, spelled the game's
+/// way or not: `다른 손에 있을 때:` for `When in offhand:`, `방어` for `Armor`.
+pub fn tooltip(pair: &LangPair, text: &str) -> Option<String> {
+    let bare = |text: &str| -> String {
+        let letters = text.chars().filter(|c| c.is_alphanumeric());
+        letters.flat_map(char::to_lowercase).collect()
+    };
+    let of = format!("{} {}", pair.source, pair.target);
+    let mut all = ALL_TOOLTIPS.lock().unwrap_or_else(|e| e.into_inner());
+    let tooltips = all.entry(of).or_insert_with(|| {
+        let (Some(source), Some(target)) = (lang_file(&pair.source), lang_file(&pair.target))
+        else {
+            return Labels::new();
+        };
+        let own = |key: &str| TOOLTIPS.iter().any(|begins| key.starts_with(begins));
+        let mut tooltips = Labels::new();
+        for (key, text) in source.iter().filter(|(key, _)| own(key)) {
+            if let Some(shown) = target.get(key) {
+                tooltips.entry(bare(text)).or_insert_with(|| shown.clone());
+            }
+        }
+        // The chest's line before 1.20.5.
+        if let Some(chest) = target.get("item.modifiers.chest")
+            && pair.source == "en_us"
+        {
+            tooltips.insert(bare("When on Body:"), chest.clone());
+        }
+        tooltips
+    });
+    tooltips.get(&bare(text)).cloned()
+}
+
 /// Locales with a bundled lang file.
 pub fn locales() -> impl Iterator<Item = &'static str> {
     LANG_FILES.iter().map(|(locale, _)| *locale)
@@ -234,7 +272,9 @@ impl Game {
                 let everyday = trade
                     || EVERYDAY_KINDS.contains(&CONTENT_KINDS[kind])
                     || EVERYDAY.contains(&key.as_str());
-                if everyday && !text.contains(' ') {
+                // `The End` is where a story stops as well.
+                let one = text.strip_prefix("The ").unwrap_or(&text);
+                if everyday && !one.contains(' ') {
                     game.everyday.insert(text.clone());
                 }
                 game.names
@@ -398,6 +438,7 @@ pub fn build_rules_controlled(
                 aliases: Vec::new(),
                 origin: TermOrigin::Vanilla,
                 from_mod: false,
+                hint: false,
                 key_scope: term.key_scope,
                 note: None,
             })

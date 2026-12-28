@@ -41,7 +41,13 @@ sed -i.bak 's/^  "version": ".*",$/  "version": "'"$VERSION"'",/' app/src-tauri/
 rm -f app/src-tauri/tauri.conf.json.bak
 grep -q "\"version\": \"$VERSION\"" app/src-tauri/tauri.conf.json || { echo "error: app/src-tauri/tauri.conf.json version not updated" >&2; exit 1; }
 
-git add Cargo.toml Cargo.lock app/package.json \
+# moru 3, a workspace of its own as well.
+sed -i.bak '/^\[workspace\.package\]/,/^\[/ s/^version = ".*"/version = "'"$VERSION"'"/' desktop/Cargo.toml
+rm -f desktop/Cargo.toml.bak
+grep -q "^version = \"$VERSION\"" desktop/Cargo.toml || { echo "error: desktop/Cargo.toml version not updated" >&2; exit 1; }
+(cd desktop && { cargo update --workspace --offline >/dev/null 2>&1 || cargo update --workspace >/dev/null; })
+
+git add Cargo.toml Cargo.lock app/package.json desktop/Cargo.toml desktop/Cargo.lock \
   app/src-tauri/Cargo.toml app/src-tauri/Cargo.lock app/src-tauri/tauri.conf.json
 git commit -m "release: v$VERSION"
 

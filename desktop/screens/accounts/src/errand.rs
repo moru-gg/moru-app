@@ -1,0 +1,129 @@
+//! Somebody comes to connect an AI and for nothing else, and goes on where it was needed.
+
+use std::{rc::Rc, sync::Arc};
+
+use gpui::{
+    AnyView, App, AppContext as _, Entity, IntoElement, ParentElement, Render, SharedString,
+    Styled, TestAppContext, WeakEntity, Window, div,
+};
+use moru_frame::{Bar, Desk, Language, Place, Router, Section, Shell, Side};
+use moru_ui::Tone;
+
+use crate::{
+    Ais, Within,
+    data::{Accounts as Known, Act, Source, Step},
+    sample::Sample,
+};
+
+const AIS: Place = Place::Settings(Section::Ais);
+
+/// The design's data, where it takes a while until anybody knows whether a key is the right one.
+struct Slow(Sample);
+
+impl Source for Slow {
+    fn accounts(&self) -> Arc<Known> {
+        self.0.accounts()
+    }
+
+    fn act(&mut self, act: Act) -> Option<SharedString> {
+        match act {
+            Act::GiveKey(id, _) => self.0.connecting(&id, Step::Checking),
+            act => {
+                self.0.act(act);
+            }
+        }
+        None
+    }
+}
+
+struct Way(Entity<Desk<dyn Source>>);
+
+/// Any other screen.
+struct Elsewhere;
+
+impl Render for Elsewhere {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div()
+    }
+}
+
+impl Router for Way {
+    fn has(&self, _: &Place) -> bool {
+        true
+    }
+
+    fn open(
+        &self,
+        place: &Place,
+        shell: WeakEntity<Shell>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> AnyView {
+        match *place {
+            AIS => {
+                let desk = self.0.clone();
+                cx.new(|cx| Ais::new(desk, shell, Within::Settings, window, cx))
+                    .into()
+            }
+            _ => cx.new(|_| Elsewhere).into(),
+        }
+    }
+
+    fn downloads(&self, _: WeakEntity<Shell>, _: &mut Window, cx: &mut App) -> AnyView {
+        cx.new(|_| Elsewhere).into()
+    }
+}
+
+struct Stand(Entity<Shell>);
+
+impl Render for Stand {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        div().size_full().child(self.0.clone())
+    }
+}
+
+/// Where somebody is once an AI is connected who has come from a translation, and has gone to these places meanwhile.
+fn ends(goes: &[Place], cx: &mut TestAppContext) -> Place {
+    cx.update(|cx| moru_frame::init(Tone::Dark, Language::Korean, cx).unwrap());
+    let source: Box<dyn Source> = Box::new(Slow(Sample::default()));
+    let desk = cx.new(|_| Desk::new(source));
+    let from = Place::Translate("cobbleverse".into());
+    let (stand, mut cx) = cx.add_window_view(|window, cx| {
+        let router = Rc::new(Way(desk.clone()));
+        let (bar, side) = (Bar::default(), Side::Translate);
+        Stand(Shell::new(router, bar, side, from, window, cx))
+    });
+    let cx = &mut cx;
+    let shell = stand.read_with(cx, |stand, _| stand.0.clone());
+    shell.update_in(cx, |shell, window, cx| shell.go_for(AIS, window, cx));
+    let screen = shell.read_with(cx, |shell, _| shell.screen());
+    let Ok(ais) = screen.downcast::<Ais>() else {
+        panic!("another screen is there")
+    };
+    ais.update_in(cx, |ais, window, cx| {
+        ais.ask_for("openrouter".into(), window, cx)
+    });
+    cx.simulate_input("sk-or-1");
+    cx.simulate_keystrokes("enter");
+    shell.update_in(cx, |shell, window, cx| {
+        for place in goes {
+            shell.go(place.clone(), window, cx);
+        }
+    });
+    let right = Act::Translate("openrouter".into());
+    desk.update(cx, |desk, cx| desk.act(cx, |source| source.act(right)));
+    cx.run_until_parked();
+    shell.read_with(cx, |shell, _| shell.place().clone())
+}
+
+#[gpui::test]
+fn who_came_only_to_connect_an_ai_is_taken_back(cx: &mut TestAppContext) {
+    assert_eq!(ends(&[], cx), Place::Translate("cobbleverse".into()));
+}
+
+#[gpui::test]
+fn who_has_gone_on_or_come_by_himself_stays(cx: &mut TestAppContext) {
+    for goes in [vec![Place::Browse], vec![Place::Home, AIS]] {
+        assert_eq!(ends(&goes, cx), *goes.last().unwrap());
+    }
+}

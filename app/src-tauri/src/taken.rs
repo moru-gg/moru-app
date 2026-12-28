@@ -11,13 +11,14 @@ use moru_core::lock::Lock;
 use moru_translate::job::now_ms;
 use moru_translate::previous::{self, Kind, Previous, Source};
 use moru_translate::{JobDir, JobOptions, JobRecord, JobState, Scope};
-use moru_web_client::{CancellationToken, WebClient};
+use moru_web_client::CancellationToken;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
+use crate::existing::ON_NO_SITE;
 use crate::jobs::{Scan, keep_places};
 use crate::{
-    ExistingTranslation, Job, Selection, VERSION, Workbench, blocking, detail, path_text,
+    ExistingTranslation, Job, LauncherInstance, Selection, Workbench, blocking, detail, path_text,
     read_json, write_json,
 };
 
@@ -90,6 +91,15 @@ impl Workbench {
             return Ok(());
         }
         let instances = self.list_launchers().await?.instances;
+        self.shared_among(instances, &target, found).await
+    }
+
+    pub(crate) async fn shared_among(
+        &self,
+        instances: Vec<LauncherInstance>,
+        target: &str,
+        found: impl Fn(SharedPack),
+    ) -> Result<(), String> {
         let path = self.0.data.join(LOOKUPS_FILE);
         let mut known: BTreeMap<String, Lookup> =
             read_json(&path).ok().flatten().unwrap_or_default();
@@ -105,10 +115,15 @@ impl Workbench {
                 Some(lookup) => lookup.found.clone(),
                 None if asked == LOOKUPS_AT_ONCE => continue,
                 None => {
-                    asked += 1;
                     let folder = PathBuf::from(&instance.path);
-                    let answer = self.existing_translation_at(folder, target.clone()).await;
-                    let Ok(answer) = answer else { break };
+                    let answer = self.existing_translation_at(folder, target.to_owned());
+                    let answer = match answer.await {
+                        Ok(answer) => answer,
+                        // The others are none the worse for one that is somebody's own.
+                        Err(why) if why == ON_NO_SITE => continue,
+                        Err(_) => break,
+                    };
+                    asked += 1;
                     let lookup = Lookup {
                         at_ms: now,
                         found: answer.clone(),
@@ -149,8 +164,7 @@ impl Workbench {
             .filter(|offered| offered.exact && offered.pack_id == pack_id)
             .ok_or(GONE)?;
         tell(TakeEvent::Download);
-        let origin = self.web_origin().ok_or("No web origin is configured.")?;
-        let web = WebClient::new(origin, VERSION, None).map_err(detail)?;
+        let web = self.web_client(None)?;
         let text = web
             .pack_lock(&pack_id, &CancellationToken::new())
             .await
@@ -213,10 +227,12 @@ impl Workbench {
                 model: format!("moru.gg/{}", from.pack_id),
                 options: JobOptions {
                     minecraft_version: scan.version.clone(),
+                    loader: scan.loader.clone(),
                     scope: Some(scope),
                     left_out: scan.left_out.clone(),
                     map,
                     map_pack: selection.map_pack.as_deref().map(path_text),
+                    in_place: selection.in_place(None),
                     // All a map's translation comes to is its copy or pack.
                     apply: map || (game && self.settings().auto_apply),
                     ..JobOptions::default()

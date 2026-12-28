@@ -1,0 +1,45 @@
+{
+ "check": {
+  "pack": {"name": "Prominence II: Hasturian Era", "icon": "art/prominence-2-fabric-icon.webp", "version": "v4.3.0", "minecraft": "1.20.1", "loader": "Fabric", "launcher": null, "path": "/home/player/.local/share/moru/instances/prominence-2", "map": false, "missing_mods": null},
+  "source": "en_us",
+  "target": "ko_kr",
+  "looked": {"state": "checking", "done": 264, "total": 412}
+ },
+ "check-languages": {
+  "target": "en_us",
+  "looked": {"state": "languages"}
+ },
+ "check-nothing": {
+  "looked": {"state": "nothing", "why": "empty", "job": null}
+ },
+ "check-done": {
+  "looked": {"state": "nothing", "why": "translated", "job": "job-1"}
+ },
+ "check-failed": {
+  "looked": {"state": "failed", "problem": {"code": "folder-gone", "detail": "No such file or directory (os error 2)"}}
+ },
+ "start-file": {
+  "pack": {"name": "Hollow Era II: The Pale King", "icon": null, "version": "4.1.5", "minecraft": "1.20.1", "loader": "Fabric", "launcher": null, "path": "/home/player/Downloads/Hollow Era II 4.1.5.mrpack", "map": false, "missing_mods": 212},
+  "looked": {"state": "file", "file": "Hollow Era II 4.1.5.mrpack", "mods": 212}
+ },
+ "start-file-comes": {
+  "pack": {"name": "Hollow Era II: The Pale King", "icon": null, "version": "4.1.5", "minecraft": "1.20.1", "loader": "Fabric", "launcher": null, "path": "/home/player/Downloads/Hollow Era II 4.1.5.mrpack", "map": false, "missing_mods": 212},
+  "looked": {"state": "file", "file": "Hollow Era II 4.1.5.mrpack", "mods": 212, "comes": 31}
+ },
+ "check-map": {
+  "pack": {"name": "The Lost Ruins of Eldoria", "icon": null, "version": null, "minecraft": "1.21.4", "loader": null, "launcher": null, "path": "C:\\Users\\player\\AppData\\Roaming\\.minecraft\\saves\\The Lost Ruins of Eldoria", "map": true, "missing_mods": null},
+  "looked": {"state": "shared_map", "shared": {"name": "The Lost Ruins of Eldoria", "version": "1.2", "author": "Mira", "exact": true, "lines": 664, "of": 664, "downloads": 214, "way": "overwrite"}, "taking": false, "problem": null}
+ },
+ "check-map-pack": {
+  "pack": {"name": "Permafrost v1.2", "icon": null, "version": null, "minecraft": "1.21.4", "loader": null, "launcher": null, "path": "C:\\Users\\player\\Downloads\\permafrost-6156-v1.2.zip", "map": true, "missing_mods": null},
+  "looked": {"state": "shared_map", "shared": {"name": "Permafrost", "version": "1.2", "author": "Mira", "exact": true, "lines": 871, "of": 871, "downloads": 214, "way": "pack"}, "taking": false, "problem": null}
+ },
+ "check-map-part": {
+  "pack": {"name": "The Lost Ruins of Eldoria", "icon": null, "version": null, "minecraft": "1.21.4", "loader": null, "launcher": null, "path": "C:\\Users\\player\\AppData\\Roaming\\.minecraft\\saves\\The Lost Ruins of Eldoria", "map": true, "missing_mods": null},
+  "looked": {"state": "shared_map", "shared": {"name": "The Lost Ruins of Eldoria", "version": "1.2", "author": "Mira", "exact": false, "lines": 580, "of": 664, "downloads": 214, "way": null}, "taking": false, "problem": null}
+ },
+ "check-map-taking": {
+  "pack": {"name": "The Lost Ruins of Eldoria", "icon": null, "version": null, "minecraft": "1.21.4", "loader": null, "launcher": null, "path": "C:\\Users\\player\\AppData\\Roaming\\.minecraft\\saves\\The Lost Ruins of Eldoria", "map": true, "missing_mods": null},
+  "looked": {"state": "shared_map", "shared": {"name": "The Lost Ruins of Eldoria", "version": "1.2", "author": "Mira", "exact": true, "lines": 664, "of": 664, "downloads": 214, "way": "overwrite"}, "taking": true, "problem": null}
+ }
+}

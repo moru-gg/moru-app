@@ -18,12 +18,13 @@ use std::path::Path;
 use std::time::Instant;
 
 use moru_core::archive;
-use moru_core::entry::{EntryAction, classify_entry, translation_filler};
+use moru_core::entry::{EntryAction, classify_entry};
 use moru_core::glossary::LangPair;
+use moru_core::lines;
 use moru_core::lock::{self, Lock, LockEntry, Origin, SourceFile};
 use moru_core::output::{self, OutputConfig, RowRule};
 use moru_core::parsers::Entries;
-use moru_core::placeholder;
+use moru_core::quality::is_answer;
 use moru_core::validator::{Severity, Validator};
 use moru_core::world::patch::Patch;
 use serde::{Deserialize, Serialize};
@@ -42,6 +43,8 @@ const VERSION: u32 = 1;
 pub enum Kind {
     /// A finished job of this app for another version of the pack.
     Job,
+    /// One for a part of what is wanted now: what is left is not new.
+    Part,
     /// The newest moru.gg translation of an older version.
     Site,
     /// An older version's folder and the translation installed in it.
@@ -145,11 +148,50 @@ pub struct Taken {
     pub rows: usize,
 }
 
+/// The sources as `previous.json` keeps them. An older moru on the same machine
+/// opens no job with a word it doesn't know there, and 2.2 has none for
+/// [`Kind::Part`]: it reads of a job, and beside it stands the exact word.
+mod kept_sources {
+    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+    use super::{Kind, Taken};
+
+    #[derive(Serialize, Deserialize)]
+    struct Kept {
+        #[serde(flatten)]
+        source: Taken,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        exact: Option<serde_json::Value>,
+    }
+
+    pub fn serialize<S: Serializer>(sources: &[Taken], out: S) -> Result<S::Ok, S::Error> {
+        out.collect_seq(sources.iter().cloned().map(|mut source| {
+            let is_part = source.kind == Kind::Part;
+            let exact = is_part.then(|| serde_json::json!(source.kind));
+            if is_part {
+                source.kind = Kind::Job;
+            }
+            Kept { source, exact }
+        }))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(input: D) -> Result<Vec<Taken>, D::Error> {
+        let kept = Vec::<Kept>::deserialize(input)?.into_iter();
+        let source = |Kept { mut source, exact }| {
+            let exact = exact.and_then(|kind| serde_json::from_value(kind).ok());
+            source.kind = exact.unwrap_or(source.kind);
+            source
+        };
+        Ok(kept.map(source).collect())
+    }
+}
+
 /// The rows a job keeps from earlier translations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Previous {
     version: u32,
     /// The sources tried, in order, and how many rows each gave.
+    #[serde(with = "kept_sources")]
     pub sources: Vec<Taken>,
     /// Lane file path → key → row.
     rows: BTreeMap<String, BTreeMap<String, Row>>,
@@ -170,6 +212,35 @@ struct Named<'a> {
     file: &'a LaneFile,
     id: String,
     rows: Entries,
+    /// Those of `rows` that say nothing, where they are one text ([`mixed`]).
+    silent: HashSet<String>,
+}
+
+/// The texts of `file` that have lines to translate and others that say
+/// nothing, like the dashes on a sign: their rows, and the keys of the others.
+/// A lock has all lines of a text as one.
+fn mixed(file: &LaneFile, target: &str) -> Vec<(Entries, HashSet<String>)> {
+    let action = |key: &str, text: &str| {
+        let existing = file.existing.get(key).map(String::as_str);
+        classify_entry(target, key, text, existing)
+    };
+    let rows = file.source.iter();
+    let rows = rows.map(|(key, text)| (key.as_str(), text.as_str()));
+    let texts = lines::texts(&file.path, rows).into_iter();
+    let texts = texts.filter_map(|text| {
+        let (mut rows, mut silent) = (Entries::new(), HashSet::new());
+        for (key, text) in text.into_iter().filter_map(|at| file.source.get_index(at)) {
+            match action(key, text) {
+                EntryAction::Translate => {}
+                EntryAction::Literal(_) => drop(silent.insert(key.clone())),
+                // Somebody has translated a part of it, which stands.
+                EntryAction::Reuse(_) => return None,
+            }
+            rows.insert(key.clone(), text.clone());
+        }
+        (!silent.is_empty() && silent.len() < rows.len()).then_some((rows, silent))
+    });
+    texts.collect()
 }
 
 impl Previous {
@@ -182,7 +253,8 @@ impl Previous {
         naming: &OutputConfig,
         stop: impl Fn() -> bool,
     ) -> Option<Previous> {
-        let target = naming.target_locale.as_str();
+        let pair = LangPair::new(&naming.source_locale, &naming.target_locale);
+        let target = pair.target.as_str();
         let mut named = Vec::new();
         // Files with one name share it in a lock; the first text of a key
         // is the one compared, as the first file is the one a lock keeps.
@@ -210,7 +282,21 @@ impl Previous {
             for (key, text) in &rows {
                 compared.entry(key.clone()).or_insert_with(|| text.clone());
             }
-            named.push(Named { file, id, rows });
+            if rows.len() < file.source.len() {
+                let texts = mixed(file, target).into_iter();
+                named.extend(texts.map(|(rows, silent)| Named {
+                    file,
+                    id: id.clone(),
+                    rows,
+                    silent,
+                }));
+            }
+            named.push(Named {
+                file,
+                id,
+                rows,
+                silent: HashSet::new(),
+            });
         }
         let current: BTreeMap<&str, SourceFile> = scanned
             .iter()
@@ -232,21 +318,38 @@ impl Previous {
                 continue;
             };
             let mut taken = 0;
-            for Named { file, id, rows } in &named {
+            for Named {
+                file,
+                id,
+                rows,
+                silent,
+            } in &named
+            {
                 if stop() {
                     return None;
                 }
-                let (Some(plan), Some(locked)) = (plans.get(id), source.lock.files().get(id))
-                else {
+                let Some(locked) = source.lock.files().get(id) else {
+                    continue;
+                };
+                let own = (!silent.is_empty())
+                    .then(|| SourceFile::without_bytes(rows.clone()))
+                    .and_then(|text| source.lock.plan_file(id, &text));
+                let Some(plan) = own.as_ref().or_else(|| plans.get(id)) else {
                     continue;
                 };
                 let offered = |key: &str| {
-                    let same = rows.get(key) == scanned[id].get(key);
-                    plan.reuse
-                        .get(key)
-                        .filter(|_| same && !previous.covers(&file.path, key))
+                    let text = plan.reuse.get(key)?;
+                    let stands = match own {
+                        // Words that have moved to a line that says nothing would be lost.
+                        Some(_) => !silent.contains(key) || rows.get(key) == Some(text),
+                        None => rows.get(key) == scanned[id].get(key),
+                    };
+                    (stands && !previous.covers(&file.path, key)).then_some(text)
                 };
-                for (key, text) in passing(target, &file.path, rows, offered) {
+                for (key, text) in passing(&pair, &file.path, rows, offered) {
+                    if silent.contains(&key) {
+                        continue;
+                    }
                     let entry = &locked.entries()[plan.lines.get(&key).unwrap_or(&key)];
                     let row = Row {
                         source: source_digest(&rows[&key]),
@@ -313,7 +416,7 @@ impl Previous {
         for (file, (new, same)) in files.iter().zip(offered) {
             // A text can be part new and part as it was.
             let offered = |key: &str| new.get(key).or_else(|| same.get(key));
-            let passed = passing(&pair.target, &file.path, &file.source, offered);
+            let passed = passing(pair, &file.path, &file.source, offered);
             let mut kept: Entries = passed.into_iter().collect();
             kept.extend(same);
             if kept.is_empty() {
@@ -468,11 +571,11 @@ pub fn finish(job: &mut JobDir, files: &[LaneFile], previous: &Previous) -> Resu
 }
 
 /// The offered rows the checks a fresh answer goes through accept: no
-/// broken placeholder or colour code, nothing the writer of `path` refuses,
-/// and no copied or untranslated text. Of a text that is several rows all
-/// pass or none.
+/// broken placeholder or colour code, nothing the writer of `path` or a
+/// reader has no use for, and no text that is still to be translated. Of one
+/// that is several rows all pass or none.
 fn passing<'o>(
-    target: &str,
+    pair: &LangPair,
     path: &str,
     rows: &Entries,
     offered: impl Fn(&str) -> Option<&'o String>,
@@ -489,7 +592,7 @@ fn passing<'o>(
             source,
             lines: texts::keys(Some(&lines), key),
         };
-        let text = row.whole(|key, source| Some(placeholder::repair(source, offered(key)?)));
+        let text = row.whole(|key, source| Some(rule.repair(key, source, offered(key)?)));
         let Some(text) = text else {
             continue;
         };
@@ -511,8 +614,8 @@ fn passing<'o>(
         .collect();
     let passed = offers.iter().filter(|(row, text)| {
         !broken.contains(row.key)
-            && translation_filler(target, row.source, text).is_none()
-            && row.refusals(text).is_empty()
+            && is_answer(&pair.target, row.source, text)
+            && row.unfit(pair, text).is_empty()
     });
     passed
         .filter_map(|(row, text)| row.split(text))

@@ -34,6 +34,7 @@ fn native(root: &Path) -> Workbench {
         root.join("data"),
         Environment::Native {
             example: root.join("example"),
+            site: Default::default(),
         },
         Arc::new(NoShell),
     )

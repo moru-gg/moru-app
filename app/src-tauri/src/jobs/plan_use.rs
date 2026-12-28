@@ -21,10 +21,10 @@ type Taken = BTreeMap<String, BTreeMap<Span, f64>>;
 /// What the job's runs took of one plan's limits, 0 to 100 and more than
 /// that over several of its hours.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub(crate) struct PlanUse {
-    provider: String,
-    session: Option<f64>,
-    week: Option<f64>,
+pub struct PlanUse {
+    pub provider: String,
+    pub session: Option<f64>,
+    pub week: Option<f64>,
 }
 
 /// One limit through a run.

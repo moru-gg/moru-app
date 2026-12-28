@@ -4,6 +4,7 @@
 
 use moru_translate::budget::{Role as Work, Strength};
 use moru_translate::job::Fallback;
+use moru_translate::prompt::{SpeechLevel, TermStyle};
 use moru_translate::{Pause, PauseReason, ReviewDepth};
 use serde::Deserialize;
 
@@ -38,8 +39,35 @@ pub struct Order {
     pub ai: Option<String>,
     /// The translation of a map on moru.gg whose lines a new job keeps.
     pub keep: Option<String>,
+    /// Change the map's folder where it is, which is the usual, or write a
+    /// copy beside it. A map that is a ZIP is never changed.
+    pub in_place: Option<bool>,
+    /// How this translation words things, when that isn't the usual way.
+    pub tone: Tone,
+    /// The person's own limit is left aside: they were told that nothing
+    /// could hold it, and started all the same.
+    pub without_limit: bool,
     #[serde(flatten)]
     pub price: SeenPrice,
+}
+
+/// What only one translation does another way than the person's others. No
+/// setting changes with it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
+pub struct Tone {
+    pub speech: Option<SpeechLevel>,
+    pub terms: Option<TermStyle>,
+}
+
+impl Tone {
+    /// `settings` as they are for that translation.
+    pub(super) fn over(self, mut settings: Settings) -> Settings {
+        let usual = &mut settings.translation;
+        usual.speech_level = self.speech.unwrap_or(usual.speech_level);
+        usual.term_style = self.terms.unwrap_or(usual.term_style);
+        settings
+    }
 }
 
 /// The price the person saw on the button they pressed.
@@ -54,13 +82,13 @@ pub struct SeenPrice {
 
 /// Who does what in a run, `provider/model` each.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub(crate) struct RunCrew {
-    pub(crate) translate: String,
-    pub(crate) terms: String,
-    pub(crate) review: String,
-    pub(crate) merge: String,
-    pub(crate) pictures: String,
-    pub(crate) depth: ReviewDepth,
+pub struct RunCrew {
+    pub translate: String,
+    pub terms: String,
+    pub review: String,
+    pub merge: String,
+    pub pictures: String,
+    pub depth: ReviewDepth,
 }
 
 impl RunCrew {

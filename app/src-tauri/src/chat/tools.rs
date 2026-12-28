@@ -677,6 +677,7 @@ pub(super) enum TextPart {
     Menus,
     Data,
     World,
+    Code,
 }
 
 #[derive(Deserialize, JsonSchema, Serialize)]

@@ -14,9 +14,15 @@ use indexmap::IndexMap;
 pub type Entries = IndexMap<String, String>;
 
 /// Any dot segment starting with `_` is a note to the pack author
-/// (`"_comment"`, `"tooltips._comment"`), never text.
+/// (`"_comment"`, `"tooltips._comment"`), never text. Within a key a number may
+/// have one too: `item.nuclearcraft.curium._243_oxide.name`.
 pub fn is_metadata_key(key: &str) -> bool {
-    key.split('.').any(|segment| segment.starts_with('_'))
+    let mut segments = key.split('.');
+    segments.next().is_some_and(|first| first.starts_with('_'))
+        || segments.any(|segment| {
+            let rest = segment.strip_prefix('_');
+            rest.is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()))
+        })
 }
 
 #[derive(Debug)]
@@ -96,6 +102,8 @@ mod tests {
     fn metadata_keys_are_leading_underscore_segments() {
         assert!(is_metadata_key("_comment"));
         assert!(is_metadata_key("tooltips._comment"));
+        assert!(is_metadata_key("_1"));
+        assert!(!is_metadata_key("item.nuclearcraft.curium._243_oxide.name"));
         assert!(!is_metadata_key("block.minecraft.oak_log"));
         assert!(!is_metadata_key("tab_all"));
     }

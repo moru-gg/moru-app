@@ -3,6 +3,7 @@ use std::collections::BTreeSet;
 use std::sync::atomic::AtomicBool;
 
 use moru_translate::job::{RemoteEnd, RemoteRecord};
+use serde_json::Value;
 
 use super::super::fixtures::{
     Answer, Heard, ModelServer, Refusal, Told, events, go_on, listen, open, open_told, react, run,
@@ -102,7 +103,7 @@ async fn one_click_starts_one_job_and_asks_nothing() {
     assert_eq!(refused.err().as_deref(), Some(PRICE_UNSEEN));
     // Nor does one whose own limit cannot hold.
     let mut settings = wb.settings();
-    settings.translation.budget_usd = Some(5);
+    settings.translation.budget_usd = Some(5.0);
     wb.save_settings(settings.clone()).await.unwrap();
     let refused = wb
         .start_job("en_us".into(), "ko_kr".into(), unpriced())
@@ -360,6 +361,33 @@ async fn after_a_line(
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_limit_nothing_can_hold_is_left_aside_only_for_the_start_that_says_so() {
+    let root = tempfile::tempdir().unwrap();
+    write_pack(&root.path().join("pack"));
+    let server = ModelServer::start().await;
+    let wb = open(root.path(), &server, PAID).await;
+    let mut settings = wb.settings();
+    settings.translation.budget_usd = Some(5.0);
+    wb.save_settings(settings).await.unwrap();
+    let start = |order| wb.start_job("en_us".into(), "ko_kr".into(), order);
+    // Who leaves it aside has to have seen that there is no price.
+    let blind = Order {
+        without_limit: true,
+        ..Order::default()
+    };
+    assert_eq!(start(blind).await.err().as_deref(), Some(PRICE_UNSEEN));
+    let refused = start(unpriced()).await;
+    assert_eq!(refused.err().as_deref(), Some(LIMIT_UNHELD));
+
+    let told = Order {
+        without_limit: true,
+        ..unpriced()
+    };
+    assert_eq!(run(&wb, told).await.state, JobState::Completed);
+    assert_eq!(wb.settings().translation.budget_usd, Some(5.0));
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_job_the_person_gave_up_is_picked_up_where_it_stopped() {
     let gives_up = |wb: &Workbench, _: &ModelServer, id: &str| wb.cancel_job(id).unwrap();
     let (_root, server, wb, job) = after_a_line(PAID, gives_up).await;
@@ -511,6 +539,7 @@ fn a_run_holds_to_the_cap_that_was_shown_whatever_it_costs_now() {
         spent_usd: 1.5,
         unpriced: unknown.then(|| "custom/fixture".to_owned()),
         minutes: None,
+        parts: Vec::new(),
         asks_first: false,
         sees: true,
     };

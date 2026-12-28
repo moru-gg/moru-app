@@ -10,12 +10,16 @@ use super::value::{Kind, Parse};
 pub(crate) struct Parts<N> {
     /// `text`, or what stands in for a translation nobody has.
     pub text: Option<N>,
+    /// Words where the key of a line should be. No language file has such a
+    /// line, so the game shows them.
+    pub words: Option<N>,
     /// The game puts something there itself: a score, a name, a key.
     pub filled: bool,
     pub with: Option<N>,
     pub extra: Option<N>,
     pub separator: Option<N>,
     pub hover: [Option<N>; 2],
+    pub font: Option<N>,
 }
 
 pub(crate) fn parts<N: Node>(object: N) -> Parse<Parts<N>> {
@@ -41,6 +45,7 @@ pub(crate) fn parts<N: Node>(object: N) -> Parse<Parts<N>> {
         index,
         old,
         new,
+        font,
     ] = object.fields([
         "type",
         "text",
@@ -57,6 +62,7 @@ pub(crate) fn parts<N: Node>(object: N) -> Parse<Parts<N>> {
         "index",
         "hoverEvent",
         "hover_event",
+        "font",
     ])?;
     let typed = named(&declared)?;
     let text = string(text);
@@ -87,7 +93,15 @@ pub(crate) fn parts<N: Node>(object: N) -> Parse<Parts<N>> {
         _ => None,
     };
     let object = matches!(typed.as_deref(), Some("object" | "minecraft:object"));
+    let words = match translate {
+        Some(key) if content == Content::Translatable && text.is_none() => key
+            .string()?
+            .is_some_and(|words| has_words(&words))
+            .then_some(key),
+        _ => None,
+    };
     Ok(Parts {
+        words,
         filled: text.is_none()
             && (object
                 || translate.is_some()
@@ -104,6 +118,7 @@ pub(crate) fn parts<N: Node>(object: N) -> Parse<Parts<N>> {
             old.map(legacy_hover).transpose()?.flatten(),
             new.map(modern_hover).transpose()?.flatten(),
         ],
+        font,
     })
 }
 
@@ -139,20 +154,46 @@ pub(crate) fn is_component<N: Node>(value: N) -> Parse<bool> {
     }
 }
 
+/// Whether the key of a line is none: it has a space in it.
+pub(super) fn has_words(key: &str) -> bool {
+    let has_letters = |word: &&str| word.contains(char::is_alphabetic);
+    key.split_whitespace().filter(has_letters).count() > 1
+}
+
+/// Which text of a component one is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Said {
+    AsText,
+    /// [`Parts::words`]
+    AsKey,
+}
+
+impl Said {
+    /// What the number of such a text has in front of it: each kind is
+    /// counted by itself.
+    pub(super) fn mark(self) -> &'static str {
+        match self {
+            Said::AsText => "",
+            Said::AsKey => "t",
+        }
+    }
+}
+
 /// Every text of a component, in the order the file has them.
-pub(crate) fn visit<N: Node>(value: N, emit: &mut dyn FnMut(N) -> Parse<()>) -> Parse<()> {
+pub(crate) fn visit<N: Node>(value: N, emit: &mut dyn FnMut(N, Said) -> Parse<()>) -> Parse<()> {
     #[derive(Clone, Copy)]
     enum Slot {
-        Text,
+        Text(Said),
         List,
         Component,
     }
     match value.kind() {
-        Kind::String => emit(value),
+        Kind::String => emit(value, Said::AsText),
         Kind::List => value.items(&mut |item| visit(item, emit)),
         Kind::Object => {
             let Parts {
                 text,
+                words,
                 with,
                 extra,
                 separator,
@@ -160,7 +201,8 @@ pub(crate) fn visit<N: Node>(value: N, emit: &mut dyn FnMut(N) -> Parse<()>) -> 
                 ..
             } = parts(value)?;
             let mut slots = [
-                (text, Slot::Text),
+                (text, Slot::Text(Said::AsText)),
+                (words, Slot::Text(Said::AsKey)),
                 (with, Slot::List),
                 (extra, Slot::List),
                 (separator, Slot::Component),
@@ -171,7 +213,7 @@ pub(crate) fn visit<N: Node>(value: N, emit: &mut dyn FnMut(N) -> Parse<()>) -> 
             for (value, slot) in slots {
                 if let Some(value) = value {
                     match slot {
-                        Slot::Text => emit(value)?,
+                        Slot::Text(said) => emit(value, said)?,
                         Slot::List => value.items(&mut |item| visit(item, emit))?,
                         Slot::Component => visit(value, emit)?,
                     }

@@ -11,29 +11,33 @@ use moru_translate::previous::{self, Previous, Source};
 use moru_translate::scope::{self, FileWork, Unit, WayWork};
 use moru_translate::{LeftOut, Scope};
 
+use super::order::Tone;
+use super::ways::WayView;
 use super::*;
 use crate::locations::identity::pack_identity;
 
-const NEEDS_RUN: &str = "scope-needs-run: This would translate more. Start it with its price.";
+pub(crate) const NEEDS_RUN: &str =
+    "scope-needs-run: This would translate more. Start it with its price.";
 
 /// The scan the start page shows, kept so a changed choice costs no new
 /// scan. A job scans the pack again before it sends anything.
 pub(crate) struct Scanned {
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
     /// The resource pack chosen for a map.
-    pack: Option<PathBuf>,
-    pair: LangPair,
+    pub(super) pack: Option<PathBuf>,
+    pub(super) pair: LangPair,
     pub(super) scan: Scan,
     pub(super) scope: Scope,
+    pub(super) tone: Tone,
     /// What an earlier version's translation keeps, over the whole pack.
-    previous: Option<Previous>,
+    pub(super) previous: Option<Previous>,
 }
 
 /// The parts left out, for a person: files, and lines a run would translate.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
-pub(crate) struct LeftView {
-    pub(crate) files: usize,
-    pub(crate) lines: usize,
+pub struct LeftView {
+    pub files: usize,
+    pub lines: usize,
 }
 
 impl From<&LeftOut> for LeftView {
@@ -48,31 +52,31 @@ impl From<&LeftOut> for LeftView {
 /// What the start row shows for one choice of what to leave out.
 #[derive(Serialize)]
 pub struct ScopePreview {
-    scope: Scope,
-    files: usize,
-    entries: usize,
-    existing: usize,
+    pub scope: Scope,
+    pub files: usize,
+    pub entries: usize,
+    pub existing: usize,
     /// Lines to translate, those an earlier version keeps included.
-    pending: usize,
-    left_out: LeftView,
+    pub pending: usize,
+    pub left_out: LeftView,
     /// What an earlier version's translation keeps of them.
-    previous: Option<PreviousPreview>,
+    pub previous: Option<PreviousPreview>,
     /// What translating the rest comes to with each preset.
-    offers: Vec<super::quotes::Offer>,
+    pub offers: Vec<super::quotes::Offer>,
     /// The ways to translate a map, without what else `scope` leaves out.
-    ways: Vec<WayWork>,
+    pub ways: Vec<WayView>,
 }
 
 /// A job's pack by mod and kind, with what the job leaves out of it.
 #[derive(Serialize)]
 pub struct JobScope {
-    scope: Scope,
-    units: Vec<Unit>,
-    left_out: LeftView,
+    pub scope: Scope,
+    pub units: Vec<Unit>,
+    pub left_out: LeftView,
     /// Lines a resumed run would send with this choice.
-    pending: usize,
+    pub pending: usize,
     /// The ways to translate a map, without what else `scope` leaves out.
-    ways: Vec<WayWork>,
+    pub ways: Vec<WayWork>,
 }
 
 impl Scan {
@@ -132,12 +136,12 @@ impl Scan {
     /// The ways to translate a map, and what each comes to without what else
     /// `scope` leaves out; none for a modpack.
     pub(super) fn ways(&self, scope: Option<&Scope>) -> Vec<WayWork> {
-        if self.map.is_none() {
+        let Some(map) = &self.map else {
             return Vec::new();
-        }
+        };
         let others = JobOptions {
             scope: scope.map(|scope| Scope {
-                way: MapWay::Copy,
+                way: MapWay::Overwrite,
                 ..scope.clone()
             }),
             ..JobOptions::default()
@@ -147,8 +151,7 @@ impl Scan {
         let pictures = self.pictures.iter().chain(&self.left_pictures);
         let pictures = pictures.map(|drawn| drawn.file.as_str());
         let pictures = pictures.filter(|file| !others.leaves_out(file));
-        let chosen = self.chosen_pack().is_some();
-        scope::ways(files, pictures, &self.target, chosen).into()
+        scope::ways(map, files, pictures, &self.target).into()
     }
 
     /// The resource pack a person chose for the map.
@@ -175,6 +178,7 @@ impl Workbench {
             pair,
             scan,
             scope,
+            tone: Tone::default(),
             previous: None,
         }
     }
@@ -193,15 +197,14 @@ impl Workbench {
             .into_iter()
             .max_by_key(|(job, _)| job.record.created_ms)
             .and_then(|(job, _)| job.record.options.scope);
-        let ways: Option<[WayWork; 2]> = scan.ways(None).try_into().ok();
+        let ways: Option<[WayWork; 3]> = scan.ways(None).try_into().ok();
         if let Some(ways) = ways {
-            let blocked = ways[0].blocked.is_some();
             let mut scope = latest.unwrap_or_else(|| Scope {
                 way: scope::usual_way(&ways),
                 ..Scope::default()
             });
-            if blocked {
-                scope.way = MapWay::Copy;
+            if scope::check_way(&ways, scope.way).is_err() {
+                scope.way = scope::usual_way(&ways);
             }
             return scope;
         }
@@ -228,12 +231,31 @@ impl Workbench {
 
     /// The start page's numbers with `scope` left out of the selected pack,
     /// and for a map with the lines of moru.gg's translation `shared` kept.
+    /// `in_place`: what comes out of the map goes over it, or beside it; the
+    /// usual is as in [`Order::in_place`].
     pub async fn scope_preview(
         &self,
         source: String,
         target: String,
         scope: Scope,
         shared: Option<String>,
+        in_place: Option<bool>,
+    ) -> Result<ScopePreview, String> {
+        let tone = Tone::default();
+        self.scope_preview_in(source, target, scope, tone, shared, in_place)
+            .await
+    }
+
+    /// The same for one that words things in this `tone`: the memory has what
+    /// was translated in that alone.
+    pub async fn scope_preview_in(
+        &self,
+        source: String,
+        target: String,
+        scope: Scope,
+        tone: Tone,
+        shared: Option<String>,
+        in_place: Option<bool>,
     ) -> Result<ScopePreview, String> {
         let pair = pair(source, target)?;
         let selection = self.selection()?;
@@ -246,16 +268,38 @@ impl Workbench {
             let mut kept = lock(&this.0.scanned);
             let scanned = this.scanned(&mut kept, selection.source(), &pair)?;
             let scope = scope.normalized();
-            if scope.way == MapWay::Pack {
-                require_files(&scanned.scan, Some(&scope))?;
-            }
-            scanned.scope = scope;
+            scope::check_way(&scanned.scan.ways(Some(&scope)), scope.way)?;
+            (scanned.scope, scanned.tone) = (scope, tone);
             scanned.scan.rescope(Some(&scanned.scope));
             if selection.metadata.map {
                 scanned.previous =
                     patch.map(|patch| crate::maps::kept_of(&patch, &scanned.scan, &pair));
             }
-            Ok(this.preview(scanned))
+            Ok(this.preview(scanned, selection.in_place(in_place)))
+        })
+        .await
+    }
+
+    /// What the selected pack would come to with `scope` left out. The start
+    /// page goes on with its own choice, and nothing it asks sees this one.
+    pub async fn scope_price(
+        &self,
+        source: String,
+        target: String,
+        scope: Scope,
+    ) -> Result<ScopePreview, String> {
+        let pair = pair(source, target)?;
+        let selection = self.selection()?;
+        let this = self.clone();
+        blocking(move || {
+            let mut kept = lock(&this.0.scanned);
+            let scanned = this.scanned(&mut kept, selection.source(), &pair)?;
+            let before = mem::replace(&mut scanned.scope, scope.normalized());
+            scanned.scan.rescope(Some(&scanned.scope));
+            let preview = this.preview(scanned, false);
+            scanned.scope = before;
+            scanned.scan.rescope(Some(&scanned.scope));
+            Ok(preview)
         })
         .await
     }
@@ -271,7 +315,9 @@ impl Workbench {
         Ok(read(&self.scanned(&mut kept, source, pair)?.scan))
     }
 
-    fn preview(&self, scanned: &Scanned) -> ScopePreview {
+    fn preview(&self, scanned: &mut Scanned, in_place: bool) -> ScopePreview {
+        let offers = self.offers(scanned);
+        let ways = self.way_views(scanned, &offers, in_place);
         let scan = &scanned.scan;
         let (files, entries, existing, pending) = scan.counts();
         let previous = scanned.previous.as_ref();
@@ -288,16 +334,17 @@ impl Workbench {
                     reused,
                     translate: pending - reused,
                     sources: previous.sources.clone(),
+                    units: Vec::new(),
                 })
             }),
-            offers: self.offers(scan, &scanned.pair, previous),
-            ways: scan.ways(Some(&scanned.scope)),
+            offers,
+            ways,
         }
     }
 
     /// The kept scan of `source`, made now when the last one was of another
     /// pack or pair, or a run took its place.
-    fn scanned<'a>(
+    pub(super) fn scanned<'a>(
         &self,
         kept: &'a mut Option<Scanned>,
         source: MapSource<'_>,
@@ -317,6 +364,15 @@ impl Workbench {
         Ok(kept.as_mut().expect("kept above"))
     }
 
+    /// What is left out of the kept scan of `folder`.
+    pub(super) fn kept_scope(&self, folder: &Path) -> Scope {
+        let kept = lock(&self.0.scanned);
+        let scanned = kept.as_ref().filter(|scanned| scanned.folder == folder);
+        scanned
+            .map(|scanned| scanned.scope.clone())
+            .unwrap_or_default()
+    }
+
     /// [`Workbench::previous_translation`] over the kept scan of `folder`.
     pub(super) fn preview_previous(
         &self,
@@ -329,7 +385,17 @@ impl Workbench {
         let naming = previous::naming(&path_text(folder), pair, scanned.scan.version.as_deref());
         // Over the whole pack, so what is put back later finds its rows too.
         scanned.previous = Previous::decide(sources, scanned.scan.everything(), &naming, || false);
-        Ok(Some(self.preview(scanned)).filter(|preview| preview.previous.is_some()))
+        let mut preview = self.preview(scanned, false);
+        let (Some(told), Some(previous)) = (&mut preview.previous, &scanned.previous) else {
+            return Ok(None);
+        };
+        told.units = moru_translate::scope::units_without(
+            &scanned.scan.units,
+            scanned.scan.everything(),
+            &pair.target,
+            |file, key, text| previous.get(&file.path, key, text).is_some(),
+        );
+        Ok(Some(preview))
     }
 
     /// The pack of a job that is not running, by mod and kind.
@@ -384,7 +450,7 @@ impl Workbench {
     pub(super) fn scan_job(&self, job: &JobDir, scope: Option<&Scope>) -> Result<Scan, String> {
         self.check_bound_instance(job)?;
         let pair = LangPair::new(&job.record.source, &job.record.target);
-        let source = job.record.map_source();
+        let source = job.map_source(None);
         Ok(self
             .scan_current(source, &pair, scope, None, &|_| {})?
             .expect("uninterrupted scan"))
@@ -393,7 +459,7 @@ impl Workbench {
 
 /// Lines of `scan` that `job` has no translation of. The memory may have some,
 /// but the job only gets them in a run.
-fn lines_left(job: &JobDir, scan: &Scan) -> Result<usize, String> {
+pub(super) fn lines_left(job: &JobDir, scan: &Scan) -> Result<usize, String> {
     let work = Work::left(job, &scan.files, &scan.scenes, None, false).map_err(detail)?;
     Ok(work.rows)
 }

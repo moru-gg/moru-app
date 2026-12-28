@@ -1,0 +1,24 @@
+[package]
+name = "moru-login"
+description = "What signing in to anything takes: PKCE, the page a browser comes back to, device codes and the operating system's keychain"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[features]
+# A moru that is there to be tried beside the one people use: it neither reads nor changes what that one keeps.
+preview = []
+
+[dependencies]
+base64.workspace = true
+getrandom.workspace = true
+keyring.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+url = "2"
+
+[lints]
+workspace = true

@@ -1,0 +1,351 @@
+//! A version of a pack as its maker put it together: what it runs on and
+//! which files it puts into the game folder, wherever it comes from.
+
+pub(crate) mod curseforge;
+pub(crate) mod mrpack;
+pub(crate) mod prism;
+
+use std::collections::BTreeMap;
+use std::io::{self, Write};
+use std::path::Path;
+
+use rayon::prelude::*;
+use serde::{Deserialize, Serialize};
+use sha1::{Digest, Sha1};
+
+use crate::archive::{Member, Zip};
+use crate::download::{Checksum, Fetch, worker};
+use crate::error::Error;
+use crate::files;
+use crate::instance::Source;
+use crate::setup::Version;
+use crate::sites::Site;
+use crate::store::Store;
+use crate::{CancellationToken, Launcher};
+
+pub(crate) type Pieces = BTreeMap<String, Piece>;
+
+pub(crate) use curseforge::loader as loader_of;
+
+/// Everything there is to know before any of its files is here.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Pack {
+    pub source: Source,
+    pub version: Version,
+    pub advised_memory_mb: Option<u32>,
+    /// More arguments for Java that its maker gives it.
+    pub java_args: Vec<String>,
+    /// By their way from the game folder on.
+    pub(crate) pieces: Pieces,
+    /// The file it came in, by its SHA-1 in the store.
+    pub(crate) archive: Option<String>,
+    /// What only its number is known of.
+    #[serde(skip)]
+    pub(crate) numbers: Vec<Number>,
+}
+
+/// A file of a pack, or one the person added.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Piece {
+    pub sha1: String,
+    pub size: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sha512: Option<String>,
+    /// Where it can be had, the best first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub urls: Vec<String>,
+    /// What it is called in the pack's own file, when it is from there.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<Item>,
+    /// Where a person can get it that nobody else may hand out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
+    /// Its maker leaves it to the person: it is there and switched off.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_off: bool,
+}
+
+/// What a site calls a file.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub struct Item {
+    pub site: Site,
+    pub project: String,
+    /// The site's id for the version or the file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+}
+
+/// A file of CurseForge's, which has to be asked what it is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Number {
+    pub project: u32,
+    pub file: u32,
+    pub is_off: bool,
+}
+
+/// What a file on the computer says about a pack, before its files are looked
+/// into.
+pub(crate) struct Told {
+    pub name: String,
+    pub version_name: String,
+    pub site: Site,
+    pub version: Version,
+    pub advised_memory_mb: Option<u32>,
+    pub java_args: Vec<String>,
+    pub pieces: Pieces,
+    /// Folders in the archive that go over the game folder, one after the
+    /// other.
+    pub folders: Vec<String>,
+    pub numbers: Vec<Number>,
+}
+
+impl Launcher {
+    /// Reads a pack out of a file: a `.mrpack`, a ZIP of CurseForge's, or one
+    /// of Prism's or MultiMC's. moru keeps a copy, so the file may go.
+    pub async fn open_file(&self, path: &Path, cancel: &CancellationToken) -> Result<Pack, Error> {
+        let _hold = self.0.store.hold()?;
+        let (store, from) = (self.0.store.clone(), files::absolute(path)?);
+        let hosts = self.0.sites.pack_hosts.clone();
+        let mut pack = worker(move || {
+            // Looked into first: whatever somebody drops here would be copied.
+            let mut zip = Zip::open(&from)?;
+            let told = tell(&mut zip, &hosts)?;
+            let sha1 = sha1_of(&from)?;
+            let kept = store.file(&sha1);
+            if !kept.is_file() {
+                let part = files::part(&kept);
+                files::copy(&from, &part)?;
+                files::rename(&part, &kept).map_err(|error| Error::file(&kept, error))?;
+            }
+            told.into_pack(&zip, sha1)
+        })
+        .await?;
+        if !pack.numbers.is_empty() {
+            self.ask_for_numbers(&mut pack, cancel).await?;
+        }
+        Ok(pack)
+    }
+
+    /// Reads a pack out of its file in the store.
+    pub(crate) async fn open_kept(&self, sha1: &str) -> Result<Pack, Error> {
+        let (path, sha1) = (self.0.store.file(sha1), sha1.to_owned());
+        let hosts = self.0.sites.pack_hosts.clone();
+        worker(move || {
+            let mut zip = Zip::open(&path)?;
+            tell(&mut zip, &hosts)?.into_pack(&zip, sha1)
+        })
+        .await
+    }
+}
+
+fn tell(zip: &mut Zip, hosts: &[String]) -> Result<Told, Error> {
+    let members = zip.members()?;
+    if let Some(index) = zip.read(mrpack::INDEX)? {
+        return mrpack::read(&index, hosts);
+    }
+    if let Some(manifest) = zip.read(curseforge::MANIFEST)?
+        && let Some(told) = curseforge::read(&manifest)?
+    {
+        return Ok(told);
+    }
+    if let Some(told) = prism::read(zip, &members)? {
+        return Ok(told);
+    }
+    Err(zip.no_pack())
+}
+
+impl Told {
+    /// Adds what the archive brings along.
+    fn into_pack(self, zip: &Zip, sha1: String) -> Result<Pack, Error> {
+        let mut pieces = self.pieces;
+        let members = zip.members()?;
+        for folder in &self.folders {
+            let brought: Vec<(String, Member)> = members
+                .iter()
+                .filter_map(|member| {
+                    let name = member.name.strip_prefix(folder.as_str())?;
+                    (!name.is_empty()).then(|| (name.to_owned(), member.clone()))
+                })
+                .collect();
+            let brought: Vec<(String, Piece)> = brought
+                .into_par_iter()
+                .map_with(zip.clone(), |zip, (name, member)| {
+                    let mut sum = Sum(Sha1::new());
+                    let size = zip.copy(member.index, &mut sum)?;
+                    let (name, is_off) = switched(name);
+                    let piece = Piece {
+                        sha1: sum.hex(),
+                        size,
+                        member: Some(member.name),
+                        is_off,
+                        ..Piece::default()
+                    };
+                    Ok((name, piece))
+                })
+                .collect::<Result<_, Error>>()?;
+            pieces.extend(brought);
+        }
+        Ok(Pack {
+            source: Source {
+                site: self.site,
+                project: None,
+                version: None,
+                name: self.name,
+                version_name: self.version_name,
+            },
+            version: self.version,
+            advised_memory_mb: self.advised_memory_mb,
+            java_args: self.java_args,
+            pieces,
+            archive: Some(sha1),
+            numbers: self.numbers,
+        })
+    }
+}
+
+impl Pack {
+    /// All it puts into the game folder, in bytes.
+    pub fn bytes(&self) -> u64 {
+        self.pieces.values().map(|piece| piece.size).sum()
+    }
+
+    /// How many of its files are mods.
+    pub fn mods(&self) -> usize {
+        self.pieces.keys().filter(|name| is_mod(name)).count()
+    }
+
+    /// What of it has to be downloaded. The archive's files are here already.
+    pub(crate) fn fetches(&self, store: &Store) -> Result<Vec<Fetch>, Error> {
+        let mut all = BTreeMap::new();
+        for (name, piece) in &self.pieces {
+            if piece.member.is_none() {
+                all.insert(&piece.sha1, piece.fetch(name, store)?);
+            }
+        }
+        Ok(all.into_values().collect())
+    }
+}
+
+impl Piece {
+    pub(crate) fn fetch(&self, name: &str, store: &Store) -> Result<Fetch, Error> {
+        let bad = || Error::unreadable(name, "a bad checksum");
+        let sha1 = Checksum::parse(&self.sha1).ok_or_else(bad)?;
+        let mut checksums = vec![sha1];
+        if let Some(sha512) = &self.sha512 {
+            checksums.push(Checksum::parse(sha512).ok_or_else(bad)?);
+        }
+        Ok(Fetch {
+            urls: self.urls.clone(),
+            path: store.file(&self.sha1),
+            size: Some(self.size),
+            checksums,
+            packed: None,
+            executable: false,
+            called: Some(name.into()),
+            is_counted: is_mod(name),
+        })
+    }
+}
+
+/// Adds up what is written to it.
+struct Sum(Sha1);
+
+impl Write for Sum {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Sum {
+    fn hex(self) -> String {
+        Checksum::Sha1(self.0.finalize().into()).to_string()
+    }
+}
+
+pub(crate) fn sha1_of(path: &Path) -> Result<String, Error> {
+    let failed = |error| Error::file(path, error);
+    let mut file = std::fs::File::open(path).map_err(failed)?;
+    let (mut sum, mut buffer) = (Sha1::new(), vec![0; 256 * 1024]);
+    loop {
+        match io::Read::read(&mut file, &mut buffer) {
+            Ok(0) => return Ok(Checksum::Sha1(sum.finalize().into()).to_string()),
+            Ok(read) => sum.update(&buffer[..read]),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(failed(error)),
+        }
+    }
+}
+
+/// The words a name begins with, before its version: what stays when a pack
+/// has a newer one.
+pub(crate) fn stem(name: &str) -> String {
+    let name = name.rsplit_once('.').map_or(name, |(name, _)| name);
+    let name = name.to_lowercase();
+    let words = name.split(|letter: char| !letter.is_alphanumeric());
+    let mut words = words.filter(|word| !word.is_empty());
+    let mut stem = words.next().unwrap_or_default().to_owned();
+    let is_version = |word: &str| {
+        let number = word.trim_start_matches(['v', 'r']);
+        number.starts_with(|letter: char| letter.is_ascii_digit())
+    };
+    stem.extend(words.take_while(|word| !is_version(word)));
+    stem
+}
+
+/// What a switched-off file has at its end.
+pub(crate) const OFF: &str = ".disabled";
+
+/// The name of a mod without the mark, and whether it had it.
+pub(crate) fn switched(name: String) -> (String, bool) {
+    match name.strip_suffix(OFF) {
+        Some(plain) if is_mod(plain) => (plain.to_owned(), true),
+        _ => (name, false),
+    }
+}
+
+/// A jar in the folder of mods, switched on or off. Until 1.12 there is a
+/// folder for a version of the game in it, `mods/1.12.2/`.
+pub(crate) fn is_mod(name: &str) -> bool {
+    let name = name.strip_suffix(OFF).unwrap_or(name);
+    let Some(name) = name.strip_prefix("mods/") else {
+        return false;
+    };
+    let is_there = match name.split_once('/') {
+        Some((folder, name)) => folder.starts_with("1.") && !name.contains('/'),
+        None => true,
+    };
+    let kind = name.rsplit_once('.').map(|(_, kind)| kind);
+    is_there && kind.is_some_and(|kind| kind.eq_ignore_ascii_case("jar"))
+}
+
+/// The number of a loader without what some put around it: the game's version
+/// before it or behind it.
+pub(crate) fn loader_number(version: &str, game: &str) -> String {
+    let plain = version
+        .strip_prefix(game)
+        .and_then(|rest| rest.strip_prefix('-'))
+        .unwrap_or(version);
+    let plain = plain
+        .strip_suffix(game)
+        .and_then(|rest| rest.strip_suffix('-'))
+        .unwrap_or(plain);
+    plain.to_owned()
+}
+
+impl Zip {
+    fn no_pack(&self) -> Error {
+        self.unreadable("it is not a pack that moru knows")
+    }
+}
+
+#[cfg(test)]
+mod tests;

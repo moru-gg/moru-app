@@ -5,6 +5,7 @@ use std::sync::{Arc, mpsc};
 use moru_llm::auth::secret::MemoryBackend;
 use moru_translate::JobRecord;
 use moru_translate::review::Review;
+use moru_web_client::Site;
 use serde_json::json;
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
@@ -56,6 +57,20 @@ struct Fixture {
 
 impl Fixture {
     fn new(portable_origin: Option<Url>) -> Self {
+        Self::of(|root, pack| match portable_origin {
+            Some(web_origin) => Environment::Portable {
+                fixture: pack.to_owned(),
+                web_origin: Some(web_origin),
+                model_origin: None,
+            },
+            None => Environment::Native {
+                example: root.join("example"),
+                site: Site::default(),
+            },
+        })
+    }
+
+    fn of(environment: impl FnOnce(&Path, &Path) -> Environment) -> Self {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
         let pack = root.join("fixture");
@@ -68,16 +83,7 @@ impl Fixture {
             choices: Mutex::new(decision),
             tabs,
         });
-        let environment = match portable_origin {
-            Some(web_origin) => Environment::Portable {
-                fixture: pack.clone(),
-                web_origin: Some(web_origin),
-                model_origin: None,
-            },
-            None => Environment::Native {
-                example: root.join("example"),
-            },
-        };
+        let environment = environment(&root, &pack);
         let wb = Workbench::new(root.join("data"), environment, shell).unwrap();
         Self {
             _temp: temp,
@@ -211,7 +217,7 @@ async fn native_sign_in_opens_the_canonical_site_not_a_qa_service() {
     let login = fixture.begin(id);
     // The fixture only captures the URL; it never contacts this site.
     let url = fixture.opened().await;
-    assert_eq!(url.origin().ascii_serialization(), SITE);
+    assert_eq!(url.origin().ascii_serialization(), MORU);
     assert!(browser_port(&url) >= 1024);
     fixture.wb.cancel_web_login(id.to_string()).await.unwrap();
     assert!(resolved(login).await.is_none());
@@ -475,10 +481,10 @@ async fn serve_site_with_batches(
                 .iter()
                 .map(|file| {
                     let kind = file["kind"].as_str().unwrap();
-                    let name = if kind == "moru_lock" {
-                        "moru.lock".to_owned()
-                    } else {
-                        format!("{kind}.zip")
+                    let name = match kind {
+                        "moru_lock" => "moru.lock".to_owned(),
+                        "moru_json" => "moru.json.gz".to_owned(),
+                        _ => format!("{kind}.zip"),
                     };
                     // Each upload group has its own prefix, as the site gives.
                     let prefix = match file["group"].as_str() {
@@ -865,21 +871,48 @@ async fn publication_carries_the_launcher_name_version_game_and_loader() {
     site.abort();
 }
 
-#[test]
-fn every_launcher_loader_form_files_under_its_kind() {
-    for (loader, kind) in [
-        ("neoforge-21.1.172", Some("neoforge")),
-        ("forge-47.2.0", Some("forge")),
-        ("Forge 47.2.0", Some("forge")),
-        ("NeoForge 21.1.172", Some("neoforge")),
-        ("Fabric 0.16.5", Some("fabric")),
-        ("fabric-loader-0.15.11-1.20.1", Some("fabric")),
-        ("1.20.1-forge-47.2.0", Some("forge")),
-        ("quilt_loader 0.26.4", Some("quilt")),
-        ("liteloader-1.12.2", None),
-    ] {
-        assert_eq!(loader_kind(loader), kind, "{loader}");
-    }
+/// The installed app, started with `MORU_SITE` and nothing else.
+#[tokio::test]
+async fn a_trial_shares_on_the_site_it_was_told_and_as_nobody() {
+    let api = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let origin = Url::parse(&format!("http://{}", api.local_addr().unwrap())).unwrap();
+    let fixture = Fixture::of(|root, _| Environment::Native {
+        example: root.join("example"),
+        site: Site::at(origin.as_str()).unwrap(),
+    });
+    let (sent, mut registrations) = async_mpsc::unbounded_channel();
+    let site = tokio::spawn(serve_site(api, origin.clone(), sent));
+    // Somebody is signed in on this computer. That is for moru.gg only.
+    let person = StoredAccount {
+        origin: MORU.into(),
+        credential: Uuid::new_v4(),
+        account: Account {
+            name: "Person".into(),
+        },
+    };
+    write_json(&fixture.wb.0.data.join(ACCOUNT_CACHE), &person).unwrap();
+
+    let file = "kubejs/assets/fixture/lang/en_us.json";
+    fs::create_dir_all(fixture.pack.join(file).parent().unwrap()).unwrap();
+    let lines = br#"{"gui.fixture.open":"Open the gate"}"#;
+    fs::write(fixture.pack.join(file), lines).unwrap();
+    let job = fixture.job();
+    job.write_result(&json!({
+        "job": job.record.id,
+        "entries": [{"file": file, "key": "gui.fixture.open", "source_text": "Open the gate",
+            "translated_text": "문 열기", "errors": [], "status": "passed"}],
+        "stats": moru_translate::Stats { total_entries: 1, ..Default::default() },
+    }))
+    .unwrap();
+    let (wb, id) = (&fixture.wb, job.record.id.clone());
+    wb.rename_job(id.clone(), "Fixture".into()).await.unwrap();
+    let shared = timeout(LIMIT, wb.publish_job(id)).await.unwrap().unwrap();
+    let registration = registrations.try_recv().unwrap();
+    assert_eq!(registration["modpack_name"], "Fixture");
+    assert_eq!(shared.facts.anonymous, Some(true));
+    assert_eq!(shared.url, format!("{origin}ko/pack/fixture-pack"));
+    assert!(wb.cached_account().unwrap().is_none());
+    site.abort();
 }
 
 #[tokio::test]

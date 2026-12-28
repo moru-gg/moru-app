@@ -6,9 +6,9 @@
 
 마인크래프트 모드팩과 맵을 원하는 언어로 번역해요.
 
-[![Release](https://img.shields.io/github/v/release/kunho-park/moru-app?sort=semver)](https://github.com/kunho-park/moru-app/releases)
-[![Downloads](https://img.shields.io/github/downloads/kunho-park/moru-app/total)](https://github.com/kunho-park/moru-app/releases)
-[![License](https://img.shields.io/github/license/kunho-park/moru-app)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/moru-gg/moru-app?sort=semver)](https://github.com/moru-gg/moru-app/releases)
+[![Downloads](https://img.shields.io/github/downloads/moru-gg/moru-app/total)](https://github.com/moru-gg/moru-app/releases)
+[![License](https://img.shields.io/github/license/moru-gg/moru-app)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-moru-5865F2?logo=discord&logoColor=white)](https://discord.gg/UBkvjNgvYX)
 
 **[다운로드](https://moru.gg/ko/download-app)** · [moru.gg](https://moru.gg) · [디스코드](https://discord.gg/UBkvjNgvYX) · [English](README.md)
@@ -51,7 +51,7 @@
   막혀요. 시스템 설정 → 개인정보 보호 및 보안에서 *그래도 열기*를 눌러 주세요.
 - **Linux:** 소스에서 빌드해 주세요(아래).
 
-[다운로드 페이지](https://moru.gg/ko/download-app)나 [Releases](https://github.com/kunho-park/moru-app/releases)에서 받아요.
+[다운로드 페이지](https://moru.gg/ko/download-app)나 [Releases](https://github.com/moru-gg/moru-app/releases)에서 받아요.
 *moru 2*라는 이름으로 설치되고, 서명된 업데이트를 미리 받아 두었다가 앱을 다시 켤 때 설치해요. 번역하는 도중에는 하지 않아요.
 
 AI가 하나 있어야 해요. 내 컴퓨터에 이미 있는 것을 찾아서 어떤 걸로 할지 물어봐요.
@@ -70,7 +70,7 @@ Electron으로 만든 moru 1.x는 1.6.0이 마지막이에요. moru 2는 따로 
 - 번역 메모리는 *설정 → 도구 모음 → 이전 모루의 번역 가져오기*에서 1.x의 `tm.sqlite3`를 골라 가져와요. Windows는
   `%LOCALAPPDATA%\moru\moru`, macOS는 `~/Library/Application Support/moru`에 있고, 원본은 바꾸지 않아요.
 - 1.x로 번역해 둔 모드팩은 그 번역을 이어 써요. 이미 설치된 내 언어 문구는 번역된 것으로 봐요.
-- 1.x 소스는 [`v1.4.0`](https://github.com/kunho-park/moru-app/tree/v1.4.0) 태그에 있어요.
+- 1.x 소스는 [`v1.4.0`](https://github.com/moru-gg/moru-app/tree/v1.4.0) 태그에 있어요.
 
 ## 번역 품질
 
@@ -110,9 +110,10 @@ Electron으로 만든 moru 1.x는 1.6.0이 마지막이에요. moru 2는 따로 
 ## 모드팩 속 글
 
 모드 언어 파일, FTB Quests(구형 SNBT/NBT, 1.20 챕터, 1.21.1 언어 표), BetterQuesting · Heracles · Vault Hunters 퀘스트, Patchouli ·
-Tinkers' Construct 책, GuideME 가이드(AE2와 애드온) · Oracle Index 책(Oritech), KubeJS 표시 문구, Origins, Puffish Skills, FancyMenu
-화면, Darkhax 로딩 팁, 발전 과제, `tellraw` · 제목 · 보스바, 노획물 목록과 구조물의 글(아이템 이름 · 설명, 책, 표지판, 독서대, 이름 붙은
-몹)을 1.21 전후 폴더 이름 모두에서 옮겨요.
+Lavender · Tinkers' Construct 책, GuideME 가이드(AE2와 애드온) · Oracle Index 책(Oritech), 모드가 언어마다 폴더를 두고 여는
+설명서(Immersive Engineering, Ice and Fire, Alex's Mobs, OpenComputers), KubeJS 표시 문구, Origins, Puffish Skills, FancyMenu 화면,
+Darkhax 로딩 팁, 팩이 넣은 첫 화면의 노란 글, 발전 과제, `tellraw` · 제목 · 보스바, 노획물 목록과 구조물의 글(아이템 이름 · 설명, 책,
+표지판, 독서대, 이름 붙은 몹과 몹이 든 아이템)을 1.21 전후 폴더 이름 모두에서 옮겨요.
 
 ID · 명령 · 동작은 그대로 두고, 스크립트가 실행될 때 조합되는 문구는 직접 볼 수 있게 목록에 남겨요. 모드 jar나 ZIP에서 나온 서버 문구는 번역
 데이터팩에 담아요. 전역 로더(OpenLoader, Paxi, Global Packs)가 있으면 그 폴더에, 없으면 월드마다 `datapacks/`에 넣어요. 이미 만들어진
@@ -128,8 +129,8 @@ jar는 풀지 않고 메모리에서 읽고, 모드팩 폴더에는 아무것도
 - 명령 블록 · 명령 블록이 든 광산 수레 · 함수에서 명령어가 보여 주거나 이름 붙이는 글(`tellraw`, `title`, `bossbar`, `scoreboard`,
   `team`, `say`, `give`, `summon`, `setblock`, `data`, `dialog` …)
 - 맵의 데이터팩, 맵 이름, 점수판과 화면 옆에 뜨는 이름, 보스바, 명령어 저장소
-- `resources.zip`의 언어 파일, 엔딩 글, 만든 사람들의 제목, 스플래시, 팩 설명. 맵이 만든 글꼴에 번역문의 글자가 없으면 게임의 기본 글자로
-  보여 줘요
+- `resources.zip`의 언어 파일, 엔딩 글, 만든 사람들의 제목, 스플래시, 팩 설명. 맵이 만든 글꼴에 번역문의 글자가 없으면 게임 글자로 채워요.
+  검수에서 끌 수 있어요. 글자 자리에 그림이 든 글꼴로 쓴 것은 그대로 둬요
 
 어느 명령 블록이 어느 함수를 부르는지 따라가서 대사를 들리는 순서대로 묶어 번역하고, 검수에서는 그 줄이 맵 어디에 나오는지 보여 줘요. 색이 여러
 개인 문장도 한 줄이고, 조각이 시작하는 자리에 표시가 있어요(`Find the <2>Golden Key`). 한 글자씩 찍히는 대사도 한 줄로 번역하고, 맵이
@@ -161,7 +162,7 @@ jar는 풀지 않고 메모리에서 읽고, 모드팩 폴더에는 아무것도
 - `moru review 작업ID list --filter failed`로 손볼 줄을 봐요. `replace`와 `edit`는 미리 보고, `apply`로 저장하고 `undo`로 되돌려요.
   `moru review 작업ID --all`이면 모델이 끝난 번역을 처음부터 끝까지 읽고 고쳐요.
   `moru review 작업ID export 폴더`는 게임에 넣을 압축 파일을 만들어요.
-- `moru publish 작업ID --name "모드팩 이름"`으로 검수한 파일을 올려요.
+- `moru publish 작업ID --name "모드팩 이름" --web https://moru.gg`로 검수한 파일을 올려요.
 - `moru tm import-v1 [tm.sqlite3]`로 1.x의 번역 메모리를 가져와요.
 
 앱에서는 *설정 → 도구 모음*에 같은 기능이 있어요.
@@ -189,9 +190,11 @@ golden/             1.4.0이 입력 수백 개에 낸 결과. Rust 테스트가 
 contracts/          web-api.yaml, 앱과 moru.gg 사이의 API
 ```
 
+게임 안에서 번역하는 모드 [망치](https://github.com/moru-gg/mangchi)도 이 `moru-core`와 `moru-recipe`로 코드 속 글자를 찾고 그림을 그려요. 망치가 쓰는 코드는 [`mangchi`](https://github.com/moru-gg/moru-app/tree/mangchi) 가지에 있어요.
+
 ## 버그 · PR
 
-[Issues](https://github.com/kunho-park/moru-app/issues)나 [디스코드](https://discord.gg/UBkvjNgvYX)에 남겨 주세요. 오류 원문 메시지와 모드팩
+[Issues](https://github.com/moru-gg/moru-app/issues)나 [디스코드](https://discord.gg/UBkvjNgvYX)에 남겨 주세요. 오류 원문 메시지와 모드팩
 이름 · 버전이 있으면 훨씬 빨리 찾아요.
 
 PR 전에는 `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, `app/`에서 `bun run check`와

@@ -14,19 +14,19 @@ const TELLS: std::ops::RangeInclusive<usize> = 24..=150;
 
 #[derive(Serialize)]
 pub struct DecidedName {
-    source: String,
-    target: String,
+    pub source: String,
+    pub target: String,
 }
 
 #[derive(Serialize)]
 pub struct JobFacts {
     /// What all who work on it were told ([`moru_translate::brief::Brief`]),
     /// as it is on disk; none before it is written.
-    brief: Option<serde_json::Value>,
+    pub brief: Option<serde_json::Value>,
     /// Names with one translation everywhere, the last settled first.
-    names: Vec<DecidedName>,
+    pub names: Vec<DecidedName>,
     /// All there are.
-    decided: usize,
+    pub decided: usize,
 }
 
 /// In the order they are shown.
@@ -44,13 +44,13 @@ enum Told {
 /// A finished line as a player reads it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Sample {
-    kind: TextKind,
-    file: String,
-    key: String,
-    source: String,
-    text: String,
+    pub kind: TextKind,
+    pub file: String,
+    pub key: String,
+    pub source: String,
+    pub text: String,
     /// A reviewer or a check put it right.
-    corrected: bool,
+    pub corrected: bool,
 }
 
 impl Workbench {
@@ -159,7 +159,7 @@ fn samples(rows: &[ReviewRow]) -> Vec<Sample> {
     let show = |&(_, _, at): &(usize, Told, usize)| {
         let row = &rows[at];
         Sample {
-            kind: TextKind::of(&row.id.file),
+            kind: TextKind::of_line(&row.id.file, &row.id.key),
             file: row.id.file.clone(),
             key: row.id.key.clone(),
             source: outline(&row.source_text),

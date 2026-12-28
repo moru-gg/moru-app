@@ -782,3 +782,76 @@ fn what_a_map_adds_that_is_no_line_is_read_on_its_own() {
     assert_eq!(own, ["Iron sword", "금", "은"]);
     assert_eq!(left(&world), []);
 }
+
+#[test]
+fn a_line_that_runs_through_a_sign_runs_in_any_language() {
+    let frames = [
+        "            L",
+        "           LE",
+        "          LEV",
+        "        LEVE",
+        "       LEVEL",
+        "      LEVEL ",
+        "     LEVEL 1",
+        "   LEVEL 1  ",
+        " LEVEL 1    ",
+        "LEVEL 1     ",
+        "VEL 1       ",
+        "L 1         ",
+        " 1          ",
+        "1           ",
+    ];
+    let sign = |frame: &str| {
+        format!(
+            r#"setblock 1 64 1 oak_wall_sign{{front_text:{{messages:["",["",{{"text":"{frame}","color":"yellow"}}],"",""]}}}} replace"#
+        )
+    };
+    let world = World::new(4440, "1.21.10", "");
+    let path = |step: usize| format!("datapacks/p/data/p/function/signs/{step}.mcfunction");
+    for (step, frame) in frames.iter().enumerate() {
+        world.file(&path(step + 1), sign(frame));
+    }
+    // It stands there like that before anybody starts it.
+    let standing = r#"{id:"minecraft:sign",x:1,y:64,z:1,front_text:{messages:["",["",{text:" LEVEL 1    ",color:"yellow"}],"",""]}}"#;
+    let chunk = format!("{{DataVersion:4440,block_entities:[{standing}]}}");
+    world.region(TERRAIN, &[(0, 2, &chunk)]);
+    let own = rows(&scan(&world.root));
+    assert_eq!(
+        own.iter().map(|row| row.1.as_str()).collect::<Vec<_>>(),
+        ["LEVEL 1"]
+    );
+    let copy = copy_to(&world.root, &world.out, "copy", |_, _| {
+        Some("레벨 1".to_owned())
+    });
+    assert_eq!(copy.refused, []);
+    let written = |step: usize| {
+        let function = std::fs::read_to_string(copy.path.join(path(step + 1))).unwrap();
+        let text = function.split("\"text\":\"").nth(1).unwrap();
+        text.split('"').next().unwrap().to_owned()
+    };
+    let shown: Vec<String> = (0..frames.len()).map(written).collect();
+    assert_eq!(
+        shown,
+        [
+            "            레",
+            "            레",
+            "           레 ",
+            "         레벨 ",
+            "        레벨 1",
+            "       레벨 1 ",
+            "       레벨 1 ",
+            "     레벨 1   ",
+            "   레벨 1     ",
+            "  레벨 1      ",
+            "레벨 1       ",
+            "벨 1        ",
+            " 1          ",
+            "1           ",
+        ]
+    );
+    let copied = rows(&scan(&copy.path));
+    assert_eq!(
+        copied.iter().map(|row| row.1.as_str()).collect::<Vec<_>>(),
+        ["레벨 1"]
+    );
+}

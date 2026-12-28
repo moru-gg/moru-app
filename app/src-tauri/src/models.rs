@@ -5,6 +5,7 @@ pub(crate) mod plan;
 mod presets;
 mod recommend;
 mod roles;
+mod trial;
 
 pub use connections::{AiConnection, AiKind, AiState, ModelPair};
 pub(crate) use connections::{Kept, in_use};
@@ -12,6 +13,7 @@ pub use presets::{PresetChoice, PresetResult, SavedPreset};
 pub(crate) use presets::{check_saved as check_saved_presets, is_fast};
 pub use roles::{Connections, Role};
 pub(crate) use roles::{compaction, fallbacks};
+pub use trial::Forgotten;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -336,7 +338,7 @@ impl Workbench {
             } else {
                 KeyringBackend.set(&entry, &key)
             }
-            .map_err(|_| "Could not update the OS keychain.")?;
+            .map_err(|_| "keychain: Could not update the OS keychain.")?;
             this.account_changed();
             Ok(())
         })
@@ -520,7 +522,7 @@ impl Workbench {
         let key = blocking(move || {
             KeyringBackend
                 .get(&entry)
-                .map_err(|_| "Could not read the OS keychain.".into())
+                .map_err(|_| "keychain: Could not read the OS keychain.".into())
         })
         .await?;
         Ok(key.filter(|key| valid_key(key)))
@@ -532,7 +534,11 @@ impl Workbench {
         if saved.is_empty() {
             return Err("Save the custom server's address in Settings first.".into());
         }
-        let base = custom_base(&saved)?;
+        self.reachable(custom_base(&saved)?)
+    }
+
+    /// `base`, unless nothing there may be asked from here.
+    fn reachable(&self, base: Url) -> Result<Url, String> {
         let loopback = base.host().is_some_and(|host| match host {
             url::Host::Domain(name) => name.eq_ignore_ascii_case("localhost"),
             url::Host::Ipv4(ip) => ip.is_loopback(),

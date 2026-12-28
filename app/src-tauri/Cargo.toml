@@ -3,7 +3,7 @@ resolver = "3"
 
 [package]
 name = "moru-desktop"
-version = "2.2.0"
+version = "3.0.0-beta.1"
 edition = "2024"
 rust-version = "1.100"
 publish = false
@@ -34,6 +34,7 @@ required-features = ["portable"]
 [dependencies]
 base64 = "0.23"
 dunce = "1.0.5"
+fs4 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 moru-agent = { path = "../../crates/moru-agent" }
 moru-cli = { path = "../../crates/moru-cli" }

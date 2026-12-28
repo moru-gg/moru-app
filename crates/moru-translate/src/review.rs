@@ -3,6 +3,7 @@
 //! person's or the job's own reviewers' ([`crate::finish`]); export applies
 //! those overlays and gives only what a person approved review origin.
 
+mod headway;
 mod materialize;
 mod retranslate;
 pub(crate) mod storage;
@@ -18,7 +19,6 @@ use std::io;
 use indexmap::IndexMap;
 use moru_core::glossary::{LangPair, store::RunGlossary};
 use moru_core::output::{FileOutput, GenerationResult, LeftOut, OutputConfig, RefusedRow};
-use moru_core::placeholder;
 use serde::{Deserialize, Serialize};
 
 use crate::brief::Brief;
@@ -27,6 +27,8 @@ use crate::lane::{EntryStatus, LaneFile};
 use crate::model::TranslationModel;
 use crate::previous::Previous;
 
+pub use headway::Headway;
+pub use materialize::Translated;
 pub use retranslate::RetranslateCalls;
 pub use storage::Held;
 pub use storage::IN_USE;
@@ -180,6 +182,18 @@ pub enum ReviewedBy {
 pub struct Withheld {
     pub rows: Vec<WithheldRow>,
     pub files: Vec<WithheldFile>,
+    /// Lines the job knows nothing of. No review can fix them, only another
+    /// run, so they count neither as failed nor as pending.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub new: Vec<NewLines>,
+}
+
+/// Lines of a file that came after the translation: the pack has them since,
+/// or this moru finds more in it than the one that translated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewLines {
+    pub file: String,
+    pub rows: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,9 +230,14 @@ impl Withheld {
         self.rows.len() - self.pending() + self.files.iter().map(|file| file.rows).sum::<usize>()
     }
 
-    /// Every row that keeps its source text.
+    /// Every row of the job that keeps its source text.
     pub fn count(&self) -> usize {
         self.failed() + self.pending()
+    }
+
+    /// The lines the job knows nothing of, all together.
+    pub fn new_lines(&self) -> usize {
+        self.new.iter().map(|file| file.rows).sum()
     }
 
     /// With what the writer turned away of the `given` files.
@@ -515,6 +534,7 @@ impl<'a> Review<'a> {
         // Without a readable brief a row is retranslated with the rest.
         let brief = Brief::load(self.job).ok().flatten();
         retranslate::preview(
+            self.job,
             snapshot,
             &glossary,
             &labels,
@@ -672,13 +692,18 @@ impl<'a> Review<'a> {
         &self,
         files: &[LaneFile],
     ) -> Result<(Vec<FileOutput>, Withheld), ReviewError> {
+        self.translated(files)?.packed()
+    }
+
+    /// The same before anything decides where it goes.
+    pub fn translated(&self, files: &[LaneFile]) -> Result<Translated, ReviewError> {
         let previous = Previous::load(&self.job.dir)?;
         // An export needs the lane's result; missing, it is an error, not an empty pack.
         let snapshot = {
             let _lock = storage::read_job(self.job)?;
             Snapshot::load(self.job)?
         };
-        materialize::outputs(
+        materialize::translated(
             snapshot,
             files,
             materialize::Purpose::Export,
@@ -687,15 +712,21 @@ impl<'a> Review<'a> {
     }
 
     /// Freeze a completed job's deliverable rows under the job lock. What an
-    /// export goes without a publication goes without too, but every row of
-    /// a file that can be read must still match the scanned source.
+    /// export goes without a publication goes without too: neither a pack
+    /// that was updated since nor a moru that finds more in it keeps back
+    /// what still fits.
     pub fn publication_outputs(
         &self,
         files: &[LaneFile],
     ) -> Result<(Vec<FileOutput>, Withheld), ReviewError> {
+        self.publication(files)?.packed()
+    }
+
+    /// The same before anything decides where it goes.
+    pub fn publication(&self, files: &[LaneFile]) -> Result<Translated, ReviewError> {
         let _lock = storage::read_job(self.job)?;
         let previous = Previous::load(&self.job.dir)?;
-        materialize::outputs(
+        materialize::translated(
             Snapshot::load(self.job)?,
             files,
             materialize::Purpose::Publish,
@@ -816,10 +847,11 @@ fn unique<'a>(ids: impl IntoIterator<Item = &'a RowId>) -> Result<(), ReviewErro
 
 /// A change to be judged ([`ReviewPreview::judged`]).
 fn change(id: RowId, base: &BaseRow, current: &Current<'_>, after: String) -> PreviewChange {
+    let after = base.rule.repair(&id.key, &base.source, &after).into_owned();
     PreviewChange {
         id,
         before: current.translated.as_deref().map(str::to_owned),
-        after: placeholder::repaired(&base.source, after),
+        after,
         revision: current.revision,
         issues: Vec::new(),
         with: Vec::new(),

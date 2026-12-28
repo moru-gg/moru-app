@@ -301,6 +301,7 @@ const words = {
   kindData: ['발전 과제 · 데이터', 'Advancements and data', '進捗・データ', '进度与数据'],
   kindWorld: ['맵 속 글', 'Text in the map', 'マップ内の文', '地图内的文本'],
   kindPictures: ['그림', 'Pictures', '画像', '图片'],
+  kindCode: ['코드 속 글자', 'Text in code', 'コード内の文', '代码中的文本'],
   leftOut: ['뺀 {n}줄', '{n} {n|line|lines} left out', '除外 {n} 行', '已排除 {n} 行'],
 } satisfies Record<string, readonly [string, string, string, string]>;
 

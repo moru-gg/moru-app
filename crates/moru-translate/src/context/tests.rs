@@ -1,4 +1,5 @@
 use moru_core::batching::Entries;
+use moru_core::jar::{CodeMod, LineValue};
 
 use super::*;
 
@@ -34,6 +35,60 @@ fn in_order(files: &[LaneFile], order: &QuestOrder) -> Vec<String> {
 }
 
 #[test]
+fn a_line_tells_what_the_code_of_its_mod_puts_in() {
+    let code = |id: &str, values: &[(&str, &[LineValue])]| CodeMod {
+        id: id.to_owned(),
+        version: None,
+        jar: format!("mods/{id}.jar"),
+        texts: Vec::new(),
+        reads: Vec::new(),
+        given: Vec::new(),
+        values: values
+            .iter()
+            .map(|(key, values)| ((*key).to_owned(), values.to_vec()))
+            .collect(),
+    };
+    let values = Values::of(&[
+        code(
+            "mill",
+            &[
+                ("message.mill.left", &[LineValue::Player]),
+                ("message.mill.sold", &[LineValue::Item, LineValue::Number]),
+                ("message.mill.any", &[LineValue::Item]),
+            ],
+        ),
+        code("lamp", &[("message.mill.any", &[LineValue::Number])]),
+    ]);
+    let files = [file(
+        "mods/mill.jar!/assets/mill/lang/en_us.json",
+        Handler::Language,
+        &[
+            ("message.mill.left", "%s left"),
+            ("message.mill.sold", "%2$s of %1$s sold"),
+            ("message.mill.any", "%s is gone"),
+        ],
+    )];
+    let mut scenes = scenes(&files, &[], &QuestOrder::default());
+    let before = scenes[0].notes.clone();
+    values.tell(&mut scenes, &files);
+    let added: Vec<&str> = scenes[0]
+        .notes
+        .iter()
+        .zip(&before)
+        .map(|(note, before)| note.strip_prefix(before.as_str()).unwrap())
+        .collect();
+    assert_eq!(
+        added,
+        [
+            ", {{ARG}} is a player's name",
+            ", {{ARG1}} is a number, {{ARG2}} is an item's name",
+            // Two mods disagree.
+            "",
+        ]
+    );
+}
+
+#[test]
 fn a_mods_rows_stand_with_what_they_are_about() {
     let found = shown(file(
         "mods/mill.jar!/assets/mill/lang/en_us.json",
@@ -50,6 +105,7 @@ fn a_mods_rows_stand_with_what_they_are_about() {
             ),
             ("attribute.name.mill.heft.desc", "How much you can carry"),
             ("death.attack.mill:cold", "%s froze"),
+            ("subtitles.entity.mill.ghoul.hurt", "Ghoul hurts"),
             ("dialogue.mill.miller.1", "Who goes there?"),
             ("dialogue.mill.miller.2", "Oh, you again"),
             ("guard.dialogue.night/1", "Halt!"),
@@ -63,7 +119,7 @@ fn a_mods_rows_stand_with_what_they_are_about() {
             "Things of the mod mill, each with the lines that explain it: [name] item.mill.hammer, [] item.mill.hammer.tooltip",
             "Names of the mod mill, all of the kind item: [] item.mill.lamp",
             "Things of the mod mill, each with the lines that explain it: [name] attribute.name.mill.grit, [] attribute.name.mill.grit.desc, [name] attribute.name.mill.heft, [] attribute.name.mill.heft.desc",
-            "Interface and messages of the mod mill: [death.attack.cold] death.attack.mill:cold",
+            "Interface and messages of the mod mill: [death.attack.cold] death.attack.mill:cold, [sound, entity.ghoul.hurt] subtitles.entity.mill.ghoul.hurt",
             "Dialogue `dialogue.mill.miller` of the mod mill, one of these lines at a time: [said by miller] dialogue.mill.miller.1, [said by miller] dialogue.mill.miller.2",
             "Dialogue `guard.dialogue.night` of the mod mill, one of these lines at a time: [said by guard] guard.dialogue.night/1",
             "Dialogue `guard.farewell` of the mod mill, one of these lines at a time: [said by guard] guard.farewell/1",
@@ -257,4 +313,204 @@ fn a_piece_of_a_line_says_which_it_is() {
           [piece 1 of 2] quests[0].description[0]::jsonseg[0], \
           [piece 2 of 2] quests[0].description[0]::jsonseg[1], [] quests[0].description[1]"]
     );
+}
+
+/// Keys of numbers, and files of which each has a line or two.
+#[test]
+fn what_has_no_words_in_its_key_is_told_by_its_file() {
+    let told =
+        |path: &str, handler: Handler, rows: &[(&str, &str)]| shown(file(path, handler, rows));
+    assert_eq!(
+        told(
+            "mods/mill.jar!/data/mill/structure/village/old_mill.nbt",
+            Handler::Datapack,
+            &[
+                ("container.3.0.lore.0.0001", "It glows."),
+                ("container.3.0.name.0001", "Old Lamp"),
+                ("entities.0.custom_name.0001", "Miller"),
+                ("lectern.40.pages.0.0001", "The wheel turns."),
+                ("lectern.40.pages.10.0001", "And turns."),
+                ("lectern.40.pages.2.0001", "It "),
+                ("lectern.40.pages.2.0003", "creaks."),
+                ("lectern.40.title.0001", "Millbook"),
+                ("sign.7.back.0.0001", "Closed"),
+                ("sign.7.front.0.0001", "Open"),
+            ],
+        ),
+        [
+            "Names over the mobs of the building \"village/old mill\" of the mod mill: \
+             [] entities.0.custom_name.0001",
+            "Items of the building \"village/old mill\" of the mod mill, each with the lines \
+             under its name: [name] container.3.0.name.0001, [] container.3.0.lore.0.0001",
+            "The book \"Millbook\" of the building \"village/old mill\" of the mod mill: \
+             [title] lectern.40.title.0001, [page 1] lectern.40.pages.0.0001, \
+             [page 3, piece 1 of 2] lectern.40.pages.2.0001, \
+             [page 3, piece 2 of 2] lectern.40.pages.2.0003, \
+             [page 11] lectern.40.pages.10.0001",
+            "Signs of the building \"village/old mill\" of the mod mill. A sign has 4 lines of \
+             about 15 Latin, 11 Korean or 10 full-width characters: [] sign.7.front.0.0001, \
+             [back of the sign] sign.7.back.0.0001",
+        ]
+    );
+    assert_eq!(
+        told(
+            "global_packs/required_data/Pack/data/custom/loot_tables/chests/dock.json",
+            Handler::Datapack,
+            &[
+                ("pools.10.entries.0.functions.0.name.0001", "Net"),
+                ("pools.2.entries.0.functions.1.lore.0.0001", "Heavy."),
+                ("pools.2.entries.0.functions.2.name.0001", "Anchor"),
+            ],
+        ),
+        [
+            "Items of the loot of the modpack, each with the lines under its name: \
+          [name] pools.2.entries.0.functions.2.name.0001, \
+          [] pools.2.entries.0.functions.1.lore.0.0001, \
+          [name] pools.10.entries.0.functions.0.name.0001"
+        ]
+    );
+    assert_eq!(
+        told(
+            "datapacks/story/data/story/function/intro.mcfunction",
+            Handler::Datapack,
+            &[
+                ("line.12.0001", "Go on."),
+                ("line.4.0002", "Welcome!"),
+                ("line.7.CustomName.0001", "Guide"),
+            ],
+        ),
+        [
+            "Names over the mobs of the commands \"intro\" of the modpack: \
+             [] line.7.CustomName.0001",
+            "What the commands \"intro\" of the modpack say in the chat or on the screen: \
+             [] line.4.0002, [] line.12.0001",
+        ]
+    );
+    assert_eq!(
+        told(
+            "datapacks/story/data/story/dialog/help.json",
+            Handler::Datapack,
+            &[
+                ("actions.0.label.0001", "Report"),
+                ("body.0.contents.0001", "Something is wrong?"),
+                ("external_title.0001", "Get Support"),
+                ("inputs.0.label.0001", "Where"),
+                ("title.0001", "Support"),
+            ],
+        ),
+        [
+            "What stands in the window \"help\" of the modpack, and on its buttons: \
+             [button that opens the window] external_title.0001, \
+             [title of the window] title.0001, \
+             [] body.0.contents.0001, \
+             [what to fill in] inputs.0.label.0001, \
+             [button] actions.0.label.0001",
+        ]
+    );
+    assert_eq!(
+        told(
+            "datapacks/story/data/story/function/ask.mcfunction",
+            Handler::Datapack,
+            &[
+                ("line.2.dialog.actions.0.label.0001", "Red"),
+                ("line.2.dialog.title.0001", "Pick a side"),
+            ],
+        ),
+        [
+            "What stands in a window the commands \"ask\" of the modpack open, and on its \
+             buttons: [title of the window] line.2.dialog.title.0001, \
+             [button] line.2.dialog.actions.0.label.0001",
+        ]
+    );
+    assert_eq!(
+        told(
+            "config/keyflow/pack-profile.json",
+            Handler::Datapack,
+            &[("displayNameOverrides.key.mill.grind.0001", "Grind it")],
+        ),
+        ["Names of keys, in the wheel a player picks one from: \
+          [key.mill.grind] displayNameOverrides.key.mill.grind.0001"]
+    );
+    assert_eq!(
+        told(
+            "config/roughlyenoughitems/collapsible.json5",
+            Handler::Datapack,
+            &[
+                ("customGroups.10.name.0001", "Lamps"),
+                ("customGroups.9.name.0001", "Mills")
+            ],
+        ),
+        ["Names of groups of items, in the list of all items: \
+          [] customGroups.9.name.0001, [] customGroups.10.name.0001"]
+    );
+    assert_eq!(
+        told(
+            "kubejs/client_scripts/mill.js",
+            Handler::KubeJsDisplayName,
+            &[
+                ("ponder.0001", "The Mill"),
+                ("chat.0001", "Hello!"),
+                ("ponder.0002", "Turn it.")
+            ],
+        ),
+        [
+            "What the chat says, from the script kubejs/client_scripts/mill.js: [] chat.0001",
+            "Ponder scenes, which show step by step how something is built: a title, then what \
+             each step says, from the script kubejs/client_scripts/mill.js: [] ponder.0001, \
+             [] ponder.0002",
+        ]
+    );
+    assert_eq!(
+        told(
+            "config/fancymenu/customization/com.example.gui.skill_tree_layout.txt",
+            Handler::Menu,
+            &[
+                ("element[1].description", "Grind it."),
+                ("element[1].description.part[2]", "It takes a while."),
+                ("element[1].label", "Grind"),
+                ("element[2].source", "Mills"),
+            ],
+        ),
+        ["The screen \"skill tree\", which the modpack made: \
+          [button] element[1].label, [tooltip] element[1].description, \
+          [tooltip] element[1].description.part[2], [] element[2].source"]
+    );
+    let tips = "mods/mill.jar!/assets/mill/tips/wheel.json";
+    let about = |path: &str, key: &str| told(path, Handler::Menu, &[(key, "Turn it.")]).concat();
+    assert!(about(tips, "tip.text").starts_with("Tips to read while the game loads"));
+    let splashes = "resourcepacks/a/assets/minecraft/texts/splashes.txt";
+    assert!(about(splashes, "splash.0a").starts_with("The yellow lines on the title screen"));
+}
+
+#[test]
+fn a_language_file_outside_of_the_assets_is_of_its_mod_too() {
+    for (path, space) in [
+        (
+            "mods/book.jar!/assets/book/books/mill/.assets/mill/lang/en_us.json",
+            "mill",
+        ),
+        ("mods/mill.jar!/data/mill/lang/en_us.json", "mill"),
+        ("config/mill/lang/en_us.json", "mill"),
+        ("resources/mill/mill/data/chat/en_us.lang", "mill"),
+        ("config/ftbquests/quests/chapters/mill.snbt", ""),
+    ] {
+        assert_eq!(super::space(path), space, "{path}");
+    }
+}
+
+#[test]
+fn a_button_is_one_by_its_key_and_what_explains_it_is_not() {
+    for (note, is_one) in [
+        ("button, in the line \"Press …\", in MillScreen", true),
+        ("button.confirm", true),
+        ("mill.startButton", true),
+        ("options.close_button", true),
+        ("button.confirm.tooltip", false),
+        ("tooltip, in the line \"Press this button …\"", false),
+        ("in MillButton", false),
+        ("gui.confirm", false),
+        ("", false),
+    ] {
+        assert_eq!(is_button(note), is_one, "{note}");
+    }
 }

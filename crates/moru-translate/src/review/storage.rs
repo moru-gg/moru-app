@@ -8,18 +8,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use indexmap::IndexMap;
-use moru_core::lines;
+use moru_core::glossary::LangPair;
 use moru_core::output::RowRule;
-use moru_core::placeholder;
+use moru_core::quality;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use crate::job::{JOB_FILE, JobDir, JobError, JobRecord, RESULT_FILE, source_digest};
 use crate::lane::{EntryResult, EntryStatus};
-use crate::texts::Row;
+use crate::texts::{Known, Row};
 
 use super::{FindingCategory, ReviewBatch, ReviewError, ReviewedBy, RowId, validate};
 
-const REVIEW_FILE: &str = "review.json";
+pub(super) const REVIEW_FILE: &str = "review.json";
 const REVIEW_VERSION: u32 = 1;
 
 /// What a job says that somebody else is working on.
@@ -130,6 +130,7 @@ pub(crate) struct BaseRow {
     pub errors: Vec<String>,
     /// What the writer of the row's file takes.
     pub rule: RowRule,
+    pub pair: Arc<LangPair>,
     /// The text it is a line of, when that is several rows.
     pub text: Option<Arc<BaseText>>,
 }
@@ -145,11 +146,11 @@ pub(crate) struct BaseText {
 
 /// Tell the lines of each text in the file at `path` of it. One of which only
 /// some lines are the pack's own was translated row by row.
-fn join_lines(path: &str, rows: &mut IndexMap<String, BaseRow>) {
+fn join_lines(path: &str, rows: &mut IndexMap<String, BaseRow>, known: &Known) {
     let entries = rows
         .iter()
         .map(|(key, row)| (key.as_str(), row.source.as_str()));
-    for text in lines::texts(path, entries) {
+    for text in known.texts(path, entries, |key| rows.get_index_of(key)) {
         let lines = || text.iter().filter_map(|&at| rows.get_index(at));
         let own = lines().filter(|(_, row)| row.status == EntryStatus::Skipped);
         if ![0, text.len()].contains(&own.count()) {
@@ -233,6 +234,7 @@ impl Snapshot {
             return Err(JobError::Corrupt(path, "result belongs to another job".to_owned()).into());
         }
 
+        let pair = Arc::new(LangPair::new(&record.source, &record.target));
         let mut files = BaseFiles::new();
         // A result lists its rows file by file.
         let mut last: Option<(String, RowRule)> = None;
@@ -252,6 +254,7 @@ impl Snapshot {
                 status: entry.status,
                 errors: entry.errors,
                 rule,
+                pair: Arc::clone(&pair),
                 text: None,
             };
             if keys.insert(entry.key, row).is_some() {
@@ -259,9 +262,14 @@ impl Snapshot {
             }
         }
         // What was left out since the run is not part of the job any more.
-        files.retain(|file, _| !record.options.leaves_out(file));
+        files.retain(|file, rows| {
+            let out = record.options.out_of(file);
+            rows.retain(|key, _| !out.has(key));
+            !rows.is_empty()
+        });
+        let known = Known::load(job)?;
         for (file, rows) in &mut files {
-            join_lines(file, rows);
+            join_lines(file, rows, &known);
         }
         let journal = Journal::load(job, &record)?;
         Ok(Self {
@@ -515,10 +523,28 @@ impl State<'_> {
         self.files.get(file)?.get(key)
     }
 
+    /// Whether the row says what a person wrote. One who is content with what
+    /// the AI made of it wrote nothing.
+    pub fn is_by_hand(&self, file: &str, key: &str, base: &BaseRow) -> bool {
+        let Some(history) = self.row(file, key) else {
+            return false;
+        };
+        let Some(Standing { edit, by: None }) = history.standing(base) else {
+            return false;
+        };
+        let edits = history.edits.iter().rev().map(|(_, standing)| standing);
+        let mut corrected = edits.filter(|standing| {
+            let edit = standing.edit;
+            standing.by.is_some() && base.matches_source(&edit.id) && edit.baseline.matches(base)
+        });
+        let corrected = corrected.next().map(|standing| standing.edit.text.as_str());
+        corrected.or(base.translated.as_deref()) != Some(edit.text.as_str())
+    }
+
     /// The row as it stands, judged by today's checks whatever version saved
-    /// it: a text its file's writer refuses is a failure even where the lane
-    /// or a reviewer passed it, and a placeholder that was only miscounted
-    /// is none.
+    /// it: a text its file's writer refuses, or one of a model that nobody
+    /// can read, is a failure even where the lane or a reviewer passed it, and
+    /// a placeholder that was only miscounted is none.
     pub fn current<'a>(&'a self, file: &str, key: &str, base: &'a BaseRow) -> Current<'a> {
         let history = self.row(file, key);
         let edit = history.and_then(|row| row.standing(base));
@@ -535,7 +561,7 @@ impl State<'_> {
             ),
         };
         let mut current = Current {
-            translated: text.map(|text| placeholder::repair(&base.source, text)),
+            translated: text.map(|text| base.rule.repair(key, &base.source, text)),
             status,
             errors: Cow::Borrowed(errors),
             revision: history.map_or(0, |row| row.revision),
@@ -565,6 +591,15 @@ impl State<'_> {
                 None => RowRule::refusals,
             };
             let mut refused = refusals(base.rule, file, key, &base.source, text);
+            // Whoever translated the mod, or the row by hand, knows the words.
+            let is_by_model = match edit {
+                Some(Standing { by, .. }) => by.is_some(),
+                None => status != EntryStatus::Skipped,
+            };
+            if is_by_model {
+                let strange = quality::strange(&base.pair, &base.source, text);
+                refused.extend(strange.map(|flaw| flaw.to_string()));
+            }
             if !refused.is_empty() {
                 refused.extend(errors.iter().cloned());
                 current.status = EntryStatus::Failed;

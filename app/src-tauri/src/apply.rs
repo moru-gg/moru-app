@@ -12,8 +12,11 @@
 //! (`root`), and nothing happens while the game runs there (`game`).
 
 mod game;
+mod map;
 mod options;
 mod root;
+mod shared;
+mod shown;
 #[cfg(test)]
 mod tests;
 
@@ -25,8 +28,9 @@ use std::path::{Path, PathBuf};
 use moru_core::archive::Overlay;
 use moru_core::cause::cause;
 use moru_core::golden::validate_relative_path;
-use moru_core::lock::Lock;
+use moru_core::lock::{self, Lock};
 use moru_core::output::{OVERRIDES_DIRNAME, RESOURCEPACK_DIRNAME};
+use moru_core::world::Originals;
 use moru_runtime::{ExportKind, ManualExportOptions};
 use moru_translate::job::now_ms;
 use moru_translate::review::{Review, Withheld, WithheldFile};
@@ -38,10 +42,12 @@ use crate::jobs::lock::JobLock;
 use crate::jobs::{FinishStep, moved_on, stamp};
 use crate::locations::identity::GAME_DIRS;
 use crate::locations::{DirectoryGrant, Instance, Notes};
-use crate::{Workbench, blocking, detail, safe_id};
+use crate::{Workbench, blocking, canonical_dir, detail, safe_id};
 
 pub use game::GameState;
 use root::{Dir, Entry, Keep};
+pub use shared::{Archives, NotPut, Put, SharedFiles};
+pub(crate) use shown::Kinds;
 
 /// The job's app data for its apply: the receipt and the files it replaced.
 const STORE: &str = "applied";
@@ -94,36 +100,49 @@ pub enum Blocked {
 /// What the export window and the completion card show about a job.
 #[derive(Debug, Serialize)]
 pub struct ApplyState {
-    blocked: Option<Blocked>,
+    pub blocked: Option<Blocked>,
     /// The instance's launcher name, else its folder name.
-    instance: Option<String>,
-    game: GameState,
+    pub instance: Option<String>,
+    pub game: GameState,
     /// The game's language now, from `options.txt`.
-    language: Option<String>,
+    pub language: Option<String>,
     /// `options.txt` is there and readable, so applying turns the pack on.
-    can_enable: bool,
-    applied: Option<Applied>,
+    pub can_enable: bool,
+    pub applied: Option<Applied>,
     /// Another job's translation is applied to this instance.
-    other_job: bool,
+    pub other_job: bool,
+}
+
+/// What a translation has put into a game as files.
+pub struct PutIn {
+    /// Their paths in the game's folder.
+    pub files: Vec<String>,
+    /// Whether it is somebody else's from moru.gg.
+    pub is_taken: bool,
+    /// Where the answer to each line stands. There is none any more when
+    /// somebody has thrown the export away.
+    pub lock: Option<PathBuf>,
 }
 
 /// One job's apply, as people see it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Applied {
-    applied_ms: u64,
+    pub applied_ms: u64,
     /// Its file name in `resourcepacks/`.
-    resource_pack: Option<String>,
+    pub resource_pack: Option<String>,
     /// Turned on in `options.txt`.
-    enabled: bool,
+    pub enabled: bool,
     /// The game language it set.
-    language: Option<String>,
+    pub language: Option<String>,
     /// Files it made, and files it replaced.
-    created: usize,
-    replaced: usize,
+    pub created: usize,
+    pub replaced: usize,
     /// The job's translation changed after it.
-    behind: bool,
+    pub behind: bool,
     /// Where the world datapack went, when the translation has one.
-    datapack: Option<Datapack>,
+    pub datapack: Option<Datapack>,
+    /// The launcher's mod shows it, and no file of the game changed.
+    pub by_mod: bool,
 }
 
 #[derive(Debug, Serialize)]
@@ -208,6 +227,9 @@ struct AppliedNote {
     /// written. Both undo: a file never written is as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     revised: Option<String>,
+    /// The mod is there and cannot take that much, so the files stay.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    too_large: bool,
 }
 
 impl Workbench {
@@ -315,7 +337,8 @@ impl Workbench {
         // One applied before the job went on can still be taken out.
         state.applied = self
             .applied_receipt(job, &notes, &instance.grant)?
-            .map(|receipt| summary(job, &receipt));
+            .map(|receipt| summary(job, &receipt))
+            .or_else(|| self.shown_view(job));
         if job.record.state != JobState::Completed {
             state.blocked = Some(Blocked::NotCompleted);
         }
@@ -381,11 +404,16 @@ impl Workbench {
         let root = open_root(&grant)?;
         let game = game_folder(&root).map_err(detail)?;
         let game_path = grant.checked()?.join(game);
-        if let Some(outcome) = refusal(game::state(&game_path), game_closed) {
+        let previous = self.applied_receipt(job, &notes, &grant)?;
+        // What the mod shows changes nothing a running game has open. Files
+        // that are in there still have to go back first.
+        let by_mod = self.0.shell.shows(&game_path);
+        if (!by_mod || previous.is_some())
+            && let Some(outcome) = refusal(game::state(&game_path), game_closed)
+        {
             return Ok(outcome);
         }
         self.check_job_source(job)?;
-        let previous = self.applied_receipt(job, &notes, &grant)?;
         let held = (stamp(job)?, Review::new(job).revision().map_err(detail)?);
         let stage = tempfile::Builder::new()
             .prefix(".apply-")
@@ -416,8 +444,21 @@ impl Workbench {
         let version = job.record.options.minecraft_version.as_deref();
         let format = moru_core::output::pack_format_for_minecraft_version(version, u32::MAX);
         let lang = language.then(|| options::game_language(&job.record.target, format <= 2));
+        if by_mod && let Some(made) = &exported.translation {
+            if let Some(previous) = &previous {
+                if let Some(outcome) = refusal(game::state(&game_path), game_closed) {
+                    return Ok(outcome);
+                }
+                revert(&root, &Store::of(job), previous)?;
+                forget(job, &notes)?;
+            }
+            return Ok(ApplyOutcome::Applied {
+                applied: self.show_finished(job, grant, &game_path, made, lang)?,
+                withheld: exported.withheld,
+            });
+        }
         let lock = file(ExportKind::MoruLock).ok_or("The export has no translation record.")?;
-        let rows = Rows(Lock::read(lock).map_err(detail)?);
+        let rows = Rows(Some(Lock::read(lock).map_err(detail)?));
         let nothing = |left_out: Vec<WithheldFile>| {
             let mut withheld = exported.withheld.clone();
             withheld.files.extend(left_out);
@@ -435,6 +476,13 @@ impl Workbench {
             revert(&root, &Store::of(job), &previous)?;
             forget(job, &notes)?;
         }
+        // It is in there once: what the mod shows goes before the files come,
+        // and with it the language, which the files set anew.
+        self.hide(job)?;
+        self.hide_others(job, &grant)?;
+        if let Err(error) = self.0.shell.lay_options(&game_path) {
+            moru_core::warn!("{}: the game has no options yet: {error}", job.record.id);
+        }
         let mut plan = Plan::new(&root, game);
         if let Some(overrides) = overrides {
             plan.overrides(overrides, &rows)?;
@@ -442,7 +490,7 @@ impl Workbench {
         if let Some(pack) = pack {
             plan.resource_pack(pack, &rows)?;
         }
-        plan.options(lang.as_deref(), format <= 3);
+        plan.options(lang.as_deref(), format <= 3, false);
         if !plan.installs() {
             return Err(nothing(plan.left_out));
         }
@@ -454,6 +502,7 @@ impl Workbench {
             grant,
             receipt: digest(&written),
             revised: None,
+            too_large: by_mod,
         };
         notes.put(NOTE, Some(&note))?;
         let installed = plan.install(|file| self.placed(job, file)).and_then(|()| {
@@ -490,7 +539,11 @@ impl Workbench {
     }
 
     pub(crate) fn undo(&self, job: &JobDir, game_closed: bool) -> Result<UndoOutcome, String> {
+        let was_shown = self.hide(job)?;
         let notes = Notes::new(self, job)?;
+        if was_shown && notes.get::<Option<AppliedNote>>(NOTE)?.flatten().is_none() {
+            return Ok(UndoOutcome::Undone { kept: 0 });
+        }
         let grant = self.instance_for(job, &notes)?.grant;
         let Some(receipt) = self.applied_receipt(job, &notes, &grant)? else {
             return Err("This translation is not applied to its instance.".into());
@@ -641,11 +694,32 @@ impl Workbench {
         Ok(None)
     }
 
-    /// Whether this job's translation is in its instance now.
+    /// What a translation has put into the game in `folder`. None when there is
+    /// none.
+    pub fn placed_in(&self, folder: &Path) -> Option<PutIn> {
+        let (job, note) = self.applied_in(&canonical_dir(folder).ok()?).ok()??;
+        let receipt = Store::of(&job).receipt(&note).ok()?;
+        let files = receipt.files.into_iter();
+        let files = files.filter(|file| file.role != Role::Options);
+        let export = self.auto_folder(&job);
+        Some(PutIn {
+            files: files.map(|file| file.path).collect(),
+            is_taken: crate::taken::taken(&job).is_some(),
+            lock: export.map(|folder| folder.join(lock::FILE_NAME)),
+        })
+    }
+
+    /// Whether this job's translation is in its instance now, in either way,
+    /// or in its map.
     pub(crate) fn has_apply(&self, job: &JobDir) -> bool {
-        Notes::new(self, job)
+        if job.record.options.map {
+            let receipt = Originals::of(&job.dir).receipt();
+            return !matches!(receipt, Ok(None));
+        }
+        let applied = Notes::new(self, job)
             .and_then(|notes| notes.get::<Option<AppliedNote>>(NOTE))
-            .is_ok_and(|note| note.flatten().is_some())
+            .is_ok_and(|note| note.flatten().is_some());
+        applied || self.is_shown(job)
     }
 }
 
@@ -678,6 +752,7 @@ fn summary(job: &JobDir, receipt: &Receipt) -> Applied {
         created: files().filter(|file| file.before.is_none()).count(),
         replaced: files().filter(|file| file.before.is_some()).count(),
         datapack: receipt.datapack.clone(),
+        by_mod: false,
         // Unreadable review history surfaces where it is used.
         behind: moved_on(
             job,
@@ -740,8 +815,7 @@ fn datapack_place(root: &Dir, game: &str) -> io::Result<(Datapack, Vec<String>)>
     let loaders = moru_core::scanner::PACK_ROOTS
         .iter()
         .filter(|(folder, kind)| *kind == "datapacks" && *folder != "datapacks")
-        .flat_map(|(folder, _)| [format!("config/{folder}"), (*folder).to_owned()])
-        .chain(["global_packs/required_data".to_owned()]);
+        .flat_map(|(folder, _)| [format!("config/{folder}"), (*folder).to_owned()]);
     for folder in loaders {
         if at(root, &inside(game, &format!("{folder}/.")), None, |_, _| {
             Ok(())
@@ -826,22 +900,22 @@ fn read_options(root: &Dir, game: &str) -> Option<String> {
         .flatten()
 }
 
-/// How many translated rows each exported file has.
-struct Rows(Lock);
+/// How many translated rows each file has. Of what others exported nobody
+/// knows.
+struct Rows(Option<Lock>);
 
 impl Rows {
     fn overrides(&self, name: &str) -> usize {
-        self.0
-            .files()
-            .get(&format!("{OVERRIDES_DIRNAME}/{name}"))
+        let files = self.0.as_ref().map(Lock::files);
+        files
+            .and_then(|files| files.get(&format!("{OVERRIDES_DIRNAME}/{name}")))
             .map_or(0, |file| file.entries().len())
     }
 
     fn resource_pack(&self) -> usize {
         let tree = format!("{RESOURCEPACK_DIRNAME}/");
-        self.0
-            .files()
-            .iter()
+        let files = self.0.iter().flat_map(Lock::files);
+        files
             .filter(|(id, _)| id.starts_with(&tree))
             .map(|(_, file)| file.entries().len())
             .sum()
@@ -879,6 +953,8 @@ struct Plan<'a> {
     /// Folders to make, parents first.
     dirs: Vec<String>,
     datapack: Option<Datapack>,
+    /// It comes from somebody else's archives.
+    is_shared: bool,
 }
 
 impl<'a> Plan<'a> {
@@ -893,6 +969,7 @@ impl<'a> Plan<'a> {
             options: None,
             dirs: Vec::new(),
             datapack: None,
+            is_shared: false,
         }
     }
 
@@ -1001,6 +1078,16 @@ impl<'a> Plan<'a> {
             files.push((name, bytes));
         }
         files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        if self.is_shared {
+            let (tidy, programs) = shared::tidy(files);
+            files = tidy;
+            self.left_out
+                .extend(programs.into_iter().map(|file| WithheldFile {
+                    file,
+                    reason: "no part of a translation".into(),
+                    rows: 0,
+                }));
+        }
         let file = |path: String, bytes: Vec<u8>, rows: usize| Step {
             path,
             role: Role::Override,
@@ -1062,8 +1149,10 @@ impl<'a> Plan<'a> {
 
     /// Our pack on top in `options.txt`, and the language when asked. A
     /// missing file stays missing: a game that never ran writes its own, and a
-    /// pack shipping default options copies them only when there is none.
-    fn options(&mut self, lang: Option<&str>, legacy: bool) {
+    /// pack shipping default options copies them only when there is none. Who
+    /// starts the game can write that file before ([`crate::Shell::lay_options`]).
+    /// `any_version`: the pack may say that it is for another one.
+    fn options(&mut self, lang: Option<&str>, legacy: bool, any_version: bool) {
         let Some(text) = read_options(self.root, self.game) else {
             return;
         };
@@ -1071,7 +1160,9 @@ impl<'a> Plan<'a> {
             .resource_pack
             .as_deref()
             .map(|name| options::pack_id(name, legacy));
-        let Some((text, Some(edit))) = options::edit(&text, pack.as_deref(), lang, legacy) else {
+        let Some((text, Some(edit))) =
+            options::edit(&text, pack.as_deref(), lang, legacy, any_version)
+        else {
             return;
         };
         let bytes = text.into_bytes();
@@ -1299,12 +1390,15 @@ impl Store {
         Self(job.dir.join(STORE))
     }
 
-    /// An empty store, without anything an interrupted apply left.
     fn fresh(job: &JobDir) -> io::Result<Self> {
-        let store = Self::of(job);
-        store.clear()?;
-        fs::create_dir_all(store.0.join(BACKUPS))?;
-        Ok(store)
+        Self::of(job).emptied()
+    }
+
+    /// Without anything an interrupted apply left.
+    fn emptied(self) -> io::Result<Self> {
+        self.clear()?;
+        fs::create_dir_all(self.0.join(BACKUPS))?;
+        Ok(self)
     }
 
     fn clear(&self) -> io::Result<()> {
@@ -1347,15 +1441,24 @@ impl Store {
 
     /// The receipt, when it is one the note names.
     fn receipt(&self, note: &AppliedNote) -> Result<Receipt, String> {
-        let mut bytes = Vec::new();
-        File::open(self.0.join(RECEIPT))
-            .and_then(|file| file.take(MAX_RECEIPT + 1).read_to_end(&mut bytes))
-            .map_err(detail)?;
+        let bytes = self.read_receipt().map_err(detail)?;
         let found = digest(&bytes);
         if found != note.receipt && Some(&found) != note.revised.as_ref() {
             return Err("The apply record was changed outside the app.".into());
         }
-        let receipt: Receipt = serde_json::from_slice(&bytes).map_err(detail)?;
+        Self::checked(&bytes)
+    }
+
+    fn read_receipt(&self) -> io::Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        File::open(self.0.join(RECEIPT))?
+            .take(MAX_RECEIPT + 1)
+            .read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }
+
+    fn checked(bytes: &[u8]) -> Result<Receipt, String> {
+        let receipt: Receipt = serde_json::from_slice(bytes).map_err(detail)?;
         if receipt
             .files
             .iter()

@@ -72,22 +72,23 @@ fn read(job: &JobDir) -> Result<Option<Stored>, JobError> {
     Ok(Some(stored))
 }
 
-/// Keep `outcome` as the job's result. Rows of the files the job leaves out
-/// for now stay as the run before had them: what review made of them still
-/// holds when they come back.
+/// Keep `outcome` as the job's result. Rows the job leaves out for now stay as
+/// the run before had them: what review made of them still holds when they
+/// come back.
 pub(crate) fn write(job: &JobDir, outcome: &LaneOutcome) -> Result<(), JobError> {
     let options = &job.record.options;
-    let covered: HashSet<&str> = outcome
+    let covered: HashSet<(&str, &str)> = outcome
         .entries
         .iter()
-        .map(|entry| entry.file.as_str())
+        .map(|entry| (entry.file.as_str(), entry.key.as_str()))
         .collect();
     let left: Vec<EntryResult> = match read(job) {
         Ok(Some(stored)) => stored
             .entries
             .into_iter()
             .filter(|entry| {
-                options.leaves_out(&entry.file) && !covered.contains(entry.file.as_str())
+                options.out_of(&entry.file).has(&entry.key)
+                    && !covered.contains(&(entry.file.as_str(), entry.key.as_str()))
             })
             .collect(),
         // An unreadable one is what this replaces.
@@ -195,7 +196,7 @@ pub fn finished_files(job: &JobDir) -> Result<Option<Vec<LaneFile>>, JobError> {
     };
     let mut files: IndexMap<String, LaneFile> = IndexMap::new();
     for entry in stored.entries {
-        if job.record.options.leaves_out(&entry.file) {
+        if job.record.options.out_of(&entry.file).has(&entry.key) {
             continue;
         }
         let file = files.entry(entry.file).or_insert_with_key(|path| LaneFile {
@@ -235,7 +236,7 @@ pub(crate) fn digest(job: &JobDir) -> Result<Option<String>, JobError> {
             stored
                 .entries
                 .iter()
-                .filter(|entry| !options.leaves_out(&entry.file)),
+                .filter(|entry| !options.out_of(&entry.file).has(&entry.key)),
         )
     }))
 }
@@ -262,10 +263,11 @@ fn front(path: &Path) -> io::Result<Option<Front>> {
 #[cfg(test)]
 mod tests {
     use indexmap::IndexMap;
+    use moru_core::jar::code_text;
 
     use super::*;
     use crate::job::{JobRecord, JobState};
-    use crate::scope::Scope;
+    use crate::scope::{Scope, TextKind};
 
     fn row(file: &str, key: &str, text: &str) -> EntryResult {
         EntryResult {
@@ -355,6 +357,32 @@ mod tests {
         let mut changed = file(a, &["one"]);
         changed.source["one"] = "another".into();
         assert!(settled(&job, &[changed]).unwrap().is_none());
+    }
+
+    #[test]
+    fn names_wait_while_only_the_text_in_code_is_translated() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut job = job(dir.path());
+        let path = "mods/a.jar!/assets/a/lang/en_us.json";
+        let code = code_text::key("a", "Press the button");
+        let name = row(path, "item.a.sword", "낡은 검");
+        let said = row(path, &code, "단추를 눌러요");
+        write(&job, &outcome(vec![name.clone(), said.clone()])).unwrap();
+        let whole = digest(&job).unwrap().unwrap();
+
+        job.record.options.scope = Some(Scope {
+            kinds: [TextKind::Language].into(),
+            ..Scope::default()
+        });
+        write(&job, &outcome(vec![said.clone()])).unwrap();
+        assert_ne!(digest(&job).unwrap().unwrap(), whole);
+        let finished = finished_files(&job).unwrap().unwrap();
+        assert_eq!(finished[0].source.keys().collect::<Vec<_>>(), [&code]);
+
+        job.record.options.scope = None;
+        assert_eq!(digest(&job).unwrap().unwrap(), whole);
+        let back = settled(&job, &[file(path, &["item.a.sword", &code])]);
+        assert_eq!(back.unwrap().unwrap().entries, [name, said]);
     }
 
     #[test]

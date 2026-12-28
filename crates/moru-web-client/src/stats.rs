@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use moru_core::mangchi::Kind;
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
@@ -55,6 +56,9 @@ pub struct StatsV2 {
     pub run: Option<RunStats>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<CostStats>,
+    /// Translated lines that show with the game mod alone, by their kind.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub mangchi_only: BTreeMap<Kind, usize>,
 }
 
 #[derive(Clone, Copy, Serialize)]

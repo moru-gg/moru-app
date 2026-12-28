@@ -21,6 +21,8 @@ use crate::archive::is_safe_name;
 
 #[cfg(feature = "native")]
 pub(super) mod disk;
+#[cfg(feature = "native")]
+pub(super) mod packs;
 
 const LEVEL: &str = "level.dat";
 const MAX_ENTRIES: usize = 200_000;
@@ -150,7 +152,7 @@ struct Outer {
 
 enum Origin {
     #[cfg(feature = "native")]
-    Folder(disk::Folder),
+    Folder(Box<disk::Folder>),
     Zip(Zipped),
 }
 
@@ -183,34 +185,55 @@ pub(super) struct Save {
 /// The way back to a save someone looks into now and then. A world folder is
 /// let go of in between: Minecraft can't open one that is held, and neither
 /// can anyone here.
-pub(super) struct Resting(Left);
+pub(super) struct Resting {
+    left: Left,
+    /// The resource pack that was chosen for it, and what that is called.
+    chosen: Option<(String, Held)>,
+}
 
 enum Left {
     #[cfg(feature = "native")]
     Folder(disk::Left),
     Zip(Zipped),
+    /// There is only the pack: its name, and the game it is for.
+    #[cfg(feature = "native")]
+    Pack(String, i32, Option<String>),
 }
 
 impl Resting {
     pub fn new(save: Save) -> Self {
-        Resting(match save.origin {
+        let left = match save.origin {
+            #[cfg(feature = "native")]
+            _ if save.is_pack() => Left::Pack(save.name, save.version, save.release),
             #[cfg(feature = "native")]
             Origin::Folder(folder) => Left::Folder(folder.leave()),
             Origin::Zip(zipped) => Left::Zip(zipped),
-        })
+        };
+        Resting {
+            left,
+            chosen: save.chosen.map(|chosen| (chosen.name, chosen.zip)),
+        }
     }
 
     /// The save, as long as it is still what it was.
     pub fn open(&self) -> Result<Save> {
-        match &self.0 {
+        let mut save = match &self.left {
             #[cfg(feature = "native")]
-            Left::Folder(folder) => folder.open(),
+            Left::Folder(folder) => folder.open()?,
             Left::Zip(zipped) => {
                 let save = Save::open_zip(zipped.clone(), Path::new(""))?;
                 save.verify()?;
-                Ok(save)
+                save
             }
+            #[cfg(feature = "native")]
+            Left::Pack(name, version, release) => {
+                Save::empty(name.clone(), *version, release.clone())?
+            }
+        };
+        if let Some((name, zip)) = &self.chosen {
+            save.choose(name.clone(), zip.clone());
         }
+        Ok(save)
     }
 }
 
@@ -527,6 +550,27 @@ impl Save {
         Ok(save)
     }
 
+    /// A save with nothing in it, of a game that has the data version
+    /// `version`.
+    #[cfg(feature = "native")]
+    fn empty(name: String, version: i32, release: Option<String>) -> Result<Self> {
+        let nothing = crate::archive::write_zip(&[]).map_err(|error| error.to_string())?;
+        Ok(Save {
+            origin: Origin::Zip(Zipped {
+                zip: Arc::new(Held::from(nothing)),
+                prefix: String::new(),
+                outer: None,
+            }),
+            chosen: None,
+            files: Vec::new(),
+            name,
+            version,
+            release,
+            disabled_packs: Vec::new(),
+            unsafe_names: Vec::new(),
+        })
+    }
+
     /// Have the resource pack in `zip` where the game looks for the save's
     /// own, instead of that one.
     fn choose(&mut self, name: String, zip: Held) {
@@ -547,6 +591,26 @@ impl Save {
     /// What the resource pack is called that was chosen for the save.
     pub fn chosen_pack(&self) -> Option<&str> {
         self.chosen.as_ref().map(|chosen| chosen.name.as_str())
+    }
+
+    /// Whether it is a resource pack without its map.
+    pub fn is_pack(&self) -> bool {
+        self.chosen.is_some() && self.files.len() == 1
+    }
+
+    /// The file number `index` as the save has it, where that is none it was
+    /// only read with.
+    pub fn own_file(&self, index: usize) -> Option<&SaveFile> {
+        match &self.chosen {
+            Some(chosen) if chosen.at == index => chosen.own.as_ref(),
+            _ => self.files.get(index),
+        }
+    }
+
+    /// Each file of the save itself, with its number.
+    pub fn own_files(&self) -> impl Iterator<Item = (usize, &SaveFile)> {
+        let numbers = 0..self.files.len();
+        numbers.filter_map(|index| Some((index, self.own_file(index)?)))
     }
 
     /// The zips that were shared with the save, by their names: beside its
@@ -704,11 +768,12 @@ impl<'s> Reader<'s> {
         Ok(bytes)
     }
 
-    /// A file's bytes to `out`, exactly as many as it was listed with.
+    /// The bytes of one of [`Save::own_files`] to `out`, exactly as many as it
+    /// was listed with.
     pub fn copy(&mut self, index: usize, out: &mut impl Write) -> io::Result<()> {
-        match self.chosen(index) {
-            Some(chosen) => out.write_all(chosen.zip.as_ref()),
-            None => self.copy_file(&self.save.files[index], out),
+        match self.save.own_file(index) {
+            Some(file) => self.copy_file(file, out),
+            None => Ok(()),
         }
     }
 

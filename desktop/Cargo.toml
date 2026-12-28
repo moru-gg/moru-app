@@ -1,0 +1,59 @@
+# The desktop program of moru 3: its screens are drawn with GPUI, the engine comes from ../crates.
+[workspace]
+resolver = "3"
+members = ["ui", "frame", "screens/*", "engine", "app"]
+
+[workspace.package]
+version = "3.0.0-beta.1"
+edition = "2024"
+rust-version = "1.100"
+license = "MIT"
+repository = "https://github.com/moru-gg/moru-app"
+publish = false
+
+[workspace.dependencies]
+moru-ui = { path = "ui" }
+moru-frame = { path = "frame" }
+moru-engine = { path = "engine" }
+
+# The screens, each on its own.
+moru-accounts = { path = "screens/accounts" }
+moru-browse = { path = "screens/browse" }
+moru-check = { path = "screens/check" }
+moru-create = { path = "screens/create" }
+moru-downloads = { path = "screens/downloads" }
+moru-export = { path = "screens/export" }
+moru-first = { path = "screens/first" }
+moru-home = { path = "screens/home" }
+moru-import = { path = "screens/import" }
+moru-open = { path = "screens/open" }
+moru-pack = { path = "screens/pack" }
+moru-rate = { path = "screens/rate" }
+moru-settings = { path = "screens/settings" }
+moru-workbench = { path = "screens/workbench" }
+
+gpui = { git = "https://github.com/zed-industries/gpui", rev = "9b5c8f975d1888f4d4c343af726f7a463d027bba", default-features = false, features = ["image"] }
+gpui_platform = { git = "https://github.com/zed-industries/gpui", rev = "9b5c8f975d1888f4d4c343af726f7a463d027bba", default-features = false, features = ["font-kit", "x11", "wayland"] }
+anyhow = "1"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+log = "0.4"
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = "1"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Pictures, fonts and shaping are unbearably slow without this; the program's own code stays quick to build.
+[profile.dev]
+debug = false
+[profile.dev.package."*"]
+opt-level = 1
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

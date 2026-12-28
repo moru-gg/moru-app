@@ -45,7 +45,7 @@ SHA="$( (sha256sum "$OUT/moru_bg.wasm" 2>/dev/null || shasum -a 256 "$OUT/moru_b
 cat > "$OUT/README.md" <<EOF
 # moru for the browser
 
-Built with \`scripts/build-wasm.sh\` from [moru-app](https://github.com/kunho-park/moru-app); nothing here is edited by hand.
+Built with \`scripts/build-wasm.sh\` from [moru-app](https://github.com/moru-gg/moru-app); nothing here is edited by hand.
 
 - commit \`$COMMIT\`
 - \`moru_bg.wasm\` sha256 \`$SHA\`

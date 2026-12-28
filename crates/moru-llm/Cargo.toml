@@ -15,12 +15,12 @@ form_urlencoded.workspace = true
 futures-util.workspace = true
 getrandom.workspace = true
 httpdate.workspace = true
-keyring.workspace = true
+moru-login.workspace = true
 process-wrap = { version = "11", default-features = false, features = ["tokio1", "process-group", "job-object", "creation-flags", "kill-on-drop"] }
 regex = { workspace = true, features = ["perf"] }
 reqwest = { workspace = true, features = ["gzip"] }
 serde.workspace = true
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 sha2.workspace = true
 tokio = { workspace = true, features = ["process"] }
 uuid.workspace = true

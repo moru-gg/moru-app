@@ -7,41 +7,94 @@
 //! its name and its tooltip.
 
 mod quests;
+mod values;
+mod what;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
+use moru_core::batching::Entries;
 use moru_core::glossary::miner::{clean_text, name_key_prefix};
 use moru_core::handlers::Handler;
 use moru_core::lines::{is_spoken, numbered};
 use moru_core::placeholder::plain;
-use moru_core::scene::{RowRef, SAID_BY, Scene, SceneKind};
+use moru_core::scene::{DataText, RowRef, SAID_BY, Scene, SceneKind, component_of};
 use regex::Regex;
 
 pub use quests::QuestOrder;
+pub use values::Values;
+use what::What;
 
 use crate::graph::is_name_entry;
+use crate::job::{JobDir, JobError, write_atomic};
 use crate::lane::LaneFile;
 
 /// Rows that go into one scene, unless one quest or book entry has more.
 pub(crate) const MAX_ROWS: usize = 30;
 const MAX_NOTE_CHARS: usize = 40;
+/// The IDs of quests have at least so many digits.
+const MIN_ID: usize = 8;
 /// Things that two parts of a file have to share to be read side by side.
 const MIN_SHARED: usize = 3;
 /// Parts of a file that one thing is in at most.
 const MAX_PARTS: usize = 6;
+
+const SCENES_FILE: &str = "scenes.json";
+
+/// Keep `known`, the scenes that a scan made, with the job: whoever asks for
+/// some of its rows again tells the same of them.
+pub(crate) fn save(job: &JobDir, known: &[Scene]) -> Result<(), JobError> {
+    let path = job.dir.join(SCENES_FILE);
+    if known.is_empty() && !path.exists() {
+        return Ok(());
+    }
+    let mut scenes = known.to_vec();
+    // Where they show is in the save.
+    scenes.iter_mut().for_each(|scene| scene.shown.clear());
+    let text = serde_json::to_vec(&scenes).expect("scenes serialize");
+    write_atomic(&path, &text).map_err(|error| JobError::Io(path, error))
+}
+
+/// What [`save`] kept of the scenes with rows of `file`; none without any.
+pub(crate) fn kept(job: &JobDir, file: &str) -> Vec<Scene> {
+    let text = std::fs::read(job.dir.join(SCENES_FILE)).ok();
+    let scenes = text.and_then(|text| serde_json::from_slice::<Vec<Scene>>(&text).ok());
+    let mut scenes = scenes.unwrap_or_default();
+    scenes
+        .iter_mut()
+        .for_each(|scene| scene.retain(|row| row.file == file));
+    scenes.retain(|scene| !scene.rows.is_empty());
+    scenes
+}
 
 /// Every row of `files` in one scene: `known`, which a map's scan made, and
 /// for the rest scenes read from the files, quests in the `order` they have
 /// in their book.
 pub fn scenes(files: &[LaneFile], known: &[Scene], order: &QuestOrder) -> Vec<Scene> {
     let mut scenes = known.to_vec();
+    if scenes.iter().any(|scene| !scene.texts.is_empty()) {
+        // A text is one row by now, under the key of its first line.
+        let rows: HashMap<&str, &Entries> = files
+            .iter()
+            .map(|file| (file.path.as_str(), &file.source))
+            .collect();
+        for scene in &mut scenes {
+            scene.retain(|row| {
+                let rows = rows.get(row.file.as_str());
+                rows.is_none_or(|rows| rows.contains_key(&row.key))
+            });
+        }
+        scenes.retain(|scene| !scene.rows.is_empty());
+    }
     let taken: HashSet<(&str, &str)> = known
         .iter()
         .flat_map(|scene| &scene.rows)
         .map(|row| (row.file.as_str(), row.key.as_str()))
         .collect();
+    let map = files
+        .iter()
+        .any(|file| file.handler == Handler::World.name());
     for file in files {
         let rows: Vec<(&str, &str)> = file
             .source
@@ -50,7 +103,7 @@ pub fn scenes(files: &[LaneFile], known: &[Scene], order: &QuestOrder) -> Vec<Sc
             .filter(|(key, _)| !taken.contains(&(file.path.as_str(), *key)))
             .collect();
         if !rows.is_empty() {
-            FileScenes::of(file, order).read(&rows, &mut scenes);
+            FileScenes::of(file, order, map).read(&rows, &mut scenes);
         }
     }
     scenes
@@ -89,19 +142,19 @@ struct Placed<'f> {
 }
 
 impl<'f> FileScenes<'f> {
-    fn of(file: &'f LaneFile, order: &'f QuestOrder) -> Self {
+    fn of(file: &'f LaneFile, order: &'f QuestOrder, map: bool) -> Self {
         let handler = Handler::REGISTRY
             .into_iter()
             .find(|handler| handler.name() == file.handler);
         let path = file.path.replace('\\', "/");
-        let space = path
-            .split_once("assets/")
-            .and_then(|(_, rest)| rest.split('/').next())
-            .unwrap_or_default()
-            .to_owned();
+        let space = space(&path).to_owned();
+        // A modpack calls its own datapack what it likes.
+        let is_own = handler == Some(Handler::Datapack) && !path.contains(".jar!/");
         let place = match space.as_str() {
             "" => format!("the file {path}"),
+            _ if map => "the map".to_owned(),
             "minecraft" => "the modpack".to_owned(),
+            _ if is_own => "the modpack".to_owned(),
             space => format!("the mod {space}"),
         };
         let apart = handler == Some(Handler::FtbQuests) && quests::has_texts_apart(&path);
@@ -118,17 +171,26 @@ impl<'f> FileScenes<'f> {
         }
     }
 
+    /// What the row is where its key hardly says so.
+    fn what<'k>(&self, key: &'k str) -> Option<What<'k>> {
+        What::of(self.handler, &self.file.path, key)
+    }
+
     fn read(&self, rows: &[(&'f str, &'f str)], scenes: &mut Vec<Scene>) {
-        // A line of several styles is a row for each of its pieces.
-        let mut pieces: HashMap<&str, u64> = HashMap::new();
-        for (line, piece) in rows.iter().filter_map(|(key, _)| piece(key)) {
-            let last = pieces.entry(line).or_default();
-            *last = piece.max(*last);
+        // A line of several styles is a row for each of its pieces with words.
+        let piece = |key: &'f str| match self.handler {
+            Some(Handler::Datapack) => component_of(key),
+            _ => piece(key),
+        };
+        let mut pieces: HashMap<&str, Vec<u64>> = HashMap::new();
+        for (line, piece) in rows.iter().filter_map(|&(key, _)| piece(key)) {
+            pieces.entry(line).or_default().push(piece);
         }
-        let place = |key| {
+        let place = |key: &'f str| {
             let (line, piece) = piece(key)?;
-            let last = pieces.get(line).filter(|last| **last > 0)?;
-            Some(format!("piece {} of {}", piece + 1, last + 1))
+            let all = &pieces[line];
+            let before = all.iter().filter(|other| **other < piece).count();
+            (all.len() > 1).then(|| format!("piece {} of {}", before + 1, all.len()))
         };
         let found: Vec<(SceneKind, String)> =
             rows.iter().map(|(key, _)| self.subject(key)).collect();
@@ -163,6 +225,8 @@ impl<'f> FileScenes<'f> {
                 if self.handler == Some(Handler::Language) {
                     // The mod's own order, its name first.
                     rows.sort_by_key(|(key, text)| !is_title(key, text));
+                } else if let Some(what) = self.what(rows[0].0) {
+                    rows.sort_by_cached_key(|(key, _)| (what.rank(key), order(key)));
                 } else {
                     // A quest's own text, then its tasks, as its file has them.
                     rows.sort_by_cached_key(|(key, _)| {
@@ -202,15 +266,22 @@ impl<'f> FileScenes<'f> {
             })
             .collect();
         if self.handler != Some(Handler::Language) {
-            subjects.sort_by_cached_key(|subject| (subject.place, order(&subject.stem)));
+            subjects.sort_by_cached_key(|subject| {
+                // All signs of a building, then all it has in its chests.
+                let kind = self.what(subject.rows[0].key).map(|_| subject.kind);
+                (subject.place, kind, order(&subject.stem))
+            });
         }
         let mut open: Vec<Subject<'f>> = Vec::new();
         for subject in subjects {
             let rows: usize = open.iter().map(|subject| subject.rows.len()).sum();
             let joins = open.last().is_some_and(|last| {
+                let what = self.what(subject.rows[0].key);
                 last.kind == subject.kind
                     && last.place.0 == subject.place.0
                     && subject.kind != SceneKind::Dialogue
+                    && what == self.what(last.rows[0].key)
+                    && what != Some(What::Data(DataText::Book))
                     && rows + subject.rows.len() <= MAX_ROWS
             });
             if !joins && !open.is_empty() {
@@ -232,6 +303,9 @@ impl<'f> FileScenes<'f> {
     /// The kind of the scene a key's row belongs to, and the part of the key
     /// that every row about the same thing has.
     fn subject(&self, key: &str) -> (SceneKind, String) {
+        if let Some(what) = self.what(key) {
+            return (what.kind(), what.stem(key).to_owned());
+        }
         match self.handler {
             Some(Handler::World) => (SceneKind::World, stem(key)),
             Some(Handler::FtbQuests) if let Some(order) = self.order => {
@@ -261,6 +335,9 @@ impl<'f> FileScenes<'f> {
 
     /// What is particular to a row, in a word or two.
     fn note(&self, kind: SceneKind, key: &str, text: &str) -> String {
+        if let Some(what) = self.what(key) {
+            return what.note(key);
+        }
         let field = field(key);
         match kind {
             SceneKind::Names => match name_key_prefix(key).map(str::to_lowercase) {
@@ -302,6 +379,9 @@ impl<'f> FileScenes<'f> {
             }
             // The line above it says what the thing is.
             SceneKind::Tooltip if words(text) > 4 => String::new(),
+            SceneKind::Interface if let Some(sound) = sound(key) => {
+                format!("sound, {}", self.tail(sound))
+            }
             SceneKind::Tooltip | SceneKind::Interface => self.tail(key),
             _ => String::new(),
         }
@@ -313,6 +393,11 @@ impl<'f> FileScenes<'f> {
         let rows: Vec<&Placed<'f>> = subjects.iter().flat_map(|subject| &subject.rows).collect();
         let mut notes: Vec<String> = rows.iter().map(|row| row.note.clone()).collect();
         let about = match kind {
+            _ if let Some(what) = self.what(rows[0].key) => {
+                let title = (rows[0].note == "title").then(|| clean_text(rows[0].text));
+                let path = self.file.path.replace('\\', "/");
+                what.about(&self.place, &path, title.as_deref())
+            }
             SceneKind::Names => {
                 let mut kinds: Vec<&str> = notes.iter().map(String::as_str).collect();
                 kinds.sort_unstable();
@@ -345,10 +430,6 @@ impl<'f> FileScenes<'f> {
             ),
             SceneKind::World => "Text in a map's world".to_owned(),
             SceneKind::Interface => match self.handler {
-                Some(Handler::KubeJsDisplayName) => {
-                    format!("Names and tooltips from a script, {}", self.place)
-                }
-                Some(Handler::Menu) => "The menus of the modpack".to_owned(),
                 Some(Handler::Origins) => {
                     "Origins a player chooses from, and their powers".to_owned()
                 }
@@ -372,6 +453,7 @@ impl<'f> FileScenes<'f> {
             about,
             notes,
             shown: Vec::new(),
+            texts: Vec::new(),
         }
     }
 
@@ -432,6 +514,44 @@ impl<'f> FileScenes<'f> {
 
 // --- keys ---------------------------------------------------------------------
 
+/// The ID of the mod whose file is at `path`, the innermost where one brings
+/// along the files of another; nothing when it doesn't say.
+fn space(path: &str) -> &str {
+    let below = |folder: &str| path.rsplit_once(folder)?.1.split('/').next();
+    let first = |root: &str| path.strip_prefix(root)?.split('/').next();
+    below("assets/")
+        .or_else(|| first("resources/"))
+        .or_else(|| below("/data/"))
+        .or_else(|| first("config/").filter(|_| path.contains("/lang/")))
+        .unwrap_or_default()
+}
+
+/// Whether a row with this note is what a button says. What the note goes on
+/// with behind a comma is about something else, and so is the class it is in.
+pub(crate) fn is_button(note: &str) -> bool {
+    const BESIDE: [&str; 7] = ["tooltip", "desc", "hint", "info", "hover", "lore", "narrat"];
+    let own = note.split(',').next().unwrap_or(note).to_lowercase();
+    let mut words = own.split(|c: char| !c.is_ascii_alphanumeric());
+    words.any(|word| word.ends_with("button") || matches!(word, "buttons" | "btn"))
+        && !own.starts_with("in ")
+        && !BESIDE.iter().any(|other| own.contains(other))
+}
+
+/// What `file` is a part of, where the same words mean the same: the mod, the
+/// pack or the quest book it is in, else itself.
+pub(crate) fn home(file: &str) -> &str {
+    let own = file.split_once('/').filter(|(own, _)| *own == "kubejs");
+    let end = || {
+        ["/assets/", "/data/", "/quests/"]
+            .iter()
+            .find_map(|part| file.find(part))
+    };
+    match own {
+        Some((own, _)) => own,
+        None => &file[..end().unwrap_or(file.len())],
+    }
+}
+
 /// Who says the line at `key`: `guard` of `guard.dialogue.main/3`, `miller` of
 /// `dialogue.mill.miller.2` in the mod `mill`.
 fn speaker<'k>(key: &'k str, space: &str) -> Option<&'k str> {
@@ -491,6 +611,13 @@ const FIELDS: [&str; 29] = [
     "message",
     "line",
 ];
+
+/// What the key of a sound's subtitle says of the sound: `entity.ghoul.hurt`
+/// of `subtitles.entity.ghoul.hurt`.
+fn sound(key: &str) -> Option<&str> {
+    let (before, sound) = key.split_once("subtitles.")?;
+    (before.matches('.').count() < 2).then_some(sound)
+}
 
 /// The line a key's row is a piece of, and which one: `description[3]` and
 /// 1 of `description[3]::jsonseg[1]`.
@@ -656,10 +783,12 @@ fn order(key: &str) -> Vec<(u8, String, u64)> {
     let mut parts: Vec<(u8, String, u64)> = base
         .split('.')
         .map(|part| {
-            let (name, index) = numbered(part);
+            // An ID can be nothing but digits too.
+            let number = part.parse().ok().filter(|_| part.len() < MIN_ID);
+            let (name, index) = number.map_or_else(|| numbered(part), |at| ("", Some(at)));
             let rank = match name.split(':').next().unwrap_or(name) {
-                "title" | "name" => 0,
-                "subtitle" | "quest_subtitle" | "chapter_subtitle" => 1,
+                "title" | "name" | "label" => 0,
+                "subtitle" | "quest_subtitle" | "chapter_subtitle" | "hoverlabel" => 1,
                 "description" | "desc" | "quest_desc" | "text" | "landing_text" => 2,
                 "tasks" | "task" => 5,
                 "rewards" | "reward" => 6,

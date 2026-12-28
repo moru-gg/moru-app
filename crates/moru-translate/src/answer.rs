@@ -51,18 +51,15 @@ pub(crate) fn finished(
         return text.laid_out(&tidied.join("\n"));
     }
     let restored = labels.apply(&pair.target, row.key, source, restored);
-    let tidied = quality::tidied(pair, source, restored);
+    let tidied = row.repaired(quality::tidied(pair, source, restored));
     let body = source.trim();
     if body.len() == source.len() || body.is_empty() {
         return Ok(tidied);
     }
     let start = source.len() - source.trim_start().len();
-    Ok(format!(
-        "{}{}{}",
-        &source[..start],
-        tidied.trim(),
-        &source[start + body.len()..]
-    ))
+    let around = (&source[..start], &source[start + body.len()..]);
+    let (before, after) = quality::blanks(&pair.target, around, tidied.trim());
+    Ok(format!("{before}{}{after}", tidied.trim()))
 }
 
 /// The tokens an answer has too often or too rarely, for whoever puts it
@@ -120,14 +117,22 @@ pub(crate) fn judge(
             });
         }
     };
-    let mut errors = row.refusals(&translated);
+    let mut errors = row.unfit(pair, &translated);
     if let Some(sign) = placeholder::unreadable_format(row.source, &translated) {
         errors.push(format!(
             "`{sign}` breaks the line in the game: write it in words"
         ));
     }
+    if let Some(value) = placeholder::added_value(row.source, &translated) {
+        errors.push(format!(
+            "`{value}` is not in the source, and the game would show it as it is written: leave it out"
+        ));
+    }
     if !errors.is_empty() {
-        return refused(errors);
+        return Verdict {
+            over: row.over_by(&translated),
+            ..refused(errors)
+        };
     }
     let copied = translation_filler(&pair.target, row.source, &translated)
         == Some(TranslationFiller::BlankOrCopied)
@@ -140,6 +145,7 @@ pub(crate) fn judge(
     };
     Verdict {
         errors,
+        over: None,
         flaws,
         copied,
     }

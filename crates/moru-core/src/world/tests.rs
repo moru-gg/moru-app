@@ -1,6 +1,8 @@
 //! Authored fixtures; no player's save and no published map.
 
+mod applied;
 mod files;
+mod fonts;
 mod hostile;
 mod look;
 mod patch;
@@ -8,18 +10,22 @@ mod pictures;
 mod pieces;
 mod places;
 mod resources;
+mod rules;
 mod sample;
 mod scenes;
 mod scores;
 mod screens;
 mod typed;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
 use sample::{World, chunk_text, files_below, gzipped_text, sectors, zipped};
 
-use super::{Copied, Reason, translate};
+use super::pictures::MapTile;
+use super::{Changes, Copied, PackFiles, Reason, translate};
+#[cfg(unix)]
+use super::{IfChanged, InPlace, MapSource, MapUndo, Originals, is_open, overwrite};
 use crate::output::FileOutput;
 use crate::parsers::Entries;
 use crate::scanner::{ScanResult, Scanner};
@@ -78,6 +84,16 @@ fn outputs(
         .collect()
 }
 
+fn changes<'c>(files: &'c [FileOutput], tiles: &'c [MapTile]) -> Changes<'c> {
+    Changes {
+        files,
+        tiles,
+        packs: const { &PackFiles::new() },
+        kept_fonts: const { &BTreeSet::new() },
+        locales: ("en_us", "ko_kr"),
+    }
+}
+
 fn copy_to<F: Fn(&str, &str) -> Option<String>>(
     source: &Path,
     out: &Path,
@@ -86,7 +102,7 @@ fn copy_to<F: Fn(&str, &str) -> Option<String>>(
 ) -> Copied {
     let files = outputs(&scan(source), translation);
     let destination = out.join(name);
-    translate(source, &files, &[], &destination, "en_us", "ko_kr", &|_| ()).unwrap()
+    translate(source, changes(&files, &[]), &destination, &|_| ()).unwrap()
 }
 
 /// The keys of the rows a copy refused, each with its one reason.
@@ -702,6 +718,44 @@ fn function_path(version: i32) -> &'static str {
     }
 }
 
+/// A picture with a cell of 8 by 8 pixels for each of `cells`, whose rows have
+/// a `#` where they are drawn on in `color`.
+fn cells(cells: &[&str], color: [u8; 3]) -> Vec<u8> {
+    const SIZE: usize = 8;
+    let across = SIZE * cells.len();
+    let mut pixels = vec![0; across * SIZE * 4];
+    for (cell, drawn) in cells.iter().enumerate() {
+        for (y, row) in drawn.split(' ').enumerate() {
+            for (x, _) in row.bytes().enumerate().filter(|(_, c)| *c == b'#') {
+                let at = (y * across + cell * SIZE + x) * 4;
+                pixels[at..at + 3].copy_from_slice(&color);
+                pixels[at + 3] = 255;
+            }
+        }
+    }
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, across as u32, SIZE as u32);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&pixels).unwrap();
+    writer.finish().unwrap();
+    file
+}
+
+/// [`cells`] with the letters of `text`.
+fn written(text: &str, color: [u8; 3]) -> Vec<u8> {
+    let drawn = |c: char| {
+        let mut letters = super::look::shapes::LETTERS.lines();
+        letters
+            .find_map(|line| line.strip_prefix(c))
+            .unwrap()
+            .trim()
+    };
+    let drawn: Vec<&str> = text.chars().map(drawn).collect();
+    cells(&drawn, color)
+}
+
 fn left(world: &World) -> Vec<(String, Reason)> {
     scan(&world.root)
         .map
@@ -727,7 +781,7 @@ fn a_name_stays_everywhere_when_one_place_cant_follow() {
         ),
         ("function p:check {name:\"Pass\"}", Reason::Stored),
         (
-            "data modify storage p:x wanted set value '{\"text\":\"Pass\"}'\ndata modify storage p:x plain set value \"Pass\"",
+            "data modify storage p:x wanted set value '{\"text\":\"Pass\"}'\ndata modify storage p:x plain set value \"Pass\"\nexecute if data storage p:x {plain:\"Pass\"}",
             Reason::Stored,
         ),
         (
@@ -752,17 +806,6 @@ fn a_name_stays_everywhere_when_one_place_cant_follow() {
         "function p:check {name:\"Passport\"}",
     );
     assert_eq!(left(&world), [("Passport".to_owned(), Reason::Argument)]);
-
-    // The resource pack draws it by name.
-    let world = small(3465, "1.20.1", &chest("Royal Pass"), "");
-    world.file(
-        "resources.zip",
-        zipped(&[(
-            "assets/minecraft/optifine/cit/pass.properties",
-            b"type=item\nitems=paper\nnbt.display.Name=ipattern:*royal pass*\n",
-        )]),
-    );
-    assert_eq!(left(&world), [("Royal Pass".to_owned(), Reason::Texture)]);
 
     // A chunk this version of moru can't read could hold the other one.
     let world = small(
@@ -836,6 +879,33 @@ fn a_name_no_one_ever_sees_is_no_work() {
     let path = "datapacks/p/data/p/functions/f.mcfunction";
     let written = std::fs::read_to_string(copy.path.join(path)).unwrap();
     assert_eq!(written.matches("늙은이").count(), 2, "{written}");
+}
+
+#[test]
+fn what_nobody_can_see_is_neither_work_nor_told() {
+    let blocks = r#"
+  {id:"minecraft:mob_spawner",x:1,y:1,z:1,SpawnPotentials:[{weight:1,data:{entity:{id:"minecraft:skeleton",Team:"Burnt",Tags:["Scale"],CustomName:'{"text":"Charred Guard"}'}}}]},
+  {id:"minecraft:chest",x:2,y:1,z:1,Items:[{Slot:0b,id:"minecraft:paper",Count:1b,tag:{Kind:"Osteo",Room:{id:"minecraft:structure_block",author:"Whoever Built It",mode:"LOAD"},display:{Name:'{"text":"The Frozen Bite"}'}}}]}"#;
+    let mut function = String::from(
+        "attribute @s minecraft:generic.armor modifier add 0-0-0-0-1 \"the heart of it all\" 1 add\n\
+         execute if entity @s[nbt={SelectedItem:{tag:{Kind:\"Osteo\"}}}] run data modify storage p:x held set from entity @s SelectedItem.tag\n",
+    );
+    // Letters to pick for a name of one's own.
+    for (number, letter) in ('a'..='p').enumerate() {
+        function += &format!(
+            "execute if score @s key matches {number} run data modify storage p:x word append value \"{letter}\"\n"
+        );
+    }
+    let world = small(3465, "1.20.1", blocks, &function);
+    // A tool of whoever built the map left this, and nothing reads it.
+    world.data(
+        "data/command_storage_tools.dat",
+        r#"{DataVersion:3465,data:{contents:{menu:{warps:[{Name:"The Frozen Bite"},{Name:"the old gate"}],horse:{Attributes:[{Base:1.0d,Name:"generic.armor",Modifiers:[{Amount:0.1d,Name:"Random spawn bonus",Operation:1}]}]}}}}}"#,
+    );
+    let found = scan(&world.root);
+    let texts: Vec<String> = rows(&found).into_iter().map(|(_, text)| text).collect();
+    assert_eq!(texts, ["Charred Guard", "The Frozen Bite"]);
+    assert_eq!(left(&world), []);
 }
 
 #[test]
@@ -1220,6 +1290,15 @@ fn a_sign_is_one_sentence_broken_to_fit_its_board() {
         super::refusal(row.0, "1_1_1.hanging_front", "Inn", &line.repeat(4)),
         Some(super::Refusal::HangingSignTooLong { lines: 4 })
     );
+}
+
+#[test]
+fn a_choice_on_a_sign_is_no_path() {
+    let sign = |line: &str| sign([line, "", "", ""]);
+    let world = small(3465, "1.20.1", &sign("on/off"), "");
+    assert_eq!(rows(&scan(&world.root))[0].1, "on/off");
+    let world = small(3465, "1.20.1", &sign("rooms/box_2"), "");
+    assert_eq!(rows(&scan(&world.root)), []);
 }
 
 #[test]
@@ -1851,10 +1930,8 @@ fn a_maps_own_data_is_read_as_far_as_it_is_text() {
 data modify entity @e[type=marker,limit=1] data.talk set value '{"text":"Halt!"}'
 execute if entity @s[nbt={SelectedItem:{tag:{kept:{hint:'{"text":"Break the ice"}'}}}}] run say Yes"#;
     let world = small(3465, "1.20.1", &blocks.join(","), function);
-    assert_eq!(
-        left(&world),
-        [("Nobody came back".to_owned(), Reason::Argument)]
-    );
+    // Nothing asks for what is `told`, so nobody sees it.
+    assert_eq!(left(&world), []);
     let scenes = scan(&world.root).scenes;
     let of_items = scenes
         .iter()
@@ -1881,6 +1958,68 @@ execute if entity @s[nbt={SelectedItem:{tag:{kept:{hint:'{"text":"Break the ice"
             .replace("Halt!", "HALT!")
             .replace("Break the ice", "BREAK THE ICE")
             .replace("say Yes", "say YES")
+    );
+}
+
+#[test]
+fn messages_to_whoever_builds_with_animated_java_are_no_rows() {
+    let function = r#"tellraw @s [["",{"text":"[ "},{"text":"AJ"},{"text":" → "},{"text":"Error ☠"},{"text":" ]"},"\n"],{"text":"The function "},{"text":"rig:play "},{"text":"must be"}]
+execute if entity @s[tag=!aj.rig.root] run tellraw @a ["",{"text":"["},{"text":"Animated Java"},{"text":"] "},{"text":"INFO"},{"text":" > "},{"text":"The rig has been uninstalled."}]
+tellraw @a [[{"text":"\n "},{"text":"ᴀɴɪᴍᴀᴛᴇᴅ ᴊᴀᴠᴀ"},"\n → "],{"text":"Successfully uninstalled "}]
+tellraw @a ["Models: ",{"text":"Animated Java"}]"#;
+    let world = small(3465, "1.20.1", "", function);
+    let found = scan(&world.root);
+    let texts: Vec<String> = rows(&found).into_iter().map(|(_, text)| text).collect();
+    assert_eq!(texts, ["Models: <2>Animated Java"]);
+    assert_eq!(left(&world), []);
+}
+
+#[test]
+fn lore_a_map_keeps_in_its_own_data_is_one_text() {
+    let line = |text: &str| format!(r#"'{{"text":"{text}"}}'"#);
+    let list = |lines: &[&str]| {
+        let lines: Vec<String> = lines.iter().map(|text| line(text)).collect();
+        format!("[{}]", lines.join(","))
+    };
+    let kept = |story: &[&str]| {
+        format!(
+            "give @s iron_sword{{display:{{Name:{}}},Story:{},Runes:{},Hints:{}}}",
+            line("Grave Blade"),
+            list(story),
+            list(&["The rune of fire", "Rune of water"]),
+            list(&["look under the old bridge", "ask the miller about it"])
+        )
+    };
+    let function = kept(&[
+        "Deep within the caverns of the",
+        "moon lies a sanctum.",
+        " ",
+        "Heavy",
+    ]);
+    let world = small(3465, "1.20.1", "", &function);
+    let found = scan(&world.root);
+    let all = rows(&found);
+    let story = "Deep within the caverns of the\nmoon lies a sanctum.\n\nHeavy";
+    assert!(all.contains(&("items#grave_blade.lore".to_owned(), story.to_owned())));
+    // Those that say something each stay apart.
+    let texts: Vec<&str> = all.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(
+        texts[2..],
+        [
+            "The rune of fire",
+            "Rune of water",
+            "look under the old bridge",
+            "ask the miller about it"
+        ]
+    );
+    let copy = copy_to(&world.root, &world.out, "copy", |_, text| {
+        (text == story).then(|| "달의 동굴 깊은 곳에\n성소가 있다.\n\n무겁다".to_owned())
+    });
+    assert_eq!(refused(&copy), []);
+    let after = std::fs::read_to_string(copy.path.join(function_path(3465))).unwrap();
+    assert_eq!(
+        after,
+        kept(&["달의 동굴 깊은 곳에", "성소가 있다.", " ", "무겁다"])
     );
 }
 
@@ -2499,16 +2638,7 @@ fn a_copy_never_replaces_anything_nor_goes_into_its_source() {
     let world = castle();
     let files = outputs(&scan(&world.root), |_, text| Some(loud(text)));
     let refused = |destination: &Path| {
-        let error = translate(
-            &world.root,
-            &files,
-            &[],
-            destination,
-            "en_us",
-            "ko_kr",
-            &|_| (),
-        )
-        .unwrap_err();
+        let error = translate(&world.root, changes(&files, &[]), destination, &|_| ()).unwrap_err();
         assert!(error.starts_with("world-destination:"), "{error}");
     };
     let taken = world.out.join("taken");
@@ -2817,11 +2947,40 @@ fn java_lock_child() {
 
 #[cfg(unix)]
 #[test]
-fn a_world_open_in_minecraft_is_neither_read_nor_copied() {
-    use std::io::{BufRead, BufReader};
+fn a_world_open_in_minecraft_is_copied_as_it_lies_there_and_never_changed() {
+    use std::fs::File;
+    use std::io::{BufRead, BufReader, Seek, Write};
     use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    const LEDGER: &str = "data/ledger.bin";
+    const PAGE: usize = 4096;
     let world = castle();
-    let files = outputs(&scan(&world.root), |_, _| None);
+    world.file(LEDGER, vec![0; 256 * PAGE]);
+    // All that the game leaves alone meanwhile.
+    let quiet = |folder: &Path| {
+        let mut files = files_below(folder);
+        files.retain(|(name, _)| ![LEDGER, "session.lock"].contains(&name.as_str()));
+        files
+    };
+    let found = scan(&world.root);
+    let files = outputs(&found, |_, text| Some(loud(text)));
+    let copy_to = |source: MapSource<'_>, name: &str| {
+        let to = world.out.join(name);
+        translate(source, changes(&files, &[]), &to, &|_| ()).unwrap();
+        to
+    };
+    let closed = copy_to((&world.root).into(), "closed");
+    let job = tempfile::tempdir().unwrap();
+    let to = InPlace {
+        job: job.path(),
+        pack: None,
+        added: None,
+        now_ms: 1,
+    };
+    let put_in = || overwrite((&world.root).into(), changes(&files, &[]), to, &|_| ());
+    put_in().unwrap();
+    let before = quiet(&world.root);
+    assert_eq!(is_open(&world.root), Some(false));
     let mut child = Command::new(std::env::current_exe().unwrap())
         .args(["--exact", "world::tests::java_lock_child", "--nocapture"])
         .env("MORU_TEST_WORLD_LOCK", world.root.join("session.lock"))
@@ -2836,22 +2995,57 @@ fn a_world_open_in_minecraft_is_neither_read_nor_copied() {
         .take(10)
         .any(|line| line.unwrap().contains("MORU_TEST_LOCK_READY"));
     assert!(ready);
-    let error = Scanner::new("en_us", "ko_kr", &[])
-        .scan(&world.root)
-        .unwrap_err();
-    assert!(error.0.starts_with("world-open:"), "{error}");
-    let error = translate(
-        &world.root,
-        &files,
-        &[],
-        &world.out.join("copy"),
-        "en_us",
-        "ko_kr",
-        &|_| (),
-    )
-    .unwrap_err();
+    assert_eq!(is_open(&world.root), Some(true));
+    let scanner = Scanner::new("en_us", "ko_kr", &[]).with_map_job(Some(job.path()));
+    assert_eq!(rows(&scanner.scan(&world.root).unwrap()), rows(&found));
+
+    // The game writes one day after the other over the ledger, page by page.
+    let ledger = File::options()
+        .write(true)
+        .open(world.root.join(LEDGER))
+        .unwrap();
+    let play = |mut ledger: File| {
+        let until = Instant::now() + Duration::from_millis(300);
+        let mut day = 0_u8;
+        while Instant::now() < until {
+            day = day.wrapping_add(1);
+            ledger.rewind().unwrap();
+            for _ in 0..256 {
+                ledger.write_all(&[day; PAGE]).unwrap();
+            }
+        }
+    };
+    let source = MapSource {
+        save: &world.root,
+        pack: None,
+        job: Some(job.path()),
+    };
+    let copy = std::thread::scope(|scope| {
+        scope.spawn(|| play(ledger));
+        copy_to(source, "copy")
+    });
+    assert!(quiet(&copy) == quiet(&closed));
+    let ledger = std::fs::read(copy.join(LEDGER)).unwrap();
+    let (first, last) = (ledger[0], ledger[ledger.len() - 1]);
+    let is_next = |two: &[u8]| two[0] == two[1] || two[0] == two[1].wrapping_add(1);
+    assert!(
+        first.wrapping_sub(last) <= 1 && ledger.windows(2).all(is_next),
+        "no two moments are in one file"
+    );
+    let zip = copy_to(source, "copy.zip");
+    assert_eq!(rows(&scan(&zip)), rows(&scan(&closed)));
+
+    let error = put_in().unwrap_err();
     assert!(error.starts_with("world-open:"), "{error}");
+    let undo = || Originals::of(job.path()).undo(IfChanged::Lose).unwrap();
+    assert_eq!(undo(), MapUndo::Open);
+    assert!(quiet(&world.root) == before);
     drop(child.stdin.take());
     assert!(child.wait().unwrap().success());
-    assert!(std::fs::read_dir(&world.out).unwrap().next().is_none());
+    assert_eq!(is_open(&world.root), Some(false));
+    assert_eq!(undo(), MapUndo::Undone { kept: 0 });
+    assert_eq!(rows(&scan(&world.root)), rows(&found));
+    let left = std::fs::read_dir(&world.out).unwrap();
+    let left: BTreeSet<_> = left.map(|entry| entry.unwrap().file_name()).collect();
+    assert_eq!(left, ["closed", "copy", "copy.zip"].map(Into::into).into());
 }

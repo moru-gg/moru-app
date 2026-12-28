@@ -1,0 +1,101 @@
+{
+  "can_sign_in": true,
+  "players": [
+    {
+      "id": "mc-1",
+      "name": "AnvilWalker",
+      "head": "skins/anvil.png",
+      "in_use": true
+    },
+    {
+      "id": "mc-2",
+      "name": "OakBuilder",
+      "head": "skins/oak.png",
+      "in_use": false
+    },
+    {
+      "id": "mc-3",
+      "name": "RedstoneAlt",
+      "head": "skins/redstone.png",
+      "in_use": false,
+      "signed_out": "invalid_grant"
+    }
+  ],
+  "moru": {
+    "handle": "maru_tr"
+  },
+  "ais": [
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "maker": "OpenAI",
+      "kind": "plan",
+      "model": "GPT-6 Luna",
+      "takesCode": true
+    },
+    {
+      "id": "claude",
+      "name": "Claude",
+      "maker": "Anthropic",
+      "kind": "plan",
+      "model": "Claude Haiku 5.5"
+    },
+    {
+      "id": "google",
+      "name": "Google Gemini",
+      "maker": "Google",
+      "kind": "key",
+      "model": "Gemini 3.5 Flash Lite"
+    },
+    {
+      "id": "anthropic",
+      "name": "Claude",
+      "maker": "Anthropic",
+      "kind": "key",
+      "model": "Claude Haiku 5.5"
+    },
+    {
+      "id": "openai",
+      "name": "OpenAI",
+      "maker": "OpenAI",
+      "kind": "key",
+      "model": "GPT-6 Luna"
+    },
+    {
+      "id": "openrouter",
+      "name": "OpenRouter",
+      "maker": "OpenRouter",
+      "kind": "key",
+      "model": "DeepSeek V4 Flash"
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "maker": "DeepSeek",
+      "kind": "key",
+      "model": "DeepSeek V4 Flash"
+    },
+    {
+      "id": "custom",
+      "name": "OpenAI",
+      "maker": "OpenAI",
+      "kind": "server"
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "maker": "Ollama",
+      "kind": "local",
+      "model": "qwen3:14b",
+      "stands": "ready"
+    },
+    {
+      "id": "lm-studio",
+      "name": "LM Studio",
+      "maker": "LM Studio",
+      "kind": "local",
+      "model": "Qwen3 8B",
+      "stands": "ready"
+    }
+  ]
+}

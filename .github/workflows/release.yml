@@ -1,71 +1,92 @@
 name: Release
 
-# A v2 (or later) tag builds the desktop app for Windows (NSIS, x64) and
-# macOS (Apple silicon, Intel), signs the updater packages and uploads them to
-# a draft GitHub Release, installs and starts them (try.yml). Publishing the
-# draft stays a person's step, once those pictures look right: the app
-# finds updates through moru.gg's /api/app/latest.json, which reads published
-# releases only. A tag with a prerelease suffix (v2.0.0-beta.1) makes a
-# prerelease: GitHub keeps the last full release as latest, and the feed
-# offers it only to installs that are prereleases themselves. v1 tags build
-# with the workflow at their own commit.
+# A tag builds moru (desktop/) for Windows, installs and starts it on a clean
+# computer (try.yml), signs what installed ones update themselves with, and
+# puts it all into a draft GitHub Release. Publishing the draft stays a
+# person's step, once the pictures of those starts look right: installed apps
+# find updates through moru.gg's /api/app/latest.json, which reads published
+# releases only, and answers with the systems a release has files for. A tag
+# with a prerelease suffix (v3.0.0-beta.1) makes a prerelease: GitHub keeps the
+# last full release as latest, and the feed offers it only to installs that are
+# prereleases themselves. Older versions build with the workflow at their own
+# commit.
+#
+# A push to a branch release/<version> does the same without the last job, to
+# see whether it goes through. It needs no secret and may write nothing here,
+# and the program it makes looks for no updates and shares nothing.
 #
 # 1.x apps update from GitHub's latest release, so v1.6.0, which only points
-# them to moru 2, stays latest: publish 2.x releases with --latest=false.
+# them to moru 2, stays latest: publish later releases with --latest=false.
+#
+# moru 2 installs these by itself, so names, folder, program name and key are
+# still those of moru 2 (desktop/installer/).
 #
 # One-time setup, repository Settings > Secrets and variables > Actions:
 #   secret   TAURI_SIGNING_PRIVATE_KEY           the private key `tauri signer generate` wrote
 #   secret   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password
-#   variable MORU_UPDATER_PUBKEY                 the matching .pub file's text; written into
-#                                                app/src-tauri/tauri.release.conf.json here
-# Without them the build fails rather than ship an update no app can verify.
+#   variable MORU_UPDATER_PUBKEY                 the matching .pub file's text; goes into the program
+# Without them a tag fails rather than ship an update no app can verify.
+#
+# moru brings Mangchi, the mod that shows translations in the game, as its own
+# release has it. desktop/mangchi.sha256 says which one: it is the file that lies
+# beside the jar there. Before tagging, fetch that of the newest version:
+#   version=0.1.0
+#   curl -fsSLo desktop/mangchi.sha256 \
+#     https://github.com/moru-gg/mangchi/releases/download/v$version/mangchi-$version.jar.sha256
+# With an older one, another jar or none, a tag builds nothing.
 
 on:
   push:
     tags:
-      - "v[2-9].*"
+      - "v[3-9].*"
       - "v[1-9][0-9]+.*"
+    branches:
+      - "release/**"
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  # Nobody has seen moru 3 on a Mac yet. `true` builds it for them, too, and
+  # try.yml tries whatever there is.
+  MAC: "false"
 
 jobs:
-  # Matrix jobs uploading to a release that doesn't exist yet would race to
-  # create it; make the draft once up front.
-  draft:
+  systems:
     runs-on: ubuntu-latest
+    outputs:
+      systems: ${{ steps.systems.outputs.systems }}
     steps:
-      - name: Ensure a draft release exists for the tag
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Choose the systems
+        id: systems
         run: |
-          if ! gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            prerelease=()
-            if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
-            gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" \
-              --draft "${prerelease[@]}" --title "${GITHUB_REF_NAME#v}" --notes ""
+          systems='{"os": "windows-latest", "target": "x86_64-pc-windows-msvc", "arch": "x64"}'
+          if [ "$MAC" = true ]; then
+            systems+=', {"os": "macos-latest", "target": "aarch64-apple-darwin", "arch": "aarch64"}'
+            systems+=', {"os": "macos-latest", "target": "x86_64-apple-darwin", "arch": "x64"}'
           fi
-          draft=$(gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)
-          if [ "$draft" != "true" ]; then
-            echo "::error::$GITHUB_REF_NAME is already published; tag a new version instead."
+          echo "systems=[$systems]" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+      - name: Check that it brings the newest Mangchi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_REF_TYPE" != tag ] && ! [ -e desktop/mangchi.sha256 ]; then
+            echo "::warning::desktop/mangchi.sha256 isn't there: this moru is made without Mangchi"
+            exit
+          fi
+          newest=$(gh release view -R moru-gg/mangchi --json tagName -q .tagName)
+          if [ "$(cut -d ' ' -f 3 desktop/mangchi.sha256)" != "mangchi-${newest#v}.jar" ]; then
+            echo "::error::desktop/mangchi.sha256 isn't that of Mangchi ${newest#v}; release.yml says at the top how to fetch it"
             exit 1
           fi
 
   build:
-    needs: draft
+    needs: systems
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            arch: x64
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            arch: aarch64
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            arch: x64
+        include: ${{ fromJSON(needs.systems.outputs.systems) }}
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -73,33 +94,19 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check the tag against the app version
+      - name: Check the name of the tag or branch against the versions
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          workspace=$(sed -n '/^\[workspace\.package\]/,/^\[/ s/^version = "\(.*\)"$/\1/p' Cargo.toml)
-          crate=$(sed -n '/^\[package\]/,/^\[/ s/^version = "\(.*\)"$/\1/p' app/src-tauri/Cargo.toml)
-          tauri=$(jq -r .version app/src-tauri/tauri.conf.json)
-          ui=$(jq -r .version app/package.json)
-          echo "tag=$tag workspace=$workspace crate=$crate tauri=$tauri ui=$ui"
-          for version in "$workspace" "$crate" "$tauri" "$ui"; do
-            if [ "$version" != "$tag" ]; then
-              echo "::error::version mismatch: run scripts/bump-version.sh $tag before tagging"
+          wanted="${GITHUB_REF_NAME#v}"
+          wanted="${wanted#release/}"
+          version() { sed -n '/^\[\(workspace\.\)\{0,1\}package\]/,/^\[/ s/^version = "\(.*\)"$/\1/p' "$1"; }
+          for file in Cargo.toml app/src-tauri/Cargo.toml desktop/Cargo.toml; do
+            echo "$file: $(version $file)"
+            if [ "$(version $file)" != "$wanted" ]; then
+              echo "::error::$file: run scripts/bump-version.sh $wanted first"
               exit 1
             fi
           done
-
-      - name: Write the updater public key
-        env:
-          MORU_UPDATER_PUBKEY: ${{ vars.MORU_UPDATER_PUBKEY }}
-        run: |
-          key=$(printf '%s' "$MORU_UPDATER_PUBKEY" | tr -d '[:space:]')
-          if [ -z "$key" ]; then
-            echo "::error::Set the MORU_UPDATER_PUBKEY repository variable."
-            exit 1
-          fi
-          config=app/src-tauri/tauri.release.conf.json
-          jq --arg key "$key" '.plugins.updater.pubkey = $key' "$config" > "$RUNNER_TEMP/release.conf.json"
-          mv "$RUNNER_TEMP/release.conf.json" "$config"
+          echo "VERSION=$wanted" >> "$GITHUB_ENV"
 
       - name: Install Rust (rust-toolchain.toml)
         run: |
@@ -107,69 +114,123 @@ jobs:
           rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
-          workspaces: app/src-tauri -> target
+          workspaces: desktop
           key: ${{ matrix.target }}
-      - uses: oven-sh/setup-bun@v2
-
-      - name: Build, sign and bundle
-        working-directory: app
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # No Apple Developer ID yet: the macOS app is ad-hoc signed.
-          APPLE_SIGNING_IDENTITY: "-"
+      - name: Install NSIS
+        if: runner.os == 'Windows'
         run: |
-          bun install --frozen-lockfile
-          bunx tauri build --target ${{ matrix.target }} --config src-tauri/tauri.release.conf.json 2>&1 \
-            | tee "$RUNNER_TEMP/build.log"
-          # The CLI only warns when the signing key and the embedded public key
-          # differ; the app would then reject every later update.
-          if grep -q "does not match the public key" "$RUNNER_TEMP/build.log"; then
-            echo "::error::TAURI_SIGNING_PRIVATE_KEY does not match MORU_UPDATER_PUBKEY."
+          choco install nsis --yes --no-progress
+          echo 'C:\Program Files (x86)\NSIS' >> "$GITHUB_PATH"
+
+      - name: Fetch Mangchi
+        run: |
+          # The first job has said whether it may be missing.
+          if ! [ -e desktop/mangchi.sha256 ]; then exit; fi
+          # Git writes the end of the line its own way on Windows.
+          read -r sum jar < <(tr -d '\r' < desktop/mangchi.sha256)
+          version=${jar#mangchi-} version=${version%.jar}
+          release=https://github.com/moru-gg/mangchi/releases/download/v$version
+          curl -fsSL --retry 3 -O "$release/$jar"
+          if [ "$(openssl dgst -sha256 -r "$jar" | cut -c1-64)" != "$sum" ]; then
+            echo "::error::$jar isn't the one that desktop/mangchi.sha256 is of"
             exit 1
           fi
+          # Beside it the mod says what it is released for. moru offers it by a list of its own.
+          curl -fsSL --retry 3 -O "$release/mangchi-$version.json"
+          jq -r '.games | to_entries[] | "\(.key) \(.value | join(" "))"' "mangchi-$version.json" |
+            diff --strip-trailing-cr - crates/moru-core/src/mangchi/games.txt || {
+            echo "::error::crates/moru-core/src/mangchi/games.txt isn't what $jar is released for"
+            exit 1
+          }
+          jar=$(pwd)/$jar
+          if [ "$RUNNER_OS" = Windows ]; then jar=$(cygpath -w "$jar"); fi
+          echo "MORU_MANGCHI=$jar" >> "$GITHUB_ENV"
+
+      - name: Build
+        working-directory: desktop
+        env:
+          # Only what people get looks for updates, and may upload to moru.gg.
+          MORU_UPDATER_PUBKEY: ${{ github.ref_type == 'tag' && vars.MORU_UPDATER_PUBKEY || '' }}
+          MORU_UPLOADS_TO: ${{ github.ref_type == 'tag' && 'moru.gg' || '' }}
+          # What GPUI needs, and Info.plist says.
+          MACOSX_DEPLOYMENT_TARGET: "12.0"
+          # A new Windows doesn't have Microsoft's runtime library.
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -Ctarget-feature=+crt-static
+        run: |
+          if [ "$GITHUB_REF_TYPE" = tag ]; then : "${MORU_UPDATER_PUBKEY:?set this repository variable}"; fi
+          cargo build --locked --release -p moru-window --target ${{ matrix.target }}
 
       # The update feed finds each platform's package by these names.
-      - name: Upload to the draft release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Make the installers
+        working-directory: desktop
         run: |
-          shopt -s nullglob
-          version="${GITHUB_REF_NAME#v}"
-          arch=${{ matrix.arch }}
-          bundle="app/src-tauri/target/${{ matrix.target }}/release/bundle"
           out="$RUNNER_TEMP/assets"
           mkdir -p "$out"
-          # Copy the one file a pattern matches under its published name.
-          publish() {
-            # shellcheck disable=SC2206 # the pattern is meant to expand
-            local found=($1)
-            if [ "${#found[@]}" -ne 1 ]; then
-              echo "::error::expected one file for $1, found ${#found[@]}"
-              exit 1
-            fi
-            cp "${found[0]}" "$out/$2"
-          }
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            publish "$bundle/nsis/*-setup.exe" "moru_${version}_${arch}-setup.exe"
-            publish "$bundle/nsis/*-setup.exe.sig" "moru_${version}_${arch}-setup.exe.sig"
+          name="$out/moru_${VERSION}_${{ matrix.arch }}"
+          program="target/${{ matrix.target }}/release/moru"
+          if [ "$RUNNER_OS" = Windows ]; then
+            installer/build.sh "$program.exe" "$VERSION" "$name-setup.exe"
           else
-            publish "$bundle/macos/*.app.tar.gz" "moru_${version}_${arch}.app.tar.gz"
-            publish "$bundle/macos/*.app.tar.gz.sig" "moru_${version}_${arch}.app.tar.gz.sig"
-            publish "$bundle/dmg/*.dmg" "moru_${version}_${arch}.dmg"
+            installer/bundle.sh "$program" "$VERSION" "$name"
           fi
           ls -l "$out"
-          # Never onto a published release: installed apps already trust its
-          # files, and it may have been published while this built.
-          draft=$(gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --json isDraft -q .isDraft)
-          if [ "$draft" != "true" ]; then
-            echo "::error::$GITHUB_REF_NAME is already published; nothing was uploaded."
-            exit 1
-          fi
-          gh release upload "$GITHUB_REF_NAME" "$out"/* --clobber -R "$GITHUB_REPOSITORY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moru-${{ matrix.target }}
+          path: ${{ runner.temp }}/assets
+          if-no-files-found: error
 
   try:
     needs: build
     uses: ./.github/workflows/try.yml
-    with:
-      tag: ${{ github.ref_name }}
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [build, try]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: moru-*
+          merge-multiple: true
+          path: assets
+
+      - name: Sign what the updater fetches
+        working-directory: assets
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          MORU_UPDATER_PUBKEY: ${{ vars.MORU_UPDATER_PUBKEY }}
+        run: |
+          # The number of a key is in its public half and in each signature.
+          key() { base64 -d | sed -n 2p | base64 -d | head -c 10 | tail -c 8 | od -An -tx1; }
+          shopt -s nullglob
+          for package in ./*-setup.exe ./*.app.tar.gz; do
+            # moru 2 and 3 take a package only as the version it was signed as.
+            bunx @tauri-apps/cli@2.12.6 signer sign --app-version "${GITHUB_REF_NAME#v}" "$package" > /dev/null
+            if [ "$(printf '%s' "$MORU_UPDATER_PUBKEY" | key)" != "$(key < "$package.sig")" ]; then
+              echo "::error::TAURI_SIGNING_PRIVATE_KEY does not match MORU_UPDATER_PUBKEY."
+              exit 1
+            fi
+          done
+          ls -l
+
+      - name: Put it into a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          kind=(--prerelease=false --notes "")
+          # People read there what a beta is, and how to go back.
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then kind=(--prerelease --notes-file desktop/installer/beta.md); fi
+          case $(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft 2>/dev/null) in
+            true) gh release delete "$GITHUB_REF_NAME" --yes ;;
+            # Installed apps already trust its files.
+            false)
+              echo "::error::$GITHUB_REF_NAME is already published; tag a new version instead."
+              exit 1 ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" assets/* --draft --verify-tag "${kind[@]}" --title "${GITHUB_REF_NAME#v}"

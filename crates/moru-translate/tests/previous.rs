@@ -46,7 +46,7 @@ fn scanned() -> Vec<LaneFile> {
     let scan = Scanner::new("en_us", "ko_kr", &[])
         .scan(&fixture())
         .unwrap();
-    lane_files(&scan, None).0
+    lane_files(&scan, None, None).0
 }
 
 fn naming() -> OutputConfig {
@@ -403,50 +403,62 @@ async fn the_exported_lock_says_who_made_each_kept_row() {
     );
 }
 
-/// A lock made before the writer's rule was checked can hold a row it refuses.
-#[test]
-fn an_earlier_row_the_writer_refuses_is_not_kept_and_a_mendable_one_is_mended() {
-    const PAGE: &str = "patchouli_books/drones/en_us/entries/filter.json";
-    let sources = [
-        ("pages[0].text", "Open the $(item)Hatch/$ to leave."),
-        ("pages[1].text", "See the $(item)Portal/$ page."),
-    ];
+/// What a job keeps of an earlier translation of the file at `path`, `source,
+/// earlier text` a row.
+fn kept_of<const ROWS: usize>(path: &str, rows: [(&str, &str); ROWS]) -> [Option<String>; ROWS] {
+    let key = |at: usize| format!("pages[{at}].text");
     let file = LaneFile {
-        path: PAGE.to_owned(),
-        handler: "patchouli".to_owned(),
+        path: path.to_owned(),
+        handler: "guide".to_owned(),
         namespace: "drones".to_owned(),
-        source: sources
-            .map(|(key, text)| (key.to_owned(), text.to_owned()))
-            .into(),
+        source: (0..)
+            .zip(rows)
+            .map(|(at, (source, _))| (key(at), source.to_owned()))
+            .collect(),
         existing: IndexMap::new(),
     };
     let mut lock = Lock::new("en_us", "ko_kr");
-    lock.insert_file(
-        output::file_id(&naming(), PAGE, "drones").unwrap(),
-        b"{}",
-        [
-            (0, "$(item)해치$를 열고 나가세요."),
-            (1, "차원문 쪽을 보세요."),
-        ]
-        .map(|(at, text): (usize, &str)| {
-            let (key, source) = sources[at];
-            (
-                key.to_owned(),
-                LockEntry::new(source, text, Origin::Model, None),
-            )
-        }),
-    );
+    let entries = rows.map(|(source, text)| LockEntry::new(source, text, Origin::Model, None));
+    let id = output::file_id(&naming(), path, "drones").unwrap();
+    lock.insert_file(id, b"{}", (0..).map(key).zip(entries));
     let source = Source {
-        kind: Kind::Job,
+        kind: Kind::Site,
         version: None,
         lock,
     };
     let previous = Previous::decide(&[source], &[file], &naming(), || false).unwrap();
+    std::array::from_fn(|at| Some(previous.row(path, &key(at))?.text.clone()))
+}
+
+/// An older version's translation can hold a row its file's writer refuses
+/// today, or one that nobody could ever read.
+#[test]
+fn an_earlier_row_of_no_use_is_not_kept_and_a_mendable_one_is_mended() {
+    let some = |text: &str| Some(text.to_owned());
     assert_eq!(
-        previous.row(PAGE, "pages[0].text").unwrap().text,
-        "$(item)해치/$를 열고 나가세요."
+        kept_of(
+            "patchouli_books/drones/en_us/entries/filter.json",
+            [
+                (
+                    "Open the $(item)Hatch/$ to leave.",
+                    "$(item)해치$를 열고 나가세요."
+                ),
+                ("See the $(item)Portal/$ page.", "차원문 쪽을 보세요."),
+                ("Silent drones", "사일ენტ 드론"),
+            ]
+        ),
+        [some("$(item)해치/$를 열고 나가세요."), None, None]
     );
-    assert!(previous.row(PAGE, "pages[1].text").is_none());
+    assert_eq!(
+        kept_of(
+            "mods/drones.jar!/assets/drones/ae2guide/hatch.md",
+            [(
+                "**Use Item (right click)** opens it.",
+                "**아이템 사용 (우클릭)**을 하면 열립니다."
+            )]
+        ),
+        [some("**아이템 사용** (우클릭)을 하면 열립니다.")]
+    );
 }
 
 // --- renderings the job already has anchor ---------------------------------------

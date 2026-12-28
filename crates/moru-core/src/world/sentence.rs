@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::text::{
@@ -75,7 +75,7 @@ fn is_file(id: &str) -> bool {
     id.contains(['_', '/'])
 }
 
-fn marks_of(source: &str) -> &'static Regex {
+pub(super) fn marks_of(source: &str) -> &'static Regex {
     if OTHER.is_match(source) {
         &OTHER
     } else {
@@ -86,6 +86,44 @@ fn marks_of(source: &str) -> &'static Regex {
 /// A row's text without its marks.
 pub(super) fn visible(text: &str) -> Cow<'_, str> {
     marks_of(text).replace_all(text, "")
+}
+
+/// `source` with its marks counted as `now` counts them, a row that was made
+/// of its translation `text`: the pieces are where that has them by now.
+pub(super) fn remarked(source: &str, text: &str, now: &str) -> String {
+    let first = |marks: &Regex| match std::ptr::eq(marks, &*OTHER) {
+        true => "<_1>",
+        false => "<1>",
+    };
+    // The first piece has no mark while it comes first.
+    let whole = |text: &str| -> String {
+        let marks = marks_of(text);
+        let begins = marks.find(text).is_some_and(|mark| {
+            let is_value = mark.as_str().starts_with('%') || mark.as_str().contains("value");
+            mark.start() == 0 && !is_value
+        });
+        if begins {
+            text.to_owned()
+        } else {
+            first(marks).to_owned() + text
+        }
+    };
+    let (source, text, now) = (whole(source), whole(text), whole(now));
+    let marks = |text: &str| -> Vec<String> {
+        let found = marks_of(text).find_iter(text);
+        found.map(|mark| mark.as_str().to_owned()).collect()
+    };
+    let (said, now) = (marks(&text), marks(&now));
+    let own = marks_of(&source);
+    let remarked = match said.len() == now.len() {
+        true => own.replace_all(&source, |mark: &Captures<'_>| {
+            let at = said.iter().position(|said| *said == mark[0]);
+            at.map_or(&mark[0], |at| now[at].as_str()).to_owned()
+        }),
+        false => source.as_str().into(),
+    };
+    let unmarked = remarked.strip_prefix(first(own));
+    unmarked.unwrap_or(&remarked).to_owned()
 }
 
 /// A text of a unit: a message, one paragraph of it, or all the lines of a
@@ -815,11 +853,6 @@ impl Sentence {
             said: None,
             form: Form::Lines(lines),
         }
-    }
-
-    /// Whether there is something to translate.
-    pub fn worded(&self) -> bool {
-        worded(&visible(&self.text))
     }
 
     /// Whether a translation could want its pieces in another order, or words

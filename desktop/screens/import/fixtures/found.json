@@ -1,0 +1,44 @@
+[
+  {
+    "name": "CurseForge",
+    "packs": [
+      { "id": "CurseForge/cobbleverse", "name": "COBBLEVERSE", "minecraft": "1.21.1", "loader": "Fabric" },
+      { "id": "CurseForge/craft-to-exile-2", "name": "Craft to Exile 2", "minecraft": "1.20.1", "loader": "Forge" },
+      { "id": "CurseForge/all-the-mods-10", "name": "All the Mods 10", "minecraft": "1.21.1", "loader": "NeoForge" },
+      { "id": "CurseForge/zombie-invade-100-days", "name": "Zombie Invade 100 Days", "minecraft": "1.20.1", "loader": "Forge" },
+      { "id": "CurseForge/better-mc-fabric-bmc2", "name": "Better MC [FABRIC] BMC2", "minecraft": "1.20.1", "loader": "Fabric" },
+      { "id": "CurseForge/sodiumplus", "name": "Sodium Plus", "minecraft": "26.3", "loader": "Fabric" },
+      { "id": "CurseForge/the-pixelmon-modpack", "name": "The Pixelmon Modpack", "minecraft": "1.21.1", "loader": "NeoForge" },
+      { "id": "CurseForge/better-mc-forge-bmc4", "name": "Better MC [FORGE] BMC4", "minecraft": "1.20.1", "loader": "Forge" },
+      { "id": "CurseForge/skyblock-enhanced", "name": "SkyBlock Enhanced (Hypixel)", "minecraft": "26.3", "loader": "Fabric" },
+      { "id": "CurseForge/cave-horror-project-modpack", "name": "Cave Horror Project 1", "minecraft": "1.20.1", "loader": "Forge" },
+      { "id": "CurseForge/fps", "name": "FPS Modpack", "minecraft": "26.4", "loader": "Fabric" },
+      { "id": "CurseForge/cobblemondelta", "name": "Cobblemon Delta", "minecraft": "1.21.1", "loader": "Fabric" },
+      { "id": "CurseForge/create_plus", "name": "Create+", "minecraft": "1.21.1", "loader": "NeoForge" },
+      { "id": "CurseForge/remarkably", "name": "Remarkably Optimized", "minecraft": "26.4.1", "loader": "Fabric" },
+      { "id": "CurseForge/aged", "name": "Aged", "minecraft": "1.21.1", "loader": "Fabric" },
+      { "id": "CurseForge/pokemon-elysium", "name": "Pokemon Elysium", "minecraft": "1.20.1", "loader": "Fabric" },
+      { "id": "CurseForge/ardacraft", "name": "ArdaCraft", "minecraft": "1.20.1", "loader": "Fabric" },
+      { "id": "CurseForge/realisticcraft", "name": "RealisticCraft", "minecraft": "1.21.11", "loader": "Fabric" }
+    ]
+  },
+  {
+    "name": "Prism Launcher",
+    "packs": [
+      { "id": "Prism Launcher/cobblemon-fabric", "name": "Cobblemon Official", "minecraft": "1.21.1", "loader": "Fabric" },
+      { "id": "Prism Launcher/optifabric-modpack", "name": "OptiFabric", "minecraft": "26.4.1", "loader": "Fabric" },
+      { "id": "Prism Launcher/skyblocker-modpack", "name": "Skyblocker Modpack - Hypixel Skyblock", "minecraft": "26.3", "loader": "Fabric" }
+    ]
+  },
+  {
+    "name": "Modrinth App",
+    "packs": [
+      { "id": "Modrinth App/prominence-2-fabric", "name": "Prominence II", "minecraft": "1.20.1", "loader": "Fabric" },
+      { "id": "Modrinth App/fabulously-optimized", "name": "Fabulously Optimized", "minecraft": "26.4.1", "loader": "Fabric" },
+      { "id": "Modrinth App/vanilla-perfected", "name": "Vanilla Perfected", "minecraft": "26.3", "loader": "Fabric" },
+      { "id": "Modrinth App/slimes-adventure", "name": "Slimes Adventure", "minecraft": "1.21.1", "loader": "Fabric" },
+      { "id": "Modrinth App/fresh-smooth", "name": "Fresh & Smooth", "minecraft": "26.3", "loader": "Fabric" },
+      { "id": "Modrinth App/landscapes-reimagined-genesis", "name": "Landscapes Reimagined Genesis", "minecraft": "1.20.1", "loader": "Fabric" }
+    ]
+  }
+]

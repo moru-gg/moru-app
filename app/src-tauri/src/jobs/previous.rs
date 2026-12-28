@@ -1,8 +1,9 @@
 //! Where a job's previous-version translation comes from
 //! ([`moru_translate::previous`]), tried in this order: a finished job of
-//! this app for another version of the pack, the newest moru.gg translation
-//! of an older version, and, when neither has a lock, an older version's
-//! folder with its translation installed — how v1 compared old and new.
+//! this app for another version of the pack, or for a part of this one, the
+//! newest moru.gg translation of an older version, and, when neither has a
+//! lock, an older version's folder with its translation installed — how v1
+//! compared old and new.
 
 use std::cmp::Reverse;
 use std::fs;
@@ -15,15 +16,16 @@ use moru_core::glossary::LangPair;
 use moru_core::lock::{self, Lock};
 use moru_core::scanner::ScanProgress;
 use moru_translate::previous::{self, Kind, Previous, Source, Taken};
-use moru_translate::{JobControl, JobDir, JobRecord, JobState, LaneFile};
-use moru_web_client::{CancellationToken, WebClient};
+use moru_translate::scope::Unit;
+use moru_translate::{JobControl, JobDir, JobRecord, JobState, LaneFile, Scope};
+use moru_web_client::CancellationToken;
 use serde::Serialize;
 use tokio::runtime::Handle;
 
 use super::{Scan, ScopePreview};
 use crate::existing::{release, same_release};
 use crate::locations::identity::{PackIdentity, pack_identity, version};
-use crate::{InstanceMetadata, VERSION, Workbench, blocking, canonical_dir, path_text, safe_id};
+use crate::{InstanceMetadata, Workbench, blocking, canonical_dir, path_text, safe_id};
 
 #[cfg(test)]
 mod tests;
@@ -35,15 +37,28 @@ const LOCK_KEPT: Duration = Duration::from_secs(600);
 
 static LAST_LOCK: Mutex<Option<(String, Instant, Lock)>> = Mutex::new(None);
 
+/// Who wants an earlier translation.
+#[derive(Clone, Copy)]
+pub(super) struct Asking<'a> {
+    /// A job is never its own source.
+    pub(super) job: Option<&'a str>,
+    /// What the new translation leaves out.
+    pub(super) scope: &'a Scope,
+}
+
 /// What the start page says about an earlier translation.
 #[derive(Debug, Serialize)]
 pub struct PreviousPreview {
     /// Lines kept from it.
-    pub(super) reused: usize,
+    pub reused: usize,
     /// Lines still for the model.
-    pub(super) translate: usize,
+    pub translate: usize,
     /// Where the kept lines come from, in the order tried.
-    pub(super) sources: Vec<Taken>,
+    pub sources: Vec<Taken>,
+    /// The pack by mod and kind without them, whatever is left out. Empty
+    /// where they were known already.
+    #[serde(skip)]
+    pub units: Vec<Unit>,
 }
 
 impl Scan {
@@ -87,10 +102,15 @@ impl Workbench {
         }
         let this = self.clone();
         blocking(move || {
+            let scope = this.kept_scope(&selection.path);
+            let asking = Asking {
+                job: None,
+                scope: &scope,
+            };
             let Some(sources) = this.previous_sources(
                 &selection.path,
                 &pair,
-                None,
+                asking,
                 &Handle::current(),
                 None,
                 &|_| {},
@@ -102,6 +122,34 @@ impl Workbench {
                 return Ok(None);
             }
             this.preview_previous(&selection.path, &pair, &sources)
+        })
+        .await
+    }
+
+    /// The same with only what this app has translated of the pack itself,
+    /// which is here at once.
+    pub async fn translated_here(
+        &self,
+        source: String,
+        target: String,
+    ) -> Result<Option<ScopePreview>, String> {
+        let pair = super::pair(source, target)?;
+        let selection = self.selection()?;
+        if selection.is_example || !self.settings().translation.reuse_previous {
+            return Ok(None);
+        }
+        let this = self.clone();
+        blocking(move || {
+            let scope = this.kept_scope(&selection.path);
+            let asking = Asking {
+                job: None,
+                scope: &scope,
+            };
+            let pack = pack_identity(&selection.path);
+            match this.job_source(&selection.path, &pair, &pack, asking) {
+                Some(source) => this.preview_previous(&selection.path, &pair, &[source]),
+                None => Ok(None),
+            }
         })
         .await
     }
@@ -138,13 +186,12 @@ impl Workbench {
     }
 
     /// The earlier translations of the pack in `folder`, in the order they
-    /// are tried; `asking` is the job that wants them, never its own source.
-    /// `None` once `control` stops the job.
+    /// are tried. `None` once `control` stops the job.
     pub(super) fn previous_sources(
         &self,
         folder: &Path,
         pair: &LangPair,
-        asking: Option<&str>,
+        asking: Asking<'_>,
         runtime: &Handle,
         control: Option<&JobControl>,
         progress: &(dyn Fn(ScanProgress) + Sync),
@@ -174,33 +221,40 @@ impl Workbench {
     }
 
     /// The newest finished job of this app for another version of the pack,
-    /// with the lock its export keeps.
+    /// or for a part of this one, with the lock its export keeps.
     fn job_source(
         &self,
         folder: &Path,
         pair: &LangPair,
         pack: &PackIdentity,
-        asking: Option<&str>,
+        asking: Asking<'_>,
     ) -> Option<Source> {
         let mut jobs = self.jobs_of_pack(folder, pack, |record| {
             record.state == JobState::Completed
-                && Some(record.id.as_str()) != asking
+                && Some(record.id.as_str()) != asking.job
                 && record.source.eq_ignore_ascii_case(&pair.source)
                 && record.target.eq_ignore_ascii_case(&pair.target)
         });
         jobs.sort_by_key(|(job, _)| Reverse(job.record.updated_ms));
         let installed = version(pack.version.as_deref());
+        // The same version again is a new translation, not an update. Unless
+        // more is wanted now than it had then: that was only a part.
+        let mut again = false;
         jobs.into_iter().find_map(|(job, instance)| {
             let made_for = version(instance.as_ref().and_then(|i| i.version.as_deref()));
-            // The same version again is a new translation, not an update.
-            if let (Some(made_for), Some(installed)) = (&made_for, &installed)
-                && same_release(made_for, installed)
-            {
+            let is_same = match (&made_for, &installed) {
+                (Some(made_for), Some(installed)) => Some(same_release(made_for, installed)),
+                _ => None,
+            };
+            let had = job.record.options.scope.clone().unwrap_or_default();
+            let is_part = is_same != Some(false) && !asking.scope.within(&had);
+            again |= is_same == Some(true) && !is_part;
+            if again && is_same == Some(true) {
                 return None;
             }
             let lock = Lock::read(&self.auto_folder(&job)?.join(lock::FILE_NAME)).ok()?;
             Some(Source {
-                kind: Kind::Job,
+                kind: if is_part { Kind::Part } else { Kind::Job },
                 version: made_for,
                 lock,
             })
@@ -236,7 +290,7 @@ impl Workbench {
         if let Some(lock) = remembered(&key) {
             return Some(Some(source(lock)));
         }
-        let Ok(web) = WebClient::new(&origin, VERSION, None) else {
+        let Ok(web) = self.web_client(None) else {
             return Some(None);
         };
         let cancel = CancellationToken::new();

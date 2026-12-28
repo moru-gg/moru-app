@@ -5,9 +5,10 @@ use moru_translate::JobOptions;
 use moru_translate::prompt::{SpeechLevel, TermStyle};
 use serde::{Deserialize, Serialize};
 
-/// Libraries, optimisation mods and author tooling, whose text only the
-/// pack's author reads (v1's list), by the id each one's jar declares.
-const SKIP_MODS: [&str; 10] = [
+/// What 2.2 left out unless somebody said otherwise. Players read some of it
+/// all the time, like what Jade says of a block, and no count came to a
+/// hundred without the rest.
+const SKIPPED_BEFORE: [&str; 10] = [
     "jade",
     "modernfix",
     "craftpresence",
@@ -25,11 +26,13 @@ const MAX_SKIP_MODS: usize = 500;
 pub(crate) const MAX_CONCURRENT: usize = 32;
 const MIN_BATCH_CHARS: usize = 1_000;
 /// The largest 직접 budget, in US dollars.
-pub(crate) const MAX_BUDGET_USD: u32 = 1_000;
+pub const MAX_BUDGET_USD: f64 = 1_000.0;
+/// The smallest: calls are paid in whole cents.
+const MIN_BUDGET_USD: f64 = 0.01;
 
 /// Missing in settings saved by earlier versions; every field falls back to
 /// what jobs used before, so nothing changes until a person moves one.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct TranslationDefaults {
     /// `None`: a local runtime starts low and the limiter grows to the
@@ -50,8 +53,9 @@ pub struct TranslationDefaults {
     pub reuse_previous: bool,
     /// 예산 상한 for a paid job, every run together: `None` (견적만큼) is the
     /// conservative estimate its start confirm shows, a number (직접) that
-    /// many US dollars.
-    pub budget_usd: Option<u32>,
+    /// many US dollars. A person says it in their own currency, so it is
+    /// seldom a whole one.
+    pub budget_usd: Option<f64>,
     /// 느긋하게 · 배치 API: a new job sends its lane calls to the provider's
     /// batch endpoint at the batch price, where the translation model's
     /// route has one. The start row can change it for one job.
@@ -82,13 +86,21 @@ impl Default for TranslationDefaults {
             reuse_previous: true,
             budget_usd: None,
             slow: false,
-            skip_mods: SKIP_MODS.map(str::to_owned).to_vec(),
+            skip_mods: Vec::new(),
             auto_resume: true,
         }
     }
 }
 
 impl TranslationDefaults {
+    /// Whoever still leaves out just what 2.2 did has never chosen that.
+    pub(crate) fn forget_old_skips(&mut self) {
+        let is_old = |id: &String| SKIPPED_BEFORE.contains(&id.as_str());
+        if self.skip_mods.len() == SKIPPED_BEFORE.len() && self.skip_mods.iter().all(is_old) {
+            self.skip_mods.clear();
+        }
+    }
+
     /// Batches and repair passes only go down from the defaults: the
     /// prompts and output budget are sized for them, and the toolbox
     /// refuses to resume a job above them.
@@ -102,7 +114,7 @@ impl TranslationDefaults {
             || self.max_refine > job.max_refine
             || self
                 .budget_usd
-                .is_some_and(|usd| !(1..=MAX_BUDGET_USD).contains(&usd))
+                .is_some_and(|usd| !(MIN_BUDGET_USD..=MAX_BUDGET_USD).contains(&usd))
             || self.skip_mods.len() > MAX_SKIP_MODS
             || self
                 .skip_mods
@@ -171,8 +183,7 @@ mod tests {
                 "use_graph": true, "no_tm": false, "speech_level": "auto", "term_style": "auto",
                 "curate_terms": true, "term_questions": true, "reuse_previous": true,
                 "budget_usd": null, "slow": false,
-                "skip_mods": ["jade", "modernfix", "craftpresence", "kiwi", "clumps", "sodium",
-                    "entityculling", "fancymenu", "chunky", "bookshelf"],
+                "skip_mods": [],
                 "auto_resume": true
             })
         );
@@ -193,7 +204,7 @@ mod tests {
             (options.batch_size, options.max_refine, options.use_graph),
             (30, 2, true)
         );
-        assert_eq!(settings.translation.budget_usd, Some(7));
+        assert_eq!(settings.translation.budget_usd, Some(7.0));
         assert!(options.slow);
         assert!(serde_json::from_value::<Settings>(json!({"translation": {"lanes": 3}})).is_err());
     }
@@ -235,11 +246,11 @@ mod tests {
                 ..valid.clone()
             },
             TranslationDefaults {
-                budget_usd: Some(0),
+                budget_usd: Some(0.0),
                 ..valid.clone()
             },
             TranslationDefaults {
-                budget_usd: Some(MAX_BUDGET_USD + 1),
+                budget_usd: Some(MAX_BUDGET_USD + 1.0),
                 ..valid.clone()
             },
             TranslationDefaults {

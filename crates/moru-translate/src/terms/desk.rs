@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use indexmap::{IndexMap, IndexSet};
 use moru_core::entry::translation_filler;
 use moru_core::glossary::miner::{TermCandidate, clean_text, is_name_value, name_key_prefix};
-use moru_core::glossary::{LangPair, normalize_key_scope};
+use moru_core::glossary::{LangPair, key_scope_covers, normalize_key_scope};
 use moru_core::quality::{Mention, mention, says};
 use tokio::sync::Notify;
 use tokio::time::Instant;
@@ -277,6 +277,8 @@ impl Name {
 /// A mined candidate nobody decided, and the renderings it was read with.
 struct Watch {
     term: String,
+    /// The keys it is this name on; everywhere when empty.
+    scope: Vec<String>,
     renderings: IndexMap<String, Seen>,
 }
 
@@ -292,7 +294,7 @@ impl Watch {
 
     fn detection(&self) -> Detection {
         Detection {
-            key: (self.term.to_lowercase(), Vec::new()),
+            key: (self.term.to_lowercase(), self.scope.clone()),
             term: self.term.clone(),
             reason: Reason::Unresolved,
             renderings: counts(&self.renderings),
@@ -304,7 +306,7 @@ impl Watch {
             sources: HashMap::new(),
             examples: Vec::new(),
             kind: String::new(),
-            scope: Vec::new(),
+            scope: self.scope.clone(),
             ruled: false,
             settle: None,
         }
@@ -450,9 +452,12 @@ impl Desk {
     }
 
     /// Watch mined candidates nobody decided for disagreeing renderings.
-    pub fn watch<'c>(&self, candidates: impl IntoIterator<Item = &'c TermCandidate>) {
+    pub fn watch<'c>(
+        &self,
+        candidates: impl IntoIterator<Item = (&'c TermCandidate, Vec<String>)>,
+    ) {
         let mut state = self.lock();
-        for candidate in candidates {
+        for (candidate, scope) in candidates {
             if state.view.decides(&candidate.term) {
                 continue;
             }
@@ -464,6 +469,7 @@ impl Desk {
                 term,
                 Watch {
                     term: candidate.term.clone(),
+                    scope,
                     renderings: IndexMap::new(),
                 },
             );
@@ -558,6 +564,7 @@ impl Desk {
             };
             if let Some(term) = watched
                 && let Some(watch) = state.watched.get_mut(&term)
+                && key_scope_covers(&watch.scope, row.key)
                 && let Some(rendering) = read_rendering(&watch.term, row, &output)
             {
                 watch

@@ -513,11 +513,7 @@ impl<'a> Evidence<'a> {
     /// The lines that mention it, what explains it and what is named like
     /// it: `: "…" / "…"; explained: "…"`.
     pub fn lines(&self, candidate: &TermCandidate) -> String {
-        let mut line = String::new();
-        for (index, context) in candidate.contexts.iter().enumerate() {
-            line.push_str(if index == 0 { ": " } else { " / " });
-            line.push_str(&format!("\"{context}\""));
-        }
+        let mut line = candidate.shown();
         let term = candidate.term.to_lowercase();
         if let Some(text) = self.keys.get(&term).and_then(|key| self.explained.get(key)) {
             line.push_str(&format!("; explained: \"{text}\""));
@@ -572,6 +568,7 @@ mod tests {
             count: 2,
             from_name_key: true,
             contexts: vec![format!("Find a {term}.")],
+            mods: Vec::new(),
         }
     }
 

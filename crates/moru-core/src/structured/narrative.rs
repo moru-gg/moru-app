@@ -5,7 +5,6 @@ mod select;
 #[cfg(test)]
 mod tests;
 
-use std::borrow::Cow;
 use std::fmt::Write;
 use std::sync::LazyLock;
 
@@ -20,6 +19,12 @@ use crate::placeholder::{self, Kind, ProtectedText};
 
 pub(super) fn extract(handler: Handler, path: &str, bytes: &[u8]) -> Result<Entries, String> {
     let mut entries = Entries::new();
+    if has_titles(path) {
+        for (key, title) in titles(utf8(path, bytes)?) {
+            entries.insert(key.to_owned(), title.to_owned());
+        }
+        return Ok(entries);
+    }
     walk(handler, path, bytes, &mut |id, text| {
         entries.insert(id.to_owned(), text.clone());
     })?;
@@ -32,6 +37,21 @@ pub(super) fn apply(
     bytes: &[u8],
     picks: &mut Picks<'_>,
 ) -> Result<Vec<u8>, String> {
+    if has_titles(path) {
+        let source = utf8(path, bytes)?;
+        let mut written = String::with_capacity(source.len());
+        let mut copied = 0;
+        for (key, title) in titles(source) {
+            if let Some(target) = picks.take(key, title) {
+                let start = title.as_ptr().addr() - source.as_ptr().addr();
+                written.push_str(&source[copied..start]);
+                written.push_str(&target.replace(['\r', '\n'], " "));
+                copied = start + title.len();
+            }
+        }
+        written.push_str(&source[copied..]);
+        return Ok(written.into_bytes());
+    }
     let document = walk(handler, path, bytes, &mut |id, text| {
         if let Some(target) = picks.take(id, text) {
             target.clone_into(text);
@@ -47,7 +67,7 @@ fn walk(
     bytes: &[u8],
     slot: &mut dyn FnMut(&str, &mut String),
 ) -> Result<Object, String> {
-    let mut document = load(path, bytes)?;
+    let mut document = load(handler, path, bytes)?;
     Walk {
         id: String::new(),
         slot,
@@ -57,30 +77,33 @@ fn walk(
     Ok(document)
 }
 
-// The lang parser's comment recovery is not string-aware. Remove only real
-// comments on the recovery path, so links and quoted template data survive.
-static LINE_COMMENTS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?s)("(?:\\.|[^"\\])*")|//[^\r\n]*"#).expect("JSON comment pattern")
-});
+/// Whether it has the titles of a Tinkers' book: `materials=Materials`, one a
+/// line, and notes behind `//`.
+fn has_titles(path: &str) -> bool {
+    path.ends_with("/language.lang")
+}
 
-fn load(path: &str, bytes: &[u8]) -> Result<Object, String> {
-    let content = std::str::from_utf8(bytes).map_err(|error| format!("{path}: {error}"))?;
-    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
-    match serde_json::from_str::<Object>(content) {
-        Ok(document) => Ok(document),
-        Err(error) => {
-            let content = if content.contains("//") {
-                LINE_COMMENTS.replace_all(content, "${1}")
-            } else {
-                Cow::Borrowed(content)
-            };
-            // Do not serialize the lang parser's synthetic `_root` wrapper.
-            if !content.trim_start().starts_with('{') {
-                return Err(format!("{path}: expected a JSON object: {error}"));
-            }
-            json::load_json_content(&content)
-                .map_err(|error| format!("{path}: invalid JSON: {error}"))
+fn titles(source: &str) -> impl Iterator<Item = (&str, &str)> {
+    source
+        .lines()
+        .filter(|line| !line.starts_with("//"))
+        .filter_map(|line| line.split_once('='))
+        .filter(|(_, title)| Text::Prose.accepts(title))
+}
+
+fn utf8<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str, String> {
+    std::str::from_utf8(bytes).map_err(|error| format!("{path}: {error}"))
+}
+
+fn load(handler: Handler, path: &str, bytes: &[u8]) -> Result<Object, String> {
+    match json::read(utf8(path, bytes)?) {
+        Ok(Value::Object(document)) => Ok(document),
+        // The pages of a chapter by name, or how a quest book can look.
+        Ok(Value::Array(_)) if matches!(handler, Handler::TConstruct | Handler::BetterQuesting) => {
+            Ok(Object::new())
         }
+        Ok(_) => Err(format!("{path}: expected a JSON object")),
+        Err(error) => Err(format!("{path}: invalid JSON: {error}")),
     }
 }
 

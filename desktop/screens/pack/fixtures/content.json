@@ -1,0 +1,7435 @@
+{
+ "mods": [
+  {
+   "id": "mmorpg",
+   "name": "Mine and Slash",
+   "version": "6.4.13",
+   "author": {
+    "ko": "mcrobertx22",
+    "en": "mcrobertx22"
+   },
+   "size_kb": 8856,
+   "enabled": true,
+   "words": {
+    "translated": 98
+   },
+   "icon": null,
+   "needed_by": [
+    "Mine and Slash Compatibility",
+    "Mine and Slash Training Dummy",
+    "Mine and Meals"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "farmersdelight",
+   "name": "Farmer's Delight",
+   "version": "1.20.1-1.3.4",
+   "author": {
+    "ko": "vectorwing",
+    "en": "vectorwing"
+   },
+   "size_kb": 3233,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/mr_proj_farmers-delight.png",
+   "needed_by": [
+    "Brewin' And Chewin'",
+    "Corn Delight",
+    "Crabber's Delight",
+    "Cuisine Delight",
+    "Ender's Delight",
+    "Farmer's Respite",
+    "Nether's Delight",
+    "Ocean's Delight"
+   ],
+   "update": "1.20.1-1.3.6",
+   "problem": null,
+   "note": null,
+   "mine": true
+  },
+  {
+   "id": "emi",
+   "name": "EMI",
+   "version": "1.1.24+1.20.1+forge",
+   "author": {
+    "ko": "Emi",
+    "en": "Emi"
+   },
+   "size_kb": 1095,
+   "enabled": true,
+   "words": {
+    "translated": 96
+   },
+   "icon": "art/mods/mr_proj_emi.webp",
+   "needed_by": [
+    "EMI Loot",
+    "EMI Ores",
+    "EMI Trades"
+   ],
+   "update": "1.1.25+1.20.1+forge",
+   "problem": null,
+   "note": null,
+   "mine": true
+  },
+  {
+   "id": "library_of_exile",
+   "name": "Library of Exile",
+   "version": "2.1.14",
+   "author": {
+    "ko": "mcrobertx22",
+    "en": "mcrobertx22"
+   },
+   "size_kb": 670,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/library_of_exile.png",
+   "needed_by": [
+    "Ancient Obelisks",
+    "Anti Mob Farm",
+    "Auto Repair Kits",
+    "Dungeon Realm",
+    "Mine and Slash",
+    "Mine and Slash Training Dummy",
+    "The Harvest"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "chipped",
+   "name": "Chipped",
+   "version": "3.0.7",
+   "author": {
+    "ko": "Alex Nijjar 외 3명",
+    "en": "Alex Nijjar +3"
+   },
+   "size_kb": 14707,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/mr_proj_chipped.webp",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "botania",
+   "name": "Botania",
+   "version": "1.20.1-455-FORGE",
+   "author": {
+    "ko": "Vazkii 외 8명",
+    "en": "Vazkii +8"
+   },
+   "size_kb": 11931,
+   "enabled": true,
+   "words": {
+    "translated": 97
+   },
+   "icon": "art/mods/mr_proj_botania.webp",
+   "needed_by": [
+    "Botania Editor"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "twilightforest",
+   "name": "The Twilight Forest",
+   "version": "4.3.2508",
+   "author": {
+    "ko": "Benimatic 외 9명",
+    "en": "Benimatic +9"
+   },
+   "size_kb": 22785,
+   "enabled": true,
+   "words": {
+    "translated": 99
+   },
+   "icon": null,
+   "needed_by": [
+    "Twilight Forest Bosses Resurrection"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "fancymenu",
+   "name": "FancyMenu",
+   "version": "3.9.12",
+   "author": {
+    "ko": "Keksuccino",
+    "en": "Keksuccino"
+   },
+   "size_kb": 25568,
+   "enabled": true,
+   "words": {
+    "translated": 94
+   },
+   "icon": "art/mods/mr_proj_fancymenu.webp",
+   "needed_by": [
+    "Drippy Loading Screen"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "architectury",
+   "name": "Architectury",
+   "version": "9.2.14",
+   "author": {
+    "ko": "shedaniel",
+    "en": "shedaniel"
+   },
+   "size_kb": 567,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/mr_proj_architectury-api.webp",
+   "needed_by": [
+    "Not Enough Recipe Book",
+    "OctoLib",
+    "Carrascon Lib",
+    "ChatPlus",
+    "Chococraft 4",
+    "Footprint Particle",
+    "FTB Library",
+    "FTB Quests",
+    "FTB Teams",
+    "FTB Ultimine",
+    "FTB XMod Compat",
+    "Item Filters",
+    "JamLib",
+    "KubeJS",
+    "Minecraft Comes Alive",
+    "Right Click Harvest",
+    "Structure Credits"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "yungsapi",
+   "name": "YUNG's API",
+   "version": "1.20-Forge-4.0.6",
+   "author": {
+    "ko": "YUNGNICKYOUNG",
+    "en": "YUNGNICKYOUNG"
+   },
+   "size_kb": 362,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/mr_proj_yungs-api.webp",
+   "needed_by": [
+    "Traveler's Titles",
+    "YUNG's Better Desert Temples",
+    "YUNG's Better Dungeons",
+    "YUNG's Better End Island",
+    "YUNG's Better Jungle Temples",
+    "YUNG's Better Mineshafts",
+    "YUNG's Better Nether Fortresses",
+    "YUNG's Better Ocean Monuments",
+    "YUNG's Better Strongholds",
+    "YUNG's Better Witch Huts",
+    "YUNG's Bridges",
+    "YUNG's Extras",
+    "Better Archeology"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "patchouli",
+   "name": "Patchouli",
+   "version": "1.20.1-85-FORGE",
+   "author": {
+    "ko": "Vazkii",
+    "en": "Vazkii"
+   },
+   "size_kb": 628,
+   "enabled": true,
+   "words": {
+    "translated": 97
+   },
+   "icon": "art/mods/mr_proj_patchouli.webp",
+   "needed_by": [
+    "Botania",
+    "Sebastrn Lib"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "waystones",
+   "name": "Waystones",
+   "version": "14.1.21",
+   "author": {
+    "ko": "BlayTheNinth",
+    "en": "BlayTheNinth"
+   },
+   "size_kb": 524,
+   "enabled": true,
+   "words": {
+    "translated": 95
+   },
+   "icon": "art/mods/mr_proj_waystones.webp",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "xaerominimap",
+   "name": "Xaero's Minimap",
+   "version": "26.5.0",
+   "author": {
+    "ko": "xaero96",
+    "en": "xaero96"
+   },
+   "size_kb": 2144,
+   "enabled": true,
+   "words": {
+    "translated": 92
+   },
+   "icon": "art/mods/mr_proj_xaeros-minimap.webp",
+   "needed_by": [],
+   "update": "26.6.1",
+   "problem": null,
+   "note": null,
+   "mine": true
+  },
+  {
+   "id": "embeddium",
+   "name": "Embeddium",
+   "version": "0.3.31+mc1.20.1",
+   "author": {
+    "ko": "embeddedt",
+    "en": "embeddedt"
+   },
+   "size_kb": 1290,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/mr_proj_embeddium.webp",
+   "needed_by": [
+    "Chloride"
+   ],
+   "update": "0.3.32+mc1.20.1",
+   "problem": null,
+   "note": null,
+   "mine": true
+  },
+  {
+   "id": "alexsmobs",
+   "name": "Alex's Mobs",
+   "version": "1.22.9",
+   "author": {
+    "ko": "Alexthe668 외 2명",
+    "en": "Alexthe668 +2"
+   },
+   "size_kb": 25733,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/mr_proj_alexs-mobs.webp",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "biomeswevegone",
+   "name": "Oh The Biomes We've Gone",
+   "version": "1.8.0",
+   "author": {
+    "ko": "Joseph T. McQuigg (JT122406) 외 3명",
+    "en": "Joseph T. McQuigg (JT122406) +3"
+   },
+   "size_kb": 18597,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/mr_proj_oh-the-biomes-weve-gone.png",
+   "needed_by": [],
+   "update": null,
+   "problem": {
+    "ko": "CorgiLib 4.0.3.6 이상 필요",
+    "en": "Requires CorgiLib 4.0.3.6+"
+   },
+   "note": null
+  },
+  {
+   "id": "curios",
+   "name": "Curios API",
+   "version": "5.14.1+1.20.1",
+   "author": {
+    "ko": "C4",
+    "en": "C4"
+   },
+   "size_kb": 389,
+   "enabled": true,
+   "words": {
+    "translated": 90
+   },
+   "icon": "art/mods/mr_proj_curios.png",
+   "needed_by": [
+    "Botania",
+    "Mine and Slash",
+    "Elytra Slot",
+    "SimpleHats"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "cloth_config",
+   "name": "Cloth Config v10 API",
+   "version": "11.1.136",
+   "author": {
+    "ko": "shedaniel",
+    "en": "shedaniel"
+   },
+   "size_kb": 1154,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/mr_proj_cloth-config.webp",
+   "needed_by": [
+    "Axes Are Weapons",
+    "Bosses of Mass Destruction",
+    "Better Combat",
+    "Combat Roll",
+    "Enhanced Boss Bars",
+    "Footprint Particle",
+    "Suggestion Tweaker"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "puzzleslib",
+   "name": "Puzzles Lib",
+   "version": "8.1.33",
+   "author": {
+    "ko": "Fuzs",
+    "en": "Fuzs"
+   },
+   "size_kb": 1312,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/mr_proj_puzzles-lib.webp",
+   "needed_by": [
+    "Better Animations Collection",
+    "Better Tridents",
+    "Easy Magic",
+    "Illager Invasion",
+    "Mutant Monsters",
+    "Pick Up Notifier",
+    "Universal Enchants"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "balm",
+   "name": "Balm",
+   "version": "7.3.42",
+   "author": {
+    "ko": "BlayTheNinth",
+    "en": "BlayTheNinth"
+   },
+   "size_kb": 549,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/mr_proj_balm.webp",
+   "needed_by": [
+    "CookingForBlockheads",
+    "CraftingTweaks",
+    "Default Options",
+    "Farming for Blockheads",
+    "Inventory Essentials",
+    "NetherPortalFix",
+    "TrashSlot",
+    "Waystones"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mca",
+   "name": "Minecraft Comes Alive",
+   "version": "7.6.26+1.20.1",
+   "author": {
+    "ko": "Luke100000 외 6명",
+    "en": "Luke100000 +6"
+   },
+   "size_kb": 12752,
+   "enabled": true,
+   "words": {
+    "translated": 86
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "blue_skies",
+   "name": "Blue Skies",
+   "version": "1.3.31",
+   "author": {
+    "ko": "KingPhygieBoo 외 2명",
+    "en": "KingPhygieBoo +2"
+   },
+   "size_kb": 81606,
+   "enabled": true,
+   "words": {
+    "translated": 97
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "born_in_chaos_v1",
+   "name": "Born in Chaos",
+   "version": "1.7.5",
+   "author": {
+    "ko": "Mongoose_artist 외 1명",
+    "en": "Mongoose_artist +1"
+   },
+   "size_kb": 11562,
+   "enabled": false,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [
+    "BornInConfiguration"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "doggytalents",
+   "name": "Doggy Talents Next",
+   "version": "1.19.1",
+   "author": {
+    "ko": "dashiedev 외 1명",
+    "en": "dashiedev +1"
+   },
+   "size_kb": 11041,
+   "enabled": false,
+   "words": {
+    "translated": 89
+   },
+   "icon": "art/mods/doggytalents.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ftbquests",
+   "name": "FTB Quests",
+   "version": "2001.4.22",
+   "author": {
+    "ko": "FTB Team",
+    "en": "FTB Team"
+   },
+   "size_kb": 1226,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "cupboard",
+   "name": "Cupboard utilities",
+   "version": "1.20.1-4.1",
+   "author": {
+    "ko": "Someaddon",
+    "en": "Someaddon"
+   },
+   "size_kb": 32,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "chunksending mod",
+    "clickadv mod",
+    "Connectivity Mod",
+    "Farsight mod",
+    "fastasyncworldsave mod",
+    "Logprot",
+    "respawningdungeons mod",
+    "Smoothchunk mod",
+    "Structure Essentials mod"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "placebo",
+   "name": "Placebo",
+   "version": "8.6.3",
+   "author": {
+    "ko": "Shadows_of_Fire",
+    "en": "Shadows_of_Fire"
+   },
+   "size_kb": 276,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [
+    "Apothic Attributes",
+    "FastFurnace",
+    "Fast Suite",
+    "Fast Workbench",
+    "Gateways To Eternity",
+    "Toast Control",
+    "Wither Skeleton Tweaks"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "collective",
+   "name": "Collective",
+   "version": "8.39",
+   "author": {
+    "ko": "Rick South",
+    "en": "Rick South"
+   },
+   "size_kb": 728,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/collective.png",
+   "needed_by": [
+    "Biome Spawn Point",
+    "Double Doors",
+    "First Join Message",
+    "Passive Shield",
+    "Starter Kit",
+    "Village Spawn Point"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "geckolib",
+   "name": "GeckoLib 4",
+   "version": "4.8.4",
+   "author": {
+    "ko": "Gecko 외 5명",
+    "en": "Gecko +5"
+   },
+   "size_kb": 1014,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/geckolib.png",
+   "needed_by": [
+    "Bosses of Mass Destruction",
+    "Oh The Biomes We've Gone",
+    "Creeper Overhaul",
+    "EntityJS",
+    "Mowzie's Mobs",
+    "Remnant Bosses"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ftblibrary",
+   "name": "FTB Library",
+   "version": "2001.2.13",
+   "author": {
+    "ko": "FTB Team",
+    "en": "FTB Team"
+   },
+   "size_kb": 762,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [
+    "FTB Quests",
+    "FTB Teams",
+    "FTB Ultimine",
+    "FTB XMod Compat"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "bookshelf",
+   "name": "Bookshelf",
+   "version": "20.2.15",
+   "author": {
+    "ko": "Darkhax",
+    "en": "Darkhax"
+   },
+   "size_kb": 336,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [
+    "EnchantmentDescriptions",
+    "FriendlyFire",
+    "Tips",
+    "ToolStats"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "moonlight",
+   "name": "Moonlight Library",
+   "version": "1.20-2.16.35",
+   "author": {
+    "ko": "MehVahdJukaar",
+    "en": "MehVahdJukaar"
+   },
+   "size_kb": 1392,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/moonlight.png",
+   "needed_by": [
+    "Amendments",
+    "Fast Paintings",
+    "Supplementaries",
+    "Supplementaries Squared"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "iceberg",
+   "name": "Iceberg",
+   "version": "1.1.25",
+   "author": {
+    "ko": "Grend",
+    "en": "Grend"
+   },
+   "size_kb": 131,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/iceberg.png",
+   "needed_by": [
+    "Advancement Plaques",
+    "Equipment Compare",
+    "Highlighter",
+    "Legendary Tooltips"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "nirvana_lib",
+   "name": "Nirvana Lib",
+   "version": "2.2.0",
+   "author": {
+    "ko": "Clefal",
+    "en": "Clefal"
+   },
+   "size_kb": 1241,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "Advanced Team",
+    "Loot Beams Refork",
+    "Tooltips Core",
+    "What's your build"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "creativecore",
+   "name": "CreativeCore",
+   "version": "2.12.39",
+   "author": {
+    "ko": "CreativeMD",
+    "en": "CreativeMD"
+   },
+   "size_kb": 1117,
+   "enabled": true,
+   "words": {
+    "translated": 32
+   },
+   "icon": "art/mods/creativecore.png",
+   "needed_by": [
+    "AmbientSounds",
+    "ItemPhysicLite",
+    "Spice of Life Onion"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "playeranimator",
+   "name": "Player Animator",
+   "version": "1.0.2-rc1+1.20",
+   "author": {
+    "ko": "KosmX",
+    "en": "KosmX"
+   },
+   "size_kb": 177,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "Mine and Slash",
+    "Better Combat",
+    "Combat Roll"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "resourcefullib",
+   "name": "Resourceful Lib",
+   "version": "2.1.29",
+   "author": {
+    "ko": "ThatGravyBoat 외 1명",
+    "en": "ThatGravyBoat +1"
+   },
+   "size_kb": 423,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "Chipped",
+    "Handcrafted",
+    "Highlight"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "supermartijn642configlib",
+   "name": "SuperMartijn642's Config Library",
+   "version": "1.1.8",
+   "author": {
+    "ko": "SuperMartijn642",
+    "en": "SuperMartijn642"
+   },
+   "size_kb": 202,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/supermartijn642configlib.png",
+   "needed_by": [
+    "Better Archeology",
+    "Chunk Loaders",
+    "Simple Magnets"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "refinedstorage",
+   "name": "Refined Storage",
+   "version": "1.12.4",
+   "author": {
+    "ko": "Refined Mods",
+    "en": "Refined Mods"
+   },
+   "size_kb": 3223,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [
+    "Refined Cooking",
+    "Refined Polymorphism"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "sophisticatedcore",
+   "name": "Sophisticated Core",
+   "version": "1.5.1.2335",
+   "author": {
+    "ko": "P3pp3rF1y",
+    "en": "P3pp3rF1y"
+   },
+   "size_kb": 1694,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": null,
+   "needed_by": [
+    "Sophisticated Backpacks",
+    "Sophisticated Storage"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "fzzy_config",
+   "name": "Fzzy Config",
+   "version": "0.7.6+1.20.1+forge",
+   "author": {
+    "ko": "fzzyhmstrs",
+    "en": "fzzyhmstrs"
+   },
+   "size_kb": 2319,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/fzzy_config.png",
+   "needed_by": [
+    "Nirvana Lib",
+    "EMI Loot"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "structure_gel",
+   "name": "Structure Gel API",
+   "version": "2.16.2",
+   "author": {
+    "ko": "Silver_David 외 2명",
+    "en": "Silver_David +2"
+   },
+   "size_kb": 943,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/structure_gel.png",
+   "needed_by": [
+    "Blue Skies",
+    "Dungeons Enhanced"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "supermartijn642corelib",
+   "name": "SuperMartijn642's Core Lib",
+   "version": "1.1.24+a",
+   "author": {
+    "ko": "SuperMartijn642",
+    "en": "SuperMartijn642"
+   },
+   "size_kb": 546,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/supermartijn642corelib.png",
+   "needed_by": [
+    "Chunk Loaders",
+    "Simple Magnets"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "konkrete",
+   "name": "Konkrete",
+   "version": "1.8.0",
+   "author": {
+    "ko": "Keksuccino",
+    "en": "Keksuccino"
+   },
+   "size_kb": 611,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "Drippy Loading Screen",
+    "FancyMenu"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "supplementaries",
+   "name": "Supplementaries",
+   "version": "1.20-3.1.43",
+   "author": {
+    "ko": "MehVahdJukaar 외 1명",
+    "en": "MehVahdJukaar +1"
+   },
+   "size_kb": 13347,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/mr_proj_supplementaries.webp",
+   "needed_by": [
+    "Supplementaries Squared"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "emi_loot",
+   "name": "EMI Loot",
+   "version": "0.7.9+1.20.1+forge",
+   "author": {
+    "ko": "fzzyhmstrs 외 2명",
+    "en": "fzzyhmstrs +2"
+   },
+   "size_kb": 431,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/emi_loot.png",
+   "needed_by": [
+    "Gateways to EmiLoot"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "jade",
+   "name": "Jade",
+   "version": "11.13.3+forge",
+   "author": {
+    "ko": "Snownee",
+    "en": "Snownee"
+   },
+   "size_kb": 541,
+   "enabled": true,
+   "words": {
+    "translated": 46
+   },
+   "icon": "art/mods/mr_proj_jade.webp",
+   "needed_by": [
+    "Jade Addons"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "cookingforblockheads",
+   "name": "CookingForBlockheads",
+   "version": "16.0.15",
+   "author": {
+    "ko": "BlayTheNinth",
+    "en": "BlayTheNinth"
+   },
+   "size_kb": 818,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": "art/mods/cookingforblockheads.png",
+   "needed_by": [
+    "Refined Cooking"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "jei",
+   "name": "Just Enough Items",
+   "version": "15.20.0.134",
+   "author": {
+    "ko": "mezz",
+    "en": "mezz"
+   },
+   "size_kb": 1379,
+   "enabled": true,
+   "words": {
+    "translated": 92
+   },
+   "icon": "art/mods/jei.png",
+   "needed_by": [
+    "Just Enough Professions (JEP)"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "attributeslib",
+   "name": "Apothic Attributes",
+   "version": "1.3.7",
+   "author": {
+    "ko": "Shadows_of_Fire",
+    "en": "Shadows_of_Fire"
+   },
+   "size_kb": 222,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [
+    "Gateways To Eternity"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "obscure_api",
+   "name": "Obscure API",
+   "version": "18",
+   "author": {
+    "ko": "Obscuria",
+    "en": "Obscuria"
+   },
+   "size_kb": 1102,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [
+    "Aquamirae"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "crafttweaker",
+   "name": "CraftTweaker",
+   "version": "14.0.60",
+   "author": {
+    "ko": "Jaredlll08 외 2명",
+    "en": "Jaredlll08 +2"
+   },
+   "size_kb": 3195,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/crafttweaker.png",
+   "needed_by": [
+    "JeiTweaker"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "dungeon_realm",
+   "name": "Dungeon Realm",
+   "version": "1.1.16",
+   "author": {
+    "ko": "mcrobertx22",
+    "en": "mcrobertx22"
+   },
+   "size_kb": 4178,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/dungeon_realm.png",
+   "needed_by": [
+    "Mine and Slash"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ftbteams",
+   "name": "FTB Teams",
+   "version": "2001.3.2",
+   "author": {
+    "ko": "FTB Team",
+    "en": "FTB Team"
+   },
+   "size_kb": 247,
+   "enabled": true,
+   "words": {
+    "translated": 30
+   },
+   "icon": null,
+   "needed_by": [
+    "FTB Quests"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "gateways",
+   "name": "Gateways To Eternity",
+   "version": "4.2.6",
+   "author": {
+    "ko": "Shadows_of_Fire",
+    "en": "Shadows_of_Fire"
+   },
+   "size_kb": 618,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [
+    "Gateways to EmiLoot"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "jupiter",
+   "name": "Jupiter",
+   "version": "2.3.7",
+   "author": {
+    "ko": "IAFEnvoy",
+    "en": "IAFEnvoy"
+   },
+   "size_kb": 274,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/jupiter.png",
+   "needed_by": [
+    "Think Before Drop"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ancient_obelisks",
+   "name": "Ancient Obelisks",
+   "version": "1.2.8",
+   "author": {
+    "ko": "mcrobertx22",
+    "en": "mcrobertx22"
+   },
+   "size_kb": 350,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/ancient_obelisks.png",
+   "needed_by": [
+    "Mine and Slash"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "sebastrnlib",
+   "name": "Sebastrn Lib",
+   "version": "4.0.0",
+   "author": {
+    "ko": "ItsSebastrn",
+    "en": "ItsSebastrn"
+   },
+   "size_kb": 528,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/sebastrnlib.png",
+   "needed_by": [
+    "Refined Cooking"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "the_harvest",
+   "name": "The Harvest",
+   "version": "1.1.8",
+   "author": {
+    "ko": "mcrobertx22",
+    "en": "mcrobertx22"
+   },
+   "size_kb": 413,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/the_harvest.png",
+   "needed_by": [
+    "Mine and Slash"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "citadel",
+   "name": "Citadel",
+   "version": "2.6.3",
+   "author": {
+    "ko": "Alexthe666",
+    "en": "Alexthe666"
+   },
+   "size_kb": 3111,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/citadel.png",
+   "needed_by": [
+    "Alex's Mobs"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "jamlib",
+   "name": "JamLib",
+   "version": "1.3.6+1.20.1-patch.1",
+   "author": {
+    "ko": "Jamalam",
+    "en": "Jamalam"
+   },
+   "size_kb": 187,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [
+    "Right Click Harvest"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mysterious_mountain_lib",
+   "name": "Mysterious Mountain Lib",
+   "version": "1.6.34-1.20.1",
+   "author": {
+    "ko": "Syameimaru Zheng",
+    "en": "Syameimaru Zheng"
+   },
+   "size_kb": 318,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [
+    "Corn Delight"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "polymorph",
+   "name": "Polymorph",
+   "version": "0.49.10+1.20.1",
+   "author": {
+    "ko": "Illusive Soulworks",
+    "en": "Illusive Soulworks"
+   },
+   "size_kb": 293,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/polymorph.png",
+   "needed_by": [
+    "Refined Polymorphism"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "terrablender",
+   "name": "TerraBlender",
+   "version": "3.0.1.10",
+   "author": {
+    "ko": "Adubbz",
+    "en": "Adubbz"
+   },
+   "size_kb": 105,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/terrablender.png",
+   "needed_by": [
+    "Oh The Biomes We've Gone"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "caelus",
+   "name": "Caelus API",
+   "version": "3.2.0+1.20.1",
+   "author": {
+    "ko": "C4",
+    "en": "C4"
+   },
+   "size_kb": 39,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/caelus.png",
+   "needed_by": [
+    "Elytra Slot"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "framework",
+   "name": "Framework",
+   "version": "0.8.0",
+   "author": {
+    "ko": "MrCrayfish",
+    "en": "MrCrayfish"
+   },
+   "size_kb": 375,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/framework.png",
+   "needed_by": [
+    "Goblin Traders"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mru",
+   "name": "Mineblock's Repeated Utilities",
+   "version": "1.0.4+1.20.1+forge",
+   "author": {
+    "ko": "IMB11",
+    "en": "IMB11"
+   },
+   "size_kb": 281,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/mru.png",
+   "needed_by": [
+    "Sounds"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "searchables",
+   "name": "Searchables",
+   "version": "1.0.3",
+   "author": {
+    "ko": "Jaredlll08",
+    "en": "Jaredlll08"
+   },
+   "size_kb": 76,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/searchables.png",
+   "needed_by": [
+    "Controlling"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "almanac",
+   "name": "Almanac",
+   "version": "1.0.2",
+   "author": {
+    "ko": "frikinjay",
+    "en": "frikinjay"
+   },
+   "size_kb": 16,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/almanac.png",
+   "needed_by": [
+    "Let Me Despawn"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "athena",
+   "name": "Athena",
+   "version": "3.1.2",
+   "author": {
+    "ko": "ThatGravyBoat",
+    "en": "ThatGravyBoat"
+   },
+   "size_kb": 90,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "Chipped"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "carrasconlib",
+   "name": "Carrascon Lib",
+   "version": "1.20.1-0.1",
+   "author": {
+    "ko": "ECarrascon",
+    "en": "ECarrascon"
+   },
+   "size_kb": 86,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/carrasconlib.png",
+   "needed_by": [
+    "Structure Credits"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "cerbons_api",
+   "name": "CerbonsApi",
+   "version": "1.0.0",
+   "author": {
+    "ko": "CerbonXD",
+    "en": "CerbonXD"
+   },
+   "size_kb": 131,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/cerbons_api.jpg",
+   "needed_by": [
+    "Bosses of Mass Destruction"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "commonnetworking",
+   "name": "Common Networking",
+   "version": "1.0.6-1.20.1",
+   "author": {
+    "ko": "Mysticdrew",
+    "en": "Mysticdrew"
+   },
+   "size_kb": 21,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "Nirvana Lib"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "corgilib",
+   "name": "CorgiLib",
+   "version": "4.0.3.5",
+   "author": {
+    "ko": "Corgi Taco",
+    "en": "Corgi Taco"
+   },
+   "size_kb": 311,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/corgilib.png",
+   "needed_by": [
+    "Oh The Biomes We've Gone"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "coroutil",
+   "name": "CoroUtil",
+   "version": "1.20.1-1.3.7",
+   "author": {
+    "ko": "Corosus",
+    "en": "Corosus"
+   },
+   "size_kb": 63,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "What Are They Up To"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "insanelib",
+   "name": "InsaneLib",
+   "version": "1.23.4.6",
+   "author": {
+    "ko": "Insane96MCP",
+    "en": "Insane96MCP"
+   },
+   "size_kb": 361,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "Enhanced AI"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "jauml",
+   "name": "Jauml",
+   "version": "2.1.1",
+   "author": {
+    "ko": "NAIZO",
+    "en": "NAIZO"
+   },
+   "size_kb": 145,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/jauml.png",
+   "needed_by": [
+    "Remnant Bosses"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "kambrik",
+   "name": "Kambrik",
+   "version": "6.1.1+1.20.1",
+   "author": {
+    "ko": "Me!",
+    "en": "Me!"
+   },
+   "size_kb": 318,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "Bountiful"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "kubejs",
+   "name": "KubeJS",
+   "version": "2001.6.5-build.26",
+   "author": {
+    "ko": "LatvianModder",
+    "en": "LatvianModder"
+   },
+   "size_kb": 1620,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/kubejs.png",
+   "needed_by": [
+    "EntityJS"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "lithostitched",
+   "name": "Lithostitched",
+   "version": "1.4.11",
+   "author": {
+    "ko": "Apollo",
+    "en": "Apollo"
+   },
+   "size_kb": 465,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/lithostitched.png",
+   "needed_by": [
+    "ChoiceTheorem's Overhauled Village"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "melody",
+   "name": "Melody",
+   "version": "1.0.2",
+   "author": {
+    "ko": "Keksuccino",
+    "en": "Keksuccino"
+   },
+   "size_kb": 36,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/melody.png",
+   "needed_by": [
+    "FancyMenu"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "necronomicon",
+   "name": "Necronomicon",
+   "version": "1.6.0",
+   "author": {
+    "ko": "ElocinDev",
+    "en": "ElocinDev"
+   },
+   "size_kb": 32,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "Animation Overhaul"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "octolib",
+   "name": "OctoLib",
+   "version": "0.5.0.1",
+   "author": {
+    "ko": "OctoStudios",
+    "en": "OctoStudios"
+   },
+   "size_kb": 414,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "Not Enough Recipe Book"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ohthetreesyoullgrow",
+   "name": "Oh The Trees You'll Grow",
+   "version": "1.7.0",
+   "author": {
+    "ko": "Corgi Taco",
+    "en": "Corgi Taco"
+   },
+   "size_kb": 168,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/ohthetreesyoullgrow.png",
+   "needed_by": [
+    "Oh The Biomes We've Gone"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "prism",
+   "name": "Prism",
+   "version": "1.0.5",
+   "author": {
+    "ko": "Grend",
+    "en": "Grend"
+   },
+   "size_kb": 51,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/prism.png",
+   "needed_by": [
+    "Legendary Tooltips"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "resourcefulconfig",
+   "name": "Resourcefulconfig",
+   "version": "2.1.3",
+   "author": {
+    "ko": "CurseForge",
+    "en": "CurseForge"
+   },
+   "size_kb": 134,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "Creeper Overhaul"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "rhino",
+   "name": "Rhino",
+   "version": "2001.2.3-build.10",
+   "author": {
+    "ko": "latvian.dev 외 1명",
+    "en": "latvian.dev +1"
+   },
+   "size_kb": 1756,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/rhino.png",
+   "needed_by": [
+    "KubeJS"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "shouldersurfing",
+   "name": "Shoulder Surfing Reloaded",
+   "version": "1.20.1-5.0.11",
+   "author": {
+    "ko": "Exopandora",
+    "en": "Exopandora"
+   },
+   "size_kb": 393,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/shouldersurfing.png",
+   "needed_by": [
+    "Shoulder Surfing Reloaded: Camera Fixes & Additions"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "unilib",
+   "name": "UniLib",
+   "version": "1.2.1",
+   "author": {
+    "ko": "CDAGaming",
+    "en": "CDAGaming"
+   },
+   "size_kb": 1619,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/unilib.png",
+   "needed_by": [
+    "CraftPresence"
+   ],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "lightmanscurrency",
+   "name": "Lightman's Currency",
+   "version": "1.20.1-2.3.0.5",
+   "author": {
+    "ko": "Lightman314",
+    "en": "Lightman314"
+   },
+   "size_kb": 10201,
+   "enabled": true,
+   "words": {
+    "translated": 22
+   },
+   "icon": "art/mods/lightmanscurrency.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "vivecraft",
+   "name": "Vivecraft",
+   "version": "1.20.1-1.3.15",
+   "author": {
+    "ko": "fayer3 외 5명",
+    "en": "fayer3 +5"
+   },
+   "size_kb": 5877,
+   "enabled": true,
+   "words": {
+    "translated": 96
+   },
+   "icon": "art/mods/vivecraft.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "chatplus",
+   "name": "ChatPlus",
+   "version": "2.8.1",
+   "author": {
+    "ko": "ebicep",
+    "en": "ebicep"
+   },
+   "size_kb": 26436,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/chatplus.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "craftpresence",
+   "name": "CraftPresence",
+   "version": "2.7.1",
+   "author": {
+    "ko": "CDAGaming",
+    "en": "CDAGaming"
+   },
+   "size_kb": 1279,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/craftpresence.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "undergarden",
+   "name": "The Undergarden",
+   "version": "0.8.14",
+   "author": {
+    "ko": "quek",
+    "en": "quek"
+   },
+   "size_kb": 44028,
+   "enabled": true,
+   "words": {
+    "translated": 93
+   },
+   "icon": "art/mods/undergarden.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mowziesmobs",
+   "name": "Mowzie's Mobs",
+   "version": "1.8.2",
+   "author": {
+    "ko": "BobMowzie 외 4명",
+    "en": "BobMowzie +4"
+   },
+   "size_kb": 35189,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": "art/mods/mowziesmobs.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "flan",
+   "name": "Flan",
+   "version": "1.20.1-1.11.16",
+   "author": {
+    "ko": "Flemmli97",
+    "en": "Flemmli97"
+   },
+   "size_kb": 874,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": "art/mods/flan.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "exile_overlay",
+   "name": "Exile Overlay",
+   "version": "1.16.5",
+   "author": {
+    "ko": "me",
+    "en": "me"
+   },
+   "size_kb": 4699,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "handcrafted",
+   "name": "Handcrafted",
+   "version": "3.0.6",
+   "author": {
+    "ko": "Alex Nijjar 외 1명",
+    "en": "Alex Nijjar +1"
+   },
+   "size_kb": 6944,
+   "enabled": true,
+   "words": {
+    "translated": 94
+   },
+   "icon": "art/mods/handcrafted.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "framedblocks",
+   "name": "FramedBlocks",
+   "version": "9.4.3",
+   "author": {
+    "ko": "XFactHD",
+    "en": "XFactHD"
+   },
+   "size_kb": 4152,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/framedblocks.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "xaeroworldmap",
+   "name": "Xaero's World Map",
+   "version": "1.46.0",
+   "author": {
+    "ko": "xaero96",
+    "en": "xaero96"
+   },
+   "size_kb": 1392,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "simplehats",
+   "name": "SimpleHats",
+   "version": "1.20.1-0.3.2",
+   "author": {
+    "ko": "Fonnymunkey 외 1명",
+    "en": "Fonnymunkey +1"
+   },
+   "size_kb": 1380,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/simplehats.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "keyflow",
+   "name": "KeyFlow",
+   "version": "1.10",
+   "author": {
+    "ko": "Norevy",
+    "en": "Norevy"
+   },
+   "size_kb": 2068,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "sophisticatedstorage",
+   "name": "Sophisticated Storage",
+   "version": "1.4.86.2131",
+   "author": {
+    "ko": "P3pp3rF1y 외 1명",
+    "en": "P3pp3rF1y +1"
+   },
+   "size_kb": 1824,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": "art/mods/sophisticatedstorage.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "sophisticatedbackpacks",
+   "name": "Sophisticated Backpacks",
+   "version": "3.26.3.2157",
+   "author": {
+    "ko": "P3pp3rF1y 외 1명",
+    "en": "P3pp3rF1y +1"
+   },
+   "size_kb": 1195,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": "art/mods/sophisticatedbackpacks.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "deeperdarker",
+   "name": "Deeper and Darker",
+   "version": "1.3.3",
+   "author": {
+    "ko": "Kyanite Team",
+    "en": "Kyanite Team"
+   },
+   "size_kb": 17426,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/deeperdarker.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mcwdoors",
+   "name": "Macaw's Doors",
+   "version": "1.1.5",
+   "author": {
+    "ko": "Sketch Macaw & Sketch Peachy",
+    "en": "Sketch Macaw & Sketch Peachy"
+   },
+   "size_kb": 1218,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/mcwdoors.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "aquaculture",
+   "name": "Aquaculture 2",
+   "version": "2.5.7",
+   "author": {
+    "ko": "Shadowclaimer 외 1명",
+    "en": "Shadowclaimer +1"
+   },
+   "size_kb": 588,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "aquamirae",
+   "name": "Aquamirae",
+   "version": "6.4.0",
+   "author": {
+    "ko": "Obscuria 외 1명",
+    "en": "Obscuria +1"
+   },
+   "size_kb": 18627,
+   "enabled": true,
+   "words": {
+    "translated": 87
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "colored_water",
+   "name": "Colored Water",
+   "version": "1.20.1-1.3.8",
+   "author": {
+    "ko": "Cozary",
+    "en": "Cozary"
+   },
+   "size_kb": 669,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "travelerstitles",
+   "name": "Traveler's Titles",
+   "version": "1.20-Forge-4.0.2",
+   "author": {
+    "ko": "YUNGNICKYOUNG",
+    "en": "YUNGNICKYOUNG"
+   },
+   "size_kb": 223,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/travelerstitles.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "roe_weapons",
+   "name": "Recreation of Exile - Weapons",
+   "version": "0.1.7",
+   "author": {
+    "ko": "AtPoe [Discord]",
+    "en": "AtPoe [Discord]"
+   },
+   "size_kb": 2181,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/roe_weapons.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "immersivemc",
+   "name": "ImmersiveMC",
+   "version": "1.5.8",
+   "author": {
+    "ko": "hammy275",
+    "en": "hammy275"
+   },
+   "size_kb": 902,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/immersivemc.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "cte2modpackarmors",
+   "name": "CTE2 Modpack Armors",
+   "version": "1.0.3",
+   "author": {
+    "ko": "Nozium",
+    "en": "Nozium"
+   },
+   "size_kb": 368,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ftb_ph",
+   "name": "FTB Placeholders",
+   "version": "1.0.6a",
+   "author": {
+    "ko": "AtPoe [Discord]",
+    "en": "AtPoe [Discord]"
+   },
+   "size_kb": 1824,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/ftb_ph.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "modernui",
+   "name": "Modern UI",
+   "version": "3.12.0.1",
+   "author": {
+    "ko": "BloCamLimb",
+    "en": "BloCamLimb"
+   },
+   "size_kb": 24516,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/modernui.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "enchdesc",
+   "name": "EnchantmentDescriptions",
+   "version": "17.1.21",
+   "author": {
+    "ko": "Darkhax",
+    "en": "Darkhax"
+   },
+   "size_kb": 65,
+   "enabled": true,
+   "words": {
+    "translated": 25
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "carbonconfig",
+   "name": "Carbon Config Library",
+   "version": "1.20-2.0.2.1",
+   "author": {
+    "ko": "Meduris 외 1명",
+    "en": "Meduris +1"
+   },
+   "size_kb": 1239,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/carbonconfig.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "chococraft",
+   "name": "Chococraft 4",
+   "version": "0.9.12",
+   "author": {
+    "ko": "Mrbysco 외 3명",
+    "en": "Mrbysco +3"
+   },
+   "size_kb": 649,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/chococraft.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "chloride",
+   "name": "Chloride",
+   "version": "1.8.1",
+   "author": {
+    "ko": "SrRapero720",
+    "en": "SrRapero720"
+   },
+   "size_kb": 520,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/chloride.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "outer_end",
+   "name": "The Outer End",
+   "version": "1.0.0",
+   "author": {
+    "ko": "Blue Duck",
+    "en": "Blue Duck"
+   },
+   "size_kb": 14038,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "repurposed_structures",
+   "name": "Repurposed Structures",
+   "version": "7.1.25+1.20.1-forge",
+   "author": {
+    "ko": "TelepathicGrunt",
+    "en": "TelepathicGrunt"
+   },
+   "size_kb": 8044,
+   "enabled": true,
+   "words": {
+    "translated": 20
+   },
+   "icon": "art/mods/repurposed_structures.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mcwbridges",
+   "name": "Macaw's Bridges",
+   "version": "3.1.2",
+   "author": {
+    "ko": "Sketch Macaw & Peachy Macaw",
+    "en": "Sketch Macaw & Peachy Macaw"
+   },
+   "size_kb": 677,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/mcwbridges.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "modernfix",
+   "name": "ModernFix",
+   "version": "5.27.83+mc1.20.1",
+   "author": {
+    "ko": "embeddedt",
+    "en": "embeddedt"
+   },
+   "size_kb": 980,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/modernfix.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "bosses_of_mass_destruction",
+   "name": "Bosses of Mass Destruction",
+   "version": "1.1.1",
+   "author": {
+    "ko": "CerbonXD",
+    "en": "CerbonXD"
+   },
+   "size_kb": 1710,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/bosses_of_mass_destruction.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mcwlights",
+   "name": "Macaw's Lights and Lamps",
+   "version": "1.1.5",
+   "author": {
+    "ko": "Sketch Macaw & Peachy Macaw",
+    "en": "Sketch Macaw & Peachy Macaw"
+   },
+   "size_kb": 535,
+   "enabled": true,
+   "words": {
+    "translated": 95
+   },
+   "icon": "art/mods/mcwlights.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "friendsandfoes",
+   "name": "Friends&Foes",
+   "version": "3.0.9",
+   "author": {
+    "ko": "Faboslav",
+    "en": "Faboslav"
+   },
+   "size_kb": 3537,
+   "enabled": true,
+   "words": {
+    "translated": 90
+   },
+   "icon": "art/mods/friendsandfoes.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "crabbersdelight",
+   "name": "Crabber's Delight",
+   "version": "1.2.3",
+   "author": {
+    "ko": "Alabaster Leking",
+    "en": "Alabaster Leking"
+   },
+   "size_kb": 605,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": "art/mods/crabbersdelight.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "farmersrespite",
+   "name": "Farmer's Respite",
+   "version": "1.20.1-2.1",
+   "author": {
+    "ko": "Umpaz 외 1명",
+    "en": "Umpaz +1"
+   },
+   "size_kb": 525,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/farmersrespite.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "paraglider",
+   "name": "Paraglider",
+   "version": "20.1.3",
+   "author": {
+    "ko": "Tictim",
+    "en": "Tictim"
+   },
+   "size_kb": 575,
+   "enabled": true,
+   "words": {
+    "translated": 98
+   },
+   "icon": "art/mods/paraglider.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "undergardendelight",
+   "name": "[NoCube's] Undergarden Delight",
+   "version": "2.0.3",
+   "author": {
+    "ko": "NoCube",
+    "en": "NoCube"
+   },
+   "size_kb": 769,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mimi",
+   "name": "MIMI Mod",
+   "version": "1.20.1-4.3.1.BETA.2-forge",
+   "author": {
+    "ko": "TofoDroid",
+    "en": "TofoDroid"
+   },
+   "size_kb": 5776,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/mimi.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "nochatreports",
+   "name": "No Chat Reports",
+   "version": "1.20.1-v2.2.3",
+   "author": {
+    "ko": "Aizistral",
+    "en": "Aizistral"
+   },
+   "size_kb": 265,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/nochatreports.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "brewinandchewin",
+   "name": "Brewin' And Chewin'",
+   "version": "1.20.1-3.2.1",
+   "author": {
+    "ko": "Probleyes 외 2명",
+    "en": "Probleyes +2"
+   },
+   "size_kb": 1178,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/brewinandchewin.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "stalwart_dungeons",
+   "name": "Stalwart Dungeons",
+   "version": "1.2.8",
+   "author": {
+    "ko": "Furti_Two 외 1명",
+    "en": "Furti_Two +1"
+   },
+   "size_kb": 1025,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/stalwart_dungeons.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "emi_ores",
+   "name": "EMI Ores",
+   "version": "1.3+1.20.1+forge",
+   "author": {
+    "ko": "Abbie",
+    "en": "Abbie"
+   },
+   "size_kb": 117,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/emi_ores.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "floralench",
+   "name": "Floral Enchantment",
+   "version": "1.20.1-1.4.3",
+   "author": {
+    "ko": "Cozary and a friend",
+    "en": "Cozary and a friend"
+   },
+   "size_kb": 767,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "sounds",
+   "name": "Sounds",
+   "version": "2.2.1+1.20.1+forge",
+   "author": {
+    "ko": "IMB11",
+    "en": "IMB11"
+   },
+   "size_kb": 10718,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/sounds.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "roe_sfx",
+   "name": "Recreation of Exile - SFX",
+   "version": "0.0.3",
+   "author": {
+    "ko": "AtPoe [Discord]",
+    "en": "AtPoe [Discord]"
+   },
+   "size_kb": 2814,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/roe_sfx.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "betterarcheology",
+   "name": "Better Archeology",
+   "version": "1.2.1-1.20.1",
+   "author": {
+    "ko": "Pandarix 외 1명",
+    "en": "Pandarix +1"
+   },
+   "size_kb": 960,
+   "enabled": true,
+   "words": {
+    "translated": 97
+   },
+   "icon": "art/mods/betterarcheology.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mutantmonsters",
+   "name": "Mutant Monsters",
+   "version": "8.0.8",
+   "author": {
+    "ko": "shcott21 외 3명",
+    "en": "shcott21 +3"
+   },
+   "size_kb": 1304,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": "art/mods/mutantmonsters.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "notenoughanimations",
+   "name": "NotEnoughAnimations",
+   "version": "1.12.4",
+   "author": {
+    "ko": "tr7zw",
+    "en": "tr7zw"
+   },
+   "size_kb": 1899,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/notenoughanimations.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "seadwellers",
+   "name": "Realm RPG: Sea Dwellers",
+   "version": "2.9.9",
+   "author": {
+    "ko": "NoCube 외 1명",
+    "en": "NoCube +1"
+   },
+   "size_kb": 735,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "dungeons_arise",
+   "name": "When Dungeons Arise",
+   "version": "2.1.58-1.20.x",
+   "author": {
+    "ko": "Aurelj 외 1명",
+    "en": "Aurelj +1"
+   },
+   "size_kb": 8557,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/dungeons_arise.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mnsdummy",
+   "name": "Mine and Slash Training Dummy",
+   "version": "1.0.3",
+   "author": {
+    "ko": "Ryongen",
+    "en": "Ryongen"
+   },
+   "size_kb": 221,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/mnsdummy.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "illagerinvasion",
+   "name": "Illager Invasion",
+   "version": "8.0.7",
+   "author": {
+    "ko": "Dricky 외 3명",
+    "en": "Dricky +3"
+   },
+   "size_kb": 2287,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/illagerinvasion.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mine_and_meals",
+   "name": "Mine and Meals",
+   "version": "0.5.0",
+   "author": {
+    "ko": "Baketsu",
+    "en": "Baketsu"
+   },
+   "size_kb": 108,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "smallships",
+   "name": "Small Ships",
+   "version": "2.0.0-b1.4",
+   "author": {
+    "ko": "talhanation 외 1명",
+    "en": "talhanation +1"
+   },
+   "size_kb": 1774,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/smallships.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "tipsmod",
+   "name": "Tips",
+   "version": "12.1.9",
+   "author": {
+    "ko": "Darkhax",
+    "en": "Darkhax"
+   },
+   "size_kb": 124,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "amendments",
+   "name": "Amendments",
+   "version": "1.20-2.2.6",
+   "author": {
+    "ko": "MehVahdJukaar",
+    "en": "MehVahdJukaar"
+   },
+   "size_kb": 1285,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": "art/mods/amendments.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "cte_essentials",
+   "name": "CTE2 Essentials",
+   "version": "1.0.7",
+   "author": {
+    "ko": "Mahjerion",
+    "en": "Mahjerion"
+   },
+   "size_kb": 264,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "remnant_bosses",
+   "name": "Remnant Bosses",
+   "version": "2.5.1",
+   "author": {
+    "ko": "NAIZO",
+    "en": "NAIZO"
+   },
+   "size_kb": 2791,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/remnant_bosses.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "nbtac",
+   "name": "NBT Autocomplete",
+   "version": "2.0.1+mc1.20.1",
+   "author": {
+    "ko": "mt1006",
+    "en": "mt1006"
+   },
+   "size_kb": 247,
+   "enabled": true,
+   "words": {
+    "translated": 87
+   },
+   "icon": "art/mods/nbtac.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "betterdungeons",
+   "name": "YUNG's Better Dungeons",
+   "version": "1.20-Forge-4.0.4",
+   "author": {
+    "ko": "YUNGNICKYOUNG 외 1명",
+    "en": "YUNGNICKYOUNG +1"
+   },
+   "size_kb": 774,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/betterdungeons.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "neruina",
+   "name": "Neruina",
+   "version": "2.1.2",
+   "author": {
+    "ko": "Bawnorton",
+    "en": "Bawnorton"
+   },
+   "size_kb": 3014,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "stardew_fishing",
+   "name": "Stardew Fishing",
+   "version": "3.7",
+   "author": {
+    "ko": "bonker",
+    "en": "bonker"
+   },
+   "size_kb": 1308,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/stardew_fishing.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "nightlights",
+   "name": "Night Lights",
+   "version": "1.1",
+   "author": {
+    "ko": "Joosh and samgj15",
+    "en": "Joosh and samgj15"
+   },
+   "size_kb": 369,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/nightlights.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "projectvibrantjourneys",
+   "name": "Project: Vibrant Journeys",
+   "version": "1.20.1-6.3.0",
+   "author": {
+    "ko": "OrderedChaosDev",
+    "en": "OrderedChaosDev"
+   },
+   "size_kb": 724,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "comforts",
+   "name": "Comforts",
+   "version": "6.4.0+1.20.1",
+   "author": {
+    "ko": "Illusive Soulworks",
+    "en": "Illusive Soulworks"
+   },
+   "size_kb": 373,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": "art/mods/comforts.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "teams",
+   "name": "Advanced Team",
+   "version": "1.4.6",
+   "author": {
+    "ko": "Tfarcenim 외 2명",
+    "en": "Tfarcenim +2"
+   },
+   "size_kb": 346,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ctov",
+   "name": "ChoiceTheorem's Overhauled Village",
+   "version": "3.4.14",
+   "author": {
+    "ko": "ChoiceTheorem",
+    "en": "ChoiceTheorem"
+   },
+   "size_kb": 6614,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "oculus",
+   "name": "Oculus",
+   "version": "1.8.0",
+   "author": {
+    "ko": "NanoLive 외 5명",
+    "en": "NanoLive +5"
+   },
+   "size_kb": 2784,
+   "enabled": true,
+   "words": {
+    "translated": 93
+   },
+   "icon": "art/mods/oculus.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "kiwi",
+   "name": "Kiwi Library",
+   "version": "11.10.3+forge",
+   "author": {
+    "ko": "Snownee",
+    "en": "Snownee"
+   },
+   "size_kb": 1638,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/kiwi.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "explorerscompass",
+   "name": "Explorer's Compass",
+   "version": "1.20.1-1.4.0-forge",
+   "author": {
+    "ko": "ChaosTheDude",
+    "en": "ChaosTheDude"
+   },
+   "size_kb": 170,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "bountiful",
+   "name": "Bountiful",
+   "version": "6.0.4+1.20.1",
+   "author": {
+    "ko": "Ejektaflex",
+    "en": "Ejektaflex"
+   },
+   "size_kb": 491,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "cuisinedelight",
+   "name": "Cuisine Delight",
+   "version": "1.1.20",
+   "author": {
+    "ko": "lcy0x1",
+    "en": "lcy0x1"
+   },
+   "size_kb": 845,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/cuisinedelight.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "kobolds",
+   "name": "Kobolds",
+   "version": "2.12.0",
+   "author": {
+    "ko": "Jusey1",
+    "en": "Jusey1"
+   },
+   "size_kb": 2379,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/kobolds.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "bettermineshafts",
+   "name": "YUNG's Better Mineshafts",
+   "version": "1.20-Forge-4.0.4",
+   "author": {
+    "ko": "YUNGNICKYOUNG",
+    "en": "YUNGNICKYOUNG"
+   },
+   "size_kb": 481,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/bettermineshafts.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "constructionwand",
+   "name": "Construction Wand",
+   "version": "1.20.1-2.11",
+   "author": {
+    "ko": "ThetaDev",
+    "en": "ThetaDev"
+   },
+   "size_kb": 205,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/constructionwand.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "creeperoverhaul",
+   "name": "Creeper Overhaul",
+   "version": "3.0.2",
+   "author": {
+    "ko": "Artist/Creator - Joosh 외 1명",
+    "en": "Artist/Creator - Joosh +1"
+   },
+   "size_kb": 1423,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": "art/mods/creeperoverhaul.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "suppsquared",
+   "name": "Supplementaries Squared",
+   "version": "1.20-1.1.29",
+   "author": {
+    "ko": "MehVahdJukaar 외 1명",
+    "en": "MehVahdJukaar +1"
+   },
+   "size_kb": 901,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/suppsquared.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "corn_delight",
+   "name": "Corn Delight",
+   "version": "1.2.11-1.20.1",
+   "author": {
+    "ko": "MCMOD Modding Group",
+    "en": "MCMOD Modding Group"
+   },
+   "size_kb": 173,
+   "enabled": true,
+   "words": {
+    "translated": 45
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "extremesoundmuffler",
+   "name": "Extreme Sound Muffler",
+   "version": "3.51",
+   "author": {
+    "ko": "LeoBeliik",
+    "en": "LeoBeliik"
+   },
+   "size_kb": 264,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/extremesoundmuffler.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ftbultimine",
+   "name": "FTB Ultimine",
+   "version": "2001.1.8",
+   "author": {
+    "ko": "FTB Team",
+    "en": "FTB Team"
+   },
+   "size_kb": 127,
+   "enabled": true,
+   "words": {
+    "translated": 17
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "lootr",
+   "name": "Lootr",
+   "version": "0.7.35.94",
+   "author": {
+    "ko": "Noobanidus",
+    "en": "Noobanidus"
+   },
+   "size_kb": 453,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/mr_proj_lootr.webp",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "farmingforblockheads",
+   "name": "Farming for Blockheads",
+   "version": "14.0.4",
+   "author": {
+    "ko": "BlayTheNinth",
+    "en": "BlayTheNinth"
+   },
+   "size_kb": 556,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": "art/mods/farmingforblockheads.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "forgeconfigscreens",
+   "name": "Forge Config Screens",
+   "version": "8.0.2",
+   "author": {
+    "ko": "Fuzs",
+    "en": "Fuzs"
+   },
+   "size_kb": 225,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/forgeconfigscreens.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "chimes",
+   "name": "Chimes",
+   "version": "2.1.1",
+   "author": {
+    "ko": "CicadaBluw",
+    "en": "CicadaBluw"
+   },
+   "size_kb": 12187,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "footprintparticle",
+   "name": "Footprint Particle",
+   "version": "0.5.4b-mc1.20(.1)",
+   "author": {
+    "ko": "Rimo",
+    "en": "Rimo"
+   },
+   "size_kb": 87,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/footprintparticle.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "nethersdelight",
+   "name": "Nether's Delight",
+   "version": "1.20.1-4.0",
+   "author": {
+    "ko": "Umpaz 외 1명",
+    "en": "Umpaz +1"
+   },
+   "size_kb": 357,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/nethersdelight.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "drippyloadingscreen",
+   "name": "Drippy Loading Screen",
+   "version": "3.1.5",
+   "author": {
+    "ko": "Keksuccino",
+    "en": "Keksuccino"
+   },
+   "size_kb": 275,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/drippyloadingscreen.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "endersdelight",
+   "name": "Ender's Delight",
+   "version": "1.1.4",
+   "author": {
+    "ko": "Axedgaming",
+    "en": "Axedgaming"
+   },
+   "size_kb": 188,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/endersdelight.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "xercapaint",
+   "name": "Joy of Painting",
+   "version": "1.20.1-2.0.0",
+   "author": {
+    "ko": "xerca",
+    "en": "xerca"
+   },
+   "size_kb": 422,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/xercapaint.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "naturescompass",
+   "name": "Nature's Compass",
+   "version": "1.20.1-1.12.0-forge",
+   "author": {
+    "ko": "ChaosTheDude",
+    "en": "ChaosTheDude"
+   },
+   "size_kb": 222,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "solonion",
+   "name": "Spice of Life Onion",
+   "version": "1.4.5",
+   "author": {
+    "ko": "tarinoita 외 1명",
+    "en": "tarinoita +1"
+   },
+   "size_kb": 279,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/solonion.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "skinlayers3d",
+   "name": "3d-Skin-Layers",
+   "version": "1.11.2",
+   "author": {
+    "ko": "tr7zw",
+    "en": "tr7zw"
+   },
+   "size_kb": 2118,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": "art/mods/skinlayers3d.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "weaponmaster_ydm",
+   "name": "YDM's Weapon Master",
+   "version": "4.2.3",
+   "author": {
+    "ko": "YourDailyModder",
+    "en": "YourDailyModder"
+   },
+   "size_kb": 277,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "itemfilters",
+   "name": "Item Filters",
+   "version": "2001.1.0-build.59",
+   "author": {
+    "ko": "LatvianModder",
+    "en": "LatvianModder"
+   },
+   "size_kb": 108,
+   "enabled": true,
+   "words": {
+    "translated": 29
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "moreoverlays",
+   "name": "More Overlays Updated",
+   "version": "1.24.1",
+   "author": {
+    "ko": "feldim2425 외 1명",
+    "en": "feldim2425 +1"
+   },
+   "size_kb": 112,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/moreoverlays.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "bettercombat",
+   "name": "Better Combat",
+   "version": "1.9.0+1.20.1",
+   "author": {
+    "ko": "Daedelus",
+    "en": "Daedelus"
+   },
+   "size_kb": 1030,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/bettercombat.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "simplemagnets",
+   "name": "Simple Magnets",
+   "version": "1.1.12",
+   "author": {
+    "ko": "SuperMartijn642",
+    "en": "SuperMartijn642"
+   },
+   "size_kb": 137,
+   "enabled": true,
+   "words": {
+    "translated": 92
+   },
+   "icon": "art/mods/simplemagnets.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "craftingtweaks",
+   "name": "CraftingTweaks",
+   "version": "18.2.9",
+   "author": {
+    "ko": "BlayTheNinth",
+    "en": "BlayTheNinth"
+   },
+   "size_kb": 225,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/craftingtweaks.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "aquaculturedelight",
+   "name": "Aquaculture Delight",
+   "version": "1.1.1",
+   "author": {
+    "ko": "NoCube",
+    "en": "NoCube"
+   },
+   "size_kb": 220,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "inventoryessentials",
+   "name": "Inventory Essentials",
+   "version": "8.2.19",
+   "author": {
+    "ko": "BlayTheNinth",
+    "en": "BlayTheNinth"
+   },
+   "size_kb": 166,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/inventoryessentials.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "jadeaddons",
+   "name": "Jade Addons",
+   "version": "5.5.1+forge",
+   "author": {
+    "ko": "Snownee",
+    "en": "Snownee"
+   },
+   "size_kb": 90,
+   "enabled": true,
+   "words": {
+    "translated": 86
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "whats_your_build",
+   "name": "What's your build",
+   "version": "0.5.1",
+   "author": {
+    "ko": "Clefal",
+    "en": "Clefal"
+   },
+   "size_kb": 411,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "axesareweapons",
+   "name": "Axes Are Weapons",
+   "version": "1.10.2",
+   "author": {
+    "ko": "Fourmisain",
+    "en": "Fourmisain"
+   },
+   "size_kb": 645,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/axesareweapons.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "dungeons_enhanced",
+   "name": "Dungeons Enhanced",
+   "version": "5.4.3",
+   "author": {
+    "ko": "Ametrin Studios",
+    "en": "Ametrin Studios"
+   },
+   "size_kb": 1388,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/dungeons_enhanced.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "monsterplus",
+   "name": "Monster Plus",
+   "version": "1.0",
+   "author": {
+    "ko": "Nitespring",
+    "en": "Nitespring"
+   },
+   "size_kb": 250,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "chunkloaders",
+   "name": "Chunk Loaders",
+   "version": "1.2.9",
+   "author": {
+    "ko": "SuperMartijn642",
+    "en": "SuperMartijn642"
+   },
+   "size_kb": 152,
+   "enabled": true,
+   "words": {
+    "translated": 83
+   },
+   "icon": "art/mods/chunkloaders.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "enhanced_boss_bars",
+   "name": "Enhanced Boss Bars",
+   "version": "1.20.1-1.0.0",
+   "author": {
+    "ko": "Nakuring",
+    "en": "Nakuring"
+   },
+   "size_kb": 249,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "rightclickharvest",
+   "name": "Right Click Harvest",
+   "version": "4.6.1+1.20.1",
+   "author": {
+    "ko": "Jamalam",
+    "en": "Jamalam"
+   },
+   "size_kb": 282,
+   "enabled": true,
+   "words": {
+    "translated": 17
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "structurecredits",
+   "name": "Structure Credits",
+   "version": "1.20.1-4.0",
+   "author": {
+    "ko": "ECarrascon",
+    "en": "ECarrascon"
+   },
+   "size_kb": 85,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/structurecredits.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "combatroll",
+   "name": "Combat Roll",
+   "version": "1.3.3+1.20.1",
+   "author": {
+    "ko": "Daedelus",
+    "en": "Daedelus"
+   },
+   "size_kb": 213,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/combatroll.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "endertrigon",
+   "name": "Ender Trigon",
+   "version": "1.20.1-1.1",
+   "author": {
+    "ko": "nonamecrackers2",
+    "en": "nonamecrackers2"
+   },
+   "size_kb": 344,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "entityculling",
+   "name": "EntityCulling",
+   "version": "1.10.5",
+   "author": {
+    "ko": "tr7zw",
+    "en": "tr7zw"
+   },
+   "size_kb": 1553,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/entityculling.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "transmog",
+   "name": "Transmog",
+   "version": "1.3.0+1.20",
+   "author": {
+    "ko": "Hidoni",
+    "en": "Hidoni"
+   },
+   "size_kb": 102,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/transmog.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "trashslot",
+   "name": "TrashSlot",
+   "version": "15.1.5",
+   "author": {
+    "ko": "BlayTheNinth",
+    "en": "BlayTheNinth"
+   },
+   "size_kb": 115,
+   "enabled": true,
+   "words": {
+    "translated": 33
+   },
+   "icon": "art/mods/trashslot.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "oceansdelight",
+   "name": "Ocean's Delight",
+   "version": "1.0.2-1.20",
+   "author": {
+    "ko": "Scouter456",
+    "en": "Scouter456"
+   },
+   "size_kb": 88,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/oceansdelight.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "fastload",
+   "name": "Fastload-Reforged",
+   "version": "3.4.0",
+   "author": {
+    "ko": "AbdElAziz",
+    "en": "AbdElAziz"
+   },
+   "size_kb": 65,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/fastload.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "pots_and_mimics",
+   "name": "Realm RPG: Pots & Mimics",
+   "version": "1.0.2",
+   "author": {
+    "ko": "NoCube",
+    "en": "NoCube"
+   },
+   "size_kb": 164,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "structory_towers",
+   "name": "Structory: Towers",
+   "version": "1.0.7",
+   "author": {
+    "ko": "Stardust Labs",
+    "en": "Stardust Labs"
+   },
+   "size_kb": 514,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/structory_towers.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "thinkbeforedrop",
+   "name": "Think Before Drop",
+   "version": "3.0",
+   "author": {
+    "ko": "IAFEnvoy",
+    "en": "IAFEnvoy"
+   },
+   "size_kb": 29,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/thinkbeforedrop.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "blueprint",
+   "name": "Blueprint",
+   "version": "7.1.5",
+   "author": {
+    "ko": "Team Abnormals",
+    "en": "Team Abnormals"
+   },
+   "size_kb": 1134,
+   "enabled": true,
+   "words": {
+    "translated": 95
+   },
+   "icon": "art/mods/blueprint.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "botania_editor",
+   "name": "Botania Editor",
+   "version": "1.20.1-1.0.9",
+   "author": {
+    "ko": "MtcLeo05",
+    "en": "MtcLeo05"
+   },
+   "size_kb": 63,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/botania_editor.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "goblintraders",
+   "name": "Goblin Traders",
+   "version": "1.11.5",
+   "author": {
+    "ko": "MrCrayfish",
+    "en": "MrCrayfish"
+   },
+   "size_kb": 321,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/goblintraders.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "inventorysorter",
+   "name": "Simple Inventory Sorter (Configurable)",
+   "version": "23.1.9",
+   "author": {
+    "ko": "cpw (original mod) 외 1명",
+    "en": "cpw (original mod) +1"
+   },
+   "size_kb": 55,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "legendarytabs",
+   "name": "Legendary Tabs",
+   "version": "1.20.1-2.0",
+   "author": {
+    "ko": "Sfiomn",
+    "en": "Sfiomn"
+   },
+   "size_kb": 154,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "betterstrongholds",
+   "name": "YUNG's Better Strongholds",
+   "version": "1.20-Forge-4.0.3",
+   "author": {
+    "ko": "YUNGNICKYOUNG 외 1명",
+    "en": "YUNGNICKYOUNG +1"
+   },
+   "size_kb": 462,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/betterstrongholds.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "euphoria_patcher",
+   "name": "Euphoria Patcher",
+   "version": "1.10.0-r5.9-forge",
+   "author": {
+    "ko": "SpacEagle17",
+    "en": "SpacEagle17"
+   },
+   "size_kb": 4383,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/euphoria_patcher.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mns_extras",
+   "name": "MnS Extras",
+   "version": "0.2-1.20.1",
+   "author": {
+    "ko": "Mahjerion",
+    "en": "Mahjerion"
+   },
+   "size_kb": 47,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "elytrautilities",
+   "name": "Elytra Utilities",
+   "version": "2.2.1+1.20.1",
+   "author": {
+    "ko": "Illusive Soulworks",
+    "en": "Illusive Soulworks"
+   },
+   "size_kb": 164,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/elytrautilities.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "no_fog",
+   "name": "No Fog",
+   "version": "1.3.6+1.20.1-forge",
+   "author": {
+    "ko": "Virtuoel",
+    "en": "Virtuoel"
+   },
+   "size_kb": 57,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/no_fog.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "refinedcooking",
+   "name": "Refined Cooking",
+   "version": "4.0.0",
+   "author": {
+    "ko": "ItsSebastrn",
+    "en": "ItsSebastrn"
+   },
+   "size_kb": 140,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/refinedcooking.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "structory",
+   "name": "Structory",
+   "version": "1.3.5",
+   "author": {
+    "ko": "Stardust Labs",
+    "en": "Stardust Labs"
+   },
+   "size_kb": 1256,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/structory.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "catalogue",
+   "name": "Catalogue",
+   "version": "1.8.0",
+   "author": {
+    "ko": "MrCrayfish",
+    "en": "MrCrayfish"
+   },
+   "size_kb": 235,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/catalogue.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "enchlibathome",
+   "name": "Enchantment Library at Home",
+   "version": "1.0.2",
+   "author": {
+    "ko": "UberHelixx",
+    "en": "UberHelixx"
+   },
+   "size_kb": 640,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/enchlibathome.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "moogs_structures",
+   "name": "Moog's Structure Lib",
+   "version": "3.1.2",
+   "author": {
+    "ko": "FinnDog",
+    "en": "FinnDog"
+   },
+   "size_kb": 409,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/moogs_structures.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "smoothboot",
+   "name": "Smooth Boot (Reloaded)",
+   "version": "0.0.4",
+   "author": {
+    "ko": "AbdElAziz",
+    "en": "AbdElAziz"
+   },
+   "size_kb": 40,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/smoothboot.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "torchmaster",
+   "name": "Torchmaster",
+   "version": "20.1.9",
+   "author": {
+    "ko": "Xalcon",
+    "en": "Xalcon"
+   },
+   "size_kb": 117,
+   "enabled": true,
+   "words": {
+    "translated": 86
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "aggroindicator",
+   "name": "Aggro Indicator",
+   "version": "1.1.5+forge1.20.1",
+   "author": {
+    "ko": "Raverbury",
+    "en": "Raverbury"
+   },
+   "size_kb": 64,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "controlling",
+   "name": "Controlling",
+   "version": "12.0.2",
+   "author": {
+    "ko": "Jaredlll08",
+    "en": "Jaredlll08"
+   },
+   "size_kb": 113,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/controlling.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "uteamcore",
+   "name": "U Team Core",
+   "version": "5.1.4.382",
+   "author": {
+    "ko": "HyCraftHD 외 1명",
+    "en": "HyCraftHD +1"
+   },
+   "size_kb": 574,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/uteamcore.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "bwncr",
+   "name": "Bad Wither No Cookie Reloaded",
+   "version": "3.17.2",
+   "author": {
+    "ko": "Kreezxil 외 1명",
+    "en": "Kreezxil +1"
+   },
+   "size_kb": 28,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/bwncr.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "emitrades",
+   "name": "EMI Trades",
+   "version": "1.2.1+mc1.20.1",
+   "author": {
+    "ko": "Prismwork 외 1명",
+    "en": "Prismwork +1"
+   },
+   "size_kb": 52,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/emitrades.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "lootbeams",
+   "name": "Loot Beams Refork",
+   "version": "3.4.7",
+   "author": {
+    "ko": "Clefal",
+    "en": "Clefal"
+   },
+   "size_kb": 539,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "realmrpg_wyrms",
+   "name": "Realm RPG: Dragon Wyrms",
+   "version": "1.0.1",
+   "author": {
+    "ko": "NoCube",
+    "en": "NoCube"
+   },
+   "size_kb": 185,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "tfbr",
+   "name": "Twilight Forest Bosses Resurrection",
+   "version": "4.2.2",
+   "author": {
+    "ko": "DimasStudio",
+    "en": "DimasStudio"
+   },
+   "size_kb": 44,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "betterjungletemples",
+   "name": "YUNG's Better Jungle Temples",
+   "version": "1.20-Forge-2.0.5",
+   "author": {
+    "ko": "YUNGNICKYOUNG 외 1명",
+    "en": "YUNGNICKYOUNG +1"
+   },
+   "size_kb": 788,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/betterjungletemples.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "gateways_to_emiloot",
+   "name": "Gateways to EmiLoot",
+   "version": "1.0.3",
+   "author": {
+    "ko": "SaloEater",
+    "en": "SaloEater"
+   },
+   "size_kb": 25,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "simplebackups",
+   "name": "Simple Backups",
+   "version": "1.20.1-3.1.24",
+   "author": {
+    "ko": "MelanX",
+    "en": "MelanX"
+   },
+   "size_kb": 50,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "auto_repair_kit",
+   "name": "Auto Repair Kits",
+   "version": "1.0.4",
+   "author": {
+    "ko": "mcrobertx22",
+    "en": "mcrobertx22"
+   },
+   "size_kb": 31,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/auto_repair_kit.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "chillout",
+   "name": "ChillOut",
+   "version": "1.0.0",
+   "author": {
+    "ko": "under 외 1명",
+    "en": "under +1"
+   },
+   "size_kb": 45,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "vrapi",
+   "name": "mc-vr-api",
+   "version": "3.0.12",
+   "author": {
+    "ko": "hammy3502",
+    "en": "hammy3502"
+   },
+   "size_kb": 56,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "suggestion_tweaker",
+   "name": "Suggestion Tweaker",
+   "version": "1.20-1.5.2",
+   "author": {
+    "ko": "VelizarBG",
+    "en": "VelizarBG"
+   },
+   "size_kb": 25,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/suggestion_tweaker.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "telepass",
+   "name": "Telepass",
+   "version": "2.1.2",
+   "author": {
+    "ko": "Mrbysco",
+    "en": "Mrbysco"
+   },
+   "size_kb": 41,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "culllessleaves",
+   "name": "Cull Less Leaves Reforged",
+   "version": "1.20.1-1.0.5",
+   "author": {
+    "ko": "CCr4ft3r (this port) 외 1명",
+    "en": "CCr4ft3r (this port) +1"
+   },
+   "size_kb": 22,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "defaultoptions",
+   "name": "Default Options",
+   "version": "18.0.5",
+   "author": {
+    "ko": "BlayTheNinth",
+    "en": "BlayTheNinth"
+   },
+   "size_kb": 99,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/defaultoptions.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "fastbench",
+   "name": "Fast Workbench",
+   "version": "8.0.4",
+   "author": {
+    "ko": "Shadows_of_Fire",
+    "en": "Shadows_of_Fire"
+   },
+   "size_kb": 28,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "moogs_structures",
+   "name": "MoogsEndStructures-universal-1.20-2.1.0",
+   "version": "2.1.0",
+   "author": {
+    "ko": "CurseForge",
+    "en": "CurseForge"
+   },
+   "size_kb": 2486,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "moogs_structures",
+   "name": "MoogsNetherStructures-1.20-3.0.0",
+   "version": "3.0.0",
+   "author": {
+    "ko": "CurseForge",
+    "en": "CurseForge"
+   },
+   "size_kb": 1865,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "riskofrain_mobs",
+   "name": "Risk of Rain Mobs",
+   "version": "1.1.2",
+   "author": {
+    "ko": "Colo Champre",
+    "en": "Colo Champre"
+   },
+   "size_kb": 1419,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/riskofrain_mobs.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "betterdeserttemples",
+   "name": "YUNG's Better Desert Temples",
+   "version": "1.20-Forge-3.0.3",
+   "author": {
+    "ko": "YUNGNICKYOUNG 외 1명",
+    "en": "YUNGNICKYOUNG +1"
+   },
+   "size_kb": 896,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/betterdeserttemples.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "disenchanting",
+   "name": "Disenchanting",
+   "version": "2.2.3",
+   "author": {
+    "ko": "ChirpTheBoy",
+    "en": "ChirpTheBoy"
+   },
+   "size_kb": 80,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "enhancedai",
+   "name": "Enhanced AI",
+   "version": "3.3.7.3",
+   "author": {
+    "ko": "Insane96MCP",
+    "en": "Insane96MCP"
+   },
+   "size_kb": 1355,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "constantmusic",
+   "name": "Constant Music",
+   "version": "1.0.6",
+   "author": {
+    "ko": "Odin Okland",
+    "en": "Odin Okland"
+   },
+   "size_kb": 771,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/constantmusic.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "cosmeticarmorreworked",
+   "name": "CosmeticArmorReworked",
+   "version": "1.20.1-v1a",
+   "author": {
+    "ko": "zlainsama",
+    "en": "zlainsama"
+   },
+   "size_kb": 87,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "flan_fixes_botania",
+   "name": "Flan Fixes Botania",
+   "version": "1.0.6",
+   "author": {
+    "ko": "SaloEater",
+    "en": "SaloEater"
+   },
+   "size_kb": 70,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "infinitygolem",
+   "name": "InfinityGolem",
+   "version": "1.0.0",
+   "author": {
+    "ko": "gi050 외 1명",
+    "en": "gi050 +1"
+   },
+   "size_kb": 121,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "quickstack",
+   "name": "QuickStack",
+   "version": "1.20.1-2",
+   "author": {
+    "ko": "SCP002 외 2명",
+    "en": "SCP002 +2"
+   },
+   "size_kb": 42,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ssrcamerafixes",
+   "name": "Shoulder Surfing Reloaded: Camera Fixes & Additions",
+   "version": "2.1.1",
+   "author": {
+    "ko": "Seramicx",
+    "en": "Seramicx"
+   },
+   "size_kb": 152,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "toolstats",
+   "name": "ToolStats",
+   "version": "16.0.10",
+   "author": {
+    "ko": "Darkhax",
+    "en": "Darkhax"
+   },
+   "size_kb": 22,
+   "enabled": true,
+   "words": {
+    "translated": 82
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "betterendisland",
+   "name": "YUNG's Better End Island",
+   "version": "1.20-Forge-2.0.6",
+   "author": {
+    "ko": "YUNGNICKYOUNG 외 1명",
+    "en": "YUNGNICKYOUNG +1"
+   },
+   "size_kb": 378,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/betterendisland.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "crashutilities",
+   "name": "Crash Utilities",
+   "version": "8.1.4",
+   "author": {
+    "ko": "Darkere",
+    "en": "Darkere"
+   },
+   "size_kb": 228,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "damagevignette",
+   "name": "DamageVignette",
+   "version": "2.0.2",
+   "author": {
+    "ko": "Octol1ttle",
+    "en": "Octol1ttle"
+   },
+   "size_kb": 136,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/damagevignette.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "globalxp",
+   "name": "Global XP",
+   "version": "1.12",
+   "author": {
+    "ko": "bl4ckscor3",
+    "en": "bl4ckscor3"
+   },
+   "size_kb": 42,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "masiks_puzzle_dungeon",
+   "name": "Masik's Puzzle Dungeon",
+   "version": "1.2.0",
+   "author": {
+    "ko": "Masik16u",
+    "en": "Masik16u"
+   },
+   "size_kb": 714,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "blockui",
+   "name": "UI Library Mod",
+   "version": "1.20.1-1.0.194-snapshot",
+   "author": {
+    "ko": "LDT Team",
+    "en": "LDT Team"
+   },
+   "size_kb": 382,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "betterfortresses",
+   "name": "YUNG's Better Nether Fortresses",
+   "version": "1.20-Forge-2.0.6",
+   "author": {
+    "ko": "YUNGNICKYOUNG 외 1명",
+    "en": "YUNGNICKYOUNG +1"
+   },
+   "size_kb": 605,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/betterfortresses.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "betteroceanmonuments",
+   "name": "YUNG's Better Ocean Monuments",
+   "version": "1.20-Forge-3.0.4",
+   "author": {
+    "ko": "YUNGNICKYOUNG 외 1명",
+    "en": "YUNGNICKYOUNG +1"
+   },
+   "size_kb": 1009,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/betteroceanmonuments.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "betterwitchhuts",
+   "name": "YUNG's Better Witch Huts",
+   "version": "1.20-Forge-3.0.3",
+   "author": {
+    "ko": "YUNGNICKYOUNG 외 1명",
+    "en": "YUNGNICKYOUNG +1"
+   },
+   "size_kb": 175,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/betterwitchhuts.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "easymagic",
+   "name": "Easy Magic",
+   "version": "8.0.1",
+   "author": {
+    "ko": "Fuzs",
+    "en": "Fuzs"
+   },
+   "size_kb": 113,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/easymagic.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "wstweaks",
+   "name": "Wither Skeleton Tweaks",
+   "version": "9.1.0",
+   "author": {
+    "ko": "Shadows_of_Fire",
+    "en": "Shadows_of_Fire"
+   },
+   "size_kb": 29,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "bcc",
+   "name": "Better Compatibility Checker",
+   "version": "4.0.8",
+   "author": {
+    "ko": "Gaz",
+    "en": "Gaz"
+   },
+   "size_kb": 26,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "equipmentcompare",
+   "name": "Equipment Compare",
+   "version": "1.3.7",
+   "author": {
+    "ko": "Grend",
+    "en": "Grend"
+   },
+   "size_kb": 31,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/equipmentcompare.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "showcaseitem",
+   "name": "Showcase Item",
+   "version": "1.20.1-1.2",
+   "author": {
+    "ko": "Ultramega",
+    "en": "Ultramega"
+   },
+   "size_kb": 31,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/showcaseitem.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "toastcontrol",
+   "name": "Toast Control",
+   "version": "8.0.3",
+   "author": {
+    "ko": "Shadows_of_Fire",
+    "en": "Shadows_of_Fire"
+   },
+   "size_kb": 26,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "universalenchants",
+   "name": "Universal Enchants",
+   "version": "8.0.0",
+   "author": {
+    "ko": "Fuzs",
+    "en": "Fuzs"
+   },
+   "size_kb": 139,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/universalenchants.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "webwalker",
+   "name": "Web Walker",
+   "version": "1.0.0",
+   "author": {
+    "ko": "slaaard",
+    "en": "slaaard"
+   },
+   "size_kb": 10,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "bedsdontexplode",
+   "name": "Beds Don't Explode",
+   "version": "1.0",
+   "author": {
+    "ko": "jodlodi",
+    "en": "jodlodi"
+   },
+   "size_kb": 5,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "betteradvancements",
+   "name": "Better Advancements",
+   "version": "0.6.0.73",
+   "author": {
+    "ko": "way2muchnoise",
+    "en": "way2muchnoise"
+   },
+   "size_kb": 98,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "bettertridents",
+   "name": "Better Tridents",
+   "version": "8.0.1",
+   "author": {
+    "ko": "Fuzs",
+    "en": "Fuzs"
+   },
+   "size_kb": 87,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/bettertridents.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "entityjs",
+   "name": "EntityJS",
+   "version": "0.7.3",
+   "author": {
+    "ko": "Liopyu 외 1명",
+    "en": "Liopyu +1"
+   },
+   "size_kb": 3595,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "fastpaintings",
+   "name": "Fast Paintings",
+   "version": "1.20-1.2.7",
+   "author": {
+    "ko": "MehVahdJukaar",
+    "en": "MehVahdJukaar"
+   },
+   "size_kb": 302,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/fastpaintings.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "friendlyfire",
+   "name": "FriendlyFire",
+   "version": "18.0.8",
+   "author": {
+    "ko": "Darkhax",
+    "en": "Darkhax"
+   },
+   "size_kb": 25,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/friendlyfire.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "jrftl",
+   "name": "JRFTL",
+   "version": "1.6.0",
+   "author": {
+    "ko": "CurseForge",
+    "en": "CurseForge"
+   },
+   "size_kb": 14,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "justenoughprofessions",
+   "name": "Just Enough Professions (JEP)",
+   "version": "3.0.1",
+   "author": {
+    "ko": "Mrbysco 외 1명",
+    "en": "Mrbysco +1"
+   },
+   "size_kb": 24,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "netherportalfix",
+   "name": "NetherPortalFix",
+   "version": "13.0.1",
+   "author": {
+    "ko": "BlayTheNinth",
+    "en": "BlayTheNinth"
+   },
+   "size_kb": 213,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/netherportalfix.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "openloader",
+   "name": "OpenLoader",
+   "version": "19.0.5",
+   "author": {
+    "ko": "Darkhax",
+    "en": "Darkhax"
+   },
+   "size_kb": 23,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "sbmcharcoalblock",
+   "name": "SBM-Charcoal Block",
+   "version": "1.1.0",
+   "author": {
+    "ko": "TheRealp455w0rd 외 2명",
+    "en": "TheRealp455w0rd +2"
+   },
+   "size_kb": 13,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "achiopt",
+   "name": "AchievementOptimizer",
+   "version": "1.0.5",
+   "author": {
+    "ko": "Big_Energy",
+    "en": "Big_Energy"
+   },
+   "size_kb": 12,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "advancementplaques",
+   "name": "Advancement Plaques",
+   "version": "1.6.9",
+   "author": {
+    "ko": "Grend",
+    "en": "Grend"
+   },
+   "size_kb": 204,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/advancementplaques.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "aiimprovements",
+   "name": "AI-Improvements",
+   "version": "0.5.2",
+   "author": {
+    "ko": "BuiltBrokenModding",
+    "en": "BuiltBrokenModding"
+   },
+   "size_kb": 29,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "alltheleaks",
+   "name": "All The Leaks",
+   "version": "1.1.3+1.20.1-forge",
+   "author": {
+    "ko": "Uncandango",
+    "en": "Uncandango"
+   },
+   "size_kb": 1244,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/alltheleaks.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "alternate_current",
+   "name": "Alternate Current",
+   "version": "1.7.0",
+   "author": {
+    "ko": "Space Walker",
+    "en": "Space Walker"
+   },
+   "size_kb": 36,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/alternate_current.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ambientsounds",
+   "name": "AmbientSounds",
+   "version": "6.3.8",
+   "author": {
+    "ko": "CreativeMD",
+    "en": "CreativeMD"
+   },
+   "size_kb": 52177,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/ambientsounds.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "animation_overhaul",
+   "name": "Animation Overhaul",
+   "version": "1.3.1",
+   "author": {
+    "ko": "ElocinDev",
+    "en": "ElocinDev"
+   },
+   "size_kb": 265,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "anti_mob_farm",
+   "name": "Anti Mob Farm",
+   "version": "1.3.11",
+   "author": {
+    "ko": "mcrobertx22",
+    "en": "mcrobertx22"
+   },
+   "size_kb": 118,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/anti_mob_farm.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ante",
+   "name": "Anvil Never Too Expensive",
+   "version": "1.1",
+   "author": {
+    "ko": "tinytransfem",
+    "en": "tinytransfem"
+   },
+   "size_kb": 8,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/ante.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "appleskin",
+   "name": "AppleSkin",
+   "version": "2.5.1+mc1.20.1",
+   "author": {
+    "ko": "squeek",
+    "en": "squeek"
+   },
+   "size_kb": 46,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/mr_proj_appleskin.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "acu",
+   "name": "Arrow Clean Up",
+   "version": "1.0",
+   "author": {
+    "ko": "Poe [Discord: AtPoe]",
+    "en": "Poe [Discord: AtPoe]"
+   },
+   "size_kb": 8,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "attributefix",
+   "name": "AttributeFix",
+   "version": "21.0.5",
+   "author": {
+    "ko": "Darkhax",
+    "en": "Darkhax"
+   },
+   "size_kb": 19,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "betteranimationscollection",
+   "name": "Better Animations Collection",
+   "version": "8.0.1",
+   "author": {
+    "ko": "KodaichiZero 외 1명",
+    "en": "KodaichiZero +1"
+   },
+   "size_kb": 194,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/betteranimationscollection.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "biomespawnpoint",
+   "name": "Biome Spawn Point",
+   "version": "2.4",
+   "author": {
+    "ko": "Rick South",
+    "en": "Rick South"
+   },
+   "size_kb": 36,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/biomespawnpoint.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "biomespy",
+   "name": "BiomeSpy",
+   "version": "1.3.3",
+   "author": {
+    "ko": "MoePus",
+    "en": "MoePus"
+   },
+   "size_kb": 226,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "borninconfiguration",
+   "name": "BornInConfiguration",
+   "version": "3.2.1",
+   "author": {
+    "ko": "The Crimson",
+    "en": "The Crimson"
+   },
+   "size_kb": 2902,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "bowinfinityfix",
+   "name": "Bow Infinity Fix",
+   "version": "2.6.0",
+   "author": {
+    "ko": "Parker8283",
+    "en": "Parker8283"
+   },
+   "size_kb": 6,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "byepregen",
+   "name": "ByePregen",
+   "version": "1.0.2.2",
+   "author": {
+    "ko": "MoePus",
+    "en": "MoePus"
+   },
+   "size_kb": 34,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "chunksending",
+   "name": "chunksending mod",
+   "version": "1.20.1-3.9",
+   "author": {
+    "ko": "Someaddon",
+    "en": "Someaddon"
+   },
+   "size_kb": 28,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "clickadv",
+   "name": "clickadv mod",
+   "version": "1.20.1-3.9",
+   "author": {
+    "ko": "Love 외 1명",
+    "en": "Love +1"
+   },
+   "size_kb": 17,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "clientcrafting",
+   "name": "clientcrafting mod",
+   "version": "1.20.1-2.1",
+   "author": {
+    "ko": "Someaddon",
+    "en": "Someaddon"
+   },
+   "size_kb": 8,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "clumps",
+   "name": "Clumps",
+   "version": "12.0.0.4",
+   "author": {
+    "ko": "Jaredlll08",
+    "en": "Jaredlll08"
+   },
+   "size_kb": 20,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/clumps.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "connectivity",
+   "name": "Connectivity Mod",
+   "version": "1.20.1-7.6",
+   "author": {
+    "ko": "Someaddons",
+    "en": "Someaddons"
+   },
+   "size_kb": 118,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "dataanchor",
+   "name": "Data Anchor",
+   "version": "1.0.0.22",
+   "author": {
+    "ko": "Corgi Taco",
+    "en": "Corgi Taco"
+   },
+   "size_kb": 115,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "dsbg",
+   "name": "Detected setBlock Be Gone",
+   "version": "1.0-1.20.1",
+   "author": {
+    "ko": "CapezOnMyBack",
+    "en": "CapezOnMyBack"
+   },
+   "size_kb": 267,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/dsbg.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "deuf",
+   "name": "DEUF - Duplicate Entity UUID Fix",
+   "version": "1.20.1-1.3",
+   "author": {
+    "ko": "CAS_ual_TY",
+    "en": "CAS_ual_TY"
+   },
+   "size_kb": 13,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/deuf.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "dcch",
+   "name": "Dont Clear Chat History",
+   "version": "1",
+   "author": {
+    "ko": "anar4732",
+    "en": "anar4732"
+   },
+   "size_kb": 3,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "doubledoors",
+   "name": "Double Doors",
+   "version": "7.2",
+   "author": {
+    "ko": "Rick South",
+    "en": "Rick South"
+   },
+   "size_kb": 53,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/doubledoors.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "easier_sleeping",
+   "name": "Easier Sleeping",
+   "version": "2.1.3",
+   "author": {
+    "ko": "GeheimagentNr1",
+    "en": "GeheimagentNr1"
+   },
+   "size_kb": 101,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/easier_sleeping.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "elytraslot",
+   "name": "Elytra Slot",
+   "version": "6.4.4+1.20.1",
+   "author": {
+    "ko": "Illusive Soulworks",
+    "en": "Illusive Soulworks"
+   },
+   "size_kb": 98,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/elytraslot.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "entitylootdrops",
+   "name": "Entity Loot Drops",
+   "version": "2.8",
+   "author": {
+    "ko": "Poe [Discord: AtPoe]",
+    "en": "Poe [Discord: AtPoe]"
+   },
+   "size_kb": 155,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/entitylootdrops.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "entityfishingdrops",
+   "name": "EntityFishingDrops",
+   "version": "1.2",
+   "author": {
+    "ko": "Poe [Discord: AtPoe]",
+    "en": "Poe [Discord: AtPoe]"
+   },
+   "size_kb": 41,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "entityprotector",
+   "name": "EntityProtector",
+   "version": "1.3",
+   "author": {
+    "ko": "Poe [Discord: AtPoe]",
+    "en": "Poe [Discord: AtPoe]"
+   },
+   "size_kb": 116,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/entityprotector.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "experiencebugfix",
+   "name": "Experience Bug Fix",
+   "version": "46.2.2",
+   "author": {
+    "ko": "MacTso 외 1명",
+    "en": "MacTso +1"
+   },
+   "size_kb": 3,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "explorify",
+   "name": "Explorify",
+   "version": "1.6.5",
+   "author": {
+    "ko": "bebebea_loste",
+    "en": "bebebea_loste"
+   },
+   "size_kb": 750,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/explorify.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "fallingleaves",
+   "name": "Fallingleaves",
+   "version": "2.1.2",
+   "author": {
+    "ko": "Cheaterpaul 외 2명",
+    "en": "Cheaterpaul +2"
+   },
+   "size_kb": 121,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/fallingleaves.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "farsight_view",
+   "name": "Farsight mod",
+   "version": "1.20.1-5.3",
+   "author": {
+    "ko": "Love 외 1명",
+    "en": "Love +1"
+   },
+   "size_kb": 32,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "fastleafdecay",
+   "name": "Fast Leaf Decay",
+   "version": "32",
+   "author": {
+    "ko": "Olafski",
+    "en": "Olafski"
+   },
+   "size_kb": 10,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "fastsuite",
+   "name": "Fast Suite",
+   "version": "5.1.2",
+   "author": {
+    "ko": "Shadows_of_Fire",
+    "en": "Shadows_of_Fire"
+   },
+   "size_kb": 26,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "fastasyncworldsave",
+   "name": "fastasyncworldsave mod",
+   "version": "1.20.1-2.6",
+   "author": {
+    "ko": "Someaddon",
+    "en": "Someaddon"
+   },
+   "size_kb": 14,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "fastfurnace",
+   "name": "FastFurnace",
+   "version": "8.0.2",
+   "author": {
+    "ko": "Shadows_of_Fire",
+    "en": "Shadows_of_Fire"
+   },
+   "size_kb": 6,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ferritecore",
+   "name": "Ferrite Core",
+   "version": "6.0.1",
+   "author": {
+    "ko": "malte0811",
+    "en": "malte0811"
+   },
+   "size_kb": 120,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/ferritecore.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "firstjoinmessage",
+   "name": "First Join Message",
+   "version": "3.8",
+   "author": {
+    "ko": "Rick South",
+    "en": "Rick South"
+   },
+   "size_kb": 22,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/firstjoinmessage.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "cerbonsapi_fix",
+   "name": "Fix Forge class loader for Cerbons API",
+   "version": "1.0.0",
+   "author": {
+    "ko": "SaloEater",
+    "en": "SaloEater"
+   },
+   "size_kb": 6,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "flan_fixes_sophisticated_backpacks",
+   "name": "Flan Fixes Sophisticated Backpacks",
+   "version": "1.0.0",
+   "author": {
+    "ko": "SaloEater",
+    "en": "SaloEater"
+   },
+   "size_kb": 6,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "flickerfix",
+   "name": "FlickerFix",
+   "version": "4.0.1",
+   "author": {
+    "ko": "CurseForge",
+    "en": "CurseForge"
+   },
+   "size_kb": 5,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "friendlygriefing",
+   "name": "Friendly Griefing",
+   "version": "1.0.2",
+   "author": {
+    "ko": "black_dog20",
+    "en": "black_dog20"
+   },
+   "size_kb": 40,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/friendlygriefing.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ftbquestsfreezefix",
+   "name": "FTB Quests Freeze Fix",
+   "version": "1.0.0",
+   "author": {
+    "ko": "Toni",
+    "en": "Toni"
+   },
+   "size_kb": 160,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/ftbquestsfreezefix.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ftbquestlocalizer",
+   "name": "FTB Quests Localizer",
+   "version": "3.2.4",
+   "author": {
+    "ko": "Litchiiiiiii",
+    "en": "Litchiiiiiii"
+   },
+   "size_kb": 37,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/ftbquestlocalizer.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "ftbxmodcompat",
+   "name": "FTB XMod Compat",
+   "version": "2.1.3",
+   "author": {
+    "ko": "FTB Team",
+    "en": "FTB Team"
+   },
+   "size_kb": 127,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "gbf",
+   "name": "GeckoBetterFPS",
+   "version": "1.0.1",
+   "author": {
+    "ko": "MoePus",
+    "en": "MoePus"
+   },
+   "size_kb": 16,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "globalgamerules",
+   "name": "Global GameRules",
+   "version": "8.1.0.12",
+   "author": {
+    "ko": "Gory_Moon",
+    "en": "Gory_Moon"
+   },
+   "size_kb": 24,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "gpumemleakfix",
+   "name": "Gpu memory leak fix",
+   "version": "1.20.1-1.8",
+   "author": {
+    "ko": "Someaddon",
+    "en": "Someaddon"
+   },
+   "size_kb": 8,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "hidenameplates",
+   "name": "Hide Nameplates",
+   "version": "1.0",
+   "author": {
+    "ko": "Poe Discord: AtPoe",
+    "en": "Poe Discord: AtPoe"
+   },
+   "size_kb": 3,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "highlight",
+   "name": "Highlight",
+   "version": "2.0.1",
+   "author": {
+    "ko": "ThatGravyBoat",
+    "en": "ThatGravyBoat"
+   },
+   "size_kb": 289,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "highlighter",
+   "name": "Highlighter",
+   "version": "1.1.9",
+   "author": {
+    "ko": "Grend",
+    "en": "Grend"
+   },
+   "size_kb": 29,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/highlighter.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "immediatelyfast",
+   "name": "ImmediatelyFast",
+   "version": "1.5.5+1.20.4",
+   "author": {
+    "ko": "RK_01",
+    "en": "RK_01"
+   },
+   "size_kb": 520,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/immediatelyfast.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "incontrol",
+   "name": "InControl",
+   "version": "1.20-9.5.0",
+   "author": {
+    "ko": "McJty",
+    "en": "McJty"
+   },
+   "size_kb": 363,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "itemphysiclite",
+   "name": "ItemPhysicLite",
+   "version": "1.6.11",
+   "author": {
+    "ko": "CreativeMD",
+    "en": "CreativeMD"
+   },
+   "size_kb": 21,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "jeitweaker",
+   "name": "JeiTweaker",
+   "version": "8.0.6",
+   "author": {
+    "ko": "Jaredlll08 외 1명",
+    "en": "Jaredlll08 +1"
+   },
+   "size_kb": 120,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "jumpboat",
+   "name": "Jumpy Boats",
+   "version": "1.20.0-1.0.5",
+   "author": {
+    "ko": "LobsterJonn",
+    "en": "LobsterJonn"
+   },
+   "size_kb": 7,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "kotlinforforge-4.12.0-all",
+   "name": "kotlinforforge-4.12.0-all",
+   "version": "1.0",
+   "author": {
+    "ko": "CurseForge",
+    "en": "CurseForge"
+   },
+   "size_kb": 7269,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "krypton",
+   "name": "Krypton Reforged",
+   "version": "0.2.3",
+   "author": {
+    "ko": "CurseForge",
+    "en": "CurseForge"
+   },
+   "size_kb": 202,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "legendarytooltips",
+   "name": "Legendary Tooltips",
+   "version": "1.4.5",
+   "author": {
+    "ko": "Grend",
+    "en": "Grend"
+   },
+   "size_kb": 54,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/legendarytooltips.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "letmedespawn",
+   "name": "Let Me Despawn",
+   "version": "1.5.0",
+   "author": {
+    "ko": "frikinjay",
+    "en": "frikinjay"
+   },
+   "size_kb": 14,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/letmedespawn.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "loadmyresources",
+   "name": "Load My Resources",
+   "version": "1.0.4",
+   "author": {
+    "ko": "Keksuccino",
+    "en": "Keksuccino"
+   },
+   "size_kb": 31,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "logprot",
+   "name": "Logprot",
+   "version": "1.4",
+   "author": {
+    "ko": "CurseForge",
+    "en": "CurseForge"
+   },
+   "size_kb": 14,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "longnbtkiller",
+   "name": "LongNbtKiller",
+   "version": "1.0.0",
+   "author": {
+    "ko": "Tapio",
+    "en": "Tapio"
+   },
+   "size_kb": 15,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "maxhealthfix",
+   "name": "MaxHealthFix",
+   "version": "12.0.4",
+   "author": {
+    "ko": "Darkhax",
+    "en": "Darkhax"
+   },
+   "size_kb": 11,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/maxhealthfix.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mns_compat",
+   "name": "Mine and Slash Compatibility",
+   "version": "1.0.0",
+   "author": {
+    "ko": "mcrobertx22",
+    "en": "mcrobertx22"
+   },
+   "size_kb": 12,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/mns_compat.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "modelfix",
+   "name": "Model Gap Fix",
+   "version": "1.15",
+   "author": {
+    "ko": "MehVahdJukaar",
+    "en": "MehVahdJukaar"
+   },
+   "size_kb": 44,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/modelfix.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "moremobvariants",
+   "name": "More Mob Variants",
+   "version": "1.3.0.1",
+   "author": {
+    "ko": "nyuppo",
+    "en": "nyuppo"
+   },
+   "size_kb": 371,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/moremobvariants.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "moresnifferflowers",
+   "name": "More Sniffer Flowers",
+   "version": "6.7.2",
+   "author": {
+    "ko": "AbraXator 외 1명",
+    "en": "AbraXator +1"
+   },
+   "size_kb": 5397,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/moresnifferflowers.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "mousetweaks",
+   "name": "Mouse Tweaks",
+   "version": "2.25.1",
+   "author": {
+    "ko": "Ivan Molodetskikh (YaLTeR)",
+    "en": "Ivan Molodetskikh (YaLTeR)"
+   },
+   "size_kb": 74,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/mousetweaks.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "nanny",
+   "name": "NaNny",
+   "version": "1.0.1",
+   "author": {
+    "ko": "Qther",
+    "en": "Qther"
+   },
+   "size_kb": 5,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "no_telemetry",
+   "name": "No Telemetry",
+   "version": "1.10.0",
+   "author": {
+    "ko": "kb1000",
+    "en": "kb1000"
+   },
+   "size_kb": 94,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/no_telemetry.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "nerb",
+   "name": "Not Enough Recipe Book",
+   "version": "0.4.1",
+   "author": {
+    "ko": "OctoStudios",
+    "en": "OctoStudios"
+   },
+   "size_kb": 21,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "packetfixer",
+   "name": "PacketFixer",
+   "version": "3.3.2",
+   "author": {
+    "ko": "TonimatasDEV",
+    "en": "TonimatasDEV"
+   },
+   "size_kb": 184,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "passiveshield",
+   "name": "Passive Shield",
+   "version": "3.7",
+   "author": {
+    "ko": "Rick South",
+    "en": "Rick South"
+   },
+   "size_kb": 33,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/passiveshield.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "pickupnotifier",
+   "name": "Pick Up Notifier",
+   "version": "8.0.0",
+   "author": {
+    "ko": "Fuzs",
+    "en": "Fuzs"
+   },
+   "size_kb": 100,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/pickupnotifier.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "pinghud",
+   "name": "PingHUD",
+   "version": "3.0",
+   "author": {
+    "ko": "XFactHD",
+    "en": "XFactHD"
+   },
+   "size_kb": 6,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "questkilltask",
+   "name": "Quest Kill Task",
+   "version": "0.2.0+1.20.1-forge",
+   "author": {
+    "ko": "MuonR",
+    "en": "MuonR"
+   },
+   "size_kb": 197,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "radium",
+   "name": "Radium",
+   "version": "0.12.4+git.26c9d8e",
+   "author": {
+    "ko": "dima_dencep 외 1명",
+    "en": "dima_dencep +1"
+   },
+   "size_kb": 697,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/radium.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "refinedpolymorph",
+   "name": "Refined Polymorphism",
+   "version": "0.1.1-1.20.1",
+   "author": {
+    "ko": "90",
+    "en": "90"
+   },
+   "size_kb": 25,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/refinedpolymorph.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "respawningstructures",
+   "name": "respawningdungeons mod",
+   "version": "1.20.1-4.4",
+   "author": {
+    "ko": "Someaddon",
+    "en": "Someaddon"
+   },
+   "size_kb": 75,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "responsiveshields",
+   "name": "Responsive Shields",
+   "version": "2.3",
+   "author": {
+    "ko": "Revvilo",
+    "en": "Revvilo"
+   },
+   "size_kb": 62,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/responsiveshields.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "saturn",
+   "name": "Saturn",
+   "version": "0.1.3",
+   "author": {
+    "ko": "AbdElAziz",
+    "en": "AbdElAziz"
+   },
+   "size_kb": 90,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/saturn.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "bettermountsteering",
+   "name": "Seramicx's Better Mount Steering",
+   "version": "1.1.0",
+   "author": {
+    "ko": "Seramicx",
+    "en": "Seramicx"
+   },
+   "size_kb": 49,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "seramicx_smooth_f5",
+   "name": "Seramicx's Smooth F5",
+   "version": "1.1.1",
+   "author": {
+    "ko": "Seramicx (fork of Countered!)",
+    "en": "Seramicx (fork of Countered!)"
+   },
+   "size_kb": 8,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "serverconfigupdater",
+   "name": "ServerConfig Updater",
+   "version": "4.0.2",
+   "author": {
+    "ko": "Darkere",
+    "en": "Darkere"
+   },
+   "size_kb": 14,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "skybreaker",
+   "name": "Sky Breaker",
+   "version": "1.20.1-1.0.8",
+   "author": {
+    "ko": "Rinko1231",
+    "en": "Rinko1231"
+   },
+   "size_kb": 19,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "skyvillages",
+   "name": "Sky Villages",
+   "version": "1.0.4",
+   "author": {
+    "ko": "Aureljz 외 1명",
+    "en": "Aureljz +1"
+   },
+   "size_kb": 241,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "smoothchunk",
+   "name": "Smoothchunk mod",
+   "version": "1.20.1-4.1",
+   "author": {
+    "ko": "Someaddons",
+    "en": "Someaddons"
+   },
+   "size_kb": 14,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "stackablepotions",
+   "name": "Stackable Potions",
+   "version": "1.0.0",
+   "author": {
+    "ko": "CursedFlames",
+    "en": "CursedFlames"
+   },
+   "size_kb": 10,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/stackablepotions.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "starterkit",
+   "name": "Starter Kit",
+   "version": "8.1",
+   "author": {
+    "ko": "Rick South",
+    "en": "Rick South"
+   },
+   "size_kb": 181,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/starterkit.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "structureessentials",
+   "name": "Structure Essentials mod",
+   "version": "1.20.1-5.0",
+   "author": {
+    "ko": "Someaddon",
+    "en": "Someaddon"
+   },
+   "size_kb": 61,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "suggestionproviderfix",
+   "name": "Suggestion Provider Fix",
+   "version": "1.20.1-1.0.0",
+   "author": {
+    "ko": "Harley O'Connor",
+    "en": "Harley O'Connor"
+   },
+   "size_kb": 5,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "temporary_spawners",
+   "name": "Temporary Spawners",
+   "version": "1.5.3",
+   "author": {
+    "ko": "mcrobertx22",
+    "en": "mcrobertx22"
+   },
+   "size_kb": 90,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/temporary_spawners.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "terralith",
+   "name": "Terralith",
+   "version": "2.5.4",
+   "author": {
+    "ko": "Stardust Labs",
+    "en": "Stardust Labs"
+   },
+   "size_kb": 3083,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/terralith.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "tlc",
+   "name": "The Lost Castle",
+   "version": "1.0.2",
+   "author": {
+    "ko": "Team Remastered",
+    "en": "Team Remastered"
+   },
+   "size_kb": 697,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/tlc.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "toofast",
+   "name": "Too Fast",
+   "version": "0.4.3.5",
+   "author": {
+    "ko": "Noobanidus",
+    "en": "Noobanidus"
+   },
+   "size_kb": 4,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "tooltipscaler",
+   "name": "Tooltip Scaler",
+   "version": "0.1.2",
+   "author": {
+    "ko": "Altimor",
+    "en": "Altimor"
+   },
+   "size_kb": 9,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "tooltips_core",
+   "name": "Tooltips Core",
+   "version": "0.1.0",
+   "author": {
+    "ko": "Clefal",
+    "en": "Clefal"
+   },
+   "size_kb": 697,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "villagespawnpoint",
+   "name": "Village Spawn Point",
+   "version": "4.6",
+   "author": {
+    "ko": "Rick South",
+    "en": "Rick South"
+   },
+   "size_kb": 35,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/villagespawnpoint.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "watut",
+   "name": "What Are They Up To",
+   "version": "1.20.1-1.2.3",
+   "author": {
+    "ko": "Corosus",
+    "en": "Corosus"
+   },
+   "size_kb": 425,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "dungeons_arise_seven_seas",
+   "name": "When Dungeons Arise: Seven Seas",
+   "version": "1.0.2",
+   "author": {
+    "ko": "Zephyrusj 외 1명",
+    "en": "Zephyrusj +1"
+   },
+   "size_kb": 242,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/dungeons_arise_seven_seas.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "yeetusexperimentus",
+   "name": "Yeetus Experimentus",
+   "version": "2.3.1-build.6+mc1.20.1",
+   "author": {
+    "ko": "Sunekaer",
+    "en": "Sunekaer"
+   },
+   "size_kb": 555,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "yungsbridges",
+   "name": "YUNG's Bridges",
+   "version": "1.20-Forge-4.0.3",
+   "author": {
+    "ko": "YUNGNICKYOUNG",
+    "en": "YUNGNICKYOUNG"
+   },
+   "size_kb": 133,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/yungsbridges.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  },
+  {
+   "id": "yungsextras",
+   "name": "YUNG's Extras",
+   "version": "1.20-Forge-4.0.3",
+   "author": {
+    "ko": "YUNGNICKYOUNG 외 1명",
+    "en": "YUNGNICKYOUNG +1"
+   },
+   "size_kb": 196,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/yungsextras.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  }
+ ],
+ "shaders": [
+  {
+   "id": "complementary-reimagined",
+   "name": "Complementary Shaders - Reimagined",
+   "version": "r5.9 + EP 1.10.0",
+   "author": {
+    "ko": "EminGT",
+    "en": "EminGT"
+   },
+   "size_kb": 540,
+   "enabled": true,
+   "words": {
+    "translated": 94
+   },
+   "icon": "art/mods/mr_proj_complementary-reimagined.webp",
+   "needed_by": [],
+   "update": "r5.10",
+   "problem": null,
+   "note": null,
+   "mine": true
+  },
+  {
+   "id": "complementary-unbound",
+   "name": "Complementary Shaders - Unbound",
+   "version": "r5.9 + EP 1.10.0",
+   "author": {
+    "ko": "EminGT",
+    "en": "EminGT"
+   },
+   "size_kb": 540,
+   "enabled": false,
+   "words": {
+    "translated": 94
+   },
+   "icon": "art/mods/mr_proj_complementary-unbound.webp",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": null
+  }
+ ],
+ "resource_packs": [
+  {
+   "id": "ashen-custom-font",
+   "name": "Ashen Custom Font",
+   "version": "1.20.1",
+   "author": {
+    "ko": "CTE2 Pack",
+    "en": "CTE2 Pack"
+   },
+   "size_kb": 39,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": {
+    "ko": "UI 픽셀 글꼴 우선 적용",
+    "en": "UI pixel font override"
+   }
+  },
+  {
+   "id": "adventurers-chest-lootr",
+   "name": "Adventurer's Chest [Lootr]",
+   "version": "v2",
+   "author": {
+    "ko": "Lootr Team",
+    "en": "Lootr Team"
+   },
+   "size_kb": 33,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/mr_proj_lootr.webp",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": {
+    "ko": "보물상자 텍스처 변경",
+    "en": "Loot chest retexture"
+   }
+  },
+  {
+   "id": "create-style-rs",
+   "name": "Create Style for Refined Storage",
+   "version": "1.20.1",
+   "author": {
+    "ko": "Create Style",
+    "en": "Create Style"
+   },
+   "size_kb": 2391,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/mr_proj_create.webp",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": {
+    "ko": "저장 장치 외형을 Create 풍으로 통일",
+    "en": "Create-style Refined Storage textures"
+   }
+  },
+  {
+   "id": "redcap-lc-retexture",
+   "name": "Redcap Lightman Retexture",
+   "version": "7.5",
+   "author": {
+    "ko": "Redcap",
+    "en": "Redcap"
+   },
+   "size_kb": 1076,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": {
+    "ko": "상점 화폐 UI 텍스처",
+    "en": "Currency UI retexture"
+   }
+  },
+  {
+   "id": "doggy-16x16",
+   "name": "Doggy Talents 16×16",
+   "version": "6.1",
+   "author": {
+    "ko": "dashiedev",
+    "en": "dashiedev"
+   },
+   "size_kb": 4847,
+   "enabled": false,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": {
+    "ko": "바닐라풍 16×16 텍스처",
+    "en": "Vanilla-style 16x16 texture"
+   }
+  }
+ ],
+ "data_packs": [
+  {
+   "id": "skyvillages-fd-compat",
+   "name": "SkyVillages - Farmer's Delight Compat",
+   "version": "1.0.3",
+   "author": {
+    "ko": "y4z0n",
+    "en": "y4z0n"
+   },
+   "size_kb": 33,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/mr_proj_farmers-delight.png",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": {
+    "ko": "전체 월드",
+    "en": "All worlds"
+   }
+  },
+  {
+   "id": "skyvillages-supp-compat",
+   "name": "SkyVillages - Supplementaries Compat",
+   "version": "1.0.3.1",
+   "author": {
+    "ko": "y4z0n",
+    "en": "y4z0n"
+   },
+   "size_kb": 83,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/mr_proj_supplementaries.webp",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": {
+    "ko": "전체 월드",
+    "en": "All worlds"
+   }
+  },
+  {
+   "id": "skyvillages-waystones-compat",
+   "name": "SkyVillages - Waystones Compat",
+   "version": "1.0.3",
+   "author": {
+    "ko": "y4z0n",
+    "en": "y4z0n"
+   },
+   "size_kb": 12,
+   "enabled": false,
+   "words": "wordless",
+   "icon": "art/mods/mr_proj_waystones.webp",
+   "needed_by": [],
+   "update": null,
+   "problem": null,
+   "note": {
+    "ko": "액트 3 하드코어",
+    "en": "Act 3 Hardcore"
+   }
+  }
+ ]
+}

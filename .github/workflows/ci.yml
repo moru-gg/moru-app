@@ -2,8 +2,12 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # What is to become a release is tried like main, before it gets there.
+    branches: [main, "release/**"]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   rust:
@@ -42,9 +46,66 @@ jobs:
             app/src-tauri
       - name: Test the engine
         run: cargo test
+      - name: Test the keychain of this computer
+        run: cargo test -p moru-login -- --ignored
       - name: Test the desktop app
         working-directory: app/src-tauri
         run: cargo test
+
+  # What only a Mac shows: that it links with Apple's own tools, and how the
+  # keychain, folders and shortcuts are there.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Test the engine, the launcher and signing in
+        run: cargo test -p moru-core -p moru-launcher -p moru-login
+      - name: Test the keychain of this computer
+        run: cargo test -p moru-login -- --ignored
+
+  # moru 3 on the systems people have: it is built there, and draws a window.
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Build
+        run: cargo build --locked -p moru-window
+      - name: Draw a window
+        run: target/debug/moru --check
+      # What people download is only made for a release, and that is late to learn that it can't be.
+      - name: Make the app for a Mac
+        if: runner.os == 'macOS'
+        run: |
+          installer/bundle.sh target/debug/moru 0.0.0 "$RUNNER_TEMP/moru"
+          tar -xzf "$RUNNER_TEMP/moru.app.tar.gz" -C "$RUNNER_TEMP"
+          app="$RUNNER_TEMP/moru 2.app"
+          plutil -lint "$app/Contents/Info.plist"
+          scheme=$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$app/Contents/Info.plist")
+          test "$scheme" = moru
+          "$app/Contents/MacOS/moru2" --check
+      - name: Make the installer for Windows
+        if: runner.os == 'Windows'
+        run: |
+          choco install nsis --yes --no-progress
+          PATH="/c/Program Files (x86)/NSIS:$PATH" installer/build.sh target/debug/moru.exe 0.0.0 "$RUNNER_TEMP/setup.exe"
 
   app:
     runs-on: ubuntu-latest

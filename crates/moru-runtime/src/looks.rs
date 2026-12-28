@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use moru_core::world::look::{Looks, RowLook};
+use moru_core::world::look::{Lacking, Looks, RowLook};
 use moru_translate::JobDir;
 use moru_translate::review::{Review, ReviewFilter};
 use serde::Deserialize;
@@ -26,25 +26,35 @@ pub struct MapLooks {
 }
 
 impl MapLooks {
-    pub fn open(job: &JobDir) -> Result<Self, String> {
-        let record = &job.record;
+    /// `interrupted` and `progress` as with [`Looks::open_controlled`].
+    pub fn open(
+        job: &JobDir,
+        interrupted: &(dyn Fn() -> bool + Sync),
+        progress: &(dyn Fn(u64, u64) + Sync),
+    ) -> Result<Self, String> {
+        let (source, target) = (&job.record.source, &job.record.target);
+        let in_it = job.in_its_map();
+        let map = job.map_source(in_it.as_deref());
         Ok(MapLooks {
-            looks: Looks::open(record.map_source(), &record.source, &record.target)?,
+            looks: Looks::open_controlled(map, source, target, interrupted, progress)?,
             texts: HashMap::new(),
             stamp: None,
         })
     }
 
     /// The row `key` of `file` in its first places: as the map has it, and
-    /// with the job's translations and `drafts` instead of them.
+    /// with the job's translations and `drafts` instead of them. `in_games_font`:
+    /// all of it in the game's own font, whatever the map says.
     pub fn of(
         &mut self,
         job: &JobDir,
         file: &str,
         key: &str,
         drafts: &[Draft],
+        in_games_font: bool,
     ) -> Result<RowLook, String> {
         self.read(job)?;
+        self.looks.in_games_font(in_games_font);
         let texts = &self.texts;
         let translated = |file: &str, key: &str| {
             let mut drafts = drafts.iter();
@@ -58,8 +68,18 @@ impl MapLooks {
         look.ok_or_else(|| "look-gone: The map has no such row any more.".to_owned())
     }
 
-    /// Take the review's texts, unless they are the same as last time.
+    /// The rows whose translation has letters that their font doesn't have.
+    pub fn lacking(&mut self, job: &JobDir) -> Result<Vec<Lacking>, String> {
+        self.read(job)?;
+        let texts = &self.texts;
+        let translated = |file: &str, key: &str| texts.get(file)?.get(key).map(String::as_str);
+        Ok(self.looks.lacking(&translated))
+    }
+
+    /// Take the review's texts, unless they are the same as last time, and the
+    /// fonts that stay without the game's letters.
     fn read(&mut self, job: &JobDir) -> Result<(), String> {
+        self.looks.keep_fonts(&job.record.options.kept_fonts);
         let review = Review::new(job);
         let stamp = review.stamp().map_err(|error| error.to_string())?;
         if stamp.is_some() && stamp == self.stamp {

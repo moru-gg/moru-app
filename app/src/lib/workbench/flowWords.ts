@@ -91,6 +91,7 @@ export const moreWords = {
   hold_name: ['공유 이름 필요', 'Needs name to share', '共有名が必要', '需填写共享名称'],
   hold_network: ['공유 대기', 'Waiting to share', '共有待ち', '等待分享'],
   hold_site: ['공유 대기', 'Waiting to share', '共有待ち', '等待分享'],
+  hold_busy: ['차례 대기', 'Waiting its turn', '順番待ち', '等待中'],
   // Which languages a pack is translated from and into
   languagesTitle: ['어떤 언어로 번역할까요?', 'Choose translation languages', 'どの言語に翻訳しますか？', '要翻译成哪种语言？'],
   // What a pack got since it was translated

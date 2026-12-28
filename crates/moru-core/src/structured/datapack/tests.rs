@@ -2,6 +2,7 @@ use super::{accepts, extract, work_only_with_text};
 use crate::handlers::Handler;
 use crate::parsers::Entries;
 
+mod dialog;
 mod loot;
 mod structure;
 
@@ -60,6 +61,158 @@ fn matches_only_function_and_advancement_resource_paths() {
         "data/trail/advancement/vault.mcfunction",
         "data//advancement/vault.json",
         "data/trail/function/../vault.mcfunction",
+    ] {
+        assert!(!accepts(path), "{path}");
+    }
+}
+
+/// `clear` and a selector look for a name, and an armor stand has one only to
+/// be found by.
+#[test]
+fn items_and_entities_that_commands_make_are_read() {
+    let source = r#"give @a written_book[written_book_content={title:"Field Guide",author:"Ada",pages:['{"text":"Turn the page"}','["Ask ",{"text":"Ada","color":"red"}]']},!lore,custom_name='"Guide"'] 1
+execute as @a run give @s minecraft:paper{display:{Name:'{"text":"Old Map"}',Lore:['{"text":"Dusty"}']}} 1
+clear @s minecraft:paper{display:{Name:'{"text":"Old Map"}'}}
+item replace entity @s hotbar.0 with writable_book[writable_book_content={pages:["Write here"]}]
+replaceitem entity @s armor.head stone{display:{Name:'{"text":"Heavy Hat"}'}}
+summon zombie ~ ~ ~ {CustomName:'"Gate Keeper"',HandItems:[{id:"stone_sword",Count:1b,tag:{display:{Name:'{"text":"Dull Blade"}'}}},{}],Passengers:[{id:"marker",CustomName:'"spot"'}]}
+summon armor_stand ~ ~ ~ {CustomName:'"anchor"',equipment:{head:{id:"stone",components:{"minecraft:custom_name":{text:"Stone Hat"}}}}}
+give @s paper[custom_name={text:"Torn]
+data modify entity @s CustomName set value '"Ash Warden"'
+data merge entity @s {CustomName:{text:"Ash King"},Health:20f}
+give @s paper[\
+  custom_name='{"text":"Torn \
+    Page"}'] 1
+"#;
+    let expected = r#"give @a written_book[written_book_content={title:"도감",author:"Ada",pages:['{"text":"다음 쪽으로"}','["모르면 ",{"text":"에이다","color":"red"}]']},!lore,custom_name='"안내서"'] 1
+execute as @a run give @s minecraft:paper{display:{Name:'{"text":"낡은 \\"지도\\""}',Lore:['{"text":"먼지투성이"}']}} 1
+clear @s minecraft:paper{display:{Name:'{"text":"Old Map"}'}}
+item replace entity @s hotbar.0 with writable_book[writable_book_content={pages:["여기에 써요"]}]
+replaceitem entity @s armor.head stone{display:{Name:'{"text":"무거운 모자"}'}}
+summon zombie ~ ~ ~ {CustomName:'"문지기"',HandItems:[{id:"stone_sword",Count:1b,tag:{display:{Name:'{"text":"무딘 칼"}'}}},{}],Passengers:[{id:"marker",CustomName:'"spot"'}]}
+summon armor_stand ~ ~ ~ {CustomName:'"anchor"',equipment:{head:{id:"stone",components:{"minecraft:custom_name":{text:"돌 모자"}}}}}
+give @s paper[custom_name={text:"Torn]
+data modify entity @s CustomName set value '"재의 감시자"'
+data merge entity @s {CustomName:{text:"재의 왕"},Health:20f}
+give @s paper[\
+  custom_name='{"text":"찢어진 쪽\
+    "}'] 1
+"#;
+    let pairs = [
+        ("Field Guide", "도감"),
+        ("Turn the page", "다음 쪽으로"),
+        ("Ask ", "모르면 "),
+        ("Ada", "에이다"),
+        ("Guide", "안내서"),
+        ("Old Map", "낡은 \"지도\""),
+        ("Dusty", "먼지투성이"),
+        ("Write here", "여기에 써요"),
+        ("Heavy Hat", "무거운 모자"),
+        ("Gate Keeper", "문지기"),
+        ("Dull Blade", "무딘 칼"),
+        ("Stone Hat", "돌 모자"),
+        ("Ash Warden", "재의 감시자"),
+        ("Ash King", "재의 왕"),
+        ("Torn Page", "찢어진 쪽"),
+    ];
+    for path in [LEGACY_FUNCTION, MODERN_FUNCTION] {
+        round_trip(path, source, expected, &pairs);
+    }
+    let keys = extract(MODERN_FUNCTION, source.as_bytes()).unwrap();
+    assert_eq!(
+        keys.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "line.1.written_book_content.title.0001",
+            "line.1.written_book_content.pages.0.0001",
+            "line.1.written_book_content.pages.1.0001",
+            "line.1.written_book_content.pages.1.0002",
+            "line.1.custom_name.0001",
+            "line.2.display.Name.0001",
+            "line.2.display.Lore.0.0001",
+            "line.4.writable_book_content.pages.0.0001",
+            "line.5.display.Name.0001",
+            "line.6.CustomName.0001",
+            "line.6.HandItems.0.tag.display.Name.0001",
+            "line.7.equipment.head.components.custom_name.0001",
+            "line.9.CustomName.0001",
+            "line.10.CustomName.0001",
+            "line.11.custom_name.0001",
+        ]
+    );
+}
+
+#[test]
+fn an_item_of_a_command_keeps_to_what_its_book_and_its_line_can_hold() {
+    let source = r#"give @s written_book{title:"Notes",author:"Ada",pages:['{"text":"One"}']}
+tellraw @s {"text":"Notes"}
+"#;
+    let long = "가".repeat(33);
+    for (key, target) in [
+        ("line.1.title.0001", long.as_str()),
+        ("line.1.title.0001", "첫\n둘"),
+        ("line.1.title.0001", r#"{"text":"글"}"#),
+    ] {
+        let translated = Entries::from_iter([(key.to_owned(), target.to_owned())]);
+        let (written, refused) = partly(LEGACY_FUNCTION, source.as_bytes(), &translated);
+        assert_eq!(written, source.as_bytes(), "{target}");
+        assert_eq!(refused, [key], "{target}");
+    }
+    // What a function says can be as long as it likes.
+    let said = Entries::from_iter([("line.2.0001".to_owned(), long)]);
+    assert!(apply(LEGACY_FUNCTION, source.as_bytes(), &said).is_ok());
+}
+
+/// The names stay beside what the mod goes by: a command, a pattern, an item.
+#[test]
+fn reads_the_names_a_modpack_gives_in_the_files_of_mods() {
+    for (path, source, expected, names) in [
+        (
+            "config/openloader/data/Trail/data/bountiful/bounty_pools/bountiful/all_rews.json",
+            r#"{"content": {"low": {"name": "Hunting Experience+", "type": "command", "content": "/xp add %PLAYER_NAME% 5"}, "log": {"type": "item", "content": "minecraft:oak_log"}}}"#,
+            r#"{"content": {"low": {"name": "사냥 경험치+", "type": "command", "content": "/xp add %PLAYER_NAME% 5"}, "log": {"type": "item", "content": "minecraft:oak_log"}}}"#,
+            vec![("Hunting Experience+", "사냥 경험치+")],
+        ),
+        (
+            "kubejs/data/trail/bounty_decrees/trail/smith.json",
+            r#"{"objectives": ["smith_objs"], "name": "Smith"}"#,
+            r#"{"objectives": ["smith_objs"], "name": "대장장이"}"#,
+            vec![("Smith", "대장장이")],
+        ),
+        (
+            "config/keyflow/pack-profile.json",
+            r#"{"profileId": "a pack", "displayNameOverrides": {"keyflow:key/key.map": "World Map"}}"#,
+            r#"{"profileId": "a pack", "displayNameOverrides": {"keyflow:key/key.map": "세계 지도"}}"#,
+            vec![("World Map", "세계 지도")],
+        ),
+        (
+            "config/firstjoinmessage.json5",
+            "{\n\t// Said to all. \"%s\" is the player.\n\t\"serverBroadcastMessage\": \"%s is new\",\n\t\"firstJoinMessage\": \"Press H, %s!\",\n}",
+            "{\n\t// Said to all. \"%s\" is the player.\n\t\"serverBroadcastMessage\": \"%s 님이 처음 왔어요\",\n\t\"firstJoinMessage\": \"%s 님, H를 눌러요!\",\n}",
+            vec![
+                ("%s is new", "%s 님이 처음 왔어요"),
+                ("Press H, %s!", "%s 님, H를 눌러요!"),
+            ],
+        ),
+        (
+            "config/roughlyenoughitems/collapsible.json5",
+            r#"{"customGroups": [{"id": "custom:1", "name": "Lights", "stacks": ["{id:\"minecraft:light\"}"]}]}"#,
+            r#"{"customGroups": [{"id": "custom:1", "name": "조명", "stacks": ["{id:\"minecraft:light\"}"]}]}"#,
+            vec![("Lights", "조명")],
+        ),
+        (
+            "config/chatplus/chatplus-v2.7.0.json",
+            r#"{"chatWindows": [{"x": 3, "tabSettings": {"tabs": [{"name": "All", "pattern": "(?s).*"}, {"name": "Loot", "pattern": "You got .*"}]}}]}"#,
+            r#"{"chatWindows": [{"x": 3, "tabSettings": {"tabs": [{"name": "전체", "pattern": "(?s).*"}, {"name": "전리품", "pattern": "You got .*"}]}}]}"#,
+            vec![("All", "전체"), ("Loot", "전리품")],
+        ),
+    ] {
+        assert!(accepts(path) && work_only_with_text(path), "{path}");
+        round_trip(path, source, expected, &names);
+    }
+    for path in [
+        "config/keyflow/user-state.json",
+        "config/chatplus/old/chatplus-v2.json",
+        "config/bountiful/bounty_pools.json",
     ] {
         assert!(!accepts(path), "{path}");
     }
@@ -308,7 +461,7 @@ fn malformed_components_and_non_json_advancements_fail_closed() {
     assert!(
         extract(
             "data/trail/advancement/vault.json",
-            br#"{"display":{"title":'Gate'}}"#
+            br#"{"display":{"title":"Gate" "description":"Open"}}"#
         )
         .is_err()
     );
