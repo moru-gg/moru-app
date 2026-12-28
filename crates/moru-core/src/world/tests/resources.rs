@@ -685,6 +685,7 @@ fn a_chosen_pack_is_read_and_written_instead_of_the_maps_own() {
                 let to = Place {
                     map: &copy,
                     pack: Some(&new_pack),
+                    job: None,
                 };
                 let copy = translate(source, changes(&files, &[]), to, &|_| ()).unwrap();
                 assert_eq!((copy.changed, copy.translated), (1, 2));
@@ -715,6 +716,7 @@ fn a_chosen_pack_is_read_and_written_instead_of_the_maps_own() {
                 let to = Place {
                     map: &zip,
                     pack: Some(&out.path().join("none.zip")),
+                    job: None,
                 };
                 let same = translate(source, changes(&[], &[]), to, &|_| ()).unwrap();
                 assert_eq!(same.pack, None);

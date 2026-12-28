@@ -326,7 +326,14 @@ impl Ais {
                 .iter()
                 .enumerate()
                 .map(|(ix, ai)| {
-                    offer(ai, ix == 0 && trouble.is_none(), false, self.within, window, cx)
+                    offer(
+                        ai,
+                        ix == 0 && trouble.is_none(),
+                        false,
+                        self.within,
+                        window,
+                        cx,
+                    )
                 })
                 .collect(),
             false => {

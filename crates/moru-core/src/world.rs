@@ -220,8 +220,15 @@ pub fn translate<'m>(
     to: impl Into<Place<'m>>,
     wrote: &(dyn Fn(&str) + Sync),
 ) -> Result<Copied, String> {
-    let (_taken, save, to) = copy::disk::open(source.into(), to.into())?;
-    copy::disk::write(&save, &all_rows(&save)?, changes, to, wrote)
+    let to = to.into();
+    let tidy = || to.job.map(|job| Originals::of(job).settle());
+    // Of a copy that moru was stopped in.
+    let _ = tidy();
+    let copied = copy::disk::open(source.into(), to).and_then(|(_taken, save, to)| {
+        copy::disk::write(&save, &all_rows(&save)?, changes, to, wrote)
+    });
+    let _ = tidy();
+    copied
 }
 
 /// Write the map at `source` with `changes` over the world folder it is in,

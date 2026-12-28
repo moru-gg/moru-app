@@ -24,7 +24,7 @@ use translator::{
 };
 
 use super::{
-    Bench, Notes, looks, say,
+    Bench, Notes, looks, maps, say,
     working::{self, Around},
 };
 use crate::{Engine, pack::language_name, words};
@@ -461,6 +461,11 @@ impl Engine {
                 let left = read.left.clone();
                 finished.read = read;
                 engine.show_translating(cx);
+                // It takes reading the whole pack again, and the scenes of a map would wait for that. Whoever goes
+                // over the lines is told when he is through.
+                if engine.lines(&id).is_some() {
+                    return;
+                }
                 let pictures = engine.launcher.root().join(looks::SHOWN);
                 engine.work(
                     async move || price(&bench, &job, left, &pictures).await,
@@ -480,7 +485,11 @@ impl Engine {
     /// Starts the game with the translation in it, a world right away.
     pub(super) fn play_translated(&mut self, page: &str, cx: &mut Context<Self>) {
         let map = self.translating.job_at(page).filter(|job| job.is_map);
-        match map.map(|job| job.modpack.clone()) {
+        let world = map.map(|job| {
+            let made = job.after.as_ref().map_or(&[][..], |after| &after.made);
+            maps::played(&job.modpack, made)
+        });
+        match world {
             Some(folder) => self.play_world(&folder, cx),
             None => self.play(page, Door::Title, cx),
         }

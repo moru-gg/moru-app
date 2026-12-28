@@ -160,8 +160,7 @@ pub fn went_wrong<Screen: Folds>(
     screen: &Screen,
     cx: &mut Context<Screen>,
 ) -> AnyElement {
-    went_wrong_with(id, words::problem(problem, cx), &problem.detail, screen, cx)
-        .into_any_element()
+    went_wrong_with(id, words::problem(problem, cx), &problem.detail, screen, cx).into_any_element()
 }
 
 pub fn went_wrong_with<Screen: Folds>(

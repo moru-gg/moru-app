@@ -217,6 +217,7 @@ impl Workbench {
         let now = now_ms();
         let id = Uuid::new_v4().simple().to_string();
         let _lease = self.lease(&id, None)?;
+        let way = scope.way;
         let mut job = JobDir::create(
             &self.jobs_dir(),
             JobRecord {
@@ -232,7 +233,7 @@ impl Workbench {
                     left_out: scan.left_out.clone(),
                     map,
                     map_pack: selection.map_pack.as_deref().map(path_text),
-                    in_place: selection.in_place(None),
+                    in_place: selection.in_place(way, None),
                     // All a map's translation comes to is its copy or pack.
                     apply: map || (game && self.settings().auto_apply),
                     ..JobOptions::default()

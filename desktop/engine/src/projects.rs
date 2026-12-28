@@ -96,14 +96,17 @@ impl Engine {
                 let packs = IN_KOREAN.map(|id| launcher.project(Site::Modrinth, id, &cancel));
                 return try_join_all(packs).await;
             }
+            // Some have no wide picture, and their places would stay empty.
             let query = Query {
                 kind: Kind::Modpack,
                 sort: Sort::Downloads,
-                limit: MANY,
+                limit: 2 * MANY,
                 ..Query::default()
             };
             let found = launcher.search(Site::Modrinth, &query, &cancel).await?;
-            Ok(found.projects)
+            let shown = found.projects.into_iter();
+            let shown = shown.filter(|project| project.cover.is_some());
+            Ok(shown.take(MANY).collect())
         };
         self.work(get, cx, |engine, found, cx| {
             let packs = match found {

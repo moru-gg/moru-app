@@ -498,6 +498,17 @@ fn backed_up(name: &str) -> Option<&str> {
     is_date.then_some(world)
 }
 
+/// Whether it is what there is of a backup that moru was stopped in, by the
+/// name [`files::part`] gives it. It can be as large as the world.
+fn is_cut_off(name: &str) -> bool {
+    let part = name.strip_suffix(".part");
+    let Some((backup, by)) = part.and_then(|name| name.rsplit_once(".zip.")) else {
+        return false;
+    };
+    let own = format!("{}-", std::process::id());
+    backed_up(&format!("{backup}.zip")).is_some() && !by.starts_with(&own)
+}
+
 /// The folders of all worlds in a game folder.
 pub(crate) fn names(game: &Path) -> Vec<String> {
     let all = folders(&game.join(SAVES)).into_iter();
@@ -679,6 +690,11 @@ fn pack(
     fs::create_dir_all(to).map_err(|error| Error::file(to, error))?;
     let name = format!("{}_{world}", for_a_name());
     let path = to.join(free_file(to, &name, "zip"));
+    for entry in fs::read_dir(to).into_iter().flatten().flatten() {
+        if entry.file_name().to_str().is_some_and(is_cut_off) {
+            let _ = fs::remove_file(entry.path());
+        }
+    }
     let part = files::part(&path);
     let failed = |error| match error {
         ZipError::Io(error) => Error::file(&path, error),
@@ -951,10 +967,18 @@ mod tests {
         let cancel = CancellationToken::new();
         let told = std::sync::Mutex::new(None);
         let tell = |stage| *told.lock().unwrap() = Some(stage);
+        // Moru was stopped in one, and somebody has a file of their own there.
+        let backups = game.join(BACKUPS);
+        let cut_off = backups.join("2026-12-26_16-30-00_Old.zip.4294967295-0.part");
+        let theirs = backups.join("notes.zip.part");
+        for file in [&cut_off, &theirs] {
+            files::write(file, b"half").unwrap();
+        }
         let backup = launcher
             .back_up(&instance, "Old", &tell, &cancel)
             .await
             .unwrap();
+        assert!(!cut_off.exists() && theirs.exists());
         // All of it is told in the end, though the lock isn't in there.
         let bytes = worlds[1].bytes;
         let all = Stage::BackingUp { bytes, of: bytes };

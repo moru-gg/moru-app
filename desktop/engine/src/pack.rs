@@ -762,10 +762,9 @@ impl Engine {
             if let Err(error) = done {
                 engine.say(crate::words::error(&error, cx), cx);
             }
-            engine.read(id, part, cx);
-            // How much memory a game gets goes by its mods.
-            if part == Part::Contents(Kind::Mods) {
-                engine.read(id, Part::Settings, cx);
+            match part {
+                Part::Contents(kind) => engine.are_others(id, kind, cx),
+                part => engine.read(id, part, cx),
             }
         });
     }

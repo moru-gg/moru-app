@@ -773,7 +773,10 @@ impl Engine {
                     }
                 }
                 Ok(None) => {}
-                Err(error) => engine.say(crate::words::error(&error, cx), cx),
+                Err(error) => {
+                    engine.say(crate::words::error(&error, cx), cx);
+                    engine.put_translation(id, cx);
+                }
             },
         );
     }

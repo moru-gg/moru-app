@@ -20,7 +20,7 @@ use moru_launcher::{
 };
 use moru_pack::data::{self, Choices, Kind, Leaves, Loader, State};
 
-use super::{Part, places::Handling, words};
+use super::{places::Handling, words};
 use crate::{
     Changed, Engine,
     jobs::Worker,
@@ -459,8 +459,8 @@ impl Engine {
 
     fn have_loader(&mut self, id: &str, loader: Option<LoaderVersion>, cx: &mut Context<Self>) {
         self.change_record(id, move |record| record.loader.clone_from(&loader), cx);
-        // Another one may be the wrong one for some of them.
-        self.read(id, Part::Contents(Kind::Mods), cx);
+        // It may be the wrong one for some of them, and Mangchi doesn't run with each.
+        self.are_others(id, Kind::Mods, cx);
     }
 
     /// The same pack once more, without what was played in it.

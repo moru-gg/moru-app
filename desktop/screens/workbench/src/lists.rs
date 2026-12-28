@@ -165,9 +165,7 @@ pub fn page(most: f32, breadth: Breadth, window: &Window) -> Div {
 pub fn page_width(most: f32, breadth: Breadth, window: &Window) -> f32 {
     match breadth.of(window) {
         Some((_, width)) => width,
-        None => {
-            f32::from(window.viewport_size().width).min(most) - 2. * Edges::of(window).sides
-        }
+        None => f32::from(window.viewport_size().width).min(most) - 2. * Edges::of(window).sides,
     }
 }
 

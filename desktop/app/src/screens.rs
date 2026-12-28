@@ -15,7 +15,7 @@ use moru_accounts::{Accounts, Ais, Within};
 use moru_browse::Browse;
 use moru_create::Create;
 use moru_downloads::Downloads;
-use moru_engine::{Asks, Changed, Engine, HandsOver, Kept, Launcher};
+use moru_engine::{Asks, Changed, Engine, HandsOver, Kept, Launcher, StartOf};
 use moru_export::Export;
 use moru_first::First;
 use moru_frame::{
@@ -324,12 +324,18 @@ fn ask(
     let show = move |engine: &Entity<Engine>, window: &mut Window, cx: &mut App| {
         let start = engine.update(cx, |engine, _| engine.unanswered());
         let Some(start) = start else { return };
-        go_to(&start.pack, &shell, window, cx);
+        let packs = match &start.of {
+            StartOf::Game { pack, .. } => {
+                go_to(pack, &shell, window, cx);
+                None
+            }
+            StartOf::Official { packs } => Some(packs.len()),
+        };
         let (offer, engine) = (start.offer.clone(), engine.clone());
         let go_on = move |answer, cx: &mut App| {
             engine.update(cx, |engine, cx| engine.go_on_starting(start, answer, cx))
         };
-        let question = before_start(offer, shell.clone(), go_on, cx);
+        let question = before_start(offer, packs, shell.clone(), go_on, cx);
         // It may lie behind others, when a shortcut or a pack that has just come starts the game.
         window.activate_window();
         shell

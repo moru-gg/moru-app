@@ -243,6 +243,10 @@ const UNFINISHED: Word = Word(
     "작업을 마치지 못했어요. 잠시 뒤 다시 해 보세요.",
     "We couldn’t finish this step. Try again in a moment.",
 );
+const DISK_FULL: Word = Word(
+    "저장 공간이 모자라요. 공간을 비운 뒤 다시 해 보세요.",
+    "There isn’t enough disk space. Free up some space and try again.",
+);
 const PROBLEMS: &[(&str, Word)] = &[
     (
         "export-empty",
@@ -500,13 +504,8 @@ const PROBLEMS: &[(&str, Word)] = &[
             "The ZIP file is damaged or locked. Download it again.",
         ),
     ),
-    (
-        "disk-full",
-        Word(
-            "저장 공간이 모자라요. 공간을 비운 뒤 다시 해 보세요.",
-            "There isn’t enough disk space. Free up some space and try again.",
-        ),
-    ),
+    ("disk-full", DISK_FULL),
+    ("disk-short", DISK_FULL),
     (
         "apply-no-game",
         Word(
@@ -566,8 +565,15 @@ const PROBLEMS: &[(&str, Word)] = &[
     (
         "world-destination",
         Word(
-            "맵 폴더 밖에 사본을 저장해 주세요",
-            "Save the copy outside the map folder",
+            "여기에는 저장할 수 없어요. 맵 폴더 밖의 다른 곳을 골라 주세요.",
+            "We can’t save here. Choose another place outside the map folder.",
+        ),
+    ),
+    (
+        "world-denied",
+        Word(
+            "월드의 파일 하나를 다룰 수 없어요. 읽기 전용이거나 다른 프로그램이 쓰고 있는지 확인해 주세요.",
+            "We can’t get at one of the world’s files. Check whether it’s read-only or another program is using it.",
         ),
     ),
     (

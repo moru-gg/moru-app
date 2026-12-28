@@ -14,7 +14,7 @@ use super::{ask::least, is_blind, page, wants_pictures};
 use crate::{
     Workbench,
     data::{
-        Act, Blocked, Form, MapFacts, MapWay, Pack, PackFrom, Purpose, Scope, Start, Way,
+        Act, Blocked, Form, MapFacts, MapWay, Pack, PackFrom, Purpose, Scope, Start, Usually, Way,
         WayBlocked,
     },
     figures::{self, count},
@@ -249,11 +249,12 @@ fn pictures(start: &Start, cx: &mut Context<Workbench>) -> Decided {
         .on_click(cx.listener(move |screen, _, _, cx| screen.act(Act::SetScope(scope.clone()), cx)))
 }
 
-fn called(way: MapWay) -> moru_frame::Word {
-    match way {
-        MapWay::Overwrite => words::OVERWRITE,
-        MapWay::Pack => words::PACK_ONLY,
-        MapWay::Both => words::BOTH,
+fn called(way: MapWay, in_place: Option<bool>) -> moru_frame::Word {
+    match (way, in_place) {
+        (MapWay::Overwrite, Some(false)) => words::COPY_MAP,
+        (MapWay::Overwrite, _) => words::OVERWRITE,
+        (MapWay::Pack, _) => words::PACK_ONLY,
+        (MapWay::Both, _) => words::BOTH,
     }
 }
 
@@ -269,7 +270,8 @@ fn of_original(way: MapWay, in_place: Option<bool>) -> moru_frame::Word {
 
 fn comes_out(start: &Start, map: &MapFacts, cx: &mut Context<Workbench>) -> Decided {
     let way = way(start);
-    let row = decided("comes-out", words::SAVE_AS.say(cx), called(way).say(cx))
+    let named = called(way, map.in_place).say(cx);
+    let row = decided("comes-out", words::SAVE_AS.say(cx), named)
         .note(of_original(way, map.in_place).say(cx));
     match start.is_rest {
         true => row,
@@ -468,9 +470,10 @@ pub fn ways(
         .map(|way| row(start, map, way, is_short, cx))
         .collect();
     let kept = of_original(MapWay::Overwrite, map.in_place).say(cx);
-    let kept = match map.in_place {
+    let is_asked = map.usually != Usually::OnlyInCopy;
+    let kept = match map.in_place.filter(|_| is_asked) {
         None => saying(kept, window, cx),
-        Some(in_place) => place(in_place, kept, is_short, cx),
+        Some(in_place) => place(in_place, map.usually, kept, is_short, cx),
     };
     let from = from(start, cx);
     let names = (map.names > 0).then(|| {
@@ -497,17 +500,28 @@ pub fn ways(
 }
 
 /// Whether the world itself is changed or a copy of it, and what that does to the original.
-fn place(in_place: bool, kept: SharedString, is_short: bool, cx: &mut Context<Workbench>) -> Div {
+fn place(
+    in_place: bool,
+    usually: Usually,
+    kept: SharedString,
+    is_short: bool,
+    cx: &mut Context<Workbench>,
+) -> Div {
     let screen = cx.entity();
-    let both = vec![
+    let mut both = vec![
         (true, words::IN_WORLD.say(cx)),
         (false, words::IN_COPY.say(cx)),
     ];
+    let mut label = words::WHERE;
+    if usually == Usually::InCopy {
+        both.reverse();
+        label = words::WHERE_TO;
+    }
     let choose = move |here: bool, _: &mut Window, cx: &mut App| {
         screen.update(cx, |screen, cx| screen.act(Act::SetInPlace(here), cx))
     };
     let p = cx.colors();
-    let label = text(words::WHERE.say(cx)).style(Type::of(15., 400, 22.));
+    let label = text(label.say(cx)).style(Type::of(15., 400, 22.));
     div()
         .mt(px(if is_short { 8. } else { 19. }))
         .child(
@@ -538,6 +552,7 @@ fn row(
         MapWay::Overwrite if map.lines.1 > 0 => ("overwrite", words::CHANGES_BOTH),
         MapWay::Overwrite => ("overwrite", words::CHANGES_MAP),
         MapWay::Pack => ("pack-only", words::ONE_PACK),
+        MapWay::Both if map.in_place == Some(false) => ("both", words::COPIES_BOTH),
         MapWay::Both => ("both", words::MAKES_BOTH),
     };
     let note = match way.blocked {
@@ -556,7 +571,7 @@ fn row(
         way: Some(way.way),
         ..start.scope.clone()
     };
-    let choice = choice(id, called(way.way).say(cx), on)
+    let choice = choice(id, called(way.way, map.in_place).say(cx), on)
         .note(note)
         .counts()
         .disabled(way.blocked.is_some())

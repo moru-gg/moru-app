@@ -134,6 +134,7 @@ pub const FIRST_ADD_PACK: Word = Word(
 pub const SAVE_AS: Word = Word("저장 방법", "Save as");
 pub const HOW_TITLE: Word = Word("어떻게 저장할까요?", "How do you want to save it?");
 pub const OVERWRITE: Word = Word("맵에 덮어쓰기", "Overwrite map text");
+pub const COPY_MAP: Word = Word("맵 사본 만들기", "Create a copy of the map");
 pub const PACK_ONLY: Word = Word("리소스팩만 만들기", "Resource pack only");
 pub const BOTH: Word = Word("둘 다 만들기", "Create both");
 pub const ORIGINAL_KEPT: Word = Word(
@@ -153,6 +154,7 @@ pub const ONE_PACK: Word = Word(
     "Create one resource pack and leave the map untouched",
 );
 pub const WHERE: Word = Word("덮어쓸 곳", "Where to write");
+pub const WHERE_TO: Word = Word("번역을 넣을 곳", "Add the translation");
 pub const IN_WORLD: Word = Word("이 월드에", "In this world");
 pub const IN_COPY: Word = Word("사본에", "In a copy");
 pub const CHANGES_BOTH: Word = Word(
@@ -163,6 +165,10 @@ pub const CHANGES_MAP: Word = Word("맵에 적힌 글을 바꿔요", "Replace th
 pub const MAKES_BOTH: Word = Word(
     "맵에 덮어쓰고 리소스팩도 따로 만들어요",
     "Overwrite the map text and save a separate resource pack",
+);
+pub const COPIES_BOTH: Word = Word(
+    "맵 사본과 리소스팩을 따로 만들어요",
+    "Create a copy of the map and a separate resource pack",
 );
 pub const NO_PACK_TO_MAKE: Word = Word(
     "따로 만들 리소스팩이 없어요",
@@ -241,6 +247,10 @@ pub const ORIGINAL_SAME: Word = Word("원본은 그대로 있어요", "The origi
 pub const PACK_ON_TOP: Word = Word(
     "게임의 리소스팩 설정에서 이 ZIP을 다른 리소스팩보다 위에 놓아 주세요",
     "Move this ZIP to the top of Minecraft’s Resource Packs list",
+);
+pub const ITS_PACK_ON_TOP: Word = Word(
+    "함께 만든 리소스팩을 게임의 리소스팩 설정에서 맨 위에 놓아 주세요",
+    "Move its new resource pack to the top of Minecraft’s Resource Packs list",
 );
 pub const PACK_TOO: Word = Word(
     "리소스팩도 따로 저장했어요",

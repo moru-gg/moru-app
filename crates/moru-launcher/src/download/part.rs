@@ -73,7 +73,11 @@ impl Part {
             Ok(()) | Err(TryLockError::Error(_)) => {}
         }
         // Whoever held it renamed it before letting go: what is open here may
-        // already be the finished file.
+        // already be the finished file. Windows lets nobody else read that
+        // while it is locked here, so it is looked at once more.
+        if !path.exists() {
+            return Ok(Opened::Held);
+        }
         if is_right(&file.path, file.size, &file.checksums) {
             let _ = fs::remove_file(&path);
             return Ok(Opened::Done);
@@ -171,7 +175,7 @@ impl Part {
         }
         let right = worker(move || {
             let raw = beside(&file.path, false);
-            let right = unpack_file(&part, &raw, &file)?;
+            let right = unpack_file(&held, &raw, &file)?;
             if right {
                 name(&raw, &file)?;
             } else {
@@ -231,9 +235,10 @@ fn name(part: &Path, file: &Fetch) -> Result<(), Error> {
     files::rename(part, &file.path).map_err(|error| Error::file(&file.path, error))
 }
 
-/// Whether what `from` unpacks to is the promised file.
-fn unpack_file(from: &Path, to: &Path, file: &Fetch) -> Result<bool, Error> {
-    let packed = File::open(from).map_err(|error| Error::file(from, error))?;
+/// Whether what `packed` unpacks to is the promised file. It is read through
+/// the handle that has it locked: Windows lets no other one.
+fn unpack_file(mut packed: &File, to: &Path, file: &Fetch) -> Result<bool, Error> {
+    packed.rewind().map_err(|error| Error::file(to, error))?;
     let raw = File::create(to).map_err(|error| Error::file(to, error))?;
     let mut raw = BufWriter::with_capacity(BUFFER, raw);
     let mut out = Summing(&mut raw, Sum::for_these(&file.checksums));

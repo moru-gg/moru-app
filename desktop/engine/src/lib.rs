@@ -62,7 +62,7 @@ pub use home::home;
 pub use import::import;
 pub use jobs::{Far, Job, JobId, Progress, Worker};
 pub use look::{Behind, Look};
-pub use mangchi::{Asks, Unanswered, mangchi_inside};
+pub use mangchi::{Asks, StartOf, Unanswered, mangchi_inside};
 pub use open::open;
 pub use pack::pack;
 pub use packs::{Last, Pack, Phase};

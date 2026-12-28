@@ -64,6 +64,19 @@ pub struct MapFacts {
     /// The world itself is changed, or a copy of it. None for a file, which is never changed.
     #[serde(default)]
     pub in_place: Option<bool>,
+    #[serde(default)]
+    pub usually: Usually,
+}
+
+/// Where the translation of a world goes unless somebody says otherwise.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Usually {
+    #[default]
+    InWorld,
+    InCopy,
+    /// Nobody is asked: there is nothing else.
+    OnlyInCopy,
 }
 
 /// The resource pack a map is read with.
@@ -162,6 +175,11 @@ impl MapDone {
         self.made.iter().any(|made| made.in_place || made.is_on)
     }
 
+    /// Whether it is a world of its own beside the one it was made of.
+    pub fn is_beside(&self) -> bool {
+        self.made.iter().any(|made| made.is_beside)
+    }
+
     /// Somebody has played there since, and has to say how much of that is to go.
     pub fn asks_how_much(&self) -> bool {
         matches!(self.undoing, Some(Undoing::Changed { .. }))
@@ -180,6 +198,9 @@ pub struct Written {
     /// A resource pack the game uses already, above the others.
     #[serde(default)]
     pub is_on: bool,
+    /// The copy of a world in the folder that has the world.
+    #[serde(default)]
+    pub is_beside: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]

@@ -18,11 +18,11 @@ use super::plan::{self, Left};
 use super::region;
 use super::resources::{Filled, is_own_font};
 use super::rules;
-use super::save::{Reader, Save};
+use super::save::{Reader, Save, unread};
 use super::scan::{
     self, Keeps, Kind, Piece, Scanned, Touched, World, beside, external_file, is_nbt,
 };
-use super::text::{Answers, Unit};
+use super::text::{Accepts, Answers, Unit};
 use super::visit::Found;
 use crate::archive::{self, NewMember};
 use crate::handlers::is_picture;
@@ -128,7 +128,7 @@ pub(super) fn write_to(
 ) -> Result<Copied> {
     let unwritable = |error: io::Error| format!("world-destination: {error}");
     let stage = InMemory::default();
-    let mut done = translated(save, scanned, changes, &stage, observer)?;
+    let mut done = translated(save, scanned, changes, Accepts::Fitting, &stage, observer)?;
     if save.outer().is_some() {
         let mut inner = Cursor::new(room_for(save.packed()));
         archive_copy(save, &stage, &done.changed, name, &mut inner, observer)
@@ -143,6 +143,7 @@ pub(super) fn write_to(
 }
 
 /// The files of the save that differ with `changes`, by their paths in it.
+/// Those say what was there before.
 #[cfg(feature = "native")]
 pub(super) fn in_memory(
     save: &Save,
@@ -150,7 +151,8 @@ pub(super) fn in_memory(
     changes: Changes<'_>,
 ) -> Result<BTreeMap<String, Vec<u8>>> {
     let stage = InMemory::default();
-    translated(save, scanned, changes, &stage, &crate::progress::Inventory)?;
+    let observer = &crate::progress::Inventory;
+    translated(save, scanned, changes, Accepts::Former, &stage, observer)?;
     Ok(std::mem::take(&mut *lock(&stage.0)))
 }
 
@@ -205,6 +207,7 @@ fn translated<'c>(
     save: &Save,
     scanned: &Scanned,
     changes: Changes<'c>,
+    accepts: Accepts,
     stage: &dyn Stage,
     observer: &impl Observer,
 ) -> Result<Done<'c>> {
@@ -219,7 +222,7 @@ fn translated<'c>(
     // which is only known once the place is written.
     let mut unwritable = HashSet::new();
     loop {
-        let (answers, refused) = scanned.plan.answers(&translated, &unwritable, false);
+        let (answers, refused) = scanned.plan.answers(&translated, &unwritable, accepts);
         let mut written = rewrite(save, scanned, &answers, changes.tiles, stage, observer)?;
         let texts = texts(save, scanned, &answers, &mut written.refused)?;
         let before = unwritable.len();
@@ -302,9 +305,7 @@ fn rewrite(
             || save.reader(),
             |reader, (index, (touched, tile))| {
                 let path = &save.files[*index].path;
-                let bytes = reader
-                    .read(*index)
-                    .map_err(|error| format!("world-changed: {path}: {error}"))?;
+                let bytes = reader.read(*index).map_err(unread(path))?;
                 let painted = match tile {
                     Some(tile) => pictures::repainted(&bytes, tile, save.version)
                         .map_err(|error| format!("world-changed: {path}: {error}"))?,

@@ -13,7 +13,9 @@ impl Sample {
         use crate::data::{Progress, Span, Status};
 
         self.show("work-map-open");
-        let Stage::Work(work) = &mut self.stage else { unreachable!() };
+        let Stage::Work(work) = &mut self.stage else {
+            unreachable!()
+        };
         let work = Arc::make_mut(work);
         work.status = Status::Running;
         work.at = Some(part);

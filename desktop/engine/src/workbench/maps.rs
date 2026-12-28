@@ -12,9 +12,11 @@ use moru_launcher::{CancellationToken, Door, Launcher};
 use moru_translate::Scope;
 use moru_workbench::data::{
     self, Form, IfChanged, MapDone, MapFacts, MapPack, MapWork, Offered, SaveTo, Thing, Undoing,
-    Undone, WayLeft, Written, WrittenAs,
+    Undone, Usually, WayLeft, Written, WrittenAs,
 };
-use translator::{Given, Job, Made, MadeKind, Order, PackFrom, Place, ScanSummary, What};
+use translator::{
+    Given, INTO_WORLD, IntoWorld, Job, Made, MadeKind, Order, PackFrom, Place, ScanSummary, What,
+};
 
 use super::{Bench, Notes, looks, say, shell, working};
 use crate::Engine;
@@ -157,6 +159,11 @@ pub(super) fn facts(
         }),
         looking,
         in_place,
+        usually: match INTO_WORLD {
+            IntoWorld::Usual => Usually::InWorld,
+            IntoWorld::Wanted => Usually::InCopy,
+            IntoWorld::Never => Usually::OnlyInCopy,
+        },
     }
 }
 
@@ -184,8 +191,9 @@ fn sort(given: Vec<Given>) -> Option<Sorted> {
     (sorted != Sorted::default()).then_some(sorted)
 }
 
-/// Something that was written of a map. `in_place`: into its world, and the game was told of a resource pack among its own.
-fn written(made: &Made, in_place: bool) -> Written {
+/// Something that was written of a job's map. In its place that is the world itself, and the game was told of a resource pack
+/// among its own.
+fn written(made: &Made, job: &Job) -> Written {
     let name = made.path.rsplit(['/', '\\']).next();
     let is_among = Path::new(&made.directory).ends_with(PACKS);
     Written {
@@ -197,7 +205,30 @@ fn written(made: &Made, in_place: bool) -> Written {
         name: name.unwrap_or(&made.path).to_owned().into(),
         in_place: made.place == Place::InPlace,
         zip: made.zip,
-        is_on: in_place && made.what == MadeKind::Added && is_among,
+        is_on: job.in_place && made.what == MadeKind::Added && is_among,
+        is_beside: is_beside(made, &job.modpack),
+    }
+}
+
+/// The folder that has what is at `path`. Windows has two ways to write the same one.
+fn around(path: &str) -> Option<&str> {
+    let path = path.strip_prefix(r"\\?\").unwrap_or(path);
+    Some(path.rsplit_once(['/', '\\'])?.0)
+}
+
+/// Whether it is the copy of a world in the folder that has the world.
+fn is_beside(made: &Made, world: &str) -> bool {
+    let is_copy = made.what == MadeKind::Map && made.place == Place::New && !made.zip;
+    is_copy && around(&made.path) == around(world)
+}
+
+/// The world with the translation of a job's `world`, written as that is: itself, or its copy beside it.
+pub(super) fn played(world: &str, made: &[Made]) -> String {
+    let copy = made.iter().find(|made| is_beside(made, world));
+    let name = copy.and_then(|made| made.path.rsplit(['/', '\\']).next());
+    match (name, world.rfind(['/', '\\'])) {
+        (Some(name), Some(at)) => format!("{}{name}", &world[..=at]),
+        _ => world.to_owned(),
     }
 }
 
@@ -446,7 +477,7 @@ impl Engine {
     pub(super) fn map_done(&self, job: &Job, notes: &Notes, others: Vec<WayLeft>) -> MapDone {
         let after = job.after.as_ref();
         let made = after.iter().flat_map(|after| &after.made);
-        let made: Vec<_> = made.map(|made| written(made, job.in_place)).collect();
+        let made: Vec<_> = made.map(|made| written(made, job)).collect();
         MapDone {
             way: say::way(chosen_way(job)),
             goes_in: job.in_place,
@@ -687,6 +718,29 @@ mod tests {
             icon: None,
             packs: Vec::new(),
             error: None,
+        }
+    }
+
+    #[test]
+    fn a_copy_is_played_where_it_lies_beside_its_world() {
+        let made = |path: &str, place, zip| Made {
+            what: MadeKind::Map,
+            path: path.to_owned(),
+            directory: path.to_owned(),
+            zip,
+            place,
+            behind: false,
+            backup: None,
+        };
+        let world = r"\\?\C:\game\saves\Castle";
+        let copy = made(r"C:\game\saves\Castle 한글패치", Place::New, false);
+        assert_eq!(played(world, &[copy]), r"\\?\C:\game\saves\Castle 한글패치");
+        for other in [
+            made(r"C:\game\saves\Castle", Place::InPlace, false),
+            made(r"C:\game\saves\Castle.zip", Place::New, true),
+            made(r"D:\maps\Castle 한글패치", Place::New, false),
+        ] {
+            assert_eq!(played(world, &[other]), world);
         }
     }
 

@@ -275,7 +275,7 @@ impl Workbench {
                 scanned.previous =
                     patch.map(|patch| crate::maps::kept_of(&patch, &scanned.scan, &pair));
             }
-            Ok(this.preview(scanned, selection.in_place(in_place)))
+            Ok(this.preview(scanned, selection.in_place(MapWay::Overwrite, in_place)))
         })
         .await
     }

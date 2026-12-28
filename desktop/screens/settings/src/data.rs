@@ -41,6 +41,8 @@ pub struct Game {
     pub ways: Ways,
     /// moru's own window is closed while a game runs.
     pub closes_moru: bool,
+    /// Packs get Mangchi without a question. None where nobody is asked.
+    pub puts_mangchi: Option<bool>,
     /// The packs that have settings of their own.
     pub own: Arc<[Own]>,
 }
@@ -373,6 +375,8 @@ pub enum Act {
     SetLeastMemory(Option<u32>),
     Start(Way),
     CloseMoru(bool),
+    /// Without a question, or not before somebody was asked.
+    PutMangchi(bool),
     ShowAll(bool),
 
     /// The packs that need this number are played with this one, or with the one moru gets.
@@ -426,6 +430,7 @@ impl Act {
         match self {
             Self::SetLeastMemory(_)
             | Self::CloseMoru(_)
+            | Self::PutMangchi(_)
             | Self::UseJava(..)
             | Self::ForgetJava(_)
             | Self::TranslateInto(_)

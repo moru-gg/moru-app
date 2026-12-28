@@ -7,7 +7,9 @@ use moru_frame::ByName;
 
 use super::Sample;
 use crate::{
-    data::{Act, Blocked, Cost, Draft, Instead, Looked, Purpose, Scope, Span, Stage, Start},
+    data::{
+        Act, Blocked, Cost, Draft, Instead, Looked, Purpose, Scope, Span, Stage, Start, Usually,
+    },
     scope::lines_in,
 };
 
@@ -83,6 +85,14 @@ impl Sample {
     pub fn asks_by_name(&mut self, asked: ByName) {
         if let Stage::Start(start) = &mut self.stage {
             Arc::make_mut(start).by_name = Some(asked)
+        }
+    }
+
+    pub fn goes_usually(&mut self, usually: Usually) {
+        if let Stage::Start(start) = &mut self.stage
+            && let Some(map) = &mut Arc::make_mut(start).map
+        {
+            map.usually = usually
         }
     }
 }

@@ -69,7 +69,7 @@ impl Source for Shown {
 
 fn shown(engine: &Engine, cx: &App) -> Settings {
     Settings {
-        game: game(engine),
+        game: game(engine, cx),
         java: java(engine, cx),
         shows_all: engine.settings.now().shows_all,
         translating: translating(engine, cx),
@@ -78,7 +78,7 @@ fn shown(engine: &Engine, cx: &App) -> Settings {
     }
 }
 
-fn game(engine: &Engine) -> Game {
+fn game(engine: &Engine, cx: &App) -> Game {
     let defaults = engine.defaults();
     let packs = engine.packs().iter();
     let own = packs.filter_map(|pack| own(&pack.record, pack.look.icon.as_ref()));
@@ -101,6 +101,7 @@ fn game(engine: &Engine) -> Game {
             is_of_pack: false,
         },
         closes_moru: !engine.keeps_window(),
+        puts_mangchi: engine.puts_unasked(cx),
         own: own.collect(),
     }
 }
@@ -386,6 +387,7 @@ impl Engine {
             Act::SetLeastMemory(mb) => self.change_defaults(|all| all.least_memory_mb = mb, cx),
             Act::Start(way) => self.start_all(way, cx),
             Act::CloseMoru(closes) => self.keep_window(!closes, cx),
+            Act::PutMangchi(unasked) => self.put_unasked(unasked, cx),
             Act::ShowAll(all) => {
                 self.settings.change(|settings| settings.shows_all = all);
                 cx.emit(Changed::Settings);

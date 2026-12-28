@@ -91,6 +91,16 @@ fn in_either(cx: &App, korean: String, english: String) -> SharedString {
     if is_korean(cx) { korean } else { english }.into()
 }
 
+/// The question about several packs at once.
+fn of_several(packs: usize, cx: &App) -> SharedString {
+    let modpacks = if packs == 1 { "modpack" } else { "modpacks" };
+    in_either(
+        cx,
+        format!("모드팩 {packs}개에 망치 모드를 넣을까요?"),
+        format!("Add Mangchi to {packs} compatible {modpacks}?"),
+    )
+}
+
 /// `.mc-hammer-badge`, so many pixels wide.
 pub fn hammer(is_on: bool, side: f32, cx: &App) -> Div {
     let p = cx.colors();
@@ -130,7 +140,11 @@ fn always(answer: Answer, color: Hsla, say: Say, cx: &App) -> impl IntoElement +
         .gap(px(7.))
         .cursor_pointer()
         .on_click(turn.clone())
-        .child(checkbox("always", ALWAYS.say(cx), answer.always).bold().on_click(turn))
+        .child(
+            checkbox("always", ALWAYS.say(cx), answer.always)
+                .bold()
+                .on_click(turn),
+        )
         .child(text(ALWAYS.say(cx)).style(Type::SMALL).color(color))
 }
 
@@ -145,11 +159,7 @@ impl RenderOnce for AskMangchi {
         let small = Room::of(window).is_compact();
         let p = cx.colors();
         let question = match packs {
-            Some(packs) => in_either(
-                cx,
-                format!("모드팩 {packs}개에 망치 모드를 넣을까요?"),
-                format!("Add Mangchi to {packs} compatible modpacks?"),
-            ),
+            Some(packs) => of_several(packs, cx),
             None => QUESTION.say(cx),
         };
         let (what, put) = match packs {
@@ -322,19 +332,23 @@ type GoOn = Box<dyn FnOnce(Answer, &mut App)>;
 /// Asks it before a pack starts for the first time. Without an answer there is no start.
 pub struct BeforeStart {
     offer: Offer,
+    packs: Option<usize>,
     always: bool,
     shell: WeakEntity<Shell>,
     go_on: Option<GoOn>,
 }
 
+/// `packs`: how many it is about, where all of them are to start.
 pub fn before_start(
     offer: Offer,
+    packs: Option<usize>,
     shell: WeakEntity<Shell>,
     go_on: impl FnOnce(Answer, &mut App) + 'static,
     cx: &mut App,
 ) -> Entity<BeforeStart> {
     cx.new(|_| BeforeStart {
         offer,
+        packs,
         always: false,
         shell,
         go_on: Some(Box::new(go_on)),
@@ -386,7 +400,11 @@ impl Render for BeforeStart {
             .balanced()
             .color(p.fg_muted);
         let always = always(answer, p.fg_2, Rc::new(turn), cx);
-        dialog("before-start", OFFER.say(cx))
+        let question = match self.packs {
+            Some(packs) => of_several(packs, cx),
+            None => OFFER.say(cx),
+        };
+        dialog("before-start", question)
             .child(shows)
             .child(keeps)
             .child(div().flex().mt(px(8.)).child(always))

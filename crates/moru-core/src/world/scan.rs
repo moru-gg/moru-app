@@ -22,7 +22,7 @@ use super::plan::{FoundIn, Left, Plan, Reason, Settings, SiteRef, Source};
 use super::region::{self, Slot, Unread};
 use super::resources::{Resources, is_other_line};
 use super::rules::Rules;
-use super::save::{Held, Reader, Save, SaveFile};
+use super::save::{Held, Reader, Save, SaveFile, unread};
 use super::scenes;
 use super::scores::Sidebar;
 use super::sentence::visible;
@@ -1110,7 +1110,7 @@ fn file<O: Observer>(
     let bytes = match reader.read(document.file) {
         Ok(bytes) => bytes,
         Err(error) => {
-            return Err(ScanError(format!("world-changed: {path}: {error}")).into());
+            return Err(ScanError(unread(path)(error)).into());
         }
     };
     if let Kind::Region { at } = document.kind {
@@ -1291,7 +1291,7 @@ fn pack<O: Observer>(
     let path = &save.files[index].path;
     let bytes = reader
         .read(index)
-        .map_err(|error| ScanError(format!("world-changed: {path}: {error}")))?;
+        .map_err(|error| ScanError(unread(path)(error)))?;
     let Ok(archive) = open_pack(bytes) else {
         all.unreadable.files.push(path.clone());
         return Ok(all);

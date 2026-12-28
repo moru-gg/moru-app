@@ -11,7 +11,7 @@ use moru_frame::{
 };
 
 use super::place;
-use crate::{Workbench, parts::Folds, sample::Sample, start::Asks};
+use crate::{Workbench, data::Usually, parts::Folds, sample::Sample, start::Asks};
 
 fn state(name: &'static str) -> Shot<Sample> {
     shown(name, name)
@@ -34,6 +34,15 @@ fn by_name(name: &'static str, asked: ByName) -> Shot<Sample> {
     shown(name, FILE).data(move |sample: &mut Sample| {
         sample.show(FILE);
         sample.asks_by_name(asked);
+    })
+}
+
+/// What comes out of a world where it isn't changed itself, unless somebody says so.
+fn copying(name: &'static str, usually: Usually) -> Shot<Sample> {
+    const COPY: &str = "start-map-copy";
+    asking(name, COPY, Asks::Way).data(move |sample: &mut Sample| {
+        sample.show(COPY);
+        sample.goes_usually(usually);
     })
 }
 
@@ -128,11 +137,8 @@ pub(super) fn all() -> Vec<Shot<Sample>> {
         shown("workbench-start-map-copy", "start-map-copy"),
         shown("workbench-start-map-plain", "start-map-plain"),
         shown("workbench-start-map-reading", "start-map-reading"),
-        asking(
-            "workbench-start-map-result-copy",
-            "start-map-copy",
-            Asks::Way,
-        ),
+        copying("workbench-start-map-result-copy", Usually::InCopy),
+        copying("workbench-start-map-result-copies", Usually::OnlyInCopy),
         asking(
             "workbench-start-map-result-full",
             "start-map-full",

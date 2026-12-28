@@ -5,8 +5,9 @@ use gpui::{
     ScrollHandle, WeakEntity, Window,
 };
 use moru_frame::{
-    Desk, Place, Section, Shell, Side,
+    Desk, Offer, Place, Section, Shell, Side, before_start,
     shots::{Shot, shot},
+    words::KOREAN,
 };
 use moru_ui::single;
 
@@ -60,6 +61,19 @@ fn ai(name: &'static str) -> Shot<Sample> {
     shot(name, Place::Settings(Section::Ais))
 }
 
+/// The question before all packs go to the official launcher.
+fn ask_about_all(screen: &mut Accounts, window: &mut Window, cx: &mut Context<Accounts>) {
+    let offer = Offer {
+        to: KOREAN.say(cx),
+        is_translated: true,
+    };
+    let question = before_start(offer, Some(7), screen.shell.clone(), |_, _| {}, cx);
+    screen
+        .shell
+        .update(cx, |shell, cx| shell.ask(Some(question.into()), window, cx))
+        .ok();
+}
+
 /// With what somebody has connected.
 fn connected(name: &'static str) -> Shot<Sample> {
     ai(name).data(Sample::connect)
@@ -86,6 +100,10 @@ pub fn all() -> Vec<Shot<Sample>> {
             })
         }),
         state("settings-accounts-many").data(|sample| sample.change(|all| all.moru = None)),
+        state("settings-accounts-asks").then(|_: &mut Accounts, window, cx| {
+            // The window is still at work on its own.
+            cx.defer_in(window, ask_about_all)
+        }),
         state("settings-accounts-nobody").data(Sample::sign_out),
         signing_in("settings-accounts-browser", || SignIn::Browser),
         signing_in("settings-accounts-checking", || SignIn::Checking),
@@ -107,12 +125,12 @@ pub fn all() -> Vec<Shot<Sample>> {
         connected("ai-connected-more").then(|ais: &mut Ais, _, cx| ais.show_others(true, cx)),
         connected("ai-expired").data(|sample| sample.stand("chatgpt", Stands::SignedOut)),
         connected("ai-offline").data(|sample| sample.change(|accounts| accounts.offline = true)),
-        ai("ai-looking")
-            .data(|sample| sample.change(|accounts| accounts.looking = true))
-            .after(1200),
+        with_dots(
+            ai("ai-looking").data(|sample| sample.change(|accounts| accounts.looking = true)),
+        ),
         signs_in("ai-browser", || Step::Browser),
         signs_in("ai-code", Sample::chatgpt_code),
-        signs_in("ai-code-coming", || Step::Code(None)).after(1200),
+        with_dots(signs_in("ai-code-coming", || Step::Code(None))),
         signs_in("ai-code-over", || Sample::code_failed(Why::TooLate)),
         signs_in("ai-code-denied", || Sample::code_failed(Why::Denied)),
         signs_in("ai-code-failed", || Sample::code_failed(Why::Other)),
@@ -124,6 +142,11 @@ pub fn all() -> Vec<Shot<Sample>> {
             })
         }),
     ]
+}
+
+/// The dots come after a second, which is counted from the last act.
+fn with_dots(shot: Shot<Sample>) -> Shot<Sample> {
+    shot.then(|_: &mut Ais, _, _| ()).after(1200)
 }
 
 /// Somebody signs in to ChatGPT.

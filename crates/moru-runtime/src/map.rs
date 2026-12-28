@@ -160,12 +160,12 @@ pub struct MapPlaces {
 impl MapPlaces {
     /// New files for the job's map, called `name`, that goes this `way`: under
     /// free names in the folder `out`, or the first of them at `out` itself
-    /// and the others beside it.
+    /// and the others where its [`packs_beside`] are.
     pub fn new(job: &JobDir, way: MapWay, name: &PackName, out: &Path, zip: bool) -> Self {
         let record = &job.record;
         let target = &record.target;
         let map = way.changes_map().then(|| placed(out, target, name, zip));
-        let beside = map.as_deref().map_or(out, folder_of);
+        let beside = &packs_beside(map.as_deref(), out);
         let chosen = record.options.map_pack.as_deref().filter(|_| map.is_some());
         let pack = chosen.map(|pack| corrected(target, Path::new(pack), beside));
         let added = way.adds_pack().then(|| match beside.is_dir() {
@@ -245,6 +245,13 @@ pub fn game_of(world: &Path) -> Option<PathBuf> {
     let game = saves.parent()?;
     let is_game = saves.file_name()? == "saves" && game.join(PACKS).is_dir();
     is_game.then(|| game.to_owned())
+}
+
+/// Where the resource packs go that come out with `map`, or alone into `out`:
+/// beside a world, but a game looks for them elsewhere than for its worlds.
+fn packs_beside(map: Option<&Path>, out: &Path) -> PathBuf {
+    let game = map.and_then(game_of).map(|game| game.join(PACKS));
+    game.unwrap_or_else(|| map.map_or(out, folder_of).to_owned())
 }
 
 /// Where the corrected `pack` goes in the folder `beside`, by a free name.
@@ -333,6 +340,7 @@ pub fn save_map(
             let to = Place {
                 map,
                 pack: places.pack.as_deref(),
+                job: Some(&job.dir),
             };
             Some(world::translate(source, changes, to, wrote)?)
         }
@@ -608,6 +616,7 @@ pub fn apply_map_patch<'m>(
     let to = Place {
         map: &destination,
         pack: pack.as_deref(),
+        job: None,
     };
     let Applied {
         copied,
@@ -869,6 +878,19 @@ mod tests {
                 .collect(),
             existing: Default::default(),
         }
+    }
+
+    #[test]
+    fn the_packs_of_a_copy_are_where_its_game_looks_for_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let saves = temp.path().join("game/saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        let copy = saves.join("Castle 한글패치");
+        assert_eq!(packs_beside(Some(&copy), &saves), saves);
+        let packs = temp.path().join("game/resourcepacks");
+        std::fs::create_dir(&packs).unwrap();
+        assert_eq!(packs_beside(Some(&copy), &saves), packs);
+        assert_eq!(packs_beside(None, temp.path()), temp.path());
     }
 
     /// A job from before some rows were told apart, or named for the lines

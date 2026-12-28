@@ -18,7 +18,12 @@ use super::{
 };
 use crate::cause::at;
 use crate::golden::is_link;
-use crate::world::{applied::Originals, back::bring_back, nbt::Tag, region};
+use crate::world::{
+    applied::{Originals, unwritable},
+    back::bring_back,
+    nbt::Tag,
+    region,
+};
 
 pub(in crate::world) const LOCK: &str = "session.lock";
 /// What Minecraft has written into the lock since 1.16.
@@ -439,7 +444,7 @@ impl Save {
     pub fn folder(&self) -> Option<&Folder> {
         match &self.origin {
             Origin::Folder(folder) => Some(folder),
-            Origin::Zip(_) => None,
+            Origin::Zip(..) => None,
         }
     }
 }
@@ -493,8 +498,7 @@ pub(in crate::world) fn hold(root: &Path, access: Access) -> Result<Hold> {
     let path = root.join(LOCK);
     let made = match access == Access::Change && !path.exists() {
         true => {
-            let failed = |error| format!("world-destination: {}", at(path.display(), error));
-            fs::write(&path, LOCKED).map_err(failed)?;
+            fs::write(&path, LOCKED).map_err(unwritable(&path))?;
             Some(Made(path.clone()))
         }
         false => None,

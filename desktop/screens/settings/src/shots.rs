@@ -77,6 +77,9 @@ pub fn all() -> Vec<Shot<Sample>> {
         changed("settings-unknown", InGame, |settings| {
             settings.game = Game::default();
         }),
+        changed("settings-mangchi-unasked", InGame, |settings| {
+            settings.game.puts_mangchi = Some(true);
+        }),
         state("settings-expert", InGame).data(Sample::unfold),
         state("settings-expert-end", InGame)
             .data(Sample::unfold)

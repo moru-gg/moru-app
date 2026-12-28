@@ -29,6 +29,14 @@ const NO_CREDIT: Refusal = Refusal {
     status: 402,
     body: r#"{"error":{"message":"Insufficient Balance"}}"#,
 };
+const NOT_LET_IN: Refusal = Refusal {
+    status: 401,
+    body: r#"{"error":{"message":"Incorrect API key provided","code":"invalid_api_key"}}"#,
+};
+const TOO_FAST: Refusal = Refusal {
+    status: 429,
+    body: r#"{"error":{"message":"Rate limit reached for requests","type":"rate_limit_error"}}"#,
+};
 
 struct Paused {
     root: tempfile::TempDir,
@@ -507,6 +515,96 @@ async fn credit_that_ran_out_is_told_once_and_the_job_goes_on_once_there_is_some
     paused.wb.account_changed();
     assert!(paused.after(17 * MINUTE_MS).await.0);
     assert_eq!(paused.job().state, JobState::Completed);
+}
+
+/// The page once went on asking for a sign-in that had long been given.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_connection_that_breaks_right_after_signing_in_is_waited_for() {
+    let paused = Paused::by(NOT_LET_IN).await;
+    assert_eq!(paused.needs(), Some(Need::SignIn));
+    assert_eq!(paused.after(100 * HOUR_MS).await, (false, 0));
+
+    paused.server.answers(Answer::HangUp);
+    paused.wb.account_changed();
+    assert_eq!(paused.job().now, Now::Queued);
+    let mut at = MINUTE_MS;
+    for minutes in [1, 2, 4] {
+        assert!(paused.after(at).await.0);
+        at += minutes * MINUTE_MS;
+        let network = Now::Waiting {
+            why: WaitsFor::Network,
+            at_ms: paused.at + at,
+            sure: false,
+            error: None,
+        };
+        assert_eq!(paused.job().now, network);
+        assert_eq!(paused.after(at - 1000).await, (false, 0));
+    }
+    assert_eq!(lock(&paused.told).len(), 1);
+
+    // Refused after all: that is for the person again, who may be elsewhere.
+    paused.server.answers(Answer::Refuse(NOT_LET_IN));
+    assert!(paused.after(at).await.0);
+    assert_eq!(paused.needs(), Some(Need::SignIn));
+    assert_eq!(lock(&paused.told).len(), 2);
+    assert_eq!(paused.after(100 * HOUR_MS).await, (false, 0));
+
+    paused.server.answers(Answer::HangUp);
+    paused.wb.account_changed();
+    assert!(paused.after(at).await.0);
+    paused.server.answers(Answer::Echo);
+    assert!(paused.after(at + MINUTE_MS).await.0);
+    assert_eq!(paused.job().state, JobState::Completed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_key_that_is_throttled_is_not_asked_for_again() {
+    let paused = Paused::by(NOT_LET_IN).await;
+    paused.server.answers(Answer::Refuse(TOO_FAST));
+    paused.wb.account_changed();
+    assert!(paused.after(MINUTE_MS).await.0);
+    let now = paused.job().now;
+    let limit = WaitsFor::Limit;
+    assert!(
+        matches!(now, Now::Waiting { why, .. } if why == limit),
+        "{now:?}"
+    );
+    paused.server.answers(Answer::Echo);
+    assert!(paused.after(HOUR_MS).await.0);
+    assert_eq!(paused.job().state, JobState::Completed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_lost_connection_is_soon_tried_again_and_at_once_when_it_is_back() {
+    let paused = Paused::by(NO_TIME).await;
+    let mut job = paused.wb.open_job(&paused.id).unwrap();
+    job.record.pause.as_mut().unwrap().reason = PauseReason::Unreachable;
+    job.save().unwrap();
+    assert_eq!(paused.next(), (paused.at + MINUTE_MS, false));
+
+    paused.server.answers(Answer::Echo);
+    assert_eq!(paused.after(1000).await, (false, 0));
+    paused.wb.network_is_back().await.unwrap();
+    assert!(paused.after(1000).await.0);
+    assert_eq!(paused.job().state, JobState::Completed);
+}
+
+#[test]
+fn no_connection_is_never_a_trouble_of_the_job() {
+    let failed = |error: &str| Err::<(), _>(error.to_owned());
+    let offline = failed("signin-network: Nobody answers.");
+    let mut state = AutoState::default();
+    for now in 1..=2 * u64::from(TROUBLES) {
+        state = state.after(Ended::of(&offline, true, None), now);
+        assert_eq!((state.needs, state.waits_for()), (None, WaitsFor::Network));
+    }
+    // Nor does it count when there is some.
+    let busy = failed("signin-busy: Another sign-in is under way.");
+    for more in (0..TROUBLES).rev() {
+        state = state.after(Ended::of(&busy, true, None), 100);
+        assert_eq!(state.waits_for(), WaitsFor::Retry);
+        assert_eq!(state.needs, (more == 0).then_some(Need::Trouble));
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

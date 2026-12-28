@@ -19,7 +19,7 @@ use xxhash_rust::xxh3::xxh3_128;
 use super::nbt::{BYTES, Tag};
 #[cfg(feature = "native")]
 use super::save::disk::MapSource;
-use super::save::{Save, Storage};
+use super::save::{Save, Storage, unread};
 use super::scan::{self, Met};
 use crate::parallel::*;
 use crate::structured::datapack::structure;
@@ -358,7 +358,7 @@ pub(super) fn read<T: Send>(
             |reader, (map, file)| {
                 let bytes = reader.read(*file);
                 let path = &save.files[*file].path;
-                let bytes = bytes.map_err(|error| format!("world-changed: {path}: {error}"))?;
+                let bytes = bytes.map_err(unread(path))?;
                 let seen = scan::unpack(&bytes).ok().and_then(|(_, nbt)| {
                     let (data, cells) = painted(&nbt)?;
                     Some((*map, look(*map, data, &nbt[cells])?))

@@ -574,6 +574,12 @@ impl Engine {
         if working::is_lasting(&job) {
             self.show_lasting(cx);
         }
+        match &job.now {
+            now if now.waits_for_network() => self.miss_network(cx),
+            // Its AI has answered.
+            Now::Running => self.look_at_sign_in(cx),
+            _ => {}
+        }
         let goes_on = matches!(job.now, Now::Running | Now::Queued | Now::Done);
         let (needs_price, needs_room) = (working::needs_price(&job), working::needs_room(&job));
         self.translating.keep(job);

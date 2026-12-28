@@ -8,7 +8,7 @@ use moru_translate::scope::{DISK_SHORT, NO_ROOM, WayWork};
 
 use super::scope::{Scanned, lines_left};
 use super::*;
-use crate::maps::Place;
+use crate::maps::{Place, goes_into_world};
 
 /// One way to translate the open map.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -189,7 +189,7 @@ impl Workbench {
         let played = Played {
             map: Path::new(modpack),
             pack: options.map_pack.as_deref().map(Path::new),
-            in_place: options.in_place,
+            in_place: goes_into_world(options),
         };
         match played.room(map, &self.jobs_dir()) {
             Some(room) if room.needs > room.free => Err(DISK_SHORT.into()),

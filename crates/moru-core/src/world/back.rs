@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use super::applied::{Originals, region_of};
 use super::copy::{self, Changes, PackFiles};
 use super::plan::{self, LaneRows};
-use super::save::Save;
 use super::save::disk::{Access, MapSource};
+use super::save::{Save, unread};
 use super::{all_rows, sentence};
 use crate::translated::FileOutput;
 
@@ -39,26 +39,29 @@ fn words(text: &str) -> String {
 impl Said {
     /// Files that keep an earlier translation still say what that did.
     pub fn add(&mut self, files: &[FileOutput]) {
-        for file in files.iter().filter(|file| plan::is_rows(&file.source_path)) {
+        fn translation<'f>(
+            file: &'f FileOutput,
+            (key, source): (&String, &String),
+        ) -> Option<&'f String> {
+            file.full.get(key).filter(|text| *text != source)
+        }
+        let files = files.iter().filter(|file| plan::is_rows(&file.source_path));
+        let said = files.clone().flat_map(|file| {
+            let rows = file.source.iter();
+            rows.filter_map(|row| translation(file, row))
+        });
+        let said: HashSet<String> = said.map(|text| words(text)).collect();
+        for file in files {
             let lines = self.0.entry(file.source_path.clone()).or_default();
             let known: HashSet<Line> = lines.iter().cloned().collect();
-            let text = |key: &str, source: &String| {
-                let text = file.full.get(key).filter(|text| *text != source);
-                text.cloned()
-            };
-            let said = file
-                .source
-                .iter()
-                .filter_map(|(key, source)| text(key, source));
-            let said: HashSet<String> = said.map(|text| words(&text)).collect();
             let new = file.source.iter().filter_map(|(key, source)| {
                 // One that was in the other language before stays in it.
-                let text = text(key, source)
-                    .or_else(|| said.contains(&words(source)).then(|| source.clone()))?;
+                let text = translation(file, (key, source))
+                    .or_else(|| said.contains(&words(source)).then_some(source))?;
                 let line = Line {
                     key: key.clone(),
                     source: source.clone(),
-                    text,
+                    text: text.clone(),
                 };
                 (!known.contains(&line)).then_some(line)
             });
@@ -68,26 +71,39 @@ impl Said {
 
     /// The texts of a map in the language it was in.
     fn back(&self, lanes: &[LaneRows]) -> Vec<FileOutput> {
+        // A text of several places is in the list of the first one. Once that
+        // place is gone, or isn't translated, it is in the next one's.
+        let mut anywhere: HashMap<String, &Line> = HashMap::new();
+        for line in self.0.values().flatten() {
+            if line.source != line.text {
+                anywhere.insert(words(&line.text), line);
+            }
+        }
         let back = |lane: &LaneRows| {
             let mut said: HashMap<String, Vec<&Line>> = HashMap::new();
-            for line in self.0.get(&lane.path)? {
+            for line in self.0.get(&lane.path).into_iter().flatten() {
                 said.entry(words(&line.text)).or_default().push(line);
             }
             let rows = lane.rows.iter().filter_map(|(key, text)| {
-                let lines = said.get(&words(text))?;
-                // Two texts can have one translation: the place tells them
-                // apart, and what a player took along has none.
-                let own = lines.iter().rfind(|line| line.key == *key);
-                let line = own.or_else(|| lines.iter().rfind(|line| line.source != line.text))?;
-                Some((key.clone(), line.source_of(text)))
+                let words = words(text);
+                let line = match said.get(&words) {
+                    // Two texts can have one translation: the place tells them
+                    // apart, and what a player took along has none.
+                    Some(lines) => {
+                        let own = lines.iter().rfind(|line| line.key == *key);
+                        own.or_else(|| lines.iter().rfind(|line| line.source != line.text))
+                    }
+                    None => anywhere.get(&words),
+                };
+                Some((key.clone(), line?.source_of(text)))
             });
-            Some(FileOutput {
+            FileOutput {
                 source_path: lane.path.clone(),
                 full: rows.collect(),
                 ..FileOutput::default()
-            })
+            }
         };
-        lanes.iter().filter_map(back).collect()
+        lanes.iter().map(back).collect()
     }
 }
 
@@ -125,9 +141,9 @@ pub(super) fn bring_back(store: &Originals) -> Result<(), String> {
     for (index, file) in save.files.iter().enumerate() {
         let bytes = match back.remove(&file.path) {
             Some(bytes) => bytes,
-            None if played.changed.contains(&file.path) => reader
-                .read(index)
-                .map_err(|error| format!("world-changed: {}: {error}", file.path))?,
+            None if played.changed.contains(&file.path) => {
+                reader.read(index).map_err(unread(&file.path))?
+            }
             None => continue,
         };
         files.insert(file.path.clone(), bytes);

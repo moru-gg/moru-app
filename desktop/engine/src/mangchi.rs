@@ -52,13 +52,22 @@ pub(crate) struct Wish {
     start: Option<Unanswered>,
 }
 
-/// A start of a pack of which nobody has said it yet. It goes on with the answer ([`Engine::go_on_starting`]). When this is
+/// A start with packs of which nobody has said it yet. It goes on with the answer ([`Engine::go_on_starting`]). When this is
 /// dropped nothing has been started, and the next start asks again.
 pub struct Unanswered {
-    pub pack: SharedString,
     pub offer: Offer,
-    door: Door,
-    trouble: Option<Trouble>,
+    pub of: StartOf,
+}
+
+pub enum StartOf {
+    /// The game of this pack.
+    Game {
+        pack: SharedString,
+        door: Door,
+        trouble: Option<Trouble>,
+    },
+    /// The official launcher, with all packs there are. These are the ones it is asked about.
+    Official { packs: Vec<String> },
 }
 
 /// There is such a start, for whoever can ask ([`Engine::unanswered`]).
@@ -129,8 +138,36 @@ impl Engine {
         let launcher = self.launcher.clone();
         let look = async move || launcher.puts_mangchi_unasked().await;
         self.work(look, cx, |engine, for_all, cx| {
-            engine.wish.for_all = for_all;
-            cx.emit(Changed::Catalog);
+            engine.wish_for_all(for_all, cx)
+        });
+    }
+
+    fn wish_for_all(&mut self, for_all: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.wish.for_all, for_all) != for_all {
+            for changed in [Changed::Links, Changed::Settings, Changed::Work] {
+                cx.emit(changed);
+            }
+        }
+    }
+
+    /// Whether every pack gets it without a question. None where there is nothing to choose: in English nobody is asked, though
+    /// whoever has said it in Korean can still take it back.
+    pub(crate) fn puts_unasked(&self, cx: &App) -> Option<bool> {
+        let for_all = self.wish.for_all;
+        let is_choice = self.launcher.brings_mangchi() && (is_korean(cx) || for_all);
+        is_choice.then_some(for_all)
+    }
+
+    /// The packs that have it already keep it.
+    pub(crate) fn put_unasked(&mut self, unasked: bool, cx: &mut Context<Self>) {
+        self.wish_for_all(unasked, cx);
+        let launcher = self.launcher.clone();
+        let keep = async move || launcher.put_mangchi_unasked(unasked).await;
+        self.work(keep, cx, |engine, kept, cx| {
+            if let Err(error) = kept {
+                engine.say(words::error(&error, cx), cx);
+                engine.learn_wish(cx);
+            }
         });
     }
 
@@ -152,13 +189,45 @@ impl Engine {
             return;
         };
         offer.is_translated |= has_files;
-        self.wish.start = Some(Unanswered {
+        let of = StartOf::Game {
             pack: id.into(),
-            offer,
             door,
             trouble,
-        });
+        };
+        self.keep_back(Unanswered { offer, of }, cx);
+    }
+
+    fn keep_back(&mut self, start: Unanswered, cx: &mut Context<Self>) {
+        self.wish.start = Some(start);
         cx.emit(Asks);
+    }
+
+    /// Hands all packs to the official launcher once it is said of these whether they get it.
+    pub(crate) fn ask_about_all(&mut self, packs: Vec<String>, cx: &mut Context<Self>) {
+        let (launcher, bench) = (self.launcher.clone(), self.bench());
+        let look = async move || {
+            let (mut open, mut has_files) = (Vec::new(), false);
+            for id in packs {
+                if let Some(files) = unasked(&launcher, bench.as_ref(), &id).await {
+                    open.push(id);
+                    has_files |= files;
+                }
+            }
+            (open, has_files)
+        };
+        self.work(look, cx, |engine, (packs, has_files), cx| {
+            let offers = packs.iter().filter_map(|id| engine.offer_of(id, cx));
+            let offer = offers.reduce(|all, one| Offer {
+                is_translated: all.is_translated || one.is_translated,
+                ..all
+            });
+            let Some(mut offer) = offer else {
+                return engine.hand_over_all(Vec::new(), None, cx);
+            };
+            offer.is_translated |= has_files;
+            let of = StartOf::Official { packs };
+            engine.keep_back(Unanswered { offer, of }, cx);
+        });
     }
 
     /// The start that waits for an answer, for whoever shows the question. While moru has no window it stays here and the next
@@ -168,11 +237,29 @@ impl Engine {
     }
 
     pub fn go_on_starting(&mut self, start: Unanswered, answer: Answer, cx: &mut Context<Self>) {
-        self.wish.for_all |= answer.put && answer.always;
-        if self.wish.open.remove(&*start.pack) {
+        self.wish_for_all(self.wish.for_all || answer.put && answer.always, cx);
+        match start.of {
+            StartOf::Game {
+                pack,
+                door,
+                trouble,
+            } => {
+                self.offer_no_more(&pack, cx);
+                self.launch(&pack, door, trouble, Some(answer), cx);
+            }
+            StartOf::Official { packs } => {
+                for pack in &packs {
+                    self.offer_no_more(pack, cx);
+                }
+                self.hand_over_all(packs, Some(answer), cx);
+            }
+        }
+    }
+
+    fn offer_no_more(&mut self, id: &str, cx: &mut Context<Self>) {
+        if self.wish.open.remove(id) {
             cx.emit(Changed::Work);
         }
-        self.launch(&start.pack, start.door, start.trouble, Some(answer), cx);
     }
 
     /// Offers it for a pack from now on, unless somebody has said something about it already.
@@ -196,7 +283,8 @@ impl Engine {
 
     /// What there is to say of a pack it is offered for, beside its download.
     pub(crate) fn offers_mangchi(&self, id: &str, cx: &App) -> Option<Offer> {
-        self.offer_of(self.wish.open.get(id)?, cx)
+        let open = self.wish.open.get(id).filter(|_| !self.wish.for_all);
+        self.offer_of(open?, cx)
     }
 
     fn offer_of(&self, id: &str, cx: &App) -> Option<Offer> {
@@ -208,8 +296,7 @@ impl Engine {
     }
 
     pub(crate) fn answer_offer(&mut self, id: String, put: bool, cx: &mut Context<Self>) {
-        self.wish.open.remove(&id);
-        cx.emit(Changed::Work);
+        self.offer_no_more(&id, cx);
         let answer = Answer { put, always: false };
         self.put_mangchi(vec![id], answer, cx, move |engine, cx| {
             let said = if put {
@@ -241,7 +328,7 @@ impl Engine {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
     ) {
-        self.wish.for_all |= answer.put && answer.always;
+        self.wish_for_all(self.wish.for_all || answer.put && answer.always, cx);
         let launcher = self.launcher.clone();
         let tell = async move || {
             remember(&launcher, &ids, answer).await?;

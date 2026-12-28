@@ -354,7 +354,11 @@ impl Workbench {
             }
             let mut scanned = this.keep_scanned(selection.source(), pair.clone(), scan);
             let offers = this.offers(&scanned);
-            let ways = this.way_views(&mut scanned, &offers, selection.in_place(None));
+            let ways = this.way_views(
+                &mut scanned,
+                &offers,
+                selection.in_place(MapWay::Overwrite, None),
+            );
             let scan = &scanned.scan;
             let (files, entries, existing, pending) = scan.counts();
             let summary = ScanSummary {

@@ -16,7 +16,8 @@ use super::scores::{Sidebar, one_word};
 use super::sentence::{Sentence, curled, marks_of, refuse, visible};
 use super::slots::{Goes, Slot, Slots};
 use super::text::{
-    Answer, Answers, Board, Class, Named, NewLine, Refusal, Unit, check, is_read, measured, worded,
+    Accepts, Answer, Answers, Board, Class, Named, NewLine, Refusal, Unit, check, is_read,
+    measured, worded,
 };
 use super::typed::{self, Spelling, Typing, is_word, letters_of};
 use super::visit::{Found, Lane, Lost, Role, Site, SiteId};
@@ -963,14 +964,14 @@ impl Plan {
     /// The translations as they go into a copy, and the rows whose
     /// translation it can't take. `unwritable` are units whose translation had
     /// no valid spelling in some place; the rest of their places keep the
-    /// source with it. With `loose` those that are only too long are among
-    /// both.
+    /// source with it. Those that are taken though too long are among both.
     pub fn answers<'t>(
         &self,
         translated: &dyn Fn(&str, &str) -> Option<&'t str>,
         unwritable: &HashSet<Unit>,
-        loose: bool,
+        accepts: Accepts,
     ) -> (Answers, Vec<RefusedRow>) {
+        let loose = accepts != Accepts::Fitting;
         // A line with no spelling at one of its steps has none.
         let mut unwritable = Cow::Borrowed(unwritable);
         for typed in &self.typed {
@@ -1036,7 +1037,9 @@ impl Plan {
             let collided: HashSet<String> = by_text
                 .into_values()
                 .filter(|names| {
-                    names.len() > 1 && names.iter().any(|name| self.names[*name].compared)
+                    accepts != Accepts::Former
+                        && names.len() > 1
+                        && names.iter().any(|name| self.names[*name].compared)
                 })
                 .flatten()
                 .filter(|name| answers.names.contains_key(*name))
@@ -1096,7 +1099,7 @@ impl Plan {
                     }
                     continue;
                 }
-                let given = (&given as &dyn Fn(RowId) -> Option<&'t str>, loose);
+                let given = (&given as &dyn Fn(RowId) -> Option<&'t str>, accepts);
                 all.push(self.unit_answer(unit, sentences, given, &answers, &mut refuse));
             }
             if all.iter().any(Option::is_some) {
@@ -1155,13 +1158,13 @@ impl Plan {
     }
 
     /// What a unit becomes, `None` when nothing in it changes. `refuse` hears
-    /// of the rows that keep their source all the same, and with `loose` of
-    /// those too long to.
+    /// of the rows that keep their source all the same, and of those that are
+    /// too long to where that is accepted.
     fn unit_answer<'t>(
         &self,
         unit: &Unit,
         sentences: &[(Sentence, Option<RowId>)],
-        (given, loose): (&dyn Fn(RowId) -> Option<&'t str>, bool),
+        (given, accepts): (&dyn Fn(RowId) -> Option<&'t str>, Accepts),
         answers: &Answers,
         refuse: &mut dyn FnMut(RowId, Refusal),
     ) -> Option<Answer> {
@@ -1171,12 +1174,16 @@ impl Plan {
                 && let Some(text) = given(row)
             {
                 let source = self.source(row).2;
-                let mut fill = |loose| sentence.fill(unit, source, text, loose, &mut answer);
-                if let Err(why) = fill(false) {
+                let mut fill = |accepts| sentence.fill(unit, source, text, accepts, &mut answer);
+                let strict = match accepts {
+                    Accepts::AnyLength => Accepts::Fitting,
+                    accepts => accepts,
+                };
+                if let Err(why) = fill(strict) {
                     refuse(row, why);
-                    if loose && why.is_length() {
+                    if accepts != strict && why.is_length() {
                         // One that breaks more than the room keeps its source.
-                        let _ = fill(true);
+                        let _ = fill(accepts);
                     }
                 }
             }

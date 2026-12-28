@@ -9,7 +9,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::io;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::UNIX_EPOCH;
@@ -102,7 +102,7 @@ fn load(data: &Path) -> Cache {
 fn save(data: &Path, cache: &Cache) -> io::Result<()> {
     fs::create_dir_all(data)?;
     let mut partial = tempfile::NamedTempFile::new_in(data)?;
-    serde_json::to_writer(partial.as_file_mut(), cache)?;
+    partial.write_all(&serde_json::to_vec(cache)?)?;
     partial
         .persist(cache_path(data))
         .map_err(|error| error.error)?;

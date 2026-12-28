@@ -355,7 +355,7 @@ fn a_game_starts_with_the_answer_and_not_without_one(cx: &mut TestAppContext) {
                 is_translated: false,
             };
             let go_on = move |answer, _: &mut App| hears.set(Some(answer));
-            let question = before_start(offer, cx.weak_entity(), go_on, cx);
+            let question = before_start(offer, None, cx.weak_entity(), go_on, cx);
             shell.ask(Some(question.into()), window, cx);
         });
         for key in keys.split(' ') {

@@ -15,6 +15,8 @@ use crate::{Changed, Engine, accounts::called, words};
 
 const CODEX: &str = "openai-codex";
 const CHATGPT: &str = "chatgpt";
+/// The code of a problem that is only the way to somebody.
+const UNREACHABLE: &str = "signin-network";
 
 /// An AI that is being connected.
 pub(crate) struct Connecting {
@@ -316,10 +318,51 @@ impl Engine {
                 }
             }
             Err(error) => {
-                connecting.step = Step::Failed(say::problem(&error));
+                let problem = say::problem(&error);
+                let is_unreachable = problem.code == UNREACHABLE;
+                connecting.step = Step::Failed(problem);
+                if is_unreachable {
+                    self.miss_network(cx);
+                }
                 self.connecting_changed(cx);
             }
         }
+    }
+
+    /// There is a network again: what had to wait for it goes on.
+    pub(crate) fn translate_with_network(&mut self, cx: &mut Context<Self>) {
+        let Some(bench) = self.bench() else { return };
+        let jobs = self.translating.jobs.iter_mut();
+        working::goes_on(jobs.map(|Job { now, .. }| (now.waits_for_network(), now)));
+        self.show_translating(cx);
+        self.look_at_sign_in(cx);
+        self.work(
+            async move || bench.network_is_back().await,
+            cx,
+            |_, told, _| {
+                if let Err(error) = told {
+                    log::warn!("the jobs don't know that the network is back: {error}");
+                }
+            },
+        );
+    }
+
+    /// Somebody may have signed in, and the connection was gone before it was seen what that is good for.
+    pub(super) fn look_at_sign_in(&mut self, cx: &mut Context<Self>) {
+        let Some(bench) = self.bench() else { return };
+        let unseen = self.connecting().filter(|connecting| {
+            matches!(&connecting.step, Step::Failed(problem) if problem.code == UNREACHABLE)
+        });
+        let Some(Connecting { ai, attempt, .. }) = unseen else {
+            return;
+        };
+        let (ai, attempt) = (ai.clone(), *attempt);
+        let look = async move || ready(&bench, &ai).await;
+        self.work(look, cx, move |engine, found, cx| {
+            if found.is_ok() {
+                engine.connected(attempt, found, cx);
+            }
+        });
     }
 
     /// It may translate again after somebody has disconnected it.

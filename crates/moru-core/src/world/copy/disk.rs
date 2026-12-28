@@ -17,10 +17,11 @@ use crate::output::publish_new_directory;
 use crate::parallel::*;
 use crate::progress::Inventory;
 use crate::world::applied::{self, MadeKind, Originals, Ready, unwritable as failed};
-use crate::world::save::Save;
 use crate::world::save::disk::{Access, LOCK, MapSource, hold, open_read};
 use crate::world::save::packs;
+use crate::world::save::{Save, unread};
 use crate::world::scan::Scanned;
+use crate::world::text::Accepts;
 
 /// How long a file is read again that the game goes on writing to.
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -71,6 +72,9 @@ fn create_parent(root: &Path, path: &str) -> Result<PathBuf> {
 pub struct Place<'a> {
     pub map: &'a Path,
     pub pack: Option<&'a Path>,
+    /// The folder of the job it is of. What there is of a copy when moru is
+    /// stopped goes with the job's next one.
+    pub job: Option<&'a Path>,
 }
 
 impl<'a, P: AsRef<Path> + ?Sized> From<&'a P> for Place<'a> {
@@ -78,6 +82,7 @@ impl<'a, P: AsRef<Path> + ?Sized> From<&'a P> for Place<'a> {
         Place {
             map: map.as_ref(),
             pack: None,
+            job: None,
         }
     }
 }
@@ -86,12 +91,24 @@ impl<'a, P: AsRef<Path> + ?Sized> From<&'a P> for Place<'a> {
 pub(in crate::world) struct Placed {
     map: PathBuf,
     pack: Option<PathBuf>,
+    store: Option<Originals>,
+}
+
+impl Placed {
+    /// A folder beside the copy that it is put together in, gone with it.
+    fn stage(&self) -> Result<tempfile::TempDir> {
+        match &self.store {
+            Some(store) => store.stage(&self.map),
+            None => applied::stage(&self.map, ""),
+        }
+    }
 }
 
 fn place(save: &Save, to: Place<'_>) -> Result<Placed> {
     Ok(Placed {
         map: free(save, to.map)?,
         pack: to.pack.map(|pack| free(save, pack)).transpose()?,
+        store: to.job.map(Originals::of),
     })
 }
 
@@ -107,7 +124,7 @@ pub(in crate::world) fn open(
     let Some(played) = save.folder().filter(|folder| folder.is_played()) else {
         return Ok((None, save, to));
     };
-    let around = beside(to.map.parent().unwrap_or(&to.map))?;
+    let around = to.stage()?;
     // Its folder is what it is called by.
     let taken = around
         .path()
@@ -122,20 +139,6 @@ pub(in crate::world) fn open(
     };
     let save = Save::open_for(source, Access::Spend)?;
     Ok((Some(around), save, to))
-}
-
-/// A folder in `parent` that something is put together in, gone with it.
-fn beside(parent: &Path) -> Result<tempfile::TempDir> {
-    let mut folder = tempfile::Builder::new();
-    folder.prefix(".moru-world-");
-    // What is in it becomes the copy, which is as open to others as any new
-    // folder.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        folder.permissions(fs::Permissions::from_mode(0o777));
-    }
-    folder.tempdir_in(parent).map_err(failed(parent))
 }
 
 /// `destination` where it really is, when nothing is there.
@@ -171,12 +174,12 @@ pub(in crate::world) fn write(
     to: Placed,
     wrote: Wrote<'_>,
 ) -> Result<Copied> {
-    let Placed { map, pack } = to;
+    let folder = to.stage()?;
+    let Placed { map, pack, .. } = to;
     let parent = map.parent().unwrap_or(&map);
     let zipped = map
         .extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("zip"));
-    let folder = beside(parent)?;
     // A folder deeper than the worlds beside it, where the game doesn't list
     // what may be half of one.
     let root = folder.path().join("copy");
@@ -185,7 +188,7 @@ pub(in crate::world) fn write(
         root: root.clone(),
         wrote,
     };
-    let mut done = translated(save, scanned, changes, &stage, &Inventory)?;
+    let mut done = translated(save, scanned, changes, Accepts::Fitting, &stage, &Inventory)?;
     let new_pack = done.pack.take().zip(pack);
     let new_pack = new_pack.map(|(new, to)| {
         let mut file = tempfile::Builder::new();
@@ -281,7 +284,7 @@ pub(in crate::world) fn overwrite(
     let root = waiting.path().join(applied::NEW);
     fs::create_dir(&root).map_err(failed(&root))?;
     let stage = Beside { root, wrote };
-    let mut done = translated(save, scanned, changes, &stage, &Inventory)?;
+    let mut done = translated(save, scanned, changes, Accepts::Fitting, &stage, &Inventory)?;
     let mut ready = vec![Ready {
         what: MadeKind::Map,
         root: folder.root(),
@@ -522,9 +525,7 @@ fn unzip(save: &Save, stage: &Path, changed: &HashSet<String>) -> Result<()> {
                 }
                 let target = create_parent(stage, &file.path)?;
                 let mut out = File::create(&target).map_err(failed(&target))?;
-                reader
-                    .copy(index, &mut out)
-                    .map_err(|error| format!("world-changed: {}: {error}", file.path))
+                reader.copy(index, &mut out).map_err(unread(&file.path))
             },
         )
         .collect()

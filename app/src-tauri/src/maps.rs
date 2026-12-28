@@ -8,8 +8,8 @@ use moru_cli::desktop_inputs::directory;
 use moru_core::world::{self, Left, MadeKind, MapSource, MapWay};
 use moru_runtime::pictures::FontShelf;
 use moru_runtime::{MapPlaces, PackName};
-use moru_translate::JobDir;
 use moru_translate::review::Withheld;
+use moru_translate::{JobDir, JobOptions};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -26,6 +26,42 @@ pub(crate) use packs::pack_among;
 pub use packs::{PackFrom, PackInUse, PackOffer};
 pub use shared::SharedMap;
 pub(crate) use shared::{Kept as KeptPatch, keep_shared, kept_of};
+
+/// Whether a translation may go into the world it is of, where that is played.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntoWorld {
+    /// It does, unless somebody wants a copy.
+    Usual,
+    /// Only where somebody wants that. A copy is the usual.
+    Wanted,
+    /// There are only copies. What is in a world already can go out of it.
+    Never,
+}
+
+#[cfg(not(test))]
+pub const INTO_WORLD: IntoWorld = IntoWorld::Wanted;
+/// Tests go every way there is.
+#[cfg(test)]
+pub const INTO_WORLD: IntoWorld = IntoWorld::Usual;
+
+impl IntoWorld {
+    /// Whether what comes out in this `way` does, as it is `wanted` or else
+    /// usual.
+    pub fn goes_in(self, way: MapWay, wanted: Option<bool>) -> bool {
+        match self {
+            // A resource pack alone changes no world: it goes to the game's.
+            _ if way == MapWay::Pack => wanted.unwrap_or(true),
+            Self::Usual => wanted.unwrap_or(true),
+            Self::Wanted => wanted.unwrap_or(false),
+            Self::Never => false,
+        }
+    }
+}
+
+/// Whether what a job with these `options` comes to goes into its world.
+pub(crate) fn goes_into_world(options: &JobOptions) -> bool {
+    INTO_WORLD.goes_in(options.map_way(), Some(options.in_place))
+}
 
 /// Something a job wrote for its map.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -322,7 +358,7 @@ impl Workbench {
         let lease = self.lease_for_change(&id, None).await?;
         let (this, job) = (self.clone(), self.map_job(id).await?);
         let job = blocking(move || this.check_way(&job, way).map(|()| job)).await?;
-        if to == SaveTo::InPlace {
+        if INTO_WORLD.goes_in(way, Some(to == SaveTo::InPlace)) {
             let this = self.clone();
             return blocking(move || {
                 let _lease = lease;

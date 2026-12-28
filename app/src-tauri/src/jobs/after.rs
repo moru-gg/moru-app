@@ -17,7 +17,7 @@ use super::preparation::Translated;
 use super::*;
 use crate::apply::{ApplyOutcome, Before, UndoOutcome};
 use crate::locations::REVOKED;
-use crate::maps::{Backup, Made, Place, SavedMap};
+use crate::maps::{Backup, Made, Place, SavedMap, goes_into_world};
 use crate::web::Unshared;
 use crate::{read_json, write_json};
 
@@ -217,12 +217,23 @@ pub(crate) struct Finishing {
     kept: Mutex<HashSet<String>>,
     /// `None` until the jobs were looked through once.
     left: Mutex<Option<BTreeSet<String>>>,
+    /// Why steps did not go through of which that could not be noted with the
+    /// job, as the disk is full, and when they are taken again.
+    unnoted: Mutex<HashMap<(String, FinishStep), (u64, String)>>,
 }
 
 impl Step {
     fn when(on: bool) -> Self {
         Self {
             state: if on { StepState::Todo } else { StepState::Off },
+            ..Self::default()
+        }
+    }
+
+    fn failed(error: String) -> Self {
+        Self {
+            state: StepState::Failed,
+            error: Some(error),
             ..Self::default()
         }
     }
@@ -234,11 +245,7 @@ impl Step {
                 state: StepState::Done,
                 ..Step::default()
             },
-            Taken::Failed(error) => Step {
-                state: StepState::Failed,
-                error: Some(error),
-                ..Step::default()
-            },
+            Taken::Failed(error) => Step::failed(error),
             Taken::Wait(hold, error, after) => {
                 let tries = if self.hold == Some(hold) {
                     self.tries + 1
@@ -474,7 +481,9 @@ impl Workbench {
 
     fn keep_after(&self, job: &JobDir, after: &After) -> Result<(), String> {
         after.save(&job.dir)?;
-        self.look_after(job.record.id.clone());
+        let id = &job.record.id;
+        lock(&self.0.finishing.unnoted).retain(|(of, _), _| of != id);
+        self.look_after(id.clone());
         Ok(())
     }
 
@@ -538,7 +547,15 @@ impl Workbench {
         let id = &job.record.id;
         let kept = lock(&self.0.finishing.kept).contains(id);
         let doing = lock(&self.0.finishing.doing);
-        let view = |step: &Step, kind| step.view(doing.get(&(id.clone(), kind)).copied(), kept);
+        let unnoted = lock(&self.0.finishing.unnoted);
+        let view = |step: &Step, kind| {
+            let key = (id.clone(), kind);
+            let doing = doing.get(&key).copied();
+            match unnoted.get(&key).filter(|_| doing.is_none()) {
+                Some((_, why)) => Step::failed(why.clone()).view(None, false),
+                None => step.view(doing, kept),
+            }
+        };
         Some(AfterView {
             files: view(&after.files, FinishStep::Files),
             place: view(&after.place, FinishStep::Place),
@@ -800,6 +817,11 @@ impl Workbench {
     }
 
     async fn take_if_due(&self, id: &str, kind: FinishStep, now: u64, game_closed: bool) {
+        let doing = (id.to_owned(), kind);
+        let unnoted = &self.0.finishing.unnoted;
+        if lock(unnoted).get(&doing).is_some_and(|(at, _)| *at > now) {
+            return;
+        }
         let this = self.clone();
         let key = id.to_owned();
         let ready = blocking(move || {
@@ -835,7 +857,6 @@ impl Workbench {
         let Ok(Some((lease, job))) = ready else {
             return;
         };
-        let doing = (id.to_owned(), kind);
         lock(&self.0.finishing.doing).insert(doing.clone(), now_ms());
         self.tell_job(id);
         let taken = match kind {
@@ -851,7 +872,11 @@ impl Workbench {
             self.tell_job(id);
             return;
         }
-        if let Taken::Failed(error) | Taken::Wait(_, Some(error), _) = &taken {
+        let why = match &taken {
+            Taken::Failed(error) | Taken::Wait(_, Some(error), _) => Some(error.clone()),
+            _ => None,
+        };
+        if let Some(error) = &why {
             self.0.logs.line(format_args!(
                 "job {id}: {kind:?} did not go through: {error}"
             ));
@@ -868,8 +893,15 @@ impl Workbench {
             after.step(kind).settle(taken, now, true);
             after.save(&job.dir)
         });
-        if let Err(error) = kept {
-            moru_core::warn!("how {id} went on could not be saved: {error}");
+        match kept {
+            Ok(()) => {
+                lock(unnoted).remove(&doing);
+            }
+            Err(error) => {
+                moru_core::warn!("how {id} went on could not be saved: {error}");
+                let again = now_ms() + MINUTE_MS;
+                lock(unnoted).insert(doing, (again, why.unwrap_or(error)));
+            }
         }
         self.tell_job(id);
     }
@@ -893,7 +925,7 @@ impl Workbench {
         }
         if job.record.options.map {
             let options = &job.record.options;
-            let in_place = options.in_place.then(|| options.map_way());
+            let in_place = goes_into_world(options).then(|| options.map_way());
             return self.map_held(job, in_place?, game_closed);
         }
         // The mod shows it in a game that runs too. One that had to wait for
@@ -927,7 +959,7 @@ impl Workbench {
         blocking(move || {
             let job = this.open_job(&id)?;
             if job.record.options.map {
-                if job.record.options.in_place {
+                if goes_into_world(&job.record.options) {
                     return this.put_into_map(&job, job.record.options.map_way(), game_closed);
                 }
                 let saved = this.save_map_beside(&job)?;

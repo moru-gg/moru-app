@@ -5,7 +5,7 @@
 //! https://minecraft.wiki/w/Java_Edition_level_format
 
 use std::{
-    io::{self, Cursor, Read, Seek, Write},
+    io::{self, Cursor, Read, Seek, SeekFrom, Write},
     path::Path,
     sync::Arc,
 };
@@ -18,6 +18,7 @@ use super::{
     scan::{self, RESOURCES},
 };
 use crate::archive::is_safe_name;
+use crate::cause::{cause, is_denied};
 
 #[cfg(feature = "native")]
 pub(super) mod disk;
@@ -55,6 +56,18 @@ const TOO_LARGE: &str = "world-limit: A world can have at most 200,000 files and
 
 type Result<T, E = String> = std::result::Result<T, E>;
 
+/// Why the file at `path` of a save can't be read that was there when that was
+/// opened.
+pub(super) fn unread(path: &str) -> impl Fn(io::Error) -> String + Copy + '_ {
+    move |error| {
+        let code = match is_denied(&error) {
+            true => "world-denied",
+            false => "world-changed",
+        };
+        format!("{code}: {path}: {}", cause(&error))
+    }
+}
+
 /// One file, by its path inside the save.
 #[derive(Debug)]
 pub(super) struct SaveFile {
@@ -86,9 +99,9 @@ pub trait Storage: Send + Sync {
 }
 
 /// What a zip is read from.
-pub trait Stream: Read + Seek + Send {}
+pub trait Stream: Read + Seek + Send + Sync {}
 
-impl<T: Read + Seek + Send> Stream for T {}
+impl<T: Read + Seek + Send + Sync> Stream for T {}
 
 impl Storage for Arc<[u8]> {
     fn open(&self) -> io::Result<Box<dyn Stream>> {
@@ -132,6 +145,48 @@ impl dyn Storage + '_ {
     }
 }
 
+/// One for each reader of a save, by cloning it. They share the list of what
+/// is in the zip: a map can have ten thousand files, and gets a new reader for
+/// every few of them.
+type Shared = zip::ZipArchive<Opened>;
+
+/// The bytes of a zip, opened by each clone for itself once it reads.
+struct Opened {
+    zip: Arc<dyn Storage>,
+    stream: Option<Box<dyn Stream>>,
+}
+
+impl Opened {
+    fn stream(&mut self) -> io::Result<&mut dyn Stream> {
+        let stream = match &mut self.stream {
+            Some(stream) => stream,
+            none => none.insert(self.zip.open()?),
+        };
+        Ok(&mut **stream)
+    }
+}
+
+impl Clone for Opened {
+    fn clone(&self) -> Self {
+        Opened {
+            zip: self.zip.clone(),
+            stream: None,
+        }
+    }
+}
+
+impl Read for Opened {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.stream()?.read(buffer)
+    }
+}
+
+impl Seek for Opened {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.stream()?.seek(to)
+    }
+}
+
 /// The zip with a save in it.
 #[derive(Clone)]
 struct Zipped {
@@ -153,7 +208,7 @@ struct Outer {
 enum Origin {
     #[cfg(feature = "native")]
     Folder(Box<disk::Folder>),
-    Zip(Zipped),
+    Zip(Zipped, Shared),
 }
 
 /// A resource pack a person chose for the save.
@@ -207,7 +262,7 @@ impl Resting {
             _ if save.is_pack() => Left::Pack(save.name, save.version, save.release),
             #[cfg(feature = "native")]
             Origin::Folder(folder) => Left::Folder(folder.leave()),
-            Origin::Zip(zipped) => Left::Zip(zipped),
+            Origin::Zip(zipped, _) => Left::Zip(zipped),
         };
         Resting {
             left,
@@ -252,6 +307,14 @@ impl Zipped {
                 .to_string_lossy()
                 .into_owned(),
         }
+    }
+
+    fn archive(&self) -> io::Result<Shared> {
+        let bytes = Opened {
+            zip: self.zip.clone(),
+            stream: None,
+        };
+        Ok(zip::ZipArchive::new(bytes)?)
     }
 }
 
@@ -438,7 +501,7 @@ impl Save {
     fn open_zip(zipped: Zipped, path: &Path) -> Result<Self> {
         let name = zipped.name(path);
         let unreadable = |error: io::Error| format!("world-invalid: {name}: {error}");
-        let mut archive = zipped.zip.archive().map_err(unreadable)?;
+        let mut archive = zipped.archive().map_err(unreadable)?;
         let mut files: Vec<SaveFile> = Vec::new();
         let mut unsafe_names = Vec::new();
         let mut bytes = 0u64;
@@ -487,7 +550,9 @@ impl Save {
             }
             same
         });
-        Self::with_level(Origin::Zip(zipped), files, name, unsafe_names)
+        // The clone holds no file open.
+        let origin = Origin::Zip(zipped, archive.clone());
+        Self::with_level(origin, files, name, unsafe_names)
     }
 
     fn with_level(
@@ -555,12 +620,14 @@ impl Save {
     #[cfg(feature = "native")]
     fn empty(name: String, version: i32, release: Option<String>) -> Result<Self> {
         let nothing = crate::archive::write_zip(&[]).map_err(|error| error.to_string())?;
+        let zipped = Zipped {
+            zip: Arc::new(Held::from(nothing)),
+            prefix: String::new(),
+            outer: None,
+        };
+        let archive = zipped.archive().map_err(|error| error.to_string())?;
         Ok(Save {
-            origin: Origin::Zip(Zipped {
-                zip: Arc::new(Held::from(nothing)),
-                prefix: String::new(),
-                outer: None,
-            }),
+            origin: Origin::Zip(zipped, archive),
             chosen: None,
             files: Vec::new(),
             name,
@@ -634,7 +701,7 @@ impl Save {
         let (shared, own, folder) = match &self.origin {
             #[cfg(feature = "native")]
             Origin::Folder(_) => return found,
-            Origin::Zip(Zipped { zip, prefix, outer }) => match outer {
+            Origin::Zip(Zipped { zip, prefix, outer }, _) => match outer {
                 Some(outer) => (&outer.zip, Some(outer.member), None),
                 None if prefix.is_empty() => return found,
                 None => (zip, None, Some(prefix.as_str())),
@@ -670,7 +737,7 @@ impl Save {
         let unchanged = match &self.origin {
             #[cfg(feature = "native")]
             Origin::Folder(folder) => folder.unchanged(),
-            Origin::Zip(Zipped { zip, outer, .. }) => {
+            Origin::Zip(Zipped { zip, outer, .. }, _) => {
                 outer.as_ref().map_or(zip, |outer| &outer.zip).unchanged()
             }
         };
@@ -685,7 +752,7 @@ impl Save {
         match &self.origin {
             #[cfg(feature = "native")]
             Origin::Folder(_) => None,
-            Origin::Zip(Zipped { zip, prefix, .. }) => Some((&**zip, prefix)),
+            Origin::Zip(Zipped { zip, prefix, .. }, _) => Some((&**zip, prefix)),
         }
     }
 
@@ -700,7 +767,7 @@ impl Save {
         match &self.origin {
             #[cfg(feature = "native")]
             Origin::Folder(folder) => folder.directories().collect(),
-            Origin::Zip(_) => Vec::new(),
+            Origin::Zip(..) => Vec::new(),
         }
     }
 
@@ -709,7 +776,7 @@ impl Save {
         match &self.origin {
             #[cfg(feature = "native")]
             Origin::Folder(_) => None,
-            Origin::Zip(Zipped { outer, .. }) => {
+            Origin::Zip(Zipped { outer, .. }, _) => {
                 let outer = outer.as_ref()?;
                 Some((&*outer.zip, outer.member))
             }
@@ -720,7 +787,7 @@ impl Save {
 /// Reads a save's files on one thread.
 pub(super) struct Reader<'s> {
     save: &'s Save,
-    archive: Option<Archive>,
+    archive: Option<Shared>,
 }
 
 impl<'s> Reader<'s> {
@@ -781,11 +848,8 @@ impl<'s> Reader<'s> {
         let written = match &self.save.origin {
             #[cfg(feature = "native")]
             Origin::Folder(folder) => folder.copy(file, out)?,
-            Origin::Zip(Zipped { zip, .. }) => {
-                let archive = match &mut self.archive {
-                    Some(archive) => archive,
-                    none => none.insert(zip.archive()?),
-                };
+            Origin::Zip(_, archive) => {
+                let archive = self.archive.get_or_insert_with(|| archive.clone());
                 let member = archive.by_index(file.from)?;
                 io::copy(&mut member.take(file.size + 1), out)?
             }

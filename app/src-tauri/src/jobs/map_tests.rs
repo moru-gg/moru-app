@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
 use moru_core::archive::{Archive, NewMember, write_zip};
-use moru_core::world::{IfChanged, MapUndo};
+use moru_core::world::{IfChanged, MapUndo, Originals};
 use moru_runtime::MapPlaces;
 use moru_runtime::pictures::FontShelf;
 use serde_json::{Value, json};
@@ -16,7 +16,7 @@ use super::fixtures::{
 };
 use super::privacy_tests::{listener, serve};
 use super::*;
-use crate::{Environment, SaveTo, Shell, ToolPickKind};
+use crate::{Environment, IntoWorld, SaveTo, Shell, ToolPickKind};
 
 /// A `level.dat` that says 1.20.1 and nothing else.
 pub(crate) const LEVEL: &[u8] =
@@ -98,6 +98,22 @@ fn reply(_: &str, body: &[u8]) -> String {
         "{}\n",
         json!({"model": "fixture", "message": {"role": "assistant", "content": content}, "done": true, "done_reason": "stop"})
     )
+}
+
+#[test]
+fn a_translation_goes_into_a_world_only_where_it_may() {
+    let goes = |into: IntoWorld, way: MapWay| {
+        [None, Some(true), Some(false)].map(|wanted| into.goes_in(way, wanted))
+    };
+    for way in [MapWay::Overwrite, MapWay::Both] {
+        assert_eq!(goes(IntoWorld::Usual, way), [true, true, false]);
+        assert_eq!(goes(IntoWorld::Wanted, way), [false, true, false]);
+        assert_eq!(goes(IntoWorld::Never, way), [false; 3]);
+    }
+    // A resource pack changes no world.
+    for into in [IntoWorld::Usual, IntoWorld::Wanted, IntoWorld::Never] {
+        assert_eq!(goes(into, MapWay::Pack), [true, true, false]);
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -1072,6 +1088,17 @@ async fn a_map_in_a_game_is_translated_where_it_is_and_put_back() {
             (&json!("off"), &json!([]))
         );
         assert!(!job.applied);
+
+        // Moru was stopped when all of it was out, before it had noted that.
+        wb.take_step(id.clone(), FinishStep::Place, false)
+            .await
+            .unwrap();
+        let originals = Originals::of(&wb.jobs_dir().join(&id));
+        originals.undo(IfChanged::Ask).unwrap();
+        let undone = wb.undo_map(id.clone(), IfChanged::Ask).await.unwrap();
+        assert_eq!(undone, MapUndo::Undone { kept: 0 });
+        assert!(files_below(&game) == before);
+        assert_eq!(json!(now(&wb, &id).after)["made"], json!([]));
 
         // It goes in again when the person says so. What somebody changed in it
         // since stays in it when it goes out.

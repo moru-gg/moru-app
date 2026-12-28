@@ -70,7 +70,7 @@ impl First {
             Follow::Off if done.taken_out => Self::PutInAgain,
             Follow::Off | Follow::Failed { .. } => Self::PutIn,
             Follow::Done if done.behind.place => Self::SendFixes,
-            Follow::Done if map.is_played() && map.home.is_some() => Self::Play,
+            Follow::Done if can_be_played(map) => Self::Play,
             Follow::Done => Self::OpenFolder,
         })
     }
@@ -111,6 +111,11 @@ impl First {
             screen.act(act, cx)
         }))
     }
+}
+
+/// Whether the game of an installed pack has it: in the world, or as another one beside that.
+fn can_be_played(map: &MapDone) -> bool {
+    map.home.is_some() && (map.is_played() || map.is_beside())
 }
 
 fn title(done: &Done, map: &MapDone, cx: &App) -> SharedString {
@@ -359,10 +364,20 @@ fn notes(done: &Done, map: &MapDone, cx: &App) -> Vec<Div> {
         (n > 0).then(|| words::fill(word, &[("n", &count(n)), ("from", &from)], cx))
     };
     let added = map.made.iter().find(|made| made.what == WrittenAs::Added);
-    let is_by_hand = added.is_some_and(|added| !added.is_on);
+    // What came with the map is changed where the game has it, and new for a copy.
+    let is_new = |made: &Written| match made.what {
+        WrittenAs::Map => false,
+        WrittenAs::Pack => map.is_beside() && !made.in_place,
+        WrittenAs::Added => !made.is_on,
+    };
+    let on_top = match map.way {
+        MapWay::Pack => words::PACK_ON_TOP,
+        _ => words::ITS_PACK_ON_TOP,
+    };
+    let is_by_hand = map.made.iter().any(is_new);
     let all = [
         (map.way == MapWay::Both && added.is_some()).then(|| words::PACK_TOO.say(cx)),
-        is_by_hand.then(|| words::PACK_ON_TOP.say(cx)),
+        is_by_hand.then(|| on_top.say(cx)),
         some(words::MORE_FOR_MAP, left_for_map(map)),
         some(words::PICTURES_TOO, done.pictures),
         some(words::NAMES_STAY, map.names),
@@ -404,6 +419,18 @@ fn below(
         )
         .busy(is_undoing)
     });
+    // A copy has nothing to undo.
+    let shows_folder = undo.is_none() && can_be_played(map);
+    let folder = |cx: &mut Context<Workbench>| {
+        quiet(
+            "folder",
+            words::OPEN_OUTPUT,
+            Icon::Folder,
+            Act::OpenFolder,
+            cx,
+        )
+    };
+    let undo = undo.or_else(|| shows_folder.then(|| folder(cx)));
     let has_pack = map
         .others
         .iter()
@@ -423,13 +450,7 @@ fn below(
             let save = quiet("pack-too", words::SAVE_PACK_TOO, Icon::Package, act, cx);
             Some(save.busy(map.saving))
         }
-        MapWay::Both if map.is_played() => Some(quiet(
-            "folder",
-            words::OPEN_OUTPUT,
-            Icon::Folder,
-            Act::OpenFolder,
-            cx,
-        )),
+        MapWay::Both if map.is_played() => Some(folder(cx)),
         _ => None,
     };
     let share = share_button(done, letters, sides, cx);

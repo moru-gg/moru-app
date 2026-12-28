@@ -36,7 +36,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use moru_core::world::{self, MapSource};
+use moru_core::world::{self, MapSource, MapWay};
 use moru_llm::Effort;
 use moru_translate::{
     JobBudget, JobControl, JobDir, JobRecord, JobState, Pause, Preset, Quality, ReviewDepth, Scope,
@@ -66,7 +66,10 @@ pub use jobs::{
 };
 pub use launchers::{LauncherId, LauncherInstance, LauncherList, LauncherRoot};
 pub use locations::InstanceMetadata;
-pub use maps::{Backup, Made, PackFrom, PackInUse, PackOffer, Place, SaveTo, SavedMap, SharedMap};
+pub use maps::{
+    Backup, INTO_WORLD, IntoWorld, Made, PackFrom, PackInUse, PackOffer, Place, SaveTo, SavedMap,
+    SharedMap,
+};
 pub use models::{
     AiConnection, AiKind, AiState, CatalogEntry, Connections, Forgotten, ModelPair, PresetChoice,
     PresetResult, Role,
@@ -421,10 +424,10 @@ struct Selection {
 }
 
 impl Selection {
-    /// Whether what comes out of it goes over it, as `asked` or else usual: a
-    /// map that is a folder is where it is played.
-    fn in_place(&self, asked: Option<bool>) -> bool {
-        self.metadata.map && world::folder(&self.path).is_some() && asked.unwrap_or(true)
+    /// Whether what comes out of it in this `way` goes over it, as `asked` or
+    /// else usual: a map that is a folder is where it is played.
+    fn in_place(&self, way: MapWay, asked: Option<bool>) -> bool {
+        self.metadata.map && world::folder(&self.path).is_some() && INTO_WORLD.goes_in(way, asked)
     }
 
     fn source(&self) -> MapSource<'_> {
@@ -1165,7 +1168,7 @@ impl Workbench {
             is_example: self.is_example(job),
             is_mock: self.is_mock(job),
             is_map: job.record.options.map,
-            in_place: job.record.options.in_place,
+            in_place: maps::goes_into_world(&job.record.options),
             // A route without a batch endpoint streams whatever the option.
             slow: job.record.options.slow && models::batch_route(model),
             auto_publish: self.shares(job),
@@ -1566,12 +1569,19 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
 
 fn write_json<T: Serialize>(path: &Path, data: &T) -> Result<(), String> {
     let parent = path.parent().ok_or("Missing app data directory.")?;
-    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(detail)?;
-    serde_json::to_writer(file.as_file_mut(), data).map_err(detail)?;
-    file.write_all(b"\n").map_err(detail)?;
-    file.as_file().sync_all().map_err(detail)?;
-    file.persist(path).map_err(detail)?;
-    Ok(())
+    let write = || -> io::Result<()> {
+        let mut bytes = serde_json::to_vec(data)?;
+        bytes.push(b'\n');
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        file.write_all(&bytes)?;
+        file.as_file().sync_all()?;
+        file.persist(path)?;
+        Ok(())
+    };
+    write().map_err(|error| match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => format!("disk-full: {error}"),
+        _ => detail(error),
+    })
 }
 
 /// Accept only a literal loopback IPv4 origin, never proxy/DNS aliases or paths.

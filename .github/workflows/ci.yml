@@ -44,17 +44,22 @@ jobs:
           workspaces: |
             .
             app/src-tauri
+      # Whoever works on Linux wants to see everything that is wrong here at once.
       - name: Test the engine
-        run: cargo test
+        run: cargo test --no-fail-fast
       - name: Test the keychain of this computer
+        if: ${{ !cancelled() }}
         run: cargo test -p moru-login -- --ignored
       - name: Test the desktop app
+        if: ${{ !cancelled() }}
         working-directory: app/src-tauri
-        run: cargo test
+        run: cargo test --no-fail-fast
 
   # What only a Mac shows: that it links with Apple's own tools, and how the
-  # keychain, folders and shortcuts are there.
+  # keychain, folders and shortcuts are there. Now and then GitHub finds no Mac
+  # for a quarter of an hour and gives up. `macs` says whether one found a fault.
   macos:
+    continue-on-error: true
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
@@ -63,8 +68,9 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Test the engine, the launcher and signing in
-        run: cargo test -p moru-core -p moru-launcher -p moru-login
+        run: cargo test --no-fail-fast -p moru-core -p moru-launcher -p moru-login
       - name: Test the keychain of this computer
+        if: ${{ !cancelled() }}
         run: cargo test -p moru-login -- --ignored
 
   # moru 3 on the systems people have: it is built there, and draws a window.
@@ -73,6 +79,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [windows-latest, macos-latest]
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -106,6 +113,21 @@ jobs:
         run: |
           choco install nsis --yes --no-progress
           PATH="/c/Program Files (x86)/NSIS:$PATH" installer/build.sh target/debug/moru.exe 0.0.0 "$RUNNER_TEMP/setup.exe"
+
+  macs:
+    needs: [macos, desktop]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Ask what became of the jobs on a Mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
+            -q '.jobs[] | select(.name | contains("macos")) | "\(.conclusion) \(.name)"' | tee jobs
+          ! grep "^failure" jobs
 
   app:
     runs-on: ubuntu-latest

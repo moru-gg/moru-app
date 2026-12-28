@@ -863,7 +863,11 @@ fn scenery(work: &Work, standing: Standing, cx: &App) -> Div {
                 .into_any_element(),
             _ => parts::emblem(&work.pack, 64., cx),
         };
-        let words = if words.is_empty() { work.pack.name.clone() } else { words };
+        let words = if words.is_empty() {
+            work.pack.name.clone()
+        } else {
+            words
+        };
         let card = plate(cx)
             .flex()
             .flex_none()
@@ -874,11 +878,19 @@ fn scenery(work: &Work, standing: Standing, cx: &App) -> Div {
             .child(mark)
             .child(
                 div().flex_1().min_w_0().child(
-                    text(words).style(Type::of(17., 620, 24.)).balanced().color(p.fg),
+                    text(words)
+                        .style(Type::of(17., 620, 24.))
+                        .balanced()
+                        .color(p.fg),
                 ),
             );
         // Keep the steps and footer still when the first translated line arrives.
-        return div().flex().flex_col().flex_1().justify_center().child(card);
+        return div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .justify_center()
+            .child(card);
     };
     let picture = picture(path.clone()).round(10.).absolute().size_full();
     div()

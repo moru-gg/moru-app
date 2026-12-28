@@ -362,7 +362,7 @@ impl Engine {
                 })
                 .collect(),
             disk: notes.disk.clone(),
-            sign_in: self.signing_in(ai),
+            sign_in: self.signing_in(ai).filter(|_| needs_sign_in(&job.now)),
             problem: notes.problem_of(job),
         }
     }
@@ -568,13 +568,20 @@ fn disk_of(folder: &str) -> Option<SharedString> {
     is_disk.then(|| disk.to_owned().into())
 }
 
-/// Signed in to `ai`, what only waited for that goes on. It says so itself once its first answer is there, which can take a
-/// minute: until then nobody shall be asked to sign in again.
+fn needs_sign_in(now: &Now) -> bool {
+    let sign_in = translator::Need::SignIn;
+    matches!(now, Now::Needs { what, .. } if *what == sign_in)
+}
+
+/// Signed in to `ai`, what only waited for that goes on.
 pub(super) fn goes_on_with<'a>(ai: &str, jobs: impl Iterator<Item = (&'a str, &'a mut Now)>) {
-    let what = translator::Need::SignIn;
-    let (waited, others): (Vec<_>, Vec<_>) = jobs.partition(|(provider, now)| {
-        is_same(provider, ai) && matches!(now, Now::Needs { what: need, .. } if *need == what)
-    });
+    goes_on(jobs.map(|(provider, now)| (is_same(provider, ai) && needs_sign_in(now), now)));
+}
+
+/// What has waited goes on, now that this is there. It says so itself once its first answer is there, which can take a
+/// minute: until then nobody shall read that it still waits.
+pub(super) fn goes_on<'a>(jobs: impl Iterator<Item = (bool, &'a mut Now)>) {
+    let (waited, others): (Vec<_>, Vec<_>) = jobs.partition(|(waited, _)| *waited);
     let is_next = waited.len() == 1 && !others.iter().any(|(_, now)| is_at_work(now));
     for (_, now) in waited {
         *now = if is_next { Now::Running } else { Now::Queued };
@@ -603,7 +610,7 @@ fn billing(ai: &str) -> Option<ProviderPage> {
 mod tests {
     use std::slice;
 
-    use translator::{Hold, Need};
+    use translator::{Hold, Need, WaitsFor};
 
     use super::*;
 
@@ -651,6 +658,22 @@ mod tests {
             needs(Need::Budget),
         ];
         assert_eq!(after(&several), stands);
+    }
+
+    #[test]
+    fn what_waits_for_the_network_goes_on_once_it_is_back() {
+        let waits = |why| Now::Waiting {
+            why,
+            at_ms: 0,
+            sure: false,
+            error: None,
+        };
+        let mut jobs = [waits(WaitsFor::Network), waits(WaitsFor::Limit)];
+        goes_on(
+            jobs.iter_mut()
+                .map(|now| (now.waits_for_network(), &mut *now)),
+        );
+        assert_eq!(jobs, [Now::Running, waits(WaitsFor::Limit)]);
     }
 
     #[test]

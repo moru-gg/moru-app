@@ -51,6 +51,10 @@ pub const CLOSES_FOR: Word = Word(
     "Translations and downloads continue while the window is hidden",
 );
 
+pub const MANGCHI: Word = Word("망치 모드", "Mangchi mod");
+pub const ASKS: Word = Word("켤 때 묻기", "Ask at launch");
+pub const PUTS: Word = Word("묻지 않고 넣기", "Add without asking");
+
 pub const OWN: Word = Word("따로 설정한 모드팩", "Modpacks with custom settings");
 
 /// 「램 12GB, 게임 창」

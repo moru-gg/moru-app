@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use super::*;
 use crate::world::{
-    IfChanged, InPlace, MadeKind, MapSource, MapUndo, Originals, add_pack, overwrite,
+    IfChanged, InPlace, MadeKind, MapSource, MapUndo, Originals, Place, add_pack, overwrite,
 };
 
 const LOCK: &str = "session.lock";
@@ -319,27 +319,54 @@ fn a_place_tells_apart_what_is_called_the_same_by_now() {
     assert_eq!(rows(&rows_before(&world)), before);
 }
 
+/// It is in one list for all of its places, which is the first one's.
+#[test]
+fn a_text_goes_back_though_its_first_place_is_gone() {
+    let world = World::new(3465, "1.20.1", r#",LevelName:"Castle Town""#);
+    let title =
+        r#"{id:"minecraft:command_block",x:1,y:64,z:1,Command:'title @a title "Castle Town"'}"#;
+    let chunk = |block: &str| format!("{{DataVersion:3465,block_entities:[{block}]}}");
+    world.region(TERRAIN, &[(0, 2, &chunk(title))]);
+    put_in(&world, |_, text| Some(loud(text))).unwrap();
+    // Somebody takes the command block away, and the game writes both anew.
+    world.region(TERRAIN, &[(0, 2, &chunk(""))]);
+    let level = r#"{Data:{version:19133,DataVersion:3465,Time:9L,Version:{Id:3465,Name:"1.20.1"},LevelName:"CASTLE TOWN"}}"#;
+    world.data("level.dat", level);
+    assert_eq!(undo(&world, IfChanged::Keep), MapUndo::Undone { kept: 2 });
+    let left = rows(&scan(&world.root)).into_iter().map(|(_, text)| text);
+    assert_eq!(left.collect::<Vec<_>>(), ["Castle Town"]);
+}
+
+/// A map may say what no translation could: here more than its sign shows.
+#[test]
+fn what_was_too_long_before_goes_back_as_well() {
+    let long = "This line never had room enough on the sign it is written on";
+    let sign = format!(
+        r#"{{id:"minecraft:sign",x:1,y:64,z:1,front_text:{{messages:['{{"text":"{long}"}}','""','""','""']}}}}"#
+    );
+    let chunk = format!("{{DataVersion:3465,block_entities:[{sign}]}}");
+    let world = small(3465, "1.20.1", "", "say hi\n");
+    world.region(TERRAIN, &[(0, 2, chunk.as_str())]);
+    let before = rows(&scan(&world.root));
+    put_in(&world, |_, text| {
+        (text == long).then(|| "짧아요".to_owned())
+    })
+    .unwrap();
+    assert_ne!(rows(&scan(&world.root)), before);
+    // The game puts the file together anew.
+    let region = std::fs::read(world.root.join(TERRAIN)).unwrap();
+    world.file(TERRAIN, [region.as_slice(), &[0; 4096]].concat());
+    assert_eq!(undo(&world, IfChanged::Keep), MapUndo::Undone { kept: 1 });
+    assert_eq!(rows(&scan(&world.root)), before);
+}
+
 /// The chunks a region file has no room for go with it, whoever changed it.
 #[test]
 fn a_region_file_and_its_loose_chunks_go_together() {
     let world = castle();
     let before = files_below(&world.root);
     put_in(&world, |_, text| Some(loud(&text.repeat(2)))).unwrap();
-    let store = job(&world).join("applied/receipt.json");
-    // As it is when a chunk outgrew the file: one is new.
-    let loose = "region/c.3.4.mcc";
-    world.file(loose, "chunk");
-    let mut receipt: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&store).unwrap()).unwrap();
-    let digest = "a77dc4a7f7bd0a25a1bb0c5f07bd20cd0e4ba14e2d7b0f1f5ea3b8e1a4e1a2fd";
-    let entry = serde_json::json!({
-        "path": loose, "before": null, "after": [digest], "stamp": stamp_of(&world.root.join(loose)),
-    });
-    receipt["parts"][0]["files"]
-        .as_array_mut()
-        .unwrap()
-        .push(entry);
-    std::fs::write(&store, receipt.to_string()).unwrap();
+    let loose = outgrown(&world);
     let region = std::fs::read(world.root.join(TERRAIN)).unwrap();
     world.file(TERRAIN, [region.as_slice(), &[0; 4096]].concat());
 
@@ -353,9 +380,56 @@ fn a_region_file_and_its_loose_chunks_go_together() {
     assert_eq!(other(&before, &now), [TERRAIN]);
 }
 
+/// As it is when a chunk outgrew its region: the translation has made a file
+/// for it.
+fn outgrown(world: &World) -> &'static str {
+    let loose = "region/c.3.4.mcc";
+    world.file(loose, "chunk");
+    let digest = "a77dc4a7f7bd0a25a1bb0c5f07bd20cd0e4ba14e2d7b0f1f5ea3b8e1a4e1a2fd";
+    let entry = serde_json::json!({
+        "path": loose, "before": null, "after": [digest], "stamp": stamp_of(&world.root.join(loose)),
+    });
+    let mut receipt = receipt(world);
+    let files = receipt["parts"][0]["files"].as_array_mut().unwrap();
+    files.insert(0, entry);
+    let path = job(world).join("applied/receipt.json");
+    std::fs::write(path, receipt.to_string()).unwrap();
+    loose
+}
+
+fn receipt(world: &World) -> serde_json::Value {
+    let path = job(world).join("applied/receipt.json");
+    serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap()
+}
+
+/// Where the original of the file `path` is kept.
+fn backup_of(world: &World, path: &str) -> PathBuf {
+    let receipt = receipt(world);
+    let mut files = receipt["parts"][0]["files"].as_array().unwrap().iter();
+    let file = files.find(|file| file["path"] == path).unwrap();
+    let name = file["before"]["file"].as_str().unwrap();
+    job(world).join("applied/files").join(name)
+}
+
 fn stamp_of(path: &Path) -> serde_json::Value {
     let meta = std::fs::metadata(path).unwrap();
     serde_json::json!({"bytes": meta.len(), "modified": meta.modified().unwrap()})
+}
+
+/// Without that file the game would make the chunk anew.
+#[test]
+fn a_chunk_is_there_for_as_long_as_its_region_needs_it() {
+    let world = castle();
+    put_in(&world, |_, text| Some(loud(text))).unwrap();
+    let loose = outgrown(&world);
+    // The region doesn't go back: a folder takes no file's place.
+    let backup = backup_of(&world, TERRAIN);
+    std::fs::remove_file(&backup).unwrap();
+    std::fs::create_dir(&backup).unwrap();
+    let undone = Originals::of(&job(&world)).undo(IfChanged::Ask);
+    let error = undone.unwrap_err();
+    assert!(error.starts_with("world-destination: "), "{error}");
+    assert!(world.root.join(loose).is_file());
 }
 
 /// What a crash leaves: some files are new, some are not, and the receipt says
@@ -399,6 +473,94 @@ fn a_world_moru_was_stopped_in_is_set_right() {
     assert!(files_below(&world.root) == before);
 }
 
+/// What a crash leaves of an undo: some files are back, and their backups are
+/// gone with that.
+#[test]
+fn an_undo_moru_was_stopped_in_goes_on_whatever_was_played_since() {
+    let stopped = || {
+        let world = castle();
+        put_in(&world, |_, text| Some(loud(text))).unwrap();
+        for path in [SCORES, TERRAIN] {
+            std::fs::rename(backup_of(&world, path), world.root.join(path)).unwrap();
+        }
+        world
+    };
+    let before = files_below(&castle().root);
+    let world = stopped();
+    // Its page reads what it says without the translation.
+    assert_eq!(rows(&rows_before(&world)), rows(&scan_of(&world, &before)));
+    assert_eq!(undo(&world, IfChanged::Ask), UNDONE);
+    assert!(files_below(&world.root) == before);
+
+    // Or it goes in again, all of it or one line, and what it was stays known.
+    for line in [None, Some("Turn back")] {
+        let world = stopped();
+        let translation =
+            |_: &str, text: &str| (line.is_none_or(|line| line == text)).then(|| loud(text));
+        put_in(&world, translation).unwrap();
+        assert_eq!(undo(&world, IfChanged::Ask), UNDONE);
+        assert!(files_below(&world.root) == before);
+    }
+
+    let never_translated = castle();
+    play(&never_translated, "Golden Key");
+    let expected = played_in(&never_translated.root);
+    for changed in [IfChanged::Keep, IfChanged::Lose] {
+        let world = stopped();
+        play(&world, &loud("Golden Key"));
+        let asked = undo(&world, IfChanged::Ask);
+        assert!(matches!(asked, MapUndo::Changed { .. }), "{asked:?}");
+        let undone = undo(&world, changed);
+        let left = other(&before, &files_below(&world.root));
+        let own = played_in(&world.root);
+        if changed == IfChanged::Keep {
+            assert_eq!(undone, MapUndo::Undone { kept: 3 });
+            assert_eq!(left, [NETHER, SCORES, PLAYER]);
+            assert_eq!(own, expected);
+        } else {
+            // Of the scores nothing older is left than those.
+            assert_eq!(undone, MapUndo::Undone { kept: 1 });
+            assert_eq!(left, [SCORES, PLAYER]);
+            assert_eq!(own.0, expected.0);
+        }
+        assert!(!job(&world).join("applied").exists());
+    }
+}
+
+#[test]
+fn what_there_is_of_a_copy_moru_was_stopped_in_goes_with_the_next_one() {
+    let world = castle();
+    let (job, map) = (job(&world), world.out.join("copy"));
+    let stages = job.join("applied/stages.json");
+    let left = world.out.join(".moru-world-job-stopped");
+    std::fs::create_dir_all(left.join("copy")).unwrap();
+    let others = world.out.join(".moru-world-other-job");
+    std::fs::create_dir(&others).unwrap();
+    std::fs::create_dir(job.join("applied")).unwrap();
+    // Its name was noted as far as it is known before there is one.
+    let noted = world.out.join(".moru-world-job-");
+    std::fs::write(&stages, serde_json::json!([noted]).to_string()).unwrap();
+    let files = outputs(&scan(&world.root), |_, text| Some(loud(text)));
+    let to = Place {
+        map: &map,
+        pack: None,
+        job: Some(&job),
+    };
+    let wrote = |_: &str| {
+        // Whenever it is stopped, it is known what it leaves.
+        let known: Vec<PathBuf> = serde_json::from_slice(&std::fs::read(&stages).unwrap()).unwrap();
+        assert_eq!(known, [noted.as_path()]);
+        assert!(!left.exists());
+    };
+    let copy = translate(&world.root, changes(&files, &[]), to, &wrote).unwrap();
+    assert!(copy.changed > 0);
+    assert!(!job.join("applied").exists());
+    let beside = std::fs::read_dir(&world.out).unwrap();
+    let beside: BTreeSet<_> = beside.map(|entry| entry.unwrap().file_name()).collect();
+    let whose = [".moru-world-other-job", "copy", "job"];
+    assert_eq!(beside, whose.map(Into::into).into());
+}
+
 fn scan_of(world: &World, files: &Files) -> ScanResult {
     let folder = world
         .out
@@ -427,7 +589,7 @@ fn one_file_that_cannot_be_replaced_leaves_all_of_them() {
     open_to_all(0o555);
     let error = put_in(&world, |_, text| Some(format!("{text}!"))).unwrap_err();
     open_to_all(0o755);
-    assert!(error.starts_with("world-destination: "), "{error}");
+    assert!(error.starts_with("world-denied: "), "{error}");
     assert!(error.contains("access denied"), "{error}");
     assert!(
         files_below(&world.root) == first,
@@ -565,6 +727,35 @@ fn folders_that_were_made_for_it_go_too() {
     assert_eq!(undo(&world, IfChanged::Ask), UNDONE);
     assert!(files_below(&world.root) == before);
     assert!(!world.root.join("resourcepacks").exists());
+}
+
+/// Windows moves nothing onto a file that somebody reads.
+#[cfg(windows)]
+#[test]
+fn a_file_somebody_has_open_leaves_all_of_them() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let read = |path: PathBuf| {
+        let mut open = std::fs::File::options();
+        open.read(true).share_mode(1).open(path).unwrap()
+    };
+    let world = castle();
+    let before = files_below(&world.root);
+    let changed = [SCORES, "level.dat", TERRAIN];
+    for path in changed {
+        let _open = read(world.root.join(path));
+        let error = put_in(&world, |_, text| Some(loud(text))).unwrap_err();
+        assert!(error.starts_with("world-denied: "), "{error}");
+        assert!(files_below(&world.root) == before, "{path}");
+    }
+    for path in changed {
+        put_in(&world, |_, text| Some(loud(text))).unwrap();
+        let open = read(world.root.join(path));
+        let undone = Originals::of(&job(&world)).undo(IfChanged::Ask);
+        assert!(undone.unwrap_err().starts_with("world-denied: "), "{path}");
+        drop(open);
+        assert_eq!(undo(&world, IfChanged::Ask), UNDONE);
+        assert!(files_below(&world.root) == before, "{path}");
+    }
 }
 
 /// A map as it is shared often has no lock, and a zip never changes.

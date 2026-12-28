@@ -16,7 +16,7 @@ use super::look::fonts::{Files, Fonts, bare};
 use super::look::lacking::lacking;
 use super::plan::is_rows;
 use super::rules::Rules;
-use super::save::Save;
+use super::save::{Save, unread};
 use super::scan::{self, Kind};
 use super::text::{Answers, worded};
 use crate::archive::member_path;
@@ -149,8 +149,8 @@ impl Resources {
         };
         let path = &save.files[index].path;
         let mut reader = save.reader();
-        let changed = |error| ScanError(format!("world-changed: {path}: {error}"));
-        let bytes = reader.pack(index).map_err(changed)?;
+        let failed = |error| ScanError(unread(path)(error));
+        let bytes = reader.pack(index).map_err(failed)?;
         // The game goes on without a pack it can't open, and so does the map.
         let Ok(mut pack) = scan::open_pack(bytes) else {
             return Ok(Resources {
@@ -170,7 +170,7 @@ impl Resources {
         };
         found.languages = languages(path, &mut pack, save.version, &mut found.unreadable);
         if chosen.is_some() {
-            let own = reader.own_pack().transpose().map_err(changed)?;
+            let own = reader.own_pack().transpose().map_err(failed)?;
             let own = own.and_then(|own| scan::open_pack(own).ok());
             let own = own.map(|mut own| languages(path, &mut own, save.version, &mut Vec::new()));
             found.replaced = Some(own.unwrap_or_default());

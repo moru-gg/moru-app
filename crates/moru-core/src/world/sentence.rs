@@ -10,8 +10,8 @@ use regex::{Captures, Regex};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::text::{
-    Answer, Board, Class, Refusal, Unit, check, fit_sign, hangul, picture, same_lines, speaker,
-    spill_sign, unspaced, worded,
+    Accepts, Answer, Board, Class, Refusal, Unit, check, fit_sign, hangul, picture, same_lines,
+    speaker, spill_sign, unspaced, worded,
 };
 use super::typed;
 
@@ -954,24 +954,24 @@ impl Sentence {
         }
     }
 
-    /// Put `target` where `source`, its row's text, was. With `loose` also one
-    /// that is too long there.
+    /// Put `target` where `source`, its row's text, was.
     pub fn fill(
         &self,
         unit: &Unit,
         source: &str,
         target: &str,
-        loose: bool,
+        accepts: Accepts,
         answer: &mut Answer,
     ) -> Result<(), Refusal> {
         let (source, target) = (&*self.own(source), &*self.own(target));
         let refusal = refuse(unit.class, self.styled, self.fixed, source, target);
-        if let Some(refusal) = refusal.filter(|why| !(loose && why.is_length())) {
+        let is_strict = accepts == Accepts::Fitting;
+        if let Some(refusal) = refusal.filter(|why| is_strict || !why.is_length()) {
             return Err(refusal);
         }
         let mut new = Vec::new();
         match &self.form {
-            Form::Face(face) => face.fill(unit, target, loose, &mut new)?,
+            Form::Face(face) => face.fill(unit, target, accepts, &mut new)?,
             Form::Typed(typed) => return typed.fill(unit, source, target, answer),
             Form::Lines(lines) => {
                 let split = |text| -> Vec<&str> {
@@ -1180,7 +1180,7 @@ impl Face {
         &self,
         unit: &Unit,
         target: &str,
-        loose: bool,
+        accepts: Accepts,
         new: &mut Vec<(usize, usize, String)>,
     ) -> Result<(), Refusal> {
         let Class::Sign(board) = unit.class else {
@@ -1189,12 +1189,17 @@ impl Face {
         let sources: Vec<&str> = (self.first..=self.last)
             .map(|index| self.line(unit, index))
             .collect();
-        let lines = match fit_sign(board, &sources, target) {
+        let slots = unit.lines.len();
+        let former = target.split('\n').map(str::to_owned);
+        let lines = match accepts {
+            Accepts::Former if former.clone().count() <= slots => Some(former.collect()),
+            _ => fit_sign(board, &sources, target),
+        };
+        let lines = match lines {
             Some(lines) => lines,
-            None if loose => spill_sign(board, target),
+            None if accepts != Accepts::Fitting => spill_sign(board, target),
             None => return Err(board.too_long()),
         };
-        let slots = unit.lines.len();
         let first = self.first.min(slots - lines.len());
         for index in 0..slots {
             let line = index

@@ -22,7 +22,7 @@ use super::quotes::{Pays, installed};
 use super::*;
 use crate::apply::Kinds;
 use crate::locations::identity::pack_identity;
-use crate::maps::keep_shared;
+use crate::maps::{INTO_WORLD, keep_shared};
 use crate::models::ApprovedClient;
 use crate::taken::made_here;
 use crate::translation_defaults::MAX_CONCURRENT;
@@ -81,10 +81,11 @@ impl Workbench {
                 .run_crew(&settings, settings.preset)
                 .ok_or("ai-missing: Choose the AI that translates first.")?;
             let (map, zip) = (selection.metadata.map, selection.metadata.zip);
+            let way = order.scope.as_ref().map(|scope| scope.way);
             let options = JobOptions {
                 map,
                 map_pack: selection.map_pack.as_deref().map(path_text),
-                in_place: selection.in_place(order.in_place),
+                in_place: selection.in_place(way.unwrap_or_default(), order.in_place),
                 scope: order.scope.clone().map(Scope::normalized),
                 // Out of a file there is no game it belongs to, and half a
                 // pack is not shared as the whole of it.
@@ -186,7 +187,8 @@ impl Workbench {
             }
             let zip = this.zip_of(Path::new(&job.record.modpack));
             if let Some(in_place) = order.in_place {
-                options.in_place = in_place && world::folder(Path::new(&job.record.modpack)).is_some();
+                options.in_place = INTO_WORLD.goes_in(options.map_way(), Some(in_place))
+                    && world::folder(Path::new(&job.record.modpack)).is_some();
             }
             options.apply = order.apply.unwrap_or(options.apply) && zip.is_none();
             options.auto_publish = share && zip.is_none_or(|zip| zip.missing_mods == 0);

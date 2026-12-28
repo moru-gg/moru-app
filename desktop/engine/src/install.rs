@@ -154,11 +154,14 @@ impl Engine {
         }
         let (launcher, id) = (self.launcher.clone(), id.to_owned());
         let give_up = async move || {
+            let coming = launcher.coming(&id).await;
             let left = launcher.give_up(&id).await;
-            (id, left)
+            (id, matches!(coming, Ok(Some(_))), left)
         };
-        self.work(give_up, cx, |engine, (id, left), cx| match left {
+        self.work(give_up, cx, |engine, (id, changes, left), cx| match left {
             Ok(true) => engine.drop_pack(&id, cx),
+            // It went out for the version that doesn't come now.
+            Ok(false) if changes => engine.put_translation(&id, cx),
             Ok(false) => engine.look_at(&id, cx),
             Err(error) => engine.say(words::error(&error, cx), cx),
         });

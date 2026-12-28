@@ -583,7 +583,6 @@ impl Engine {
             cx.emit(Changed::Page);
         }
         self.change(id, Part::Contents(kind), change, cx);
-        self.count_soon(id, cx);
     }
 
     pub(super) fn switch(
@@ -810,7 +809,7 @@ impl Engine {
     }
 
     /// Something of this kind may be another now.
-    fn are_others(&mut self, id: &str, kind: Kind, cx: &mut Context<Self>) {
+    pub(super) fn are_others(&mut self, id: &str, kind: Kind, cx: &mut Context<Self>) {
         self.read_contents(id, kind, cx);
         if kind == Kind::Mods {
             // How much memory a game gets goes by its mods.
@@ -957,11 +956,7 @@ impl Engine {
                 untranslated: None,
             });
         }
-        self.read_contents(id, kind, cx);
-        if kind == Kind::Mods {
-            self.read(id, Part::Settings, cx);
-        }
-        self.count_soon(id, cx);
+        self.are_others(id, kind, cx);
     }
 
     pub(super) fn dismiss_added(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -1117,9 +1112,10 @@ impl Engine {
                         engine.forget(updating.job, cx);
                     }
                 }
-                engine.read_contents(id, Kind::Mods, cx);
-                engine.count_soon(id, cx);
+                engine.are_others(id, Kind::Mods, cx);
             })
+            // By then they may be in already.
+            .given_up(|engine, id, cx| engine.are_others(id, Kind::Mods, cx))
             .failed({
                 let id = id.to_owned();
                 move |engine, error, cx| {

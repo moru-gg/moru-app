@@ -12,7 +12,7 @@ use std::{
 use gpui::{App, Context, Entity, SharedString};
 use image::ImageFormat;
 use moru_accounts::data::{Accounts, Act, Member, Player, Refusal, SignIn, Source};
-use moru_frame::{Desk, is_korean};
+use moru_frame::{Answer, Desk, is_korean};
 use moru_launcher::{
     Account, AccountError, CancellationToken, Error, Official, Refusal as Why, SignIn as Shown, Way,
 };
@@ -23,6 +23,7 @@ pub(crate) use self::ais::{ais, called};
 use crate::{
     Ask, Changed, Engine, Job, Shows, connect,
     ground::{spawn, threads},
+    mangchi::remember,
     words,
 };
 
@@ -72,7 +73,7 @@ impl Source for Known {
                 }
             }
             Act::OpenFamily => cx.open_url(FAMILY),
-            Act::PlayOfficially => engine.hand_over_all(cx),
+            Act::PlayOfficially => engine.play_officially(cx),
             Act::ConnectMoru => engine.join_moru(cx),
             Act::CancelMoru => engine.stop_joining(cx),
             Act::LeaveMoru => engine.leave_moru(cx),
@@ -392,21 +393,58 @@ impl Engine {
         });
     }
 
-    /// Puts all packs among those of the official launcher, and opens it.
-    fn hand_over_all(&mut self, cx: &mut Context<Self>) {
+    /// Has the official launcher play all packs. As with a start of one, it is asked about Mangchi first.
+    fn play_officially(&mut self, cx: &mut Context<Self>) {
+        if self.moving().is_some() || Official::find().is_none() {
+            return self.hand_over_all(Vec::new(), None, cx);
+        }
+        let whole = self.packs().iter().filter(|pack| !pack.is_new());
+        let asked = whole.filter(|pack| self.asks_mangchi(&pack.record.version(), cx));
+        let asked = asked.map(|pack| pack.record.id.clone()).collect();
+        self.ask_about_all(asked, cx);
+    }
+
+    /// Puts all packs among those of the official launcher, and opens it. `answer` is what was only just said about Mangchi, of
+    /// the packs in `asked`.
+    pub(crate) fn hand_over_all(
+        &mut self,
+        asked: Vec<String>,
+        answer: Option<Answer>,
+        cx: &mut Context<Self>,
+    ) {
+        // It would be written into the place all of it is leaving.
+        if self.moving().is_some() {
+            return self.say(words::MOVING.say(cx), cx);
+        }
         let Some(official) = Official::find() else {
             return self.get_official(cx);
         };
         let whole = self.packs().iter().filter(|pack| !pack.is_new());
         let packs: Vec<_> = whole.map(|pack| pack.record.id.clone()).collect();
-        let to = official.clone();
+        let (to, settling) = (official.clone(), self.settling(cx));
         let without = Arc::new(Mutex::new(Vec::new()));
         let missed = without.clone();
+        let answered: Arc<[String]> = asked.into();
+        let look_at = {
+            let answered = answered.clone();
+            move |engine: &mut Self, cx: &mut Context<Self>| {
+                for id in &*answered {
+                    engine.look_at(id, cx);
+                    engine.find_translations(id, cx);
+                }
+            }
+        };
+        let look_anyway = look_at.clone();
         let job = Job::new("", words::OFFICIAL.to_owned(), async move |worker| {
+            if let Some(answer) = answer {
+                remember(&worker.launcher, &answered, answer).await?;
+            }
             for (at, id) in packs.iter().enumerate() {
                 let part = 100. / packs.len() as f32;
                 worker.share(at, at as f32 * part, (at + 1) as f32 * part);
                 let (tell, cancel) = (worker.tell(), &worker.cancel);
+                // What was translated is in the game one way, whoever starts it.
+                settling.settle(id, cancel).await;
                 let handed = worker.launcher.hand_over(id, &to, tell, cancel).await?;
                 let why = handed.map(|why| (id.clone(), why.to_string()));
                 missed.lock().expect("nobody panics with it").extend(why);
@@ -415,6 +453,7 @@ impl Engine {
         });
         self.begin(
             job.then(move |engine, _, cx| {
+                look_at(engine, cx);
                 let without = std::mem::take(&mut *without.lock().expect("nobody panics with it"));
                 for (id, why) in without {
                     engine.lacks_mangchi(&id, why.into(), cx);
@@ -425,7 +464,10 @@ impl Engine {
                 };
                 engine.say(words.say(cx), cx);
             })
-            .failed(|engine, error, cx| engine.say(words::error(error, cx), cx)),
+            .failed(move |engine, error, cx| {
+                look_anyway(engine, cx);
+                engine.say(words::error(error, cx), cx)
+            }),
             cx,
         );
     }

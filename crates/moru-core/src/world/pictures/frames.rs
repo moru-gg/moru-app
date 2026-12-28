@@ -13,7 +13,7 @@ use crate::structured::datapack::node::Node;
 use crate::structured::datapack::value::Parse;
 use crate::world::nbt::Tag;
 use crate::world::region::{self, Slot};
-use crate::world::save::Save;
+use crate::world::save::{Save, unread};
 use crate::world::scan::{chunks, dimension};
 
 /// Java 1.13, whose frames can lie on floors and hang from ceilings: before,
@@ -132,9 +132,7 @@ pub(super) fn read(save: &Save) -> Result<BTreeMap<String, Vec<Framed>>, String>
             || save.reader(),
             |reader, (file, (_, at))| {
                 let path = &save.files[*file].path;
-                let bytes = reader
-                    .read(*file)
-                    .map_err(|error| format!("world-changed: {path}: {error}"))?;
+                let bytes = reader.read(*file).map_err(unread(path))?;
                 let slots = region::slots(&bytes).into_par_iter();
                 let slots: Vec<Slot> = slots
                     .filter(|slot| !slot.record(&bytes).is_ok_and(|record| record.is_bare()))

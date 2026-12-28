@@ -171,6 +171,7 @@ fn settings() -> Settings {
                 ..Ways::default()
             },
             closes_moru: true,
+            puts_mangchi: Some(false),
             own: [Own {
                 id: "prominence-2".into(),
                 name: "Prominence II: Hasturian Era".into(),
@@ -358,6 +359,7 @@ fn done(settings: &mut Settings, act: Act) {
         Act::SetLeastMemory(least) => game.least_memory = least,
         Act::Start(way) => game.ways.change(way),
         Act::CloseMoru(closes) => game.closes_moru = closes,
+        Act::PutMangchi(unasked) => game.puts_mangchi = Some(unasked),
         Act::ShowAll(all) => settings.shows_all = all,
         Act::StopMoving => files.moving = None,
         Act::SetSpeed(speed) => files.limits.speed = speed,

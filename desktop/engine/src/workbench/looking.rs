@@ -28,8 +28,8 @@ use tokio::{
     sync::mpsc::{UnboundedSender, unbounded_channel},
 };
 use translator::{
-    InstanceMetadata, Now, Order, Rest, ScanEvent, ScanSummary, ScopePreview, SharedMap, Tone,
-    Unread, WayView,
+    INTO_WORLD, InstanceMetadata, Now, Order, Rest, ScanEvent, ScanSummary, ScopePreview,
+    SharedMap, Tone, Unread, WayView,
 };
 
 use super::{
@@ -640,7 +640,14 @@ impl Look {
     fn in_place(&self) -> Option<bool> {
         let thing = self.pack.thing;
         let is_folder = thing.is_some_and(|thing| thing.form == Form::Folder);
-        is_folder.then_some(!self.copies)
+        is_folder.then_some(INTO_WORLD.goes_in(MapWay::Overwrite, Some(!self.copies)))
+    }
+
+    /// The same for what comes out of it: a resource pack alone changes no world, and goes where the game has its others.
+    fn goes_in(&self) -> Option<bool> {
+        let found = self.found.as_ref();
+        let is_pack = found.is_some_and(|found| found.scan.scope.way == MapWay::Pack);
+        self.in_place().map(|here| here || is_pack)
     }
 
     /// It is being found out what was given for it.
@@ -861,9 +868,13 @@ impl Engine {
         let turn = translating.turn;
         // Another language is no other wish for how it is written, and how long it may take.
         let before = translating.look.take_if(|look| look.page == page);
-        let (tone, is_slow, copies) = before.map_or_else(Default::default, |look| {
-            (look.tone, look.is_slow, look.copies)
-        });
+        let usual = (
+            Tone::default(),
+            false,
+            !INTO_WORLD.goes_in(MapWay::Overwrite, None),
+        );
+        let (tone, is_slow, copies) =
+            before.map_or(usual, |look| (look.tone, look.is_slow, look.copies));
         translating.look = Some(Look {
             page: page.to_owned(),
             turn,
@@ -1930,7 +1941,7 @@ impl Engine {
             let order = Order {
                 ai: self.used_ai().map(str::to_owned),
                 scope: is_map.then(|| found.scan.scope.clone()),
-                in_place: look.in_place(),
+                in_place: look.goes_in(),
                 apply: is_map.then_some(true),
                 ..order
             };
@@ -1944,7 +1955,7 @@ impl Engine {
             scope: Some(found.scan.scope.clone()),
             tone: look.tone,
             keep: found.keep.clone(),
-            in_place: look.in_place(),
+            in_place: look.goes_in(),
             ..order
         };
         let (source, target) = look.pair.clone();

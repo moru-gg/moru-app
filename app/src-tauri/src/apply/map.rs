@@ -143,10 +143,12 @@ impl Workbench {
 
     fn take_out(&self, job: &JobDir, changed: IfChanged) -> Result<MapUndo, String> {
         let originals = Originals::of(&job.dir);
+        // Without one it is out already: moru was stopped before it had noted
+        // that.
         let receipt = originals.receipt()?;
-        let receipt = receipt.ok_or("This translation is not in its map.")?;
         let packs = [MadeKind::Pack, MadeKind::Added];
-        let mut packs = packs.into_iter().filter_map(|what| receipt.path(what));
+        let packs = packs.into_iter();
+        let mut packs = packs.filter_map(|what| receipt.as_ref()?.path(what));
         let edits = switched_on(self, job).unwrap_or_default();
         let mut games: Vec<PathBuf> = edits.iter().map(|on| on.game.clone()).collect();
         games.extend(packs.find_map(|pack| game_with(&pack)));

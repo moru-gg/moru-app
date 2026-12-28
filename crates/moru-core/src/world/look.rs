@@ -40,9 +40,9 @@ use super::region::{self, Unread};
 use super::resources::Resources;
 #[cfg(feature = "native")]
 use super::save::disk::MapSource;
-use super::save::{Resting, Save, Storage};
+use super::save::{Resting, Save, Storage, unread};
 use super::scan::{self, FIRST, FromPacks, Keeps, Kind, Piece, Scanned, is_nbt};
-use super::text::Answers;
+use super::text::{Accepts, Answers};
 use super::visit::{Found, Role, Site, SiteId};
 use crate::progress::{ControlledScanError, CopyStep, Observer};
 use crate::scene::RowRef;
@@ -559,7 +559,7 @@ impl Looks {
             return Ok(None);
         };
         let plan = &self.scanned.plan;
-        let (answers, refused) = plan.answers(translated, &HashSet::new(), true);
+        let (answers, refused) = plan.answers(translated, &HashSet::new(), Accepts::AnyLength);
         self.read(places.iter().map(|(id, _)| *id))?;
         let mut looks = Vec::with_capacity(places.len());
         let mut copies = HashMap::new();
@@ -630,7 +630,7 @@ impl Looks {
             return Vec::new();
         }
         let plan = &self.scanned.plan;
-        let (answers, _) = plan.answers(translated, &HashSet::new(), true);
+        let (answers, _) = plan.answers(translated, &HashSet::new(), Accepts::AnyLength);
         let languages = &self.languages;
         let line_of = |key: &str| languages.find(&languages.source, key);
         let line = |key: &str| {
@@ -914,7 +914,7 @@ impl Looks {
         about: &scan::Document,
     ) -> Result<Option<Vec<u8>>, String> {
         let path = &save.files[id.file].path;
-        let unreadable = |error: std::io::Error| format!("world-changed: {path}: {error}");
+        let unreadable = unread(path);
         if let Some((index, _)) = &about.member
             && scan::resources(save) == Some(id.file)
         {

@@ -4,6 +4,7 @@
 use super::after::{AfterView, Hold, StepView};
 use super::keeper::Need;
 use super::*;
+use crate::maps::goes_into_world;
 use crate::prompts::Lang;
 
 impl Workbench {
@@ -83,7 +84,7 @@ impl Workbench {
     pub(super) fn notify_finished(&self, job: &JobDir, after: &AfterView) {
         let lang = Lang::of(&self.settings().ui_locale);
         let map = job.record.options.map;
-        let map = map.then_some(job.record.options.in_place);
+        let map = map.then(|| goes_into_world(&job.record.options));
         let title = lang.pick([
             "번역이 끝났어요",
             "Translation complete",

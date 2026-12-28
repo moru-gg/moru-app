@@ -19,7 +19,7 @@ use tempfile::TempDir;
 
 use super::back::{Said, bring_back};
 use super::save::disk::{self, Access};
-use crate::cause::at;
+use crate::cause::{at, is_denied};
 use crate::parallel::*;
 use crate::translated::FileOutput;
 
@@ -212,6 +212,7 @@ pub(super) fn unwritable(path: &Path) -> impl Fn(io::Error) -> String + '_ {
     move |error| {
         let code = match error.kind() {
             io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => "disk-short",
+            _ if is_denied(&error) => "world-denied",
             _ => "world-destination",
         };
         format!("{code}: {}", at(path.display(), error))
@@ -278,7 +279,9 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
     match rename(from, to) {
         Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
             copy_whole(from, to)?;
-            fs::remove_file(from)
+            // It is there. What is left goes with the folder it is in.
+            let _ = fs::remove_file(from);
+            Ok(())
         }
         moved => moved,
     }
@@ -289,15 +292,35 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
+#[cfg(windows)]
+fn rename(from: &Path, to: &Path) -> io::Result<()> {
+    patiently(|| fs::rename(from, to))
+}
+
+/// Whether nobody keeps the file at `path` from being replaced.
+#[cfg(not(windows))]
+fn is_free(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
+#[cfg(windows)]
+fn is_free(path: &Path) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    const DELETE: u32 = 0x0001_0000;
+    let mut open = File::options();
+    open.access_mode(DELETE);
+    found(patiently(|| open.open(path))).map(drop)
+}
+
 /// Windows moves no file while anything reads it, and virus scanners read
 /// every new one.
 #[cfg(windows)]
-fn rename(from: &Path, to: &Path) -> io::Result<()> {
+fn patiently<T>(what: impl Fn() -> io::Result<T>) -> io::Result<T> {
     const ACCESS_DENIED: i32 = 5;
     const SHARING_VIOLATION: i32 = 32;
-    const PATIENCE: [u64; 5] = [20, 50, 100, 300, 500];
+    const PATIENCE: [u64; 7] = [20, 50, 100, 300, 500, 1000, 2000];
     for wait in PATIENCE {
-        match fs::rename(from, to) {
+        match what() {
             Err(error)
                 if matches!(
                     error.raw_os_error(),
@@ -306,10 +329,35 @@ fn rename(from: &Path, to: &Path) -> io::Result<()> {
             {
                 std::thread::sleep(std::time::Duration::from_millis(wait));
             }
-            moved => return moved,
+            done => return done,
         }
     }
-    fs::rename(from, to)
+    what()
+}
+
+/// A new folder beside `root` for files that are to go into that, or that it
+/// is to be made of. `whose` is in its name.
+pub(super) fn stage(root: &Path, whose: &str) -> Result<TempDir> {
+    let parent = beside(root);
+    let name = format!("{STAGE}{whose}");
+    let stage = tempfile::Builder::new().prefix(&name).tempdir_in(parent);
+    stage.map_err(unwritable(parent))
+}
+
+fn beside(root: &Path) -> &Path {
+    root.parent().unwrap_or(root)
+}
+
+/// A region that has a chunk in a file of its own needs that until it is
+/// another region.
+fn in_order(moves: &mut [Move]) {
+    moves.sort_by_key(|next| next.new.is_none());
+}
+
+/// Fails before the first one moves where another could not.
+fn are_free(moves: &[Move]) -> Result<()> {
+    let mut live = moves.iter().map(|next| &next.live);
+    live.try_for_each(|live| is_free(live).map_err(unwritable(live)))
 }
 
 /// Have the names in `folder` on the disk, not only in the system's memory.
@@ -380,14 +428,18 @@ impl Changed {
                 None => Now::Original,
             });
         };
-        let is_original = match &self.before {
-            Some(original) => stamp.bytes == original.bytes && digest(live)? == original.digest,
-            None => false,
-        };
-        Ok(match is_original {
+        Ok(match self.is_back(live)? {
             true => Now::Original,
             false => Now::Theirs(Some(stamp.modified)),
         })
+    }
+
+    /// Whether it is the file that was there before the translation.
+    fn is_back(&self, live: &Path) -> io::Result<bool> {
+        let (Some(original), Some(now)) = (&self.before, Stamp::of(live)?) else {
+            return Ok(false);
+        };
+        Ok(now.bytes == original.bytes && digest(live)? == original.digest)
     }
 }
 
@@ -487,7 +539,7 @@ impl Originals {
         let written = || -> io::Result<()> {
             fs::create_dir_all(&self.0)?;
             let mut file = tempfile::NamedTempFile::new_in(&self.0)?;
-            serde_json::to_writer(&mut file, what)?;
+            io::Write::write_all(&mut file, &serde_json::to_vec(what)?)?;
             file.as_file().sync_all()?;
             file.persist(&path).map_err(|error| error.error)?;
             sync_folder(&self.0);
@@ -525,8 +577,11 @@ impl Originals {
         let of = |file: &Changed| region_of(&file.path).unwrap_or_else(|| file.path.clone());
         let changed = map.files.par_iter().filter_map(|file| {
             let live = map.root.join(&file.path);
-            let is_ours = file.is_as_written(&live).map_err(unreadable(&live));
-            match is_ours {
+            // An undo that was cut short may have put it back already.
+            let is_known = file
+                .is_as_written(&live)
+                .and_then(|is| Ok(is || file.is_back(&live)?));
+            match is_known.map_err(unreadable(&live)) {
                 Ok(true) => None,
                 Ok(false) => live.exists().then(|| Ok(of(file))),
                 Err(error) => Some(Err(error)),
@@ -603,15 +658,17 @@ impl Originals {
         self.tidy(Some(&receipt))
     }
 
-    /// A new folder beside `root` for files that are to go into that.
+    /// A [`stage`] that goes with the next [`Self::settle`], should moru be
+    /// stopped before that.
     pub(super) fn stage(&self, root: &Path) -> Result<TempDir> {
-        let parent = root.parent().unwrap_or(root);
-        let stage = tempfile::Builder::new().prefix(STAGE).tempdir_in(parent);
-        let stage = stage.map_err(unwritable(parent))?;
+        let job = self.0.parent().and_then(|job| job.file_name()?.to_str());
+        let job = job.unwrap_or_default();
+        let whose = format!("{}-", job.get(..8).unwrap_or(job));
+        // It is known by how its name begins before it is there.
         let mut stages = self.stages();
-        stages.push(stage.path().to_owned());
+        stages.push(beside(root).join(format!("{STAGE}{whose}")));
         self.write(STAGES, &stages)?;
-        Ok(stage)
+        stage(root, &whose)
     }
 
     fn stages(&self) -> Vec<PathBuf> {
@@ -624,9 +681,14 @@ impl Originals {
     /// written, and nothing left lying about that belongs to nothing.
     pub(super) fn settle(&self) -> Result<Option<Receipt>> {
         for stage in self.stages() {
-            let name = stage.file_name().unwrap_or_default();
-            if name.as_encoded_bytes().starts_with(STAGE.as_bytes()) {
-                let _ = fs::remove_dir_all(&stage);
+            let name = stage.file_name().unwrap_or_default().as_encoded_bytes();
+            if name.len() <= STAGE.len() || !name.starts_with(STAGE.as_bytes()) {
+                continue;
+            }
+            for there in fs::read_dir(beside(&stage)).into_iter().flatten().flatten() {
+                if there.file_name().as_encoded_bytes().starts_with(name) {
+                    let _ = fs::remove_dir_all(there.path());
+                }
             }
         }
         let _ = fs::remove_file(self.0.join(STAGES));
@@ -760,13 +822,15 @@ impl Originals {
             done.parts.push(prepared.done);
             moves.extend(prepared.moves);
         }
+        in_order(&mut moves);
         let mut made = 0;
-        let written = self
-            .write(RECEIPT, &during)
+        let written = are_free(&moves)
+            .and_then(|()| self.write(RECEIPT, &during))
             .and_then(|()| {
                 moves.iter().try_for_each(|next: &Move| {
+                    next.make().map_err(unwritable(&next.live))?;
                     made += 1;
-                    next.make().map_err(unwritable(&next.live))
+                    Ok(())
                 })
             })
             .and_then(|()| {
@@ -775,10 +839,13 @@ impl Originals {
                 self.write(RECEIPT, &done)
             });
         if let Err(error) = written {
-            for back in moves[..made].iter().rev() {
+            // Whoever has the one that didn't move has it still. The others go
+            // back, whatever becomes of one.
+            let back = moves[..made].iter().rev();
+            let stuck = back.filter_map(|back| back.take_back().err().map(unwritable(&back.live)));
+            if let Some(stuck) = stuck.collect::<Vec<_>>().first() {
                 // The receipt that says so stays for the next time.
-                let failed = |why| format!("{error} ({})", unwritable(&back.live)(why));
-                back.take_back().map_err(failed)?;
+                return Err(format!("{error} ({stuck})"));
             }
             for part in &during.parts {
                 let known: Vec<&String> = parts().flat_map(|part| &part.folders).collect();
@@ -814,7 +881,12 @@ impl Originals {
                 let new = ready.stage.join(NEW).join(path);
                 let digest = finish(&new, &live).map_err(unwritable(&new))?;
                 let name = (first + at).to_string();
-                let (file, held) = match known.and_then(|known| known.file(path)) {
+                let known = known.and_then(|known| known.file(path));
+                // An undo that was cut short has put it back, and its backup
+                // went with that.
+                let is_back = known.map_or(Ok(false), |known| known.is_back(&live));
+                let is_back = is_back.map_err(unreadable(&live))?;
+                let (file, held) = match known.filter(|_| !is_back) {
                     Some(known) => {
                         let is_ours = known.is_as_written(&live).map_err(unreadable(&live))?;
                         let file = Changed {
@@ -866,6 +938,9 @@ impl Originals {
         let left_alone = left_alone.filter(|file| !ready.files.contains(&file.path));
         for (at, file) in left_alone.enumerate() {
             let live = ready.root.join(&file.path);
+            if file.is_back(&live).map_err(unreadable(&live))? {
+                continue;
+            }
             let is_ours = file.is_as_written(&live).map_err(unreadable(&live))?;
             if !is_ours || !file.has_source() {
                 let file = Changed {
@@ -976,12 +1051,19 @@ impl Originals {
             let now: Vec<Now> = now.collect::<Result<_>>()?;
             let of = |file: &Changed| region_of(&file.path).unwrap_or_else(|| file.path.clone());
             let mut theirs = HashSet::new();
+            let mut back = HashSet::new();
             for (file, now) in part.files.iter().zip(&now) {
                 let at = match now {
                     Now::Theirs(at) => *at,
                     Now::Played => file.stamp.map(|stamp| stamp.modified),
                     Now::Ours | Now::Original => continue,
                 };
+                // One that was cut short has put it back already, and it was
+                // played in since: nothing older is left of it.
+                let original = file.before.as_ref();
+                if original.is_some_and(|original| !self.backup(original).exists()) {
+                    back.insert(of(file));
+                }
                 since.push(ChangedSince {
                     what: part.what,
                     path: file.path.clone(),
@@ -995,7 +1077,7 @@ impl Originals {
                 if matches!(now, Now::Original) {
                     continue;
                 }
-                let keeps = changed == IfChanged::Keep;
+                let keeps = changed == IfChanged::Keep || back.contains(&of(file));
                 if keeps && theirs.contains(&of(file)) {
                     kept += 1;
                     continue;
@@ -1015,6 +1097,8 @@ impl Originals {
         if changed == IfChanged::Ask && !since.is_empty() {
             return Ok(MapUndo::Changed { files: since });
         }
+        in_order(&mut moves);
+        are_free(&moves)?;
         for next in &moves {
             next.make().map_err(unwritable(&next.live))?;
         }

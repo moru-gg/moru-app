@@ -296,13 +296,18 @@ fn take(mods: &Path, name: &str) -> Result<(), Error> {
 }
 
 impl Launcher {
+    /// Whether there is one to put into packs. Not every moru brings it along.
+    pub fn brings_mangchi(&self) -> bool {
+        self.0.mangchi.is_some()
+    }
+
     /// Whether Mangchi runs in a version of the game with its loader, for a
     /// pack that is not here yet.
     pub fn runs_mangchi(&self, version: &Version) -> bool {
         let runs = version.loader.as_ref().is_some_and(|loader| {
             moru_core::mangchi::runs_under(&version.game, loader.kind.name())
         });
-        self.0.mangchi.is_some() && runs
+        self.brings_mangchi() && runs
     }
 
     /// How a pack stands with Mangchi. What lies among its mods counts for

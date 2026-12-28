@@ -44,7 +44,7 @@ fn asked(name: &'static str, is_translated: bool) -> Shot<Sample> {
         };
         // The window is still at work on its own.
         cx.defer_in(window, move |screen, window, cx| {
-            let question = before_start(offer, screen.shell.clone(), |_, _| {}, cx);
+            let question = before_start(offer, None, screen.shell.clone(), |_, _| {}, cx);
             screen
                 .shell
                 .update(cx, |shell, cx| shell.ask(Some(question.into()), window, cx))

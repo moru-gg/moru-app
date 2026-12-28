@@ -713,6 +713,18 @@ pub(super) fn spill_sign(board: Board, text: &str) -> Vec<String> {
 
 // --- refusals --------------------------------------------------------------------
 
+/// Which texts may go where another was.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Accepts {
+    /// Those that a player can read there, and commands can go by.
+    Fitting,
+    /// Those that are only too long too.
+    AnyLength,
+    /// They are what was there before a translation: as long as they were,
+    /// broken as they were, and two names can be one again.
+    Former,
+}
+
 /// Why a translation can't go where its source was.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Refusal {

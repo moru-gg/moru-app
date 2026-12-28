@@ -23,7 +23,14 @@ impl Engine {
 
     /// To be told of errors that may come from there being no network.
     pub(crate) fn met(&mut self, error: &Error, cx: &mut Context<Self>) {
-        if matches!(error, Error::Offline { .. }) && !self.network.is_asked_for {
+        if matches!(error, Error::Offline { .. }) {
+            self.miss_network(cx);
+        }
+    }
+
+    /// Something waits for the network, which may be gone.
+    pub(crate) fn miss_network(&mut self, cx: &mut Context<Self>) {
+        if !self.network.is_asked_for {
             self.network.is_asked_for = true;
             self.ask_for_network(true, cx);
         }
@@ -67,6 +74,7 @@ impl Engine {
                 engine.forget_missed(cx);
                 engine.retry_games(cx);
                 engine.go_on_with_network(cx);
+                engine.translate_with_network(cx);
                 engine.find_all_shared(cx);
                 engine.find_pictures(cx);
             }

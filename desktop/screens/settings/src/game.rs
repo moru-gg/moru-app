@@ -10,8 +10,8 @@ use moru_frame::{
     starting::{Starting, Ways},
 };
 use moru_ui::{
-    Colors, Icon, Setting, Touch, Type, heading, icon, plate, pressable, select, setting, settings,
-    text, unfolding,
+    Colors, Icon, Setting, Touch, Type, heading, icon, one_of, plate, pressable, select, setting,
+    settings, text, unfolding,
 };
 
 use crate::{
@@ -88,6 +88,7 @@ impl Settings {
                 Act::CloseMoru(!game.closes_moru),
                 cx,
             ));
+        let mangchi = game.puts_mangchi.map(|unasked| mangchi(unasked, cx));
         let own = (!game.own.is_empty()).then(|| self.own(game, window, cx));
         let title = moru_frame::words::GAME.say(cx);
         let shows_all = known.shows_all || self.leads_there;
@@ -95,6 +96,7 @@ impl Settings {
             .child(memory)
             .child(settings(vec![opens]))
             .child(settings(vec![closes]))
+            .children(mangchi.map(|row| settings(vec![row])))
             .child(self.for_experts(game, shows_all, window, cx))
             .children(own.into_iter().flatten())
     }
@@ -193,6 +195,19 @@ impl Settings {
             .settings(all)
             .on_click(turn)
     }
+}
+
+/// Whether somebody is asked about moru's own mod before a pack starts for the first time.
+fn mangchi(unasked: bool, cx: &Cx) -> Setting {
+    let choices = [(false, words::ASKS), (true, words::PUTS)];
+    let choices = choices.map(|(unasked, word)| (unasked, word.say(cx)));
+    setting(words::MANGCHI.say(cx)).control(one_of(
+        "mangchi",
+        choices.into(),
+        unasked,
+        with(Act::PutMangchi, cx),
+        cx,
+    ))
 }
 
 /// What the panel has to know. None until it is known what the computer has.
