@@ -96,7 +96,7 @@ impl What {
                 | "perk" | "perks" | "potion" | "power" | "powers" | "skill" | "skills"
                 | "spell" | "spells" | "trait" | "traits" => Some(Self::Effect),
                 // The files of advancements begin like this.
-                "advancement" | "advancements" | "display" => Some(Self::Advancement),
+                "advancement" | "advancements" | "display" | "criteria" => Some(Self::Advancement),
                 _ => None,
             });
         }

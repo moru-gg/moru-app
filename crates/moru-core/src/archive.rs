@@ -162,7 +162,7 @@ impl<R: Read + Seek> Archive<R> {
         Ok(())
     }
 
-    pub(crate) fn has(&self, name: &str) -> bool {
+    pub fn has(&self, name: &str) -> bool {
         self.zip.index_for_name(name).is_some()
     }
 

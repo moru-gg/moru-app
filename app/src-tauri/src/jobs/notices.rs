@@ -91,7 +91,7 @@ impl Workbench {
             "翻訳が終わりました",
             "翻译完成",
         ]);
-        let facts = [placed(lang, &after.place, map), shared(lang, &after.share)];
+        let facts = [placed(lang, &after.place, map), shared(lang, after)];
         let body = facts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
         self.notify(job, title, body);
     }
@@ -165,8 +165,15 @@ fn placed(lang: Lang, step: &StepView, map: Option<bool>) -> Option<&'static str
     Some(lang.pick(words))
 }
 
-fn shared(lang: Lang, step: &StepView) -> Option<&'static str> {
-    let words = match (step.state, step.hold) {
+fn shared(lang: Lang, after: &AfterView) -> Option<&'static str> {
+    let words = match (after.share.state, after.share.hold) {
+        // Whoever has them go up by themselves would think that it did.
+        ("off", _) if after.asks_first => [
+            "moru.gg에는 아직 올리지 않았어요",
+            "The translation isn’t on moru.gg yet",
+            "まだ共有していません",
+            "尚未分享",
+        ],
         ("off", _) => return None,
         ("done", _) => [
             "moru.gg에 올렸어요",

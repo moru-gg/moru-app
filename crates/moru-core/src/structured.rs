@@ -9,11 +9,17 @@ mod inline;
 mod kubejs;
 pub(crate) mod menu;
 mod narrative;
+#[cfg(feature = "native")]
+pub(crate) mod other;
 mod rules;
 
 use crate::handlers::Handler;
+#[cfg(feature = "native")]
+use crate::handlers::handler_for;
 use crate::parsers::Entries;
 
+#[cfg(feature = "native")]
+pub(crate) use inline::said;
 #[cfg(feature = "native")]
 pub use rules::RowRule;
 use rules::{Picks, Reasons};
@@ -66,6 +72,8 @@ pub(crate) fn apply(
         Handler::FtbQuests => ftb::apply(path, original, &mut picks),
         #[cfg(feature = "native")]
         Handler::KubeJsDisplayName => kubejs::apply(path, original, &mut picks),
+        #[cfg(feature = "native")]
+        Handler::Other => other::apply(path, original, &mut picks),
         Handler::Guide => guide::apply(path, original, &mut picks),
         Handler::World => unreachable!("a map is written as a copy of its save"),
         Handler::Language => unreachable!("language files use the language writer"),
@@ -76,6 +84,18 @@ pub(crate) fn apply(
         taken: picks.taken,
         refused: picks.refused,
     })
+}
+
+/// Who writes the translation of the rows `source` into the file at `path`:
+/// nobody into one of lines, which the game asks for by their keys, or into one
+/// whose format nobody knows.
+#[cfg(feature = "native")]
+pub(crate) fn writer(path: &str, source: &Entries) -> Option<Handler> {
+    match handler_for(path) {
+        Some(Handler::Language) => None,
+        None => other::is_page(path, source).then_some(Handler::Other),
+        known => known,
+    }
 }
 
 /// The rows [`apply`] would leave out, with why.

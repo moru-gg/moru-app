@@ -36,6 +36,7 @@ pub use join::{Joined, Left};
 pub use kind::{Kind, knows, only_here, without};
 pub use make::{Unused, Why};
 pub use pictures::{MAX_LETTERS, MAX_PICTURES, PicturePlace, Pictures, Recipe};
+pub(crate) use text::is_phrase;
 
 /// The versions of the game that the mod is released for, each with its
 /// loaders. The mod has the same file, and a test that it is right.

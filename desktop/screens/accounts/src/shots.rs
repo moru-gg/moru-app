@@ -92,6 +92,17 @@ pub fn all() -> Vec<Shot<Sample>> {
             details: "".into(),
         }),
         signing_in("settings-accounts-minor", Sample::refusal),
+        ai("ai-role-key").data(|sample| {
+            sample.connect();
+            sample.stand("google", Stands::Away);
+            sample.change(|known| {
+                known.reconnect = Some(crate::data::Reconnect {
+                    model: "google/gemini-3.8-flash".into(),
+                    name: "Gemini 3.8 Flash".into(),
+                    address: None,
+                })
+            });
+        }),
         ai("ai"),
         ai("ai-found").data(found),
         ai("ai-more").then(|ais: &mut Ais, _, cx| ais.show_others(true, cx)),

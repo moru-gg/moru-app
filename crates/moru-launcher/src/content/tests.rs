@@ -54,16 +54,29 @@ struct Modded {
     game: PathBuf,
 }
 
+fn on(kind: LoaderKind, version: &str, game: &str) -> Version {
+    Version {
+        game: game.to_owned(),
+        loader: Some(LoaderVersion {
+            kind,
+            version: version.to_owned(),
+        }),
+    }
+}
+
 /// A pack of which `pieces` came from its maker; all files are there.
 async fn modded(shelf: Shelf, pieces: &[(&str, &[u8])], own: &[(&str, &[u8])]) -> Modded {
+    let version = on(LoaderKind::Fabric, "0.16.10", "1.21.1");
+    modded_on(version, shelf, pieces, own).await
+}
+
+async fn modded_on(
+    version: Version,
+    shelf: Shelf,
+    pieces: &[(&str, &[u8])],
+    own: &[(&str, &[u8])],
+) -> Modded {
     let world = open(shelf).await;
-    let version = Version {
-        game: "1.21.1".to_owned(),
-        loader: Some(LoaderVersion {
-            kind: LoaderKind::Fabric,
-            version: "0.16.10".to_owned(),
-        }),
-    };
     let instance = Instance::new("Pack", &version).unwrap();
     world.launcher.save(&instance).await.unwrap();
     let game = world.launcher.game_folder(&instance);
@@ -114,8 +127,6 @@ async fn a_list_says_who_needs_whom_and_what_is_wrong() {
         &[
             ("mods/user.jar", &jar("user", "2", &["lib", "nowhere"])),
             ("mods/off.jar.disabled", &jar("off", "1", &["lib"])),
-            ("mods/one-1.jar", &jar("one", "1", &[])),
-            ("mods/one-2.jar", &jar("one", "2", &[])),
             ("mods/other.jar", &forge),
             ("mods/broken.jar", b"not a jar"),
             ("mods/readme.txt", b""),
@@ -124,7 +135,7 @@ async fn a_list_says_who_needs_whom_and_what_is_wrong() {
     .await;
     let all = modded.list(Kind::Mod).await;
     let of = |path: &str| all.iter().find(|one| one.path == path).unwrap();
-    assert_eq!(all.len(), 7);
+    assert_eq!(all.len(), 5);
     let lib = of("mods/lib.jar");
     assert_eq!((lib.name.as_str(), &lib.origin), ("The lib", &Origin::Pack));
     // Nobody who is off needs anything.
@@ -138,7 +149,6 @@ async fn a_list_says_who_needs_whom_and_what_is_wrong() {
     };
     assert_eq!(user.problem, Some(Problem::Missing(vec![missing])));
     assert!(!of("mods/off.jar").is_on);
-    assert_eq!(of("mods/one-1.jar").problem, Some(Problem::Twice));
     assert_eq!(of("mods/other.jar").problem, Some(Problem::OtherLoader));
     assert_eq!(of("mods/broken.jar").problem, Some(Problem::Broken));
 
@@ -157,6 +167,142 @@ async fn a_list_says_who_needs_whom_and_what_is_wrong() {
     assert!(!modded.files().contains(&paths[0]));
     launcher.bring_back(&removed[0]).await.unwrap();
     assert!(modded.files().contains(&paths[0]));
+}
+
+/// What is wrong with the person's mods in a pack without others.
+async fn wrong(version: Version, own: &[(&str, &[u8])]) -> Vec<(String, Problem)> {
+    let modded = modded_on(version, Shelf::new(), &[], own).await;
+    let all = modded.list(Kind::Mod).await.into_iter();
+    all.filter_map(|one| Some((one.name, one.problem?)))
+        .collect()
+}
+
+fn forge_mod(id: &str, needs: &[&str]) -> String {
+    let mut about = format!("[[mods]]\nmodId = \"{id}\"\ndisplayName = \"The {id}\"\n");
+    for need in needs {
+        about += &format!("[[dependencies.{id}]]\nmodId = \"{need}\"\nmandatory = true\n");
+    }
+    about
+}
+
+#[tokio::test]
+async fn only_what_will_not_run_is_wrong() {
+    let forge = || on(LoaderKind::Forge, "47.4.0", "1.20.1");
+    let for_fabric = json!({"id": "both", "name": "${name}", "depends": {"fabric-api": "*"}});
+    let for_fabric = for_fabric.to_string();
+    let for_forge = forge_mod("both", &["forge", "minecraft", "mixinextras", "inside"]);
+    let inside = zipped(&[("META-INF/mods.toml", forge_mod("inside", &[]).as_bytes())]);
+    let jars = br#"{"jars": [{"path": "META-INF/jarjar/inside.jar"}]}"#;
+    let both = zipped(&[
+        ("fabric.mod.json", for_fabric.as_bytes()),
+        ("META-INF/mods.toml", for_forge.as_bytes()),
+        ("META-INF/jarjar/metadata.json", jars),
+        ("META-INF/jarjar/inside.jar", &inside),
+    ]);
+    let hook = br#"{"id": "hook", "name": "Hook", "depends": {"fabricloader": "*"}}"#;
+    let locator = "META-INF/services/net.minecraftforge.forgespi.locating.IModLocator";
+    let hook = zipped(&[("fabric.mod.json", hook), (locator, b"hook.Locator")]);
+    let user = zipped(&[("META-INF/mods.toml", forge_mod("user", &["lib"]).as_bytes())]);
+    let mut own: Vec<(&str, &[u8])> = vec![
+        ("mods/both.jar", &both),
+        ("mods/hook.jar", &hook),
+        ("mods/user.jar", &user),
+    ];
+    let lib = jar("lib", "1", &["fabric-api"]);
+    own.push(("mods/lib.jar", &lib));
+    let lib = Need {
+        id: "lib".to_owned(),
+        range: String::new(),
+    };
+    // What this loader does not load is no help to anybody either.
+    assert_eq!(
+        wrong(forge(), &own).await,
+        [
+            ("The lib".to_owned(), Problem::OtherLoader),
+            ("The user".to_owned(), Problem::Missing(vec![lib])),
+        ]
+    );
+    // This one loads what is for Fabric.
+    let connector = forge_mod("connectormod", &[]);
+    let connector = zipped(&[("META-INF/mods.toml", connector.as_bytes())]);
+    own.push(("mods/connector.jar", &connector));
+    assert_eq!(wrong(forge(), &own).await, []);
+}
+
+#[tokio::test]
+async fn a_pack_has_fabric_leave_out_what_a_mod_needs() {
+    let without = br#"{"version": 1, "overrides": {"user": {"-depends": {"lib": "*"}}}}"#;
+    let fabric = on(LoaderKind::Fabric, "0.16.10", "1.21.1");
+    let user = jar("user", "1", &["lib"]);
+    let own: [(&str, &[u8]); 2] = [
+        ("mods/user.jar", &user),
+        ("config/fabric_loader_dependencies.json", without),
+    ];
+    assert_eq!(wrong(fabric.clone(), &own[..1]).await.len(), 1);
+    assert_eq!(wrong(fabric, &own).await, []);
+}
+
+/// A class that Forge finds a mod by: `@Mod(modid = id)`.
+fn with_mod(id: &str) -> Vec<u8> {
+    let mut class = vec![0xca, 0xfe, 0xba, 0xbe, 0, 0, 0, 52, 0, 9];
+    for text in [
+        "Main",
+        "java/lang/Object",
+        "RuntimeVisibleAnnotations",
+        "Lnet/minecraftforge/fml/common/Mod;",
+        "modid",
+        id,
+    ] {
+        class.push(1);
+        class.extend(u16::try_from(text.len()).unwrap().to_be_bytes());
+        class.extend(text.bytes());
+    }
+    // The classes `Main` and `Object`, of which one is the other's parent and
+    // has nothing but the annotation.
+    class.extend([7, 0, 1, 7, 0, 2, 0, 0x21, 0, 7, 0, 8, 0, 0, 0, 0, 0, 0]);
+    class.extend([0, 1, 0, 3, 0, 0, 0, 11, 0, 1, 0, 4, 0, 1, 0, 5, b's', 0, 6]);
+    class
+}
+
+#[tokio::test]
+async fn a_mod_in_two_files_is_wrong_where_no_loader_chooses() {
+    let twice = |names: &[&str]| -> Vec<(String, Problem)> {
+        names
+            .iter()
+            .map(|name| ((*name).to_owned(), Problem::Twice))
+            .collect()
+    };
+    let (one, two) = (jar("one", "1", &[]), jar("one", "2", &[]));
+    let own: [(&str, &[u8]); 2] = [("mods/one-1.jar", &one), ("mods/one-2.jar", &two)];
+    for (version, found) in [
+        (on(LoaderKind::Fabric, "0.16.10", "1.21.1"), &[][..]),
+        (on(LoaderKind::Fabric, "0.11.7", "1.16.5"), &["The one"; 2]),
+        (on(LoaderKind::Quilt, "0.27.1", "1.21.1"), &["The one"; 2]),
+    ] {
+        assert_eq!(wrong(version, &own).await, twice(found));
+    }
+
+    // Both have the same words beside the code, and one is another mod.
+    let about = br#"[{"modid": "plane", "name": "Plane"}]"#;
+    let old = |id: &str| zipped(&[("mcmod.info", about), ("Main.class", &with_mod(id))]);
+    let (plane, dragon) = (old("plane"), old("dragon"));
+    let forge = || on(LoaderKind::Forge, "14.23.5.2860", "1.12.2");
+    let own: [(&str, &[u8]); 2] = [("mods/Plane.jar", &plane), ("mods/Dragon.jar", &dragon)];
+    let modded = modded_on(forge(), Shelf::new(), &[], &own).await;
+    let all = modded.list(Kind::Mod).await;
+    let said: Vec<_> = all
+        .iter()
+        .map(|one| (one.name.as_str(), one.ids.join(" "), &one.problem))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("Dragon", "dragon".to_owned(), &None),
+            ("Plane", "plane".to_owned(), &None)
+        ]
+    );
+    let own: [(&str, &[u8]); 2] = [("mods/Plane.jar", &plane), ("mods/Plane-2.jar", &plane)];
+    assert_eq!(wrong(forge(), &own).await, twice(&["Plane"; 2]));
 }
 
 /// A mod with a block.

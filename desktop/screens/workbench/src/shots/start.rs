@@ -66,6 +66,11 @@ fn unfold(screen: &mut Workbench, _: &mut Window, cx: &mut Context<Workbench>) {
 pub(super) fn all() -> Vec<Shot<Sample>> {
     let mut shots = vec![
         state("start"),
+        shown("start-roles", "start").data(|sample| sample.with_roles(false)),
+        shown("start-role-missing", "start").data(|sample| sample.with_roles(true)),
+        shown("start-role-details", "start")
+            .data(|sample| sample.with_roles(false))
+            .then(|screen: &mut Workbench, _, cx| screen.open_details(true, cx)),
         asking("start-care", "start", Asks::Care),
         asking("start-what", "start", Asks::What),
         asking("start-ai", "start", Asks::Who),
@@ -119,6 +124,10 @@ pub(super) fn all() -> Vec<Shot<Sample>> {
     shots.extend([
         shown("workbench-start-unread-open", "start-unread").then(unfold),
         shown("workbench-start-unread-many-open", "start-unread-many").then(unfold),
+        shown("workbench-start-kept", "start-kept"),
+        shown("workbench-start-kept-older", "start-kept-older"),
+        shown("workbench-start-all-kept", "start-all-kept"),
+        shown("workbench-start-anew", "start-anew"),
         shown("workbench-start-behind", "start-behind"),
         shown("workbench-start-running", "start-running"),
         shown("workbench-start-limit", "start-limit"),

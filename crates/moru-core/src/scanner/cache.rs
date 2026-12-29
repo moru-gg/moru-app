@@ -23,7 +23,7 @@ use crate::textures::Texture;
 
 /// Bumped whenever what a record holds, or how members are chosen,
 /// changes.
-const SCHEMA: u32 = 33;
+const SCHEMA: u32 = 34;
 
 /// Size and modification time: what tells an archive changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -286,19 +286,7 @@ impl ScanCache {
         fingerprint: Option<u64>,
         observer: &impl Observer,
     ) -> Result<(), ControlledScanError> {
-        let Some(dir) = &self.dir else {
-            return Ok(());
-        };
-        let key = Self::key(&record.path, record.stamp);
-        let Ok(mut partial) = tempfile::Builder::new()
-            .prefix(".moru-write-")
-            .rand_bytes(16)
-            .tempfile_in(dir)
-        else {
-            return Ok(());
-        };
-        {
-            let mut writer = BufWriter::new(partial.as_file_mut());
+        self.write(&Self::key(&record.path, record.stamp), |writer| {
             let header = (
                 &record.path,
                 record.stamp,
@@ -310,20 +298,67 @@ impl ScanCache {
                 &record.code,
                 &record.textures,
             );
-            if !write_line(&mut writer, &header) {
-                return Ok(());
+            if !write_line(writer, &header) {
+                return Ok(false);
             }
             for member in record.members.iter().flatten() {
                 observer.check()?;
-                if !write_line(&mut writer, member) {
-                    return Ok(());
+                if !write_line(writer, member) {
+                    return Ok(false);
                 }
             }
-            if writer.flush().is_err() {
-                return Ok(());
-            }
+            observer.check()?;
+            Ok(true)
+        })
+    }
+
+    /// The name of what is kept about all archives at once, for as long as
+    /// none of them changes, nor the settings of the scan.
+    pub(super) fn key_of_all<'k>(
+        archives: &'k HashSet<String>,
+        settings: impl Iterator<Item = &'k str>,
+    ) -> String {
+        let mut all: Vec<&str> = archives.iter().map(String::as_str).collect();
+        all.sort_unstable();
+        all.extend(settings);
+        format!("{:016x}.json", xxh3_64(all.join("\0").as_bytes()))
+    }
+
+    /// Members of any archive, by their whole paths.
+    pub(super) fn get_of_all(&self, key: &str) -> Option<Vec<MemberRecord>> {
+        let file = fs::File::open(self.dir.as_ref()?.join(key)).ok()?;
+        serde_json::from_reader(BufReader::new(file)).ok()
+    }
+
+    pub(super) fn put_of_all(
+        &self,
+        key: &str,
+        members: &[MemberRecord],
+    ) -> Result<(), ControlledScanError> {
+        self.write(key, |writer| Ok(write_line(writer, &members)))
+    }
+
+    /// Writes a record whole or not at all.
+    fn write(
+        &self,
+        key: &str,
+        write: impl FnOnce(&mut BufWriter<&mut fs::File>) -> Result<bool, ControlledScanError>,
+    ) -> Result<(), ControlledScanError> {
+        let Some(dir) = &self.dir else {
+            return Ok(());
+        };
+        let Ok(mut partial) = tempfile::Builder::new()
+            .prefix(".moru-write-")
+            .rand_bytes(16)
+            .tempfile_in(dir)
+        else {
+            return Ok(());
+        };
+        let mut writer = BufWriter::new(partial.as_file_mut());
+        if !write(&mut writer)? || writer.flush().is_err() {
+            return Ok(());
         }
-        observer.check()?;
+        drop(writer);
         let _ = partial.persist(dir.join(key));
         Ok(())
     }

@@ -49,6 +49,7 @@ fn source(kind: Kind, lock: Lock) -> Source {
     Source {
         kind,
         version: Some("1.0".to_owned()),
+        pack: None,
         lock,
     }
 }
@@ -111,6 +112,7 @@ fn unchanged_rows_keep_their_translation_and_changed_or_new_rows_do_not() {
         [Taken {
             kind: Kind::Job,
             version: Some("1.0".to_owned()),
+            pack: None,
             rows: 2,
         }]
     );
@@ -227,10 +229,11 @@ fn sources_are_tried_in_order_and_a_later_one_fills_what_an_earlier_one_cannot()
         ],
         &[],
     );
-    let previous = decide(
-        &[source(Kind::Job, job), source(Kind::Site, site)],
-        std::slice::from_ref(&file),
-    );
+    let site = Source {
+        pack: Some("a-number".to_owned()),
+        ..source(Kind::Site, site)
+    };
+    let previous = decide(&[source(Kind::Job, job), site], std::slice::from_ref(&file));
     assert_eq!(
         kept(&previous, &file),
         entries(&[
@@ -243,6 +246,12 @@ fn sources_are_tried_in_order_and_a_later_one_fills_what_an_earlier_one_cannot()
     let rows: Vec<_> = previous.sources.iter().map(|s| (s.kind, s.rows)).collect();
     assert_eq!(rows, [(Kind::Job, 1), (Kind::Site, 3)]);
     assert_eq!(previous.row(JAR, "hit").unwrap().origin, Origin::Review);
+    // Whose a line is stays known after the job was kept.
+    let dir = tempfile::tempdir().unwrap();
+    previous.save(dir.path()).unwrap();
+    let previous = Previous::load(dir.path()).unwrap().unwrap();
+    let from = |key| previous.pack_of(JAR, key);
+    assert_eq!((from("stone"), from("hit")), (None, Some("a-number")));
 }
 
 /// A lock has a sign as one text, with its lines that say nothing.
@@ -377,19 +386,30 @@ fn the_decision_is_kept_with_the_job_and_read_back() {
 }
 
 #[test]
-fn a_job_that_goes_on_from_a_part_opens_in_the_moru_before_this_one_too() {
-    let part = lock("ko_kr", &[("stone", "Stone", "돌", Origin::Model)]);
+fn whatever_a_job_goes_on_from_it_opens_in_the_moru_before_this_one_too() {
+    let earlier = lock("ko_kr", &[("stone", "Stone", "돌", Origin::Model)]);
     let file = lane(JAR, &[("stone", "Stone")], &[]);
-    let previous = decide(&[source(Kind::Part, part)], &[file]);
     let dir = tempfile::tempdir().unwrap();
-    previous.save(dir.path()).unwrap();
-    // 2.2 knows no other words here. One it doesn't know keeps it from
-    // showing any line of the job.
-    let kept = fs::read_to_string(dir.path().join(FILE_NAME)).unwrap();
-    let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
-    let kind = kept["sources"][0]["kind"].as_str().unwrap();
-    assert!(["job", "site", "folder"].contains(&kind), "{kind}");
-    assert_eq!(Previous::load(dir.path()).unwrap(), Some(previous));
+    for (kind, told) in [
+        (Kind::Job, "job"),
+        (Kind::Part, "job"),
+        (Kind::Site, "site"),
+        (Kind::Shared, "site"),
+        (Kind::Folder, "folder"),
+    ] {
+        let from = Source {
+            pack: Some("a-number-on-moru-gg".to_owned()),
+            ..source(kind, earlier.clone())
+        };
+        let previous = decide(&[from], std::slice::from_ref(&file));
+        previous.save(dir.path()).unwrap();
+        // 2.2 knows no other words here. One it doesn't know keeps it from
+        // showing any line of the job.
+        let kept = fs::read_to_string(dir.path().join(FILE_NAME)).unwrap();
+        let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
+        assert_eq!(kept["sources"][0]["kind"], told);
+        assert_eq!(Previous::load(dir.path()).unwrap(), Some(previous));
+    }
 }
 
 #[test]

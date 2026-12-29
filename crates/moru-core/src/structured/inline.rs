@@ -55,6 +55,19 @@ fn unescape(text: &str) -> Cow<'_, str> {
     })
 }
 
+/// A row without these tags, as somebody reads it: a link is its words.
+#[cfg(feature = "native")]
+pub(crate) fn said(row: &str) -> Cow<'_, str> {
+    if !row.contains("<md-") {
+        return Cow::Borrowed(row);
+    }
+    Cow::Owned(restore(
+        row,
+        |out, prose| out.push_str(prose),
+        |out, words, _| out.push_str(words),
+    ))
+}
+
 /// A link in Markdown.
 pub(super) fn markdown(out: &mut String, words: &str, target: &str) {
     let _ = write!(out, "[{words}]({target})");

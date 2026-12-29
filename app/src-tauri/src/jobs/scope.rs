@@ -29,8 +29,38 @@ pub(crate) struct Scanned {
     pub(super) scan: Scan,
     pub(super) scope: Scope,
     pub(super) tone: Tone,
-    /// What an earlier version's translation keeps, over the whole pack.
+    /// What an earlier translation keeps, over the whole pack.
     pub(super) previous: Option<Previous>,
+    /// Nobody wants any of that kept.
+    pub(super) is_anew: bool,
+    /// The settings have it kept for a pack, as they stand now.
+    pub(super) reuses: bool,
+}
+
+impl Scanned {
+    /// Whether this is the pack or map there, in these languages.
+    pub(super) fn is_of(&self, source: MapSource<'_>, pair: &LangPair) -> bool {
+        self.folder == source.save && self.pack.as_deref() == source.pack && self.pair == *pair
+    }
+
+    /// What an earlier translation keeps of it, as somebody wants it. For a map
+    /// it is chosen each time, whatever the settings say.
+    pub(super) fn kept(&self) -> Option<&Previous> {
+        let is_wanted = !self.is_anew && (self.reuses || self.scan.map.is_some());
+        self.previous.as_ref().filter(|_| is_wanted)
+    }
+}
+
+/// Which lines of an earlier translation a new one takes over.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Keep {
+    /// All there are for a pack, and none for a map.
+    #[default]
+    Usual,
+    /// Those of this translation of the map on moru.gg.
+    OfMap(String),
+    /// None: all of it is translated anew.
+    Nothing,
 }
 
 /// The parts left out, for a person: files, and lines a run would translate.
@@ -59,7 +89,7 @@ pub struct ScopePreview {
     /// Lines to translate, those an earlier version keeps included.
     pub pending: usize,
     pub left_out: LeftView,
-    /// What an earlier version's translation keeps of them.
+    /// What an earlier translation keeps of them.
     pub previous: Option<PreviousPreview>,
     /// What translating the rest comes to with each preset.
     pub offers: Vec<super::quotes::Offer>,
@@ -180,6 +210,8 @@ impl Workbench {
             scope,
             tone: Tone::default(),
             previous: None,
+            is_anew: false,
+            reuses: self.settings().translation.reuse_previous,
         }
     }
 
@@ -242,7 +274,8 @@ impl Workbench {
         in_place: Option<bool>,
     ) -> Result<ScopePreview, String> {
         let tone = Tone::default();
-        self.scope_preview_in(source, target, scope, tone, shared, in_place)
+        let keep = shared.map_or(Keep::Usual, Keep::OfMap);
+        self.scope_preview_in(source, target, scope, tone, keep, in_place)
             .await
     }
 
@@ -254,13 +287,13 @@ impl Workbench {
         target: String,
         scope: Scope,
         tone: Tone,
-        shared: Option<String>,
+        keep: Keep,
         in_place: Option<bool>,
     ) -> Result<ScopePreview, String> {
         let pair = pair(source, target)?;
         let selection = self.selection()?;
-        let patch = match &shared {
-            Some(id) if selection.metadata.map => Some(self.map_patch(id).await?),
+        let patch = match &keep {
+            Keep::OfMap(id) if selection.metadata.map => Some(self.map_patch(id).await?),
             _ => None,
         };
         let this = self.clone();
@@ -270,6 +303,7 @@ impl Workbench {
             let scope = scope.normalized();
             scope::check_way(&scanned.scan.ways(Some(&scope)), scope.way)?;
             (scanned.scope, scanned.tone) = (scope, tone);
+            scanned.is_anew = keep == Keep::Nothing;
             scanned.scan.rescope(Some(&scanned.scope));
             if selection.metadata.map {
                 scanned.previous =
@@ -320,7 +354,7 @@ impl Workbench {
         let ways = self.way_views(scanned, &offers, in_place);
         let scan = &scanned.scan;
         let (files, entries, existing, pending) = scan.counts();
-        let previous = scanned.previous.as_ref();
+        let previous = scanned.kept();
         ScopePreview {
             scope: scanned.scope.clone(),
             files,
@@ -350,18 +384,16 @@ impl Workbench {
         source: MapSource<'_>,
         pair: &LangPair,
     ) -> Result<&'a mut Scanned, String> {
-        let fits = kept.as_ref().is_some_and(|scanned| {
-            scanned.folder == source.save
-                && scanned.pack.as_deref() == source.pack
-                && scanned.pair == *pair
-        });
-        if !fits {
+        if !(kept.as_ref()).is_some_and(|scanned| scanned.is_of(source, pair)) {
             let scan = self
                 .scan_current(source, pair, None, None, &|_| {})?
                 .expect("uninterrupted scan");
             *kept = Some(self.keep_scanned(source, pair.clone(), scan));
         }
-        Ok(kept.as_mut().expect("kept above"))
+        let scanned = kept.as_mut().expect("kept above");
+        // They may have been changed since, and the page is still open.
+        scanned.reuses = self.settings().translation.reuse_previous;
+        Ok(scanned)
     }
 
     /// What is left out of the kept scan of `folder`.

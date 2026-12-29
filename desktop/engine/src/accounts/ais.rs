@@ -62,13 +62,58 @@ pub(super) fn key_page(ai: &str) -> Option<&'static str> {
 /// All there are to translate with, as every page has them.
 pub(crate) fn ais(engine: &Engine) -> Vec<Ai> {
     let left = engine.settings.now().left_ais;
-    all(engine.ais(), engine.used_ai(), &left)
+    let mut shown: Vec<_> = all(engine.ais(), engine.used_ai(), &left)
         .into_iter()
         .map(|ai| Ai {
             model: engine.model_of(&ai.id),
             ..ai
         })
-        .collect()
+        .collect();
+    if let Some(settings) = engine.translator_settings() {
+        let models = [
+            &settings.translate_model,
+            &settings.terms_model,
+            &settings.pictures_model,
+            &settings.review_model,
+            &settings.review_merge_model,
+        ];
+        for model in models {
+            let Some((id, model)) = model.split_once('/') else {
+                continue;
+            };
+            if let Some(ai) = shown.iter_mut().find(|ai| ai.id == id) {
+                if ai.stands == Stands::Ready && !left.iter().any(|left| is_same(left, id)) {
+                    ai.stands = Stands::Connected;
+                }
+                continue;
+            }
+            let kind = if is_account(id) {
+                AiKind::Plan
+            } else if id == CUSTOM {
+                AiKind::Server
+            } else if matches!(
+                id,
+                "ollama" | "lm-studio" | "vllm" | "llama.cpp" | "litellm"
+            ) {
+                AiKind::Local
+            } else {
+                AiKind::Key
+            };
+            let found = engine.ais().iter().find(|ai| ai.provider == id);
+            shown.push(Ai {
+                id: id.to_owned().into(),
+                name: name(id),
+                maker: maker(id),
+                kind,
+                model: Some(model.to_owned().into()),
+                stands: found.map_or(Stands::Away, |ai| stands(ai, engine.used_ai(), &left)),
+                in_use: engine.used_ai() == Some(id),
+                takes_code: takes_code(id),
+                key_page: key_page(id).map(Into::into),
+            });
+        }
+    }
+    shown
 }
 
 pub(super) fn connecting(engine: &Engine) -> Option<Connecting> {
@@ -116,6 +161,7 @@ fn all(found: &[AiConnection], used: Option<&str>, left: &[String]) -> Vec<Ai> {
             stands: now.map_or(Stands::Away, |ai| stands(ai, used, left)),
             in_use: used == Some(id),
             takes_code: takes_code(id),
+            key_page: key_page(id).map(Into::into),
         }
     };
     // Both of these are the same subscription: what is in use goes first, then what works, then what asks for less.

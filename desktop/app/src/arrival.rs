@@ -78,7 +78,7 @@ pub fn tried() -> ! {
 }
 
 fn give_up(falls: Falls, why: &str) -> ! {
-    eprintln!("moru {} doesn't run here: {why}", env!("CARGO_PKG_VERSION"));
+    eprintln!("moru {} doesn't run here: {why}", moru_engine::this_moru());
     process::exit(falls as i32)
 }
 
@@ -91,7 +91,7 @@ impl Render for Trial {
                 Some(version) => format!("with Mangchi {version}"),
                 None => "without Mangchi".to_owned(),
             };
-            println!("moru {} runs here, {mangchi}", env!("CARGO_PKG_VERSION"));
+            println!("moru {} runs here, {mangchi}", moru_engine::this_moru());
             process::exit(0)
         });
         let ground = div().size_full().bg(cx.colors().bg);

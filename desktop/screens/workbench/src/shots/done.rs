@@ -30,6 +30,7 @@ const STATES: &[&str] = &[
     "done-unread",
     "done-older",
     "done-taken",
+    "done-unshared",
     // Maps, as they are drawn.
     "done-map",
     "done-map-undo",
@@ -60,6 +61,7 @@ const SHARING: &[&str] = &[
     "done-shared",
     "done-asking-joins",
     "done-asking-failed",
+    "done-asking-based",
     "done-shared-edited",
 ];
 

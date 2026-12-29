@@ -20,7 +20,7 @@ mod shown;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
@@ -28,9 +28,10 @@ use std::path::{Path, PathBuf};
 use moru_core::archive::Overlay;
 use moru_core::cause::cause;
 use moru_core::golden::validate_relative_path;
+use moru_core::handlers::{handler_for, is_picture};
 use moru_core::lock::{self, Lock};
 use moru_core::output::{OVERRIDES_DIRNAME, RESOURCEPACK_DIRNAME};
-use moru_core::world::Originals;
+use moru_core::world::{Originals, remembers};
 use moru_runtime::{ExportKind, ManualExportOptions};
 use moru_translate::job::now_ms;
 use moru_translate::review::{Review, Withheld, WithheldFile};
@@ -59,6 +60,7 @@ const NOTE: &str = "applied";
 pub(crate) const GATE: &str = ".instance-apply";
 const OPTIONS: &str = "options.txt";
 const PACKS: &str = "resourcepacks";
+const SAVES: &str = "saves";
 const MAX_FILES: usize = 100_000;
 /// Overrides are read whole before anything is written.
 const MAX_OVERRIDES: u64 = 512 * 1024 * 1024;
@@ -472,7 +474,9 @@ impl Workbench {
         if let Some(outcome) = refusal(game::state(&game_path), game_closed) {
             return Ok(outcome);
         }
+        let mut before = HashMap::new();
         if let Some(previous) = previous {
+            before = said_in(&root, &previous);
             revert(&root, &Store::of(job), &previous)?;
             forget(job, &notes)?;
         }
@@ -484,6 +488,8 @@ impl Workbench {
             moru_core::warn!("{}: the game has no options yet: {error}", job.record.id);
         }
         let mut plan = Plan::new(&root, game);
+        plan.saves = game_path.join(SAVES);
+        plan.before = before;
         if let Some(overrides) = overrides {
             plan.overrides(overrides, &rows)?;
         }
@@ -831,7 +837,7 @@ fn datapack_place(root: &Dir, game: &str) -> io::Result<(Datapack, Vec<String>)>
             ));
         }
     }
-    let saves = inside(game, "saves");
+    let saves = inside(game, SAVES);
     let mut worlds =
         at(root, &format!("{saves}/."), None, |saves, _| saves.names())?.unwrap_or_default();
     worlds.sort_unstable();
@@ -900,6 +906,30 @@ fn read_options(root: &Dir, game: &str) -> Option<String> {
         .flatten()
 }
 
+/// Whether only its mod knows what is in a file, and may keep in a world what
+/// is done of it by its words.
+fn is_a_mods(path: &str) -> bool {
+    handler_for(path).is_none() && !is_picture(path)
+}
+
+fn read_file(root: &Dir, path: &str) -> Option<Vec<u8>> {
+    let read = at(root, path, None, |dir, name| {
+        let mut bytes = Vec::new();
+        dir.read(name)?.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    });
+    read.ok().flatten()
+}
+
+/// What the files of a translation say now that only their mods know.
+fn said_in(root: &Dir, receipt: &Receipt) -> HashMap<String, Vec<u8>> {
+    let files = receipt.files.iter();
+    let files = files.filter(|file| file.role == Role::Override && is_a_mods(&file.path));
+    files
+        .filter_map(|file| Some((file.path.clone(), read_file(root, &file.path)?)))
+        .collect()
+}
+
 /// How many translated rows each file has. Of what others exported nobody
 /// knows.
 struct Rows(Option<Lock>);
@@ -955,6 +985,10 @@ struct Plan<'a> {
     datapack: Option<Datapack>,
     /// It comes from somebody else's archives.
     is_shared: bool,
+    /// Where the worlds are, which may know a file by its words.
+    saves: PathBuf,
+    /// What such files said while the translation before was in: [`said_in`].
+    before: HashMap<String, Vec<u8>>,
 }
 
 impl<'a> Plan<'a> {
@@ -970,6 +1004,8 @@ impl<'a> Plan<'a> {
             dirs: Vec::new(),
             datapack: None,
             is_shared: false,
+            saves: PathBuf::new(),
+            before: HashMap::new(),
         }
     }
 
@@ -1048,6 +1084,24 @@ impl<'a> Plan<'a> {
         Ok(None)
     }
 
+    /// `bytes` for the file at `path`, unless a world knows by its words what
+    /// is done of it. Then what the translation before said there stays, and
+    /// nothing goes over the pack's own file.
+    fn unless_known(&mut self, path: &str, bytes: Vec<u8>) -> Option<Vec<u8>> {
+        if !is_a_mods(path) {
+            return Some(bytes);
+        }
+        let ours = self.before.remove(path);
+        let is_ours = ours.is_some();
+        let Some(there) = ours.or_else(|| read_file(self.root, path)) else {
+            return Some(bytes);
+        };
+        match remembers(&self.saves, &there, &bytes) {
+            true => is_ours.then_some(there),
+            false => Some(bytes),
+        }
+    }
+
     /// Every file in the overrides archive, read and checked before anything is written.
     fn overrides(&mut self, archive: &Path, rows: &Rows) -> Result<(), String> {
         let mut zip = zip::ZipArchive::new(BufReader::new(File::open(archive).map_err(detail)?))
@@ -1106,7 +1160,15 @@ impl<'a> Plan<'a> {
                 }
                 continue;
             }
-            self.add(file(name, bytes, rows));
+            match self.unless_known(&name, bytes) {
+                Some(bytes) => {
+                    self.add(file(name, bytes, rows));
+                }
+                None => {
+                    let reason = "a world knows by its words what is done of it";
+                    self.leave_out(file(name, Vec::new(), rows), reason.into());
+                }
+            }
         }
         if datapack.is_empty() {
             return Ok(());

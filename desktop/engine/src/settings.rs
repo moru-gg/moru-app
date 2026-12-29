@@ -1,6 +1,9 @@
 //! What is remembered of the person's ways from one time to the next, in a file beside the packs.
 
+mod advanced;
+pub(crate) use advanced::{Advanced, work as role_work};
 mod folder;
+mod inherited;
 mod javas;
 mod screen;
 mod trash;
@@ -57,6 +60,8 @@ pub struct Settings {
     pub details_downloads: bool,
     /// Folders with packs of other launchers that aren't where they usually are.
     pub folders: Vec<PathBuf>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    inherited_folders: bool,
     /// What moru may take of the network.
     pub limits: Limits,
     /// The packs have gone to another folder, and nobody has been told that they are there.
@@ -110,7 +115,7 @@ impl Kept {
         let file = root.join(FILE);
         let read = fs::read(&file).map(|text| serde_json::from_slice(&text));
         let is_new = read.is_err();
-        let now = match read {
+        let mut now = match read {
             Ok(Ok(settings)) => settings,
             Ok(Err(error)) => {
                 log::warn!("{}: {error}", file.display());
@@ -118,6 +123,19 @@ impl Kept {
             }
             Err(_) => Settings::default(),
         };
+        if !now.inherited_folders {
+            let moved = moru_launcher::Launcher::moved_from(root);
+            let data = crate::workbench::data_folder(root, &moved);
+            match inherited::folders(&data, &mut now) {
+                Ok(true) => {
+                    if let Err(error) = write(&file, &now) {
+                        log::warn!("the inherited launcher folders could not be kept: {error}");
+                    }
+                }
+                Ok(false) => {}
+                Err(error) => log::warn!("the earlier launcher folders could not be read: {error}"),
+            }
+        }
         Self(Arc::new(Inner {
             file,
             is_new,
@@ -133,6 +151,10 @@ impl Kept {
 
     pub fn now(&self) -> Settings {
         hold(&self.0.now).clone()
+    }
+
+    pub(crate) fn with<T>(&self, read: impl FnOnce(&Settings) -> T) -> T {
+        read(&hold(&self.0.now))
     }
 
     /// Changes them, and has that written when it is something new.

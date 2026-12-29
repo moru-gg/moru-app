@@ -11,7 +11,7 @@ use crate::handlers::{Handler, handler_for, is_picture};
 use crate::jar::code_text;
 use crate::language_folder::is_from_jar;
 use crate::output::{FileOutput, Route, below_assets, route_for};
-use crate::structured::{datapack, menu};
+use crate::structured::{datapack, menu, other};
 
 /// What a row of a scan is to somebody who plays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -254,12 +254,13 @@ impl Kind {
 /// pack or in the overrides. `None` when only the mod shows it.
 pub fn without(path: &str, key: &str) -> Option<Route> {
     // The game never asks for a line that is in the code of a mod, or that the
-    // mod reads itself.
-    let is_code = code_text::is_key(key) || is_from_jar(key);
-    // Nobody writes into a file whose format nobody knows.
-    let is_known = is_picture(path) || handler_for(path).is_some();
-    let route = route_for(path);
-    let is_one = is_known && !is_code && matches!(route, Route::ResourcePack | Route::Override);
+    // mod reads itself. And nobody writes into what it knows something by.
+    let is_code = code_text::is_key(key) || is_from_jar(key) || datapack::is_of_goal(path, key);
+    let route = match other::is_written(path, key) {
+        true => Route::Override,
+        false => route_for(path),
+    };
+    let is_one = !is_code && matches!(route, Route::ResourcePack | Route::Override);
     is_one.then_some(route)
 }
 

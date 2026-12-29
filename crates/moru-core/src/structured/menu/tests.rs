@@ -1,4 +1,4 @@
-use super::{Entries, accepts, extract, pack_relative};
+use super::{Entries, accepts, extract, files_shown, pack_relative};
 use crate::handlers::Handler;
 
 const V2_PATH: &str = "config/fancymenu/customization/legacy.txt";
@@ -470,6 +470,15 @@ fn yellow_lines_go_by_what_they_say() {
     );
     let two = edits(&[(key, "잠시 쉬었다\n가게")]);
     assert!(apply(path, original.as_bytes(), &two).is_err());
+}
+
+#[test]
+fn a_layout_names_the_files_it_shows() {
+    let layout = "type = fancymenu_layout\nelement {\n  source = {\"placeholder\":\"randomtext\",\"values\":{\"path\":\"/config/Lamps/tips.txt\",\"interval\":\"10\"}}\n  element_type = text_v2\n}\nelement {\n  source = [source:local]/config/lamps/story.md\n  source_mode = resource\n  element_type = text_v2\n}\nelement {\n  source = Read config/lamps/more.txt first\n  [executable_action_instance:1][action_type:openfile] = config/lamps/open.txt\n  element_type = text_v2\n}\n";
+    assert_eq!(
+        files_shown(V3_PATH, layout.as_bytes()),
+        ["config/lamps/tips.txt", "config/lamps/story.md"]
+    );
 }
 
 #[test]

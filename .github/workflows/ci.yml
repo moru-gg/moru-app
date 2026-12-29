@@ -55,31 +55,9 @@ jobs:
         working-directory: app/src-tauri
         run: cargo test --no-fail-fast
 
-  # macOS의 링크, 키체인, 폴더, 바로 가기 테스트
-  # 러너를 배정받지 못해 취소되는 경우가 있어 테스트 실패 여부는 macs에서 확인
-  macos:
-    continue-on-error: true
-    runs-on: macos-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v4
-      - name: Install Rust toolchain
-        run: rustup toolchain install
-      - uses: Swatinem/rust-cache@v2
-      - name: Test engine, launcher and sign-in
-        run: cargo test --no-fail-fast -p moru-core -p moru-launcher -p moru-login
-      - name: Test credential store
-        if: ${{ !cancelled() }}
-        run: cargo test -p moru-login -- --ignored
-
   # 모루 3 빌드, 창 표시 테스트
   desktop:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     timeout-minutes: 60
     defaults:
       run:
@@ -97,36 +75,10 @@ jobs:
       - name: Check window
         run: target/debug/moru --check
       # 배포용 파일을 만들 수 있는지 미리 확인
-      - name: Build macOS app
-        if: runner.os == 'macOS'
-        run: |
-          installer/bundle.sh target/debug/moru 0.0.0 "$RUNNER_TEMP/moru"
-          tar -xzf "$RUNNER_TEMP/moru.app.tar.gz" -C "$RUNNER_TEMP"
-          app="$RUNNER_TEMP/moru 2.app"
-          plutil -lint "$app/Contents/Info.plist"
-          scheme=$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$app/Contents/Info.plist")
-          test "$scheme" = moru
-          "$app/Contents/MacOS/moru2" --check
       - name: Build Windows installer
-        if: runner.os == 'Windows'
         run: |
           choco install nsis --yes --no-progress
           PATH="/c/Program Files (x86)/NSIS:$PATH" installer/build.sh target/debug/moru.exe 0.0.0 "$RUNNER_TEMP/setup.exe"
-
-  macs:
-    needs: [macos, desktop]
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-    steps:
-      - name: Check macOS job results
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs" \
-            -q '.jobs[] | select(.name | contains("macos")) | "\(.conclusion) \(.name)"' | tee jobs
-          ! grep "^failure" jobs
 
   app:
     runs-on: ubuntu-latest

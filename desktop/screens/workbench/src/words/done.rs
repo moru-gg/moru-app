@@ -302,6 +302,9 @@ pub const UNDER_THIS_NAME: Word = Word(
     "moru.gg에 {name} 이름으로 올라가요",
     "Your name on moru.gg will be {name}",
 );
+/// As it is called on the page there.
+pub const NOTE: Word = Word("업로더 기록", "Uploader’s notes");
+pub const NO_NOTE: Word = Word("없음", "None");
 pub const SIGN_IN_DISCORD: Word = Word("Discord로 로그인", "Sign in with Discord");
 pub const SIGN_OUT: Word = Word("로그아웃", "Sign out");
 pub const SIGNS_IN: Word = Word(
@@ -333,6 +336,10 @@ pub const NOT_THERE_YET: Word = Word(
 pub const ONLY_HERE_YET: Word = Word(
     "번역은 이 컴퓨터에 있고 아직 moru.gg에는 올라가지 않았어요",
     "The translation is on this computer, but not yet on moru.gg",
+);
+pub const NOT_SHARED: Word = Word(
+    "아직 moru.gg에 올리지 않았어요",
+    "The translation isn’t on moru.gg yet",
 );
 pub const SKIP_SHARING: Word = Word("이번에는 올리지 않기", "Skip this upload");
 pub const IS_SHARED: Word = Word(

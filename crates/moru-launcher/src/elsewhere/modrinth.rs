@@ -28,6 +28,13 @@ const OLD: &str = "SELECT path, name, icon_path, last_played,
 
 /// None when there is no app in `root`.
 pub(super) fn packs(root: &Path) -> Result<Vec<Theirs>, Error> {
+    // Earlier moru versions kept the profiles folder, not the app folder.
+    let root = root
+        .file_name()
+        .filter(|name| name.eq_ignore_ascii_case("profiles"))
+        .and_then(|_| root.parent())
+        .filter(|parent| parent.join(DATABASE).is_file())
+        .unwrap_or(root);
     let path = root.join(DATABASE);
     if !path.is_file() {
         return Ok(Vec::new());

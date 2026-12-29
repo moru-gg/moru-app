@@ -149,15 +149,7 @@ pub(super) fn line(
             .gap(px(5.))
             .aria_expanded(is_open)
     });
-    Some(
-        div()
-            .flex()
-            .items_center()
-            .justify_between()
-            .gap(px(16.))
-            .child(super::rest(words, above, cx).min_w_0())
-            .children(toggle.map(|toggle| div().flex_none().mt(px(above)).child(toggle))),
-    )
+    Some(super::rest_with(words, toggle, window, cx))
 }
 
 /// All that can be done, each at its price.

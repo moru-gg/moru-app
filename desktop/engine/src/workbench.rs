@@ -41,7 +41,7 @@ use translator::{
 
 use crate::{Ask, Changed, Engine, Shows, connect, play::now};
 pub(crate) use ais::{Connecting, Step, is_same, takes_code};
-pub(crate) use say::{ai as ai_name, is_account};
+pub(crate) use say::{ai as ai_name, is_account, model as model_name};
 
 use finished::Finished;
 use heard::{Heard, Kept};
@@ -675,6 +675,7 @@ impl Engine {
             }
             (Act::Detach(id), _) => self.take_out(&id, cx),
             (Act::Read(id), _) => self.come_to_lines(page, &id, cx),
+            (Act::ReconnectModel(model), _) => self.reconnect_model(model.to_string(), cx),
             (act, Some(job)) => self.act_on_job(page, &job, act, cx),
             (act, None) => self.act_on_look(page, act, cx),
         }
@@ -706,6 +707,7 @@ impl Engine {
             Act::ReviewAll => self.review_all(id, cx),
             Act::ReadPictures => self.read_pictures(id, cx),
             Act::Share => self.take_step(id, translator::FinishStep::Share, false, cx),
+            Act::ShareWith(note) => self.share_with(id, &note, cx),
             Act::Name(name) => self.name_job(id, &name, cx),
             Act::OpenSite => self.open_site(id, cx),
             Act::SkipSharing => self.skip_sharing(id, cx),
@@ -762,6 +764,7 @@ impl Engine {
             | Act::PriceScope(_)
             | Act::PriceAis
             | Act::UseAi(_)
+            | Act::ReconnectModel(_)
             | Act::SetTone(..)
             | Act::Begin(_)
             | Act::Watch => {}

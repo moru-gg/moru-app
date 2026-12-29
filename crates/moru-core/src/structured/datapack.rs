@@ -137,6 +137,25 @@ fn is_in_dialog(kind: FileKind, key: &str) -> bool {
     }
 }
 
+/// Before the name of a criterion in the key of its row.
+const GOAL: &str = "criteria.";
+
+/// Whether the name of a criterion is for people to read: some mods list them
+/// as what is left to do. A program makes `has_item` and
+/// `has_TagKey[minecraft:item / c:ingots]`.
+pub(crate) fn is_goal(name: &str) -> bool {
+    let has = |of: fn(char) -> bool| name.chars().any(of);
+    let is_foreign = |c: char| c.is_alphabetic() && !c.is_ascii();
+    !name.contains(['_', ':', '[', ']'])
+        && (has(is_foreign) || has(char::is_whitespace) && has(char::is_uppercase))
+}
+
+/// Whether the row is the name of a criterion. The game keeps what a player
+/// has done by these names, so nobody writes into them.
+pub(crate) fn is_of_goal(path: &str, key: &str) -> bool {
+    key.starts_with(GOAL) && file_kind(path) == Some(FileKind::Advancement)
+}
+
 /// Whether it is the file of a single mod, with names a modpack gives.
 #[cfg(feature = "native")]
 pub(crate) fn has_names(path: &str) -> bool {
@@ -278,7 +297,9 @@ pub(super) fn apply(path: &str, bytes: &[u8], picks: &mut Picks<'_>) -> Result<V
         copied: 0,
     };
     walk(path, source, |key, text, value, map| {
-        if let Some(target) = picks.take(key, text) {
+        if !is_of_goal(path, key)
+            && let Some(target) = picks.take(key, text)
+        {
             patch.replace(value, map, target);
         }
     })?;
@@ -316,7 +337,8 @@ fn walk(
         }),
         Some(FileKind::Advancement) => {
             let root = value::parse_advancement(input, base)?;
-            if let [Some(display)] = root.fields(["display"])? {
+            let [display, criteria] = root.fields(["display", "criteria"])?;
+            if let Some(display) = display {
                 let [title, description] = display.fields(["title", "description"])?;
                 let mut fields = [("description", description), ("title", title)];
                 fields.sort_unstable_by_key(|(_, value)| {
@@ -331,6 +353,15 @@ fn walk(
                         )?;
                     }
                 }
+            }
+            if let Some(criteria) = criteria {
+                criteria.members(|name, value| {
+                    if is_goal(&name) {
+                        let key = format!("{GOAL}{name}");
+                        (walk.emit)(&key, &name, value, SourceMap::Direct(0));
+                    }
+                    Ok(())
+                })?;
             }
             Ok(())
         }

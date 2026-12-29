@@ -1,5 +1,8 @@
 //! What the screen wants to know, and what can be asked for on it.
 
+mod advanced;
+pub use advanced::{Advanced, Assignment, Billing, Model, Role, Tune, Tuning};
+
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::SharedString;
@@ -23,6 +26,7 @@ pub struct Settings {
     pub shows_all: bool,
     /// None as long as what translates isn't there.
     pub translating: Option<Translating>,
+    pub advanced: Advanced,
     pub files: Files,
     pub program: Program,
 }
@@ -167,6 +171,10 @@ pub struct Translating {
     pub shares: bool,
     /// Under the name of somebody who can take it back.
     pub is_named: bool,
+    pub share_mods: bool,
+    pub propose_terms: bool,
+    pub report_errors: bool,
+    pub report_untranslatable: bool,
     /// The ids of mods that new translations leave out.
     pub skips: Arc<[SharedString]>,
 }
@@ -215,6 +223,7 @@ pub enum Care {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Files {
+    pub translations: Option<SharedString>,
     /// Where the packs are.
     pub folder: SharedString,
     /// None as long as nobody has counted.
@@ -357,6 +366,7 @@ pub struct Moving {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Program {
     pub version: SharedString,
+    pub notifies: Option<bool>,
     /// Where it writes down what goes wrong. Nothing as long as there is no such file.
     pub logs: SharedString,
     /// One that is here and can take this one's place.
@@ -399,11 +409,24 @@ pub enum Act {
     PutIn(bool),
     GoOn(bool),
     Share(bool),
+    ShareMods(bool),
+    ProposeTerms(bool),
+    ReportErrors(bool),
+    ReportUntranslatable(bool),
+    LookAdvanced,
+    ReconnectModel(SharedString),
+    SetRole(Role, Option<SharedString>),
+    SetRoleEffort(Role, Option<SharedString>),
+    SetFallbacks(Role, Vec<SharedString>),
+    ResetRoles,
+    Tune(Tune),
+    ResetTuning,
     /// New translations leave this mod out, or don't any more.
     Skip(SharedString),
     SkipNoMore(SharedString),
 
     OpenFolder,
+    OpenTranslations,
     /// One of another launcher's.
     OpenThere(SharedString),
     /// Where moru writes down what it does.
@@ -421,6 +444,7 @@ pub enum Act {
     SetAtOnce(Option<u32>),
 
     SetLanguage(Language),
+    Notify(bool),
     Renew,
 }
 
@@ -442,6 +466,17 @@ impl Act {
             | Self::PutIn(_)
             | Self::GoOn(_)
             | Self::Share(_)
+            | Self::SetRole(..)
+            | Self::SetRoleEffort(..)
+            | Self::SetFallbacks(..)
+            | Self::ResetRoles
+            | Self::Tune(_)
+            | Self::ResetTuning
+            | Self::ShareMods(_)
+            | Self::ProposeTerms(_)
+            | Self::ReportErrors(_)
+            | Self::ReportUntranslatable(_)
+            | Self::Notify(_)
             | Self::Skip(_)
             | Self::SkipNoMore(_)
             | Self::ForgetFolder(_)
@@ -452,6 +487,8 @@ impl Act {
             | Self::SetLanguage(_)
             | Self::Start(_)
             | Self::Look(_)
+            | Self::LookAdvanced
+            | Self::ReconnectModel(_)
             | Self::ShowAll(_)
             | Self::PointOutJava(_)
             | Self::LookForJavas
@@ -460,6 +497,7 @@ impl Act {
             | Self::StopGettingJava(_)
             | Self::RemoveJava(_)
             | Self::OpenFolder
+            | Self::OpenTranslations
             | Self::OpenThere(_)
             | Self::OpenLogs
             | Self::MoveFolder(_)

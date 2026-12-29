@@ -180,6 +180,43 @@ struct MoruLoader {
     version: String,
 }
 
+/// moru.gg knows packs by the numbers CurseForge gives them. These are the
+/// same packs on other sites, version for version.
+const ELSEWHERE: &[(&str, &str, u32)] = &[
+    ("modrinth", "EGs3lC8D", 466_901),
+    ("modrinth", "Jkb29YJU", 1_210_677),
+    ("modrinth", "FpghCeHO", 1_093_382),
+    ("modrinth", "cgxCkrbh", 1_495_800),
+    ("modrinth", "Czpd74HA", 1_707_590),
+    ("modrinth", "MQkboJhx", 1_010_000),
+    ("modrinth", "1KVo5zza", 396_246),
+    ("modrinth", "75i7psUQ", 846_613),
+    ("modrinth", "Jt84UiCF", 827_597),
+    ("modrinth", "e0oMrxjp", 1_365_629),
+    ("modrinth", "jllZmspO", 1_090_118),
+    ("modrinth", "86xMRUzP", 1_335_955),
+    ("modrinth", "Y5UhUxAD", 1_318_843),
+    ("ftb", "100", 1_091_305),
+    ("ftb", "117", 1_091_253),
+    ("ftb", "120", 1_091_234),
+    ("ftb", "125", 1_131_931),
+    ("ftb", "127", 1_585_530),
+    ("ftb", "128", 1_198_207),
+    ("ftb", "129", 1_294_237),
+    ("ftb", "130", 1_373_378),
+    ("ftb", "134", 1_611_302),
+    ("ftb", "135", 1_731_757),
+    ("ftb", "136", 1_858_876),
+];
+
+/// The number CurseForge has for the pack that `site` has under `project`,
+/// where that is known.
+pub fn number_elsewhere(site: &str, project: &str) -> Option<u32> {
+    let mut same = ELSEWHERE.iter();
+    let same = same.find(|(known, id, _)| *known == site && *id == project);
+    same.map(|(.., number)| *number)
+}
+
 /// The version of a pack that a site has.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -218,9 +255,12 @@ fn moru_instance(root: &Path) -> Option<PackIdentity> {
         if source.site == "modrinth" && source.project.is_some() {
             pack.modrinth_name = label(&source.name, NAME_UNITS);
         }
+        let project = source.project.as_deref();
         if source.site == "curseforge" {
-            pack.curseforge_id = source.project.as_deref().and_then(positive);
+            pack.curseforge_id = project.and_then(positive);
             pack.curseforge_file_id = source.version.as_deref().and_then(positive);
+        } else {
+            pack.curseforge_id = project.and_then(|id| number_elsewhere(&source.site, id));
         }
     }
     Some(pack)
@@ -600,7 +640,7 @@ mod tests {
         );
         assert_eq!(identity.modrinth_name, None);
         write(
-            json!({"site": "modrinth", "project": "1KVo5zza", "version": "9i5oDZWz",
+            json!({"site": "modrinth", "project": "9i5oDZWz", "version": "1KVo5zza",
             "name": "Fabulously Optimized", "versionName": "v6.4.0"}),
         );
         let identity = pack(&game);
@@ -609,6 +649,19 @@ mod tests {
             (identity.modrinth_name.as_deref(), identity.curseforge_id),
             (Some("Fabulously Optimized"), None)
         );
+        // Some are known to be the same as one on CurseForge.
+        for (site, project, number) in [
+            ("modrinth", "EGs3lC8D", Some(466_901)),
+            ("ftb", "130", Some(1_373_378)),
+            ("ftb", "7", None),
+            ("modrinth", "130", None),
+        ] {
+            write(json!({"site": site, "project": project, "version": "4",
+                "name": "Any", "versionName": "v4.3.0"}));
+            let identity = pack(&game);
+            let numbers = (identity.curseforge_id, identity.curseforge_file_id);
+            assert_eq!(numbers, (number, None), "{site} {project}");
+        }
         // One of a person's own has no version, and no site knows it.
         write(serde_json::Value::Null);
         let identity = pack(&game);

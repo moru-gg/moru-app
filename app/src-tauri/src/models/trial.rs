@@ -88,6 +88,18 @@ impl Workbench {
         key: String,
         model: String,
     ) -> Result<Settings, String> {
+        self.reconnect_server(url, key, model.clone()).await?;
+        self.save_settings(self.settings_on(CUSTOM, format!("{CUSTOM}/{}", model.trim())))
+            .await
+    }
+
+    /// Checks and restores the server without replacing a role's model.
+    pub async fn reconnect_server(
+        &self,
+        url: String,
+        key: String,
+        model: String,
+    ) -> Result<(), String> {
         let base = self.reachable(custom_base(&url)?)?;
         let is_same = self.settings().custom_server == base.as_str().trim_end_matches('/');
         let (typed, saved) = (key.trim(), self.custom_key().await?);
@@ -105,9 +117,7 @@ impl Workbench {
                 "model-unknown: This server has no model called {model}."
             ));
         }
-        self.set_custom_server(url, saves).await?;
-        self.save_settings(self.settings_on(CUSTOM, format!("{CUSTOM}/{model}")))
-            .await
+        self.set_custom_server(url, saves).await.map(drop)
     }
 
     /// New translations have no AI until one is chosen.

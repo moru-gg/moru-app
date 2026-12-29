@@ -10,6 +10,8 @@ use indexmap::IndexMap;
 
 #[cfg(feature = "native")]
 use super::kubejs;
+#[cfg(feature = "native")]
+use super::other;
 use super::{datapack, emphasis, ftb, menu, narrative};
 use crate::handlers::{self, Handler};
 use crate::lines;
@@ -23,7 +25,9 @@ pub struct RowRule(Option<Handler>);
 impl RowRule {
     /// The rule of the file at `path`. A lang file takes any text.
     pub fn of(path: &str) -> Self {
-        RowRule(handlers::handler_for(path).filter(|&handler| handler != Handler::Language))
+        let handler = handlers::handler_for(path);
+        let handler = handler.or((!handlers::is_picture(path)).then_some(Handler::Other));
+        RowRule(handler.filter(|&handler| handler != Handler::Language))
     }
 
     /// Whether the file may refuse anything at all.
@@ -221,8 +225,12 @@ fn refusals(handler: Handler, path: &str, key: &str, source: &str, target: &str)
             let refusal = crate::world::refusal(path, key, source, target);
             reasons.0.extend(refusal.map(|why| why.to_string()));
         }
+        #[cfg(feature = "native")]
+        Handler::Other if other::is_written(path, key) => {
+            other::check(source, target, &mut reasons);
+        }
         // A page is rebuilt from the tags that came back, whatever they are.
-        Handler::Guide | Handler::Language => {}
+        Handler::Guide | Handler::Language | Handler::Other => {}
         _ => narrative::check(handler, key, source, target, &mut reasons),
     }
     reasons.0

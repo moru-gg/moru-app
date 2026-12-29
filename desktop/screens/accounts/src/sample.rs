@@ -150,6 +150,13 @@ impl Source for Sample {
                     }
                 }
             }
+            Act::GiveRoleKey(id, _) => {
+                accounts.connecting = None;
+                if let Some(ai) = accounts.ais.iter_mut().find(|ai| ai.id == id) {
+                    ai.stands = Stands::Connected;
+                }
+            }
+            Act::OpenedRole(_) => accounts.reconnect = None,
             Act::CancelConnecting => accounts.connecting = None,
             Act::Disconnect(id) => {
                 if let Some(ai) = accounts.ais.iter_mut().find(|ai| ai.id == id) {

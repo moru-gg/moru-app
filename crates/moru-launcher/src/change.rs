@@ -1051,7 +1051,7 @@ impl Launcher {
                 let mut others = mods.iter().filter(|other| other.path != one.path);
                 others.any(|other| other.is_on && is_same(one, other))
                     || known.get(&one.path).map_or_else(
-                        || !may_run(&game.join(&one.path), &now.game, loader),
+                        || !may_run(&game.join(&one.path), &now),
                         |known| !known.runs_in(&now.game, loader),
                     )
             });
@@ -1156,11 +1156,14 @@ fn backed_up(change: Change) -> Vec<(String, PathBuf)> {
 }
 
 /// Whether nothing in a mod's file says that it does not run.
-fn may_run(path: &std::path::Path, game: &str, loader: Option<crate::LoaderKind>) -> bool {
-    let Some(info) = crate::ModInfo::read(path) else {
+fn may_run(path: &std::path::Path, version: &Version) -> bool {
+    let Some(info) = crate::ModInfo::read(path, version) else {
         return true;
     };
-    let runs = loader.map_or_else(Vec::new, |loader| crate::catalog::runs_with(loader, game));
+    let Version { game, loader } = version;
+    let runs = loader.as_ref().map_or_else(Vec::new, |loader| {
+        crate::catalog::runs_with(loader.kind, game)
+    });
     let has_loader = info.loaders.is_empty()
         || runs.is_empty()
         || info.loaders.iter().any(|kind| runs.contains(kind));

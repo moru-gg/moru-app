@@ -160,8 +160,41 @@ impl Settings {
             ),
             shares(now, cx),
         ];
+        let reports = vec![
+            turn(
+                "share-mods",
+                (words::SHARE_MODS, words::WHEN_SIGNED_IN),
+                now.share_mods,
+                Act::ShareMods,
+                cx,
+            ),
+            turn(
+                "propose-terms",
+                (words::PROPOSE_TERMS, words::WHEN_PUBLIC),
+                now.propose_terms,
+                Act::ProposeTerms,
+                cx,
+            ),
+            turn(
+                "report-errors",
+                (words::REPORT_ERRORS, words::REPORT_SCOPE),
+                now.report_errors,
+                Act::ReportErrors,
+                cx,
+            ),
+            turn(
+                "report-untranslatable",
+                (words::REPORT_UNTRANSLATABLE, words::REPORT_SCOPE),
+                now.report_untranslatable,
+                Act::ReportUntranslatable,
+                cx,
+            ),
+        ];
         part.child(settings(how))
+            .child(settings(vec![self.advanced_entry(cx)]))
             .child(settings(by_itself))
+            .child(text(words::SHARING_REPORTS.say(cx)).style(Type::of(17., 650, 24.)))
+            .child(settings(reports))
             .child(settings(vec![self.skips(now, window, cx)]))
     }
 

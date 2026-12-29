@@ -5,7 +5,7 @@ use moru_frame::{
     AmongSettings, Language, say_it_is_kept,
     words::{self as common, language},
 };
-use moru_ui::{Colors as _, Icon, Tone, Type, one_of, set_tone, setting, settings, text};
+use moru_ui::{Colors as _, Icon, Tone, Type, one_of, set_tone, setting, settings, text, toggle};
 
 use crate::{
     Cx, Settings, ask,
@@ -45,6 +45,19 @@ impl Settings {
                 .control(one_of("tone", tones, cx.tone(), shine, cx)),
         ];
         let program = &known.program;
+        let notifications = setting(words::NOTIFY.say(cx));
+        let notifications = match program.notifies {
+            Some(on) => {
+                let toggle = toggle("notifications", words::NOTIFY.say(cx), on)
+                    .says(if on { words::ON } else { words::OFF }.say(cx));
+                notifications.control(if known.advanced.saving {
+                    toggle.still()
+                } else {
+                    toggle.on_click(ask(Act::Notify(!on), cx))
+                })
+            }
+            None => notifications.control(text("…").style(Type::SMALL).color(cx.colors().fg_muted)),
+        };
         let version = setting(words::VERSION.say(cx)).what_for(program.version.clone());
         let version = match &program.newest {
             Some(_) if program.is_renewing => version.control(
@@ -73,6 +86,7 @@ impl Settings {
         });
         self.part(common::GENERAL.say(cx), words::AT_ONCE_KEPT.say(cx))
             .child(settings(looks))
+            .child(settings(vec![notifications]))
             .child(settings([version].into_iter().chain(logs).collect()))
     }
 }

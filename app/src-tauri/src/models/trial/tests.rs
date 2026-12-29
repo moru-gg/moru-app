@@ -85,6 +85,38 @@ async fn a_server_takes_over_once_it_has_the_model() {
     assert_eq!((&*none.ai, &*none.translate_model), ("", ""));
 }
 
+#[tokio::test]
+async fn reconnecting_a_roles_server_keeps_the_translator_and_every_role_choice() {
+    let server = Fake::start(|_| Reply::json(200, json!({"data": [{"id": "reader"}]}))).await;
+    let dir = tempfile::tempdir().unwrap();
+    let wb = workbench(dir.path());
+    wb.change_settings(|settings| {
+        settings.ai = "openai-codex".into();
+        settings.translate_model = "ollama/translator".into();
+        settings.terms_model = "custom/reader".into();
+        settings.pictures_model = "ollama/pictures".into();
+        settings
+            .role_efforts
+            .insert(moru_translate::budget::Role::Terms, None);
+    })
+    .unwrap();
+    let before = wb.settings();
+    wb.reconnect_server(
+        format!("{}/v1", server.origin),
+        String::new(),
+        "reader".into(),
+    )
+    .await
+    .unwrap();
+    let saved = wb.settings();
+    assert_eq!(saved.ai, before.ai);
+    assert_eq!(saved.translate_model, before.translate_model);
+    assert_eq!(saved.terms_model, before.terms_model);
+    assert_eq!(saved.pictures_model, before.pictures_model);
+    assert_eq!(saved.role_efforts, before.role_efforts);
+    assert_eq!(saved.custom_server, format!("{}/v1", server.origin));
+}
+
 fn workbench(root: &std::path::Path) -> Workbench {
     Workbench::new(
         root.join("data"),

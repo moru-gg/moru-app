@@ -1,11 +1,11 @@
-//! Where a job's previous-version translation comes from
+//! Where the lines come from that a job doesn't translate again
 //! ([`moru_translate::previous`]), tried in this order: a finished job of
 //! this app for another version of the pack, or for a part of this one, the
-//! newest moru.gg translation of an older version, and, when neither has a
-//! lock, an older version's folder with its translation installed — how v1
-//! compared old and new.
+//! translation on moru.gg that comes nearest to this version, and, when
+//! neither has a lock, an older version's folder with its translation
+//! installed — how v1 compared old and new.
 
-use std::cmp::Reverse;
+use std::cmp::{Ordering, Reverse};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -23,8 +23,9 @@ use serde::Serialize;
 use tokio::runtime::Handle;
 
 use super::{Scan, ScopePreview};
-use crate::existing::{release, same_release};
+use crate::existing::{MadeFor, order, same_release};
 use crate::locations::identity::{PackIdentity, pack_identity, version};
+use crate::taken::taken;
 use crate::{InstanceMetadata, Workbench, blocking, canonical_dir, path_text, safe_id};
 
 #[cfg(test)]
@@ -44,6 +45,14 @@ pub(super) struct Asking<'a> {
     pub(super) job: Option<&'a str>,
     /// What the new translation leaves out.
     pub(super) scope: &'a Scope,
+}
+
+/// What this app has translated of a pack before.
+struct Own {
+    source: Option<Source>,
+    /// It has done all of this very version. Whoever begins again wants it
+    /// anew.
+    is_again: bool,
 }
 
 /// What the start page says about an earlier translation.
@@ -146,7 +155,8 @@ impl Workbench {
                 scope: &scope,
             };
             let pack = pack_identity(&selection.path);
-            match this.job_source(&selection.path, &pair, &pack, asking) {
+            let own = this.job_source(&selection.path, &pair, &pack, asking);
+            match own.source {
                 Some(source) => this.preview_previous(&selection.path, &pair, &[source]),
                 None => Ok(None),
             }
@@ -198,14 +208,12 @@ impl Workbench {
     ) -> Result<Option<Vec<Source>>, String> {
         let stopped = || control.is_some_and(JobControl::is_stopping);
         let pack = pack_identity(folder);
-        let mut sources: Vec<Source> = self
-            .job_source(folder, pair, &pack, asking)
-            .into_iter()
-            .collect();
+        let own = self.job_source(folder, pair, &pack, asking);
+        let mut sources: Vec<Source> = own.source.into_iter().collect();
         if stopped() {
             return Ok(None);
         }
-        let Some(site) = self.site_source(folder, pair, runtime, control) else {
+        let Some(site) = self.site_source(folder, pair, own.is_again, runtime, control) else {
             return Ok(None);
         };
         sources.extend(site);
@@ -228,7 +236,7 @@ impl Workbench {
         pair: &LangPair,
         pack: &PackIdentity,
         asking: Asking<'_>,
-    ) -> Option<Source> {
+    ) -> Own {
         let mut jobs = self.jobs_of_pack(folder, pack, |record| {
             record.state == JobState::Completed
                 && Some(record.id.as_str()) != asking.job
@@ -238,53 +246,61 @@ impl Workbench {
         jobs.sort_by_key(|(job, _)| Reverse(job.record.updated_ms));
         let installed = version(pack.version.as_deref());
         // The same version again is a new translation, not an update. Unless
-        // more is wanted now than it had then: that was only a part.
-        let mut again = false;
-        jobs.into_iter().find_map(|(job, instance)| {
+        // more is wanted now than it had then: that was only a part. So is
+        // what came from moru.gg, which nobody has translated here.
+        let mut is_again = false;
+        let source = jobs.into_iter().find_map(|(job, instance)| {
             let made_for = version(instance.as_ref().and_then(|i| i.version.as_deref()));
             let is_same = match (&made_for, &installed) {
                 (Some(made_for), Some(installed)) => Some(same_release(made_for, installed)),
                 _ => None,
             };
             let had = job.record.options.scope.clone().unwrap_or_default();
-            let is_part = is_same != Some(false) && !asking.scope.within(&had);
-            again |= is_same == Some(true) && !is_part;
-            if again && is_same == Some(true) {
+            let taken = taken(&job);
+            let is_part = is_same != Some(false) && (taken.is_some() || !asking.scope.within(&had));
+            is_again |= is_same == Some(true) && !is_part;
+            if is_again && is_same == Some(true) {
                 return None;
             }
             let lock = Lock::read(&self.auto_folder(&job)?.join(lock::FILE_NAME)).ok()?;
             Some(Source {
                 kind: if is_part { Kind::Part } else { Kind::Job },
                 version: made_for,
+                pack: taken.map(|taken| taken.pack_id),
                 lock,
             })
-        })
+        });
+        Own { source, is_again }
     }
 
-    /// The newest moru.gg translation of an older version, when the site has
-    /// its lock. `None` once `control` stops the job.
+    /// The translation on moru.gg that comes nearest, unless it is of this
+    /// very version and `is_again`. `None` once `control` stops the job.
     fn site_source(
         &self,
         folder: &Path,
         pair: &LangPair,
+        is_again: bool,
         runtime: &Handle,
         control: Option<&JobControl>,
     ) -> Option<Option<Source>> {
-        let lookup = self.existing_translation_at(folder.to_owned(), pair.target.clone());
-        let Ok(Some(found)) = wait(runtime, control, lookup)? else {
+        let lookup = self.base_at(folder.to_owned(), pair.target.clone());
+        let Ok(Some(base)) = wait(runtime, control, lookup)? else {
             return Some(None);
         };
-        // Translated for this very version: translating it again is a choice.
-        if found.exact || found.lock.is_none() {
+        if is_again && base.made_for == MadeFor::This {
             return Some(None);
         }
         let Some(origin) = self.web_origin().map(str::to_owned) else {
             return Some(None);
         };
-        let key = format!("{origin}\n{}", found.pack_id);
+        let key = format!("{origin}\n{}", base.pack_id);
         let source = |lock| Source {
-            kind: Kind::Site,
-            version: Some(found.modpack_version.clone()),
+            kind: match base.made_for {
+                MadeFor::Older => Kind::Site,
+                _ => Kind::Shared,
+            },
+            version: Some(base.version.clone()),
+            pack: Some(base.pack_id.clone()),
             lock,
         };
         if let Some(lock) = remembered(&key) {
@@ -294,7 +310,7 @@ impl Workbench {
             return Some(None);
         };
         let cancel = CancellationToken::new();
-        let read = tokio::time::timeout(LOCK_WAIT, web.pack_lock(&found.pack_id, &cancel));
+        let read = tokio::time::timeout(LOCK_WAIT, web.pack_lock(&base.pack_id, &cancel));
         let Ok(Ok(Some(text))) = wait(runtime, control, read)? else {
             return Some(None);
         };
@@ -388,29 +404,27 @@ fn same_name(a: &str, b: &str) -> bool {
     !a.is_empty() && a.to_lowercase() == b.to_lowercase()
 }
 
-/// The newest version below `installed`; without numbers to order them by,
-/// the first found.
+/// The newest version from before `installed`; where none is known to be, the
+/// first that nobody can place.
 fn closest_older(
     found: impl Iterator<Item = (PathBuf, String)>,
     installed: &str,
 ) -> Option<(PathBuf, String)> {
-    let mine = release(installed);
     let mut first = None;
-    let mut best: Option<(Vec<u32>, PathBuf, String)> = None;
+    let mut best: Option<(PathBuf, String)> = None;
     for (path, made_for) in found {
-        match (&mine, release(&made_for)) {
-            (Some(mine), Some(theirs)) if theirs < *mine => {
-                if best.as_ref().is_none_or(|(seen, ..)| theirs > *seen) {
-                    best = Some((theirs, path, made_for));
-                }
+        let is_newer = |seen: &str| order(&made_for, seen) == Some(Ordering::Greater);
+        match order(&made_for, installed) {
+            Some(Ordering::Less) if best.as_ref().is_none_or(|(_, seen)| is_newer(seen)) => {
+                best = Some((path, made_for));
             }
-            (Some(_), _) => {}
-            (None, _) => {
+            Some(_) => {}
+            None => {
                 first.get_or_insert((path, made_for));
             }
         }
     }
-    best.map(|(_, path, made_for)| (path, made_for)).or(first)
+    best.or(first)
 }
 
 fn remembered(key: &str) -> Option<Lock> {

@@ -41,6 +41,7 @@
     },
     {
       "id": "google",
+      "keyPage": "https://aistudio.google.com/apikey",
       "name": "Google Gemini",
       "maker": "Google",
       "kind": "key",
@@ -48,6 +49,7 @@
     },
     {
       "id": "anthropic",
+      "keyPage": "https://console.anthropic.com/settings/keys",
       "name": "Claude",
       "maker": "Anthropic",
       "kind": "key",
@@ -55,6 +57,7 @@
     },
     {
       "id": "openai",
+      "keyPage": "https://platform.openai.com/api-keys",
       "name": "OpenAI",
       "maker": "OpenAI",
       "kind": "key",
@@ -62,6 +65,7 @@
     },
     {
       "id": "openrouter",
+      "keyPage": "https://openrouter.ai/settings/keys",
       "name": "OpenRouter",
       "maker": "OpenRouter",
       "kind": "key",
@@ -69,6 +73,7 @@
     },
     {
       "id": "deepseek",
+      "keyPage": "https://platform.deepseek.com/api_keys",
       "name": "DeepSeek",
       "maker": "DeepSeek",
       "kind": "key",

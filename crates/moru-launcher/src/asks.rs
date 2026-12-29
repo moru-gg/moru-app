@@ -172,7 +172,7 @@ impl Launcher {
         let (mut left, mut puts) = (asks.files.clone(), Vec::new());
         let mut seen = HashSet::new();
         while !left.is_empty() {
-            let from = folder.clone();
+            let (from, version) = (folder.clone(), instance.version());
             let (known, found) = worker(move || {
                 let entries = std::fs::read_dir(&from).into_iter().flatten().flatten();
                 let mut found = Vec::new();
@@ -185,7 +185,8 @@ impl Launcher {
                     // another one the next time.
                     let key = (path.clone(), about.len(), about.modified().ok());
                     if is_jar && seen.insert(key) {
-                        found.extend(ModInfo::read(&path).map(|info| (path, info)));
+                        let info = ModInfo::read(&path, &version);
+                        found.extend(info.map(|info| (path, info)));
                     }
                 }
                 (seen, found)

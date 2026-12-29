@@ -96,10 +96,20 @@ struct Texts<'a> {
     shows_something: bool,
 }
 
+/// How the code that reads a file says which one it is.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Named {
+    /// Not at all: it is only one like those it names.
+    Alike,
+    /// As one of many: `data/*/books/**.json`.
+    OneOfMany,
+    /// By its own path, or the folder of the mod it is in.
+    Itself,
+}
+
 /// What the mods read in one file.
 pub struct InFile<'r> {
-    /// Each with whether the code names this file, not only one like it.
-    texts: Vec<(&'r Texts<'r>, bool)>,
+    texts: Vec<(&'r Texts<'r>, Named)>,
     calls: &'r Texts<'r>,
     by_the_game: Vec<&'static ReadText>,
     /// Whoever asks may know only the innermost names of an element.
@@ -182,13 +192,17 @@ impl<'a> Reads<'a> {
             for &at in known.flatten() {
                 let files = &self.files[at];
                 if is_at(&files.pattern, path) {
-                    texts.push((&files.texts, true));
+                    let named = match says_which(&files.pattern) {
+                        true => Named::Itself,
+                        false => Named::OneOfMany,
+                    };
+                    texts.push((&files.texts, named));
                 } else if files
                     .of_any_mod
                     .as_ref()
                     .is_some_and(|any| is_at(any, path))
                 {
-                    texts.push((&files.texts, false));
+                    texts.push((&files.texts, Named::Alike));
                 }
             }
             let names: Vec<Vec<u8>> = inside(path).split('/').map(letters).collect();
@@ -196,7 +210,7 @@ impl<'a> Reads<'a> {
                 .by_mod
                 .iter()
                 .filter(|(id, _)| names.iter().any(|name| name.starts_with(id)));
-            texts.extend(own.map(|(_, own)| (own, false)));
+            texts.extend(own.map(|(_, own)| (own, Named::Alike)));
         }
         InFile {
             texts,
@@ -228,7 +242,7 @@ impl<'r> InFile<'r> {
         let texts = self.texts.iter().copied();
         // The nearest wins: whose code names the file, and says more of the key.
         let mut nearest = None;
-        for (texts, names_file) in texts.chain(is_call.then_some((self.calls, false))) {
+        for (texts, named) in texts.chain(is_call.then_some((self.calls, Named::Alike))) {
             for read in names.iter().flat_map(|name| texts.called(name)) {
                 let fits_as = |key| fits(&read.key, key, self.is_loose);
                 let says = fits_as(key).or_else(|| {
@@ -240,7 +254,7 @@ impl<'r> InFile<'r> {
                 };
                 // Where one part of the code shows it, another that only reads
                 // it doesn't matter.
-                let rank = (says, read.is_shown, names_file);
+                let rank = (says, read.is_shown, named);
                 if nearest.is_none_or(|(before, _)| before < rank) {
                     nearest = Some((rank, *read));
                 }
@@ -266,6 +280,16 @@ impl<'r> InFile<'r> {
                 game.map_or(Answer::Unknown, |read| Answer::Shown(read))
             }
         }
+    }
+
+    /// Whether a mod shows all that is in the file, and then whether its code
+    /// says that it is this one.
+    pub fn shows_all(&self) -> Option<bool> {
+        let shown = self.texts.iter().filter(|(texts, _)| {
+            let mut all = texts.called(NAMELESS).iter();
+            all.any(|read| read.key == ReadKey::Text && read.is_shown)
+        });
+        shown.map(|(_, named)| *named == Named::Itself).max()
     }
 
     /// Whether anything in the file is known to get on the screen, besides
@@ -523,6 +547,13 @@ fn is_at(pattern: &str, path: &str) -> bool {
             .match_indices(top)
             .filter(|&(at, _)| at > 0 && inside.as_bytes()[at - 1] == b'/')
             .any(|(at, _)| matches_all(pattern.as_bytes(), &inside.as_bytes()[at..], true))
+}
+
+/// Whether `pattern` is one file, or all in a folder of one mod:
+/// `config/lamps/pages/**.txt`, and not `scripts/**`.
+fn says_which(pattern: &str) -> bool {
+    let star = pattern.find('*');
+    star.is_none_or(|star| pattern[..star].matches('/').count() > 1)
 }
 
 /// Goes through the path once for all of the stars. To try them one after the
@@ -808,6 +839,29 @@ mod tests {
             ("mods/a.jar!/assets/a/texts/splashes.txt", true),
         ] {
             assert_eq!(reads.in_file(path).shows_something(), is, "{path}");
+        }
+    }
+
+    #[test]
+    fn a_page_is_sure_where_the_code_says_whose_it_is() {
+        let mods = mods(&[(
+            "lamps",
+            vec![
+                read(Some("config/lamps/tasks.txt"), ReadKey::Text, true),
+                read(Some("config/lamps/pages/**.txt"), ReadKey::Text, true),
+                read(Some("config/lamps/state.txt"), ReadKey::Text, false),
+                read(Some("scripts/**"), ReadKey::Text, true),
+            ],
+        )]);
+        let reads = Reads::of(&mods);
+        for (path, is_sure) in [
+            ("config/lamps/tasks.txt", Some(true)),
+            ("config/lamps/pages/a/b.txt", Some(true)),
+            ("config/lamps/state.txt", None),
+            ("config/lamps/other.txt", None),
+            ("scripts/a.txt", Some(false)),
+        ] {
+            assert_eq!(reads.in_file(path).shows_all(), is_sure, "{path}");
         }
     }
 

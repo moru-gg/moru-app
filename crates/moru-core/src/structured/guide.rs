@@ -8,7 +8,7 @@
 //! model as tags the placeholder pass protects, and is turned back into
 //! Markdown on the way out.
 
-mod plain;
+pub(super) mod plain;
 #[cfg(test)]
 mod tests;
 
@@ -255,9 +255,14 @@ pub(super) fn apply(path: &str, original: &[u8], picks: &mut Picks<'_>) -> Resul
         return meta_apply(path, original, picks);
     }
     let text = utf8(path, original)?;
+    Ok(filled(text, page_slots(path, text), picks))
+}
+
+/// `text` with the translations of its `slots` in their places.
+pub(super) fn filled(text: &str, slots: Vec<Slot>, picks: &mut Picks<'_>) -> Vec<u8> {
     let mut out = String::with_capacity(text.len() + text.len() / 2);
     let mut last = 0;
-    for slot in page_slots(path, text) {
+    for slot in slots {
         // Untouched prose keeps its original line breaks.
         let Some(value) = picks.take(&slot.key, &slot.source) else {
             continue;
@@ -267,7 +272,14 @@ pub(super) fn apply(path: &str, original: &[u8], picks: &mut Picks<'_>) -> Resul
         last = slot.range.end;
     }
     out.push_str(&text[last..]);
-    Ok(out.into_bytes())
+    out.into_bytes()
+}
+
+/// What somebody reads on a page in Markdown that nobody writes back.
+#[cfg(feature = "native")]
+pub(super) fn read(text: &str) -> Entries {
+    let read = |slot: Slot| (slot.key, inline::said(&slot.source).replace("**", ""));
+    slots(text, false).into_iter().map(read).collect()
 }
 
 fn page_slots(path: &str, text: &str) -> Vec<Slot> {
@@ -377,11 +389,11 @@ enum Style {
     Double,
 }
 
-struct Slot {
-    key: String,
+pub(super) struct Slot {
+    pub(super) key: String,
     /// The bytes a translation replaces.
-    range: Range<usize>,
-    source: String,
+    pub(super) range: Range<usize>,
+    pub(super) source: String,
     kind: Kind,
     style: Style,
 }

@@ -5,6 +5,7 @@ use std::fs;
 use std::path::Path;
 
 use moru_core::archive::Archive;
+use moru_core::jar::code_text::annotated_mods;
 use rayon::prelude::*;
 use serde_json::Value;
 
@@ -15,14 +16,16 @@ use crate::error::Error;
 use crate::files;
 use crate::instance::Instance;
 use crate::jar::{ModInfo, Need};
+use crate::loader::LoaderKind;
 use crate::pack::{OFF, is_mod};
 use crate::settings::options;
+use crate::setup::Version;
 use crate::store::Store;
 use crate::version::compare;
 use crate::worlds::SAVES;
 
 /// What every loader answers to by itself.
-const BUILT_IN: [&str; 9] = [
+const BUILT_IN: [&str; 10] = [
     "minecraft",
     "java",
     "fabricloader",
@@ -32,6 +35,13 @@ const BUILT_IN: [&str; 9] = [
     "Forge",
     "neoforge",
     "mcp",
+    "mixinextras",
+];
+/// Mods with which a loader runs what is made for others.
+const BRIDGES: [(&str, &[LoaderKind]); 3] = [
+    ("connector", &[LoaderKind::Fabric]),
+    ("connectormod", &[LoaderKind::Fabric]),
+    ("kilt", &[LoaderKind::Forge, LoaderKind::NeoForge]),
 ];
 const LARGEST: u64 = 4 * 1024 * 1024;
 
@@ -83,16 +93,28 @@ pub(super) fn contents(
 
 fn mods(game: &Path, base: &Base, store: &Store, instance: &Instance) -> Vec<Content> {
     let ours = instance.mangchi.as_ref().map(|name| format!("mods/{name}"));
-    let mut all: Vec<(Content, Option<ModInfo>)> = files::all_in(&game.join("mods"))
+    let version = instance.version();
+    let mut read: Vec<(String, Option<ModInfo>)> = files::all_in(&game.join("mods"))
         .into_par_iter()
-        .filter_map(|on_disk| {
-            let on_disk = format!("mods/{on_disk}");
+        .map(|on_disk| format!("mods/{on_disk}"))
+        .filter(|on_disk| is_mod(on_disk.strip_suffix(OFF).unwrap_or(on_disk)))
+        .map(|on_disk| {
+            let info = ModInfo::read(&game.join(&on_disk), &version);
+            (on_disk, info)
+        })
+        .collect();
+    match version.loader.as_ref().map(|loader| loader.kind) {
+        Some(LoaderKind::Forge) if compare(&version.game, "1.13").is_lt() => {
+            by_code(&mut read, game);
+        }
+        Some(LoaderKind::Fabric) => leave_out(&mut read, game),
+        _ => {}
+    }
+    let mut all: Vec<(Content, Option<ModInfo>)> = read
+        .into_par_iter()
+        .map(|(on_disk, info)| {
             let path = on_disk.strip_suffix(OFF).unwrap_or(&on_disk).to_owned();
-            if !is_mod(&path) {
-                return None;
-            }
             let file = game.join(&on_disk);
-            let info = ModInfo::read(&file);
             let piece = base.added.get(&path).or_else(|| base.pieces.get(&path));
             let is_the_packs = base.pieces.contains_key(&path);
             let origin = if ours.as_ref() == Some(&path) {
@@ -140,18 +162,94 @@ fn mods(game: &Path, base: &Base, store: &Store, instance: &Instance) -> Vec<Con
                     .collect(),
                 path,
             };
-            Some((content, info))
+            (content, info)
         })
         .collect();
-    changed(&mut all, game, base, store);
-    needs(&mut all, instance);
+    changed(&mut all, game, base, store, &version);
+    needs(&mut all, &version);
     let mut all: Vec<Content> = all.into_iter().map(|(content, _)| content).collect();
     all.sort_by_key(|content| content.name.to_lowercase());
     all
 }
 
+/// Up to 1.12 Forge knows mods by their code alone. What is written beside it
+/// may be left from the mod that one began as, or be for another loader.
+fn by_code(all: &mut [(String, Option<ModInfo>)], game: &Path) {
+    let mut own: HashMap<String, usize> = HashMap::new();
+    for (on_disk, info) in all.iter() {
+        if let Some(info) = info
+            && !on_disk.ends_with(OFF)
+        {
+            *own.entry(info.id.clone()).or_default() += 1;
+        }
+    }
+    all.par_iter_mut().for_each(|(on_disk, info)| {
+        let Some(info) = info.as_mut().filter(|_| !on_disk.ends_with(OFF)) else {
+            return;
+        };
+        let is_foreign = !info.loaders.is_empty() && !info.loaders.contains(&LoaderKind::Forge);
+        let is_twice = !info.id.is_empty() && own[&info.id] > 1;
+        if !is_foreign && !is_twice {
+            return;
+        }
+        let jar = Archive::open(&game.join(&*on_disk));
+        let ids = jar.map_or_else(|_| Vec::new(), |mut jar| annotated_mods(&mut jar));
+        if ids.is_empty() {
+            return;
+        }
+        if is_foreign {
+            info.loaders.push(LoaderKind::Forge);
+        }
+        if !ids.contains(&info.id) {
+            let mut ids = ids.into_iter();
+            *info = ModInfo {
+                id: ids.next().unwrap_or_default(),
+                also: ids.collect(),
+                loaders: std::mem::take(&mut info.loaders),
+                has_things: info.has_things,
+                ..ModInfo::default()
+            };
+        }
+    });
+}
+
+/// Packs can have Fabric leave out what a mod says it needs.
+fn leave_out(all: &mut [(String, Option<ModInfo>)], game: &Path) {
+    const FILE: &str = "config/fabric_loader_dependencies.json";
+    let Ok(bytes) = fs::read(game.join(FILE)) else {
+        return;
+    };
+    let file: Value = files::json(&bytes, FILE).unwrap_or_default();
+    for info in all.iter_mut().filter_map(|(_, info)| info.as_mut()) {
+        let said = &file["overrides"][info.id.as_str()];
+        let (out, only) = (&said["-depends"], said["depends"].as_object());
+        info.needs.retain(|need| {
+            out.get(&need.id).is_none() && only.is_none_or(|only| only.contains_key(&need.id))
+        });
+    }
+}
+
+/// Whether two files with the same mod keep the game from starting. All others
+/// take the newest.
+fn stops_at_two(version: &Version) -> bool {
+    let Some(loader) = &version.loader else {
+        return false;
+    };
+    match loader.kind {
+        LoaderKind::Quilt => true,
+        LoaderKind::Fabric => compare(&loader.version, "0.12").is_lt(),
+        LoaderKind::Forge | LoaderKind::NeoForge => compare(&version.game, "1.13").is_lt(),
+    }
+}
+
 /// Which of the person's mods are the pack's in another version.
-fn changed(all: &mut [(Content, Option<ModInfo>)], game: &Path, base: &Base, store: &Store) {
+fn changed(
+    all: &mut [(Content, Option<ModInfo>)],
+    game: &Path,
+    base: &Base,
+    store: &Store,
+    version: &Version,
+) {
     let is_settled = |origin: &Origin| matches!(origin, Origin::Pack | Origin::Moru);
     if all.iter().all(|(content, _)| is_settled(&content.origin)) {
         return;
@@ -161,7 +259,7 @@ fn changed(all: &mut [(Content, Option<ModInfo>)], game: &Path, base: &Base, sto
         .pieces
         .iter()
         .filter(|(name, _)| is_mod(name) && base.state(game, name).now != Now::AsItWas)
-        .filter_map(|(name, piece)| Some((name, stock.info(piece)?)))
+        .filter_map(|(name, piece)| Some((name, stock.info(piece, version)?)))
         .collect();
     for (content, info) in all {
         if is_settled(&content.origin) {
@@ -183,12 +281,30 @@ fn changed(all: &mut [(Content, Option<ModInfo>)], game: &Path, base: &Base, sto
 }
 
 /// Who needs whom, and what is wrong with it.
-fn needs(all: &mut [(Content, Option<ModInfo>)], instance: &Instance) {
+fn needs(all: &mut [(Content, Option<ModInfo>)], version: &Version) {
+    let loader = version.loader.as_ref().map(|loader| loader.kind);
+    let mut runs = loader.map_or_else(Vec::new, |loader| runs_with(loader, &version.game));
+    if !runs.is_empty() {
+        let is_there = |id: &str| {
+            all.iter().any(|(content, info)| {
+                content.is_on && info.as_ref().is_some_and(|info| info.answers_to(id))
+            })
+        };
+        for (_, loaders) in BRIDGES.iter().filter(|(id, _)| is_there(id)) {
+            runs.extend_from_slice(loaders);
+        }
+    }
+    let is_foreign = |info: &ModInfo| {
+        !info.loaders.is_empty()
+            && !runs.is_empty()
+            && !info.loaders.iter().any(|kind| runs.contains(kind))
+    };
     // Every id somebody answers to, and by whom.
     let mut known: HashMap<&str, Vec<usize>> = HashMap::new();
     let mut own: HashMap<&str, usize> = HashMap::new();
     for (place, (content, info)) in all.iter().enumerate() {
-        let Some(info) = info.as_ref().filter(|_| content.is_on) else {
+        let is_in = |info: &&ModInfo| content.is_on && !is_foreign(info);
+        let Some(info) = info.as_ref().filter(is_in) else {
             continue;
         };
         for id in std::iter::once(&info.id).chain(&info.also) {
@@ -198,8 +314,7 @@ fn needs(all: &mut [(Content, Option<ModInfo>)], instance: &Instance) {
             *own.entry(&info.id).or_default() += 1;
         }
     }
-    let loader = instance.loader.as_ref().map(|loader| loader.kind);
-    let runs = loader.map_or_else(Vec::new, |loader| runs_with(loader, &instance.game));
+    let stops_at_two = stops_at_two(version);
     let mut needed: Vec<Vec<String>> = vec![Vec::new(); all.len()];
     let mut problems = Vec::with_capacity(all.len());
     for (place, (content, info)) in all.iter().enumerate() {
@@ -207,6 +322,10 @@ fn needs(all: &mut [(Content, Option<ModInfo>)], instance: &Instance) {
             problems.push(None);
             continue;
         };
+        if is_foreign(info) {
+            problems.push(Some(Problem::OtherLoader));
+            continue;
+        }
         let mut missing: Vec<Need> = Vec::new();
         for need in &info.needs {
             match known.get(need.id.as_str()) {
@@ -221,12 +340,8 @@ fn needs(all: &mut [(Content, Option<ModInfo>)], instance: &Instance) {
                 None => missing.push(need.clone()),
             }
         }
-        let is_foreign = !info.loaders.is_empty()
-            && !runs.is_empty()
-            && !info.loaders.iter().any(|kind| runs.contains(kind));
-        problems.push(if is_foreign {
-            Some(Problem::OtherLoader)
-        } else if own.get(info.id.as_str()).is_some_and(|count| *count > 1) {
+        let is_twice = own.get(info.id.as_str()).is_some_and(|count| *count > 1);
+        problems.push(if is_twice && stops_at_two {
             Some(Problem::Twice)
         } else if !missing.is_empty() {
             Some(Problem::Missing(missing))

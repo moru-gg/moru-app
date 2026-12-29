@@ -91,8 +91,9 @@ pub enum Act {
     TakeShared,
     /// `existing_by_name`
     FindByName,
-    /// `start_job` with a map's lines from moru.gg kept.
+    /// `start_job` with a map's lines from moru.gg kept, or with those of a pack that an earlier translation has.
     TranslateRest,
+    /// The same without them.
     TranslateAnyway,
     /// Has the mods come that a pack's file only names, so that it is a pack like any other.
     Install,
@@ -128,6 +129,7 @@ pub enum Act {
     PriceAis,
     /// `use_ai`: for this and later translations.
     UseAi(SharedString),
+    ReconnectModel(SharedString),
     /// How it is written, this time.
     SetTone(Speech, TermStyle),
     /// `start_job` for what was said to be its price. Without a price in it no limit is kept either.
@@ -192,6 +194,8 @@ pub enum Act {
     KeepIn,
     /// `take_step`
     Share,
+    /// `note_page`, then the same: this is what its page there says.
+    ShareWith(SharedString),
     /// `rename_job`, then shared under that name.
     Name(SharedString),
     /// `open_pack`

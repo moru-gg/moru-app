@@ -205,12 +205,12 @@ impl<'s> Stock<'s> {
         Some(bytes)
     }
 
-    /// What a mod says of itself.
-    pub(crate) fn info(&mut self, piece: &Piece) -> Option<ModInfo> {
+    /// What a mod says of itself, for a pack of this version.
+    pub(crate) fn info(&mut self, piece: &Piece, version: &Version) -> Option<ModInfo> {
         if piece.member.is_none() {
-            return ModInfo::read(&self.store.file(&piece.sha1));
+            return ModInfo::read(&self.store.file(&piece.sha1), version);
         }
-        ModInfo::of(self.read(piece)?)
+        ModInfo::of(self.read(piece)?, version)
     }
 
     /// Puts a file at `to`, where there is none.

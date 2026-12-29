@@ -121,6 +121,16 @@ pub(crate) fn accepts(path: &str) -> bool {
     format(path).is_some()
 }
 
+/// The text files a layout of FancyMenu shows a line of, or all of them, by
+/// their paths in small letters.
+#[cfg(feature = "native")]
+pub(crate) fn files_shown(path: &str, bytes: &[u8]) -> Vec<String> {
+    match format(path) {
+        Some(Format::FancyMenu) => fancy::files(&crate::text::decode(bytes)),
+        _ => Vec::new(),
+    }
+}
+
 /// Whether it has the yellow lines on the title.
 #[cfg(feature = "native")]
 pub(crate) fn is_splashes(path: &str) -> bool {

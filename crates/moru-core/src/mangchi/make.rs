@@ -27,7 +27,7 @@ use crate::parsers;
 use crate::quality::is_answer;
 use crate::script::has_letter_of;
 use crate::structured::datapack::component::may_lead_into;
-use crate::structured::{self, datapack, ftb};
+use crate::structured::{self, datapack, ftb, said};
 
 /// What becomes of the rows of a file.
 #[derive(Debug, PartialEq, Eq)]
@@ -273,7 +273,10 @@ impl Part {
                 _ => None,
             };
             // The game has a sentence line by line, and some mods as a whole.
-            for (source, translation) in whole.into_iter().chain([(&**source, &**translation)]) {
+            let rows = whole.into_iter().chain([(&**source, &**translation)]);
+            for (source, translation) in rows.chain(broken(source, translation)) {
+                let (source, translation) = (said(source), said(translation));
+                let (source, translation) = (&*source, &*translation);
                 let said = text::clean(translation);
                 let is_line = line.is_some() && translation != source;
                 if !is_line && !has_letter_of(&config.target_locale, &said) {
@@ -315,6 +318,16 @@ impl Part {
                 pairs.insert(hash(pair.as_bytes()));
             }
         }
+    }
+}
+
+/// The lines of a text that has `\n` written in it, where some mods break it.
+fn broken<'t>(source: &'t str, translation: &'t str) -> Vec<(&'t str, &'t str)> {
+    let lines = |text: &'t str| text.split("\\n").map(str::trim);
+    let is_same = lines(source).count() == lines(translation).count();
+    match source.contains("\\n") && is_same {
+        true => lines(source).zip(lines(translation)).collect(),
+        false => Vec::new(),
     }
 }
 
@@ -481,7 +494,7 @@ fn speaker(path: &str) -> Option<String> {
 /// The rows of a file its writer would leave out.
 fn refused(file: &FileOutput) -> HashSet<String> {
     let path = &file.source_path;
-    let handler = handler_for(path).filter(|&handler| handler != Handler::Language);
+    let handler = structured::writer(path, &file.source);
     let refused =
         handler.map(|handler| structured::refused(handler, path, &file.full, &file.source));
     let refused = refused.into_iter().flatten();
@@ -638,11 +651,11 @@ impl Installed {
                         || on_signs.as_ref().is_some_and(|keys| keys.contains(key))
                 };
                 each(&|key, said| {
-                    let source = file.source.get(key)?;
+                    let source = structured::said(file.source.get(key)?);
                     let made_of = hash(source.as_bytes());
                     if !has_letter(said) {
                         None
-                    } else if is_heard && !text::is_phrase(source) && !is_known(key, made_of) {
+                    } else if is_heard && !text::is_phrase(&source) && !is_known(key, made_of) {
                         Some(Why::OneWord)
                     } else {
                         (!joined.shown.contains_key(&made_of)).then_some(Why::Missing)

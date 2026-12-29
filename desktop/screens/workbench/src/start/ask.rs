@@ -10,7 +10,7 @@ use gpui::{
 };
 use moru_accounts::data::{Ai, AiKind, Stands};
 use moru_frame::{
-    Seen, by_name,
+    Place, Section, Seen, Word, by_name,
     words::{self as common, Language, language},
 };
 use moru_ui::{
@@ -59,7 +59,8 @@ pub fn view(
             let lost = lost(screen, start, window, cx).map(Div::into_any_element);
             let note = note(start, window, cx).into_any_element();
             let notes = std::iter::once(note).chain(lost).collect();
-            (asked(start, cx), under(start, window, cx), notes)
+            let under = under(start, window, cx);
+            (asked(start, cx), under, notes)
         }
     };
     let (is_of_file, is_short) = (is_of_file(start), is_short(window));
@@ -90,8 +91,46 @@ pub fn view(
         .children(blind(start, window, cx))
         .children(notes)
         .children(problem)
+        .children(missing_roles(start, cx))
         .child(bill(start, window, cx))
         .into_any_element()
+}
+
+fn missing_roles(start: &Start, cx: &mut Context<Workbench>) -> Option<Div> {
+    if start.blocked != Some(Blocked::RoleAccount) {
+        return None;
+    }
+    let mut missing = offer(start)?.crew.iter().filter(|member| member.missing);
+    let first = missing.next()?;
+    let model = first.id.clone();
+    let rows = std::iter::once(first).chain(missing).map(|member| {
+        text(format!(
+            "{} · {} · {}",
+            member.role.say(cx),
+            member.ai.say(cx),
+            Word("연결 끊김", "Disconnected").say(cx)
+        ))
+        .style(Type::of(14., 500, 22.))
+        .wrap()
+        .color(cx.colors().warn)
+    });
+    Some(
+        div()
+            .mt(px(14.))
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(div().flex_1().min_w_0().children(rows))
+            .child(
+                button("reconnect-role", Word("다시 연결하기", "Reconnect").say(cx))
+                    .in_row()
+                    .on_click(cx.listener(move |screen, _, window, cx| {
+                        screen.act(Act::ReconnectModel(model.clone()), cx);
+                        screen.go(Place::Settings(Section::Ais), window, cx);
+                    })),
+            ),
+    )
 }
 
 /// The pack, and at the other end what is set for this one translation.
@@ -139,13 +178,21 @@ fn only(start: &Start) -> Option<Purpose> {
     left.all(|other| other == one).then_some(one)
 }
 
+/// Somebody has picked what it is for.
+fn is_picked(start: &Start) -> bool {
+    is_a_choice(&start.scope) && !start.is_rest
+}
+
 fn asked(start: &Start, cx: &App) -> SharedString {
     let word = match start.lines {
         0 if wants_pictures(start) && !is_blind(start) => words::ASK_PICTURES,
+        0 if start.kept > 0 && !start.is_rest => {
+            return words::counted(words::ASK_KEPT, "n", start.kept, cx);
+        }
         0 => words::NOTHING_CHOSEN,
+        _ if is_picked(start) && only(start) == Some(Purpose::Quests) => words::ASK_QUESTS,
         _ if only_new(start) => words::ASK_NEW,
         _ if start.pack.missing_mods.is_some() && is_quests_and_menus(start) => words::ASK_FILE,
-        _ if is_a_choice(&start.scope) && only(start) == Some(Purpose::Quests) => words::ASK_QUESTS,
         _ if is_a_choice(&start.scope) => words::ASK_CHOSEN,
         _ if start.existing + start.kept > 0 => words::ASK_REST,
         _ => words::ASK,
@@ -158,23 +205,47 @@ fn is_quests_and_menus(start: &Start) -> bool {
     files.all(|file| matches!(file.purpose, Purpose::Quests | Purpose::Menus))
 }
 
+/// Whether the lines that an earlier translation has are kept is for whoever starts a new one to say.
+fn turn_over(
+    start: &Start,
+    window: &mut Window,
+    cx: &mut Context<Workbench>,
+) -> Option<impl IntoElement + use<>> {
+    let (word, sign, act) = match (start.anew, start.kept) {
+        _ if start.is_rest || start.runs => return None,
+        (true, _) => (words::KEEP_TRANSLATED, Icon::Undo, Act::TranslateRest),
+        (false, 1..) => (words::ALL_ANEW, Icon::Refresh, Act::TranslateAnyway),
+        (false, 0) => return None,
+    };
+    let turn = cx.listener(move |screen: &mut Workbench, _: &gpui::ClickEvent, _, cx| {
+        screen.act(act.clone(), cx)
+    });
+    let style = Type::of(14., 600, 22.);
+    let link = small_link("anew", word.say(cx), (sign, 14.), style, turn, window, cx);
+    Some(link.py_0().gap(px(5.)))
+}
+
 /// What stays as it is, and where else the pack could get its translation.
-fn under(start: &Start, window: &Window, cx: &App) -> Option<Div> {
-    let stays = start.existing + start.kept;
-    let words = if only_new(start) {
+fn under(start: &Start, window: &mut Window, cx: &mut Context<Workbench>) -> Option<Div> {
+    // Where nothing is left, the question itself says how many are kept.
+    let is_kept = start.kept > 0 && start.lines > 0 && !start.anew;
+    let words = if start.is_rest {
         Some(words::STAYS_FROM_BEFORE.say(cx))
+    } else if is_kept {
+        Some(words::counted(words::REUSED, "n", start.kept, cx))
     } else if start.pack.missing_mods.is_some() && is_quests_and_menus(start) {
         None
     } else if is_a_choice(&start.scope) && wants_pictures(start) && !is_blind(start) {
         Some(words::PICTURES_LATER.say(cx))
     } else {
-        (stays > 0).then(|| {
+        (start.existing > 0).then(|| {
             let to = words::game_language(&start.target, cx);
-            let all = [("n", &*count(stays)), ("to", &to)];
+            let all = [("n", &*count(start.existing)), ("to", &to)];
             words::fill(words::STAYS_AS_IT_IS, &all, cx)
         })
     };
-    if words.is_none() && !start.free {
+    let turn = turn_over(start, window, cx);
+    if words.is_none() && turn.is_none() && !start.free {
         return None;
     }
     let free = start.free.then(|| {
@@ -190,9 +261,14 @@ fn under(start: &Start, window: &Window, cx: &App) -> Option<Div> {
             .gap(px(10.))
             .child(
                 div()
+                    .flex()
                     .flex_1()
+                    .flex_wrap()
+                    .items_end()
+                    .gap_x(px(8.))
                     .min_w_0()
-                    .children(words.map(|words| saying(words, window, cx))),
+                    .children(words.map(|words| saying(words, window, cx)))
+                    .children(turn),
             )
             .children(free.map(|free| div().flex_none().child(free))),
     )
@@ -255,14 +331,16 @@ fn used(start: &Start) -> Option<&Ai> {
 }
 
 fn what(start: &Start, cx: &App) -> SharedString {
+    let picked = is_picked(start).then(|| match only(start) {
+        Some(purpose) => Some(words::purpose(purpose).say(cx)),
+        None => few_mods(start, cx),
+    });
+    if let Some(picked) = picked.flatten() {
+        return picked;
+    }
     let word = match () {
         () if only_new(start) => words::NEW_ONLY,
-        () if is_a_choice(&start.scope) => {
-            return match only(start) {
-                Some(purpose) => words::purpose(purpose).say(cx),
-                None => few_mods(start, cx).unwrap_or(words::CHOSEN_ONLY.say(cx)),
-            };
-        }
+        () if is_a_choice(&start.scope) => words::CHOSEN_ONLY,
         () if start.pictures == 0 => words::EVERYTHING,
         () if wants_pictures(start) && !is_blind(start) => words::WITH_PICTURES,
         () => words::BUT_PICTURES,
@@ -515,17 +593,43 @@ fn bill(start: &Start, window: &mut Window, cx: &mut Context<Workbench>) -> Div 
             13.
         }))),
     };
+    let bill = if offer(start).is_some_and(|offer| offer.custom_roles && !offer.crew.is_empty()) {
+        bill.child(
+            div().flex().justify_center().mb(px(8.)).child(
+                button(
+                    "estimate-models",
+                    Word("모델과 추론 강도", "Models & reasoning").say(cx),
+                )
+                .in_row()
+                .ghost()
+                .lettering(13.)
+                .tall(28.)
+                .on_click(cx.listener(|screen, _, _, cx| screen.open_details(true, cx))),
+            ),
+        )
+    } else {
+        bill
+    };
     bill.child(go(start, does, is_short, cx))
 }
 
 /// A subscription makes it free for whom has one, which nobody finds out who has only pasted a key.
 fn offers_plan(start: &Start) -> Option<&Ai> {
+    if offer(start).is_some_and(|offer| offer.custom_roles) {
+        return None;
+    }
     let connected = || start.ais.iter().filter(|one| one.ai.is_connected());
     let has_only_keys =
         connected().next().is_some() && connected().all(|one| is_priced(one.ai.kind));
     let mut plans = start.ais.iter().map(|one| &one.ai);
     let plan = plans.find(|ai| ai.kind == AiKind::Plan && ai.stands == Stands::Away)?;
-    has_only_keys.then_some(plan)
+    let costs = offer(start).is_none_or(|offer| !is_nothing(quote(offer, start.slow).0));
+    (has_only_keys && costs).then_some(plan)
+}
+
+/// All of it is there already, so there is no limit to say and no way to have it for less.
+fn is_nothing(cost: &Cost) -> bool {
+    cost.usd.is_some_and(|usd| usd.1 <= 0.)
 }
 
 /// With what one spends for this model, what nobody can say of it, or that it is still being found out.
@@ -539,9 +643,12 @@ fn estimate(
     let p = cx.colors();
     let plan = plan.map(|plan| sign_in(plan, window, cx));
     let column = div().flex().flex_col().items_center();
+    let is_counting = start.blocked == Some(Blocked::Counting) && offer(start).is_some();
     let line = || {
         let line = div().flex().flex_wrap().items_center().justify_center();
-        line.gap_x(px(20.)).min_h(px(24.))
+        line.gap_x(px(20.))
+            .min_h(px(24.))
+            .children(is_counting.then(|| waits("prices")))
     };
     let plain = |words: SharedString| {
         text(words)
@@ -557,8 +664,7 @@ fn estimate(
         let part = div().flex().items_center().gap(px(7.));
         part.child(icon(sign, size, color)).child(words)
     };
-    let is_counting = start.blocked == Some(Blocked::Counting);
-    let Some(offer) = offer(start).filter(|_| !is_counting) else {
+    let Some(offer) = offer(start) else {
         let line = line()
             .child(waits("prices"))
             .child(plain(words::ESTIMATING.say(cx)));
@@ -618,7 +724,7 @@ fn estimate(
         return column.gap(px(5.)).child(line).children(plan);
     };
     let price = figures::about(usd, language(cx));
-    let Some(slow) = &offer.slow else {
+    let Some(slow) = offer.slow.as_ref().filter(|_| !is_nothing(cost)) else {
         let cap = cap(cost, start, 14., window, cx);
         let price = with(
             Icon::Wallet,
@@ -762,7 +868,8 @@ fn cap(
     cx: &mut Context<Workbench>,
 ) -> Option<AnyElement> {
     const CAP: &str = "cap";
-    let most: SharedString = most(cost, start.limit, cx)?.into();
+    let most = most(cost, start.limit, cx).filter(|_| !is_nothing(cost));
+    let most: SharedString = most?.into();
     let label = words::fill(words::STOPS_BEFORE, &[("cap", &most)], cx);
     let pays = used(start).map(|ai| ai.maker.clone()).unwrap_or_default();
     let touch = Touch::on(CAP, window, cx);
@@ -835,6 +942,24 @@ fn go(start: &Start, does: Does, is_short: bool, cx: &mut Context<Workbench>) ->
                 .child(half(unlimited))
                 .child(half(other))
                 .into_any_element()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{data::Stage, sample};
+
+    #[test]
+    fn nobody_is_told_how_to_have_it_for_less_than_nothing() {
+        for (name, costs) in [("start-kept", true), ("start-all-kept", false)] {
+            let Stage::Start(start) = sample::state(name) else {
+                panic!("{name} is no pack before it begins");
+            };
+            let (cost, _) = quote(offer(&start).unwrap(), start.slow);
+            assert_eq!(is_nothing(cost), !costs, "{name}");
+            assert_eq!(offers_plan(&start).is_some(), costs, "{name}");
         }
     }
 }

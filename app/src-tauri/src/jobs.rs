@@ -69,7 +69,7 @@ pub use previous::PreviousPreview;
 pub use quotes::{AiOffers, JobAi, Offer, Pays, Quote, Rest};
 pub use removal::{JobDeletion, Reason as Refused, Refusal, Thrown};
 pub(crate) use removal::{sweep_deleted, sweep_thrown};
-pub use scope::{JobScope, LeftView, ScopePreview};
+pub use scope::{JobScope, Keep, LeftView, ScopePreview};
 pub(crate) use scope::{NEEDS_RUN, Scanned};
 pub(crate) use stamp::{map_stamp, moved_on, stamp};
 pub use ways::{Makes, Room, WayLeft, WayView};

@@ -5,6 +5,7 @@ mod files;
 mod fonts;
 mod hostile;
 mod look;
+mod memory;
 mod patch;
 mod pictures;
 mod pieces;

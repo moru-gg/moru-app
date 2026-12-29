@@ -758,11 +758,12 @@ fn in_use(root: &Path) -> bool {
 fn in_use(root: &Path) -> bool {
     use std::os::windows::fs::OpenOptionsExt;
     const SHARING_VIOLATION: i32 = 32;
-    let entries = inventory(root).unwrap_or_default();
-    let mut regions = entries
-        .iter()
-        .filter(|entry| entry.path.extension().is_some_and(|ext| ext == "mca"));
-    regions.any(|entry| {
+    let mut entries = inventory(root).unwrap_or_default();
+    entries.retain(|entry| entry.path.extension().is_some_and(|ext| ext == "mca"));
+    // The game can't open one for as long as it is tried here. It keeps the
+    // last one it wrote, so with that first none of the others is touched.
+    entries.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.stamp.modified));
+    entries.iter().any(|entry| {
         let alone = fs::OpenOptions::new()
             .read(true)
             .share_mode(0)

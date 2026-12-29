@@ -164,6 +164,19 @@ fn hex_id(text: &str, digits: usize) -> bool {
     text.len() == digits && text.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Every string of a file written like those of a quest book, with the way to
+/// it: `tabs[0].title`.
+#[cfg(feature = "native")]
+pub(super) fn strings(
+    source: &str,
+    visit: &mut dyn FnMut(&str, Cow<'_, str>),
+) -> Result<(), String> {
+    text::visit(source.as_bytes(), Format::Snbt, &mut |key, value, _| {
+        visit(key, value);
+        Ok(())
+    })
+}
+
 pub(super) fn extract(path: &str, bytes: &[u8]) -> Result<Entries, String> {
     let format = Format::from_path(path)?;
     let source = format.source(bytes)?;

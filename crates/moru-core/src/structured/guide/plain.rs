@@ -14,11 +14,12 @@ use crate::structured::inline;
 
 /// What a mod makes something of: `<np>`, `[item name=data_pad]`, `[i]`,
 /// `$itemName`. A link of Immersive Engineering, `<link;page;words;place>`,
-/// has words in it.
+/// has words in it, and so has one as in Markdown.
 static MARK: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(concat!(
-        r"<link;([^;<>]+);([^;<>]+)(;[^;<>]*)?>|<[^<>\s][^<>\n]*>",
-        r"|\[[a-z]+(?: [a-z]+=[^\]\s]+)+ ?\]|\[/?([a-z]+)(?:=[^\]\s]+)?\]",
+        r"<link;(?P<page>[^;<>]+);(?P<label>[^;<>]+)(?P<place>;[^;<>]*)?>|<[^<>\s][^<>\n]*>",
+        r"|\[(?P<words>[^\[\]\n]+)\](?P<to>\([^()\s]+\))",
+        r"|\[[a-z]+(?: [a-z]+=[^\]\s]+)+ ?\]|\[/?(?P<name>[a-z]+)(?:=[^\]\s]+)?\]",
         r"|\$[A-Za-z]\w*|\{[^{}\n]+\}",
     ))
     .expect("mark pattern")
@@ -40,17 +41,17 @@ fn marks(text: &str) -> Vec<Mark> {
     MARK.captures_iter(text)
         .filter(|found| {
             // `[i]` is one only where `[/i]` is too.
-            let name = found.get(4).map(|name| name.as_str());
+            let name = found.name("name").map(|name| name.as_str());
             name.is_none_or(|name| text.contains(&format!("[/{name}]")))
         })
         .map(|found| {
-            let part = |at: usize| found.get(at).map(|part| part.as_str());
+            let part = |name| found.name(name).map_or("", |part| part.as_str());
+            let words = found.name("label").or_else(|| found.name("words"));
             Mark {
                 range: found.get(0).expect("a match has a whole").range(),
-                link: found.get(2).map(|words| {
-                    let page = part(1).unwrap_or_default();
-                    let place = part(3).unwrap_or_default();
-                    (words.range(), format!("{page}{place}"))
+                link: words.map(|words| {
+                    let target = format!("{}{}{}", part("page"), part("place"), part("to"));
+                    (words.range(), target)
                 }),
             }
         })
@@ -112,7 +113,7 @@ fn slot(key: String, range: Range<usize>, source: String, kind: Kind) -> Slot {
 /// their lines to fit a page did so within sentences: there the lines that
 /// follow each other are one paragraph, translated as one and cut again. In any
 /// other file each line is one.
-pub(super) fn lines(text: &str) -> Vec<Slot> {
+pub(in crate::structured) fn lines(text: &str) -> Vec<Slot> {
     let marks = marks(text);
     let start = if text.starts_with('\u{feff}') { 3 } else { 0 };
     let read: Vec<(usize, Range<usize>, String)> = super::lines(text, start)
@@ -199,6 +200,10 @@ pub(super) fn written(translated: &str) -> String {
         translated,
         |out, prose| push_prose(out, prose, false),
         |out, words, target| {
+            if target.starts_with('(') {
+                let _ = write!(out, "[{words}]{target}");
+                return;
+            }
             let (page, place) = target
                 .find(';')
                 .map_or((target, ""), |at| target.split_at(at));

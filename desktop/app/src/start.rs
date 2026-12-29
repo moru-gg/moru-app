@@ -182,8 +182,8 @@ fn look(window: &Window, mut seen: Seen, packs: impl Fn(&App) -> (usize, bool) +
         }
         let memory = measure::memory().unwrap_or_default();
         let graphics = graphics(window.gpu_specs());
-        let version = env!("CARGO_PKG_VERSION");
-        log::info!("moru {version}: {}; {memory}; {graphics}", seen.took);
+        let moru = moru_engine::this_moru();
+        log::info!("moru {moru}: {}; {memory}; {graphics}", seen.took);
     });
 }
 

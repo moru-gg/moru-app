@@ -19,8 +19,8 @@ use moru_workbench::{
 };
 use tokio::sync::mpsc::unbounded_channel;
 use translator::{
-    AiConnection, Datapack, FinishStep, Job, Order, Quote, RetranslateEvent, SeenPrice, StepView,
-    UndoOutcome, WayLeft,
+    AiConnection, Basis, Datapack, FinishStep, Job, Order, Quote, RetranslateEvent, SeenPrice,
+    StepView, UndoOutcome, WayLeft,
 };
 
 use super::{
@@ -39,6 +39,8 @@ pub(super) struct Finished {
     reading: u64,
     read: Read,
     prices: Prices,
+    /// Whose translation it is based on.
+    basis: Option<Basis>,
     /// Lines that are translated once more by now, and of how many.
     retrying: Option<(usize, Option<usize>)>,
     fixed: Option<usize>,
@@ -324,6 +326,10 @@ impl Engine {
         };
         let of_file = job.instance.as_ref().and_then(|of| of.zip.as_ref());
         let has_name = || job.instance.as_ref().is_some_and(|of| of.name.is_some());
+        let account = self.site_account().map(|account| &*account.name);
+        // Once it has a page, that says what somebody has written there.
+        let basis = notes.finished.basis.as_ref();
+        let basis = basis.filter(|basis| publication.is_none() && basis.is_named_by(account));
         data::Done {
             id: job.id.clone().into(),
             pack: self.pack_of(job),
@@ -340,12 +346,12 @@ impl Engine {
                 && !job.is_mock
                 && of_file.is_none_or(|of| of.missing_mods == 0),
             share: follow(after.map(|after| &after.share)),
+            asks_first: after.is_some_and(|after| after.asks_first),
             named: job.display_name.is_some() || has_name(),
-            account: self
-                .site_account()
-                .map(|account| account.name.clone().into()),
+            account: account.map(|name| name.to_owned().into()),
             joins: self.joins.is_some(),
             always_shares: translating.settings.auto_upload,
+            note: basis.map(say::based_on),
             url: url
                 .or(taken.map(|taken| &taken.url))
                 .map(SharedString::from),
@@ -461,6 +467,7 @@ impl Engine {
                 let left = read.left.clone();
                 finished.read = read;
                 engine.show_translating(cx);
+                engine.find_basis(&job, reading, cx);
                 // It takes reading the whole pack again, and the scenes of a map would wait for that. Whoever goes
                 // over the lines is told when he is through.
                 if engine.lines(&id).is_some() {
@@ -478,6 +485,31 @@ impl Engine {
                         }
                     },
                 );
+            },
+        );
+    }
+
+    /// Asks moru.gg whose translation it is based on, as long as it has no page there that could say so.
+    fn find_basis(&mut self, job: &Job, reading: u64, cx: &mut Context<Self>) {
+        let is_ours = job.taken.is_none() && !job.is_mock && !job.is_map;
+        let Some(bench) = self.bench() else { return };
+        if !is_ours || job.publication.is_some() {
+            return;
+        }
+        let (id, asked) = (job.id.clone(), job.id.clone());
+        self.work(
+            async move || bench.basis_of(asked).await,
+            cx,
+            move |engine, basis, cx| {
+                let finished = &mut engine.translating.notes(&id).finished;
+                if finished.reading != reading {
+                    return;
+                }
+                finished.basis = basis.unwrap_or_else(|error| {
+                    log::info!("nobody says what {id} is based on: {error}");
+                    None
+                });
+                engine.show_translating(cx);
             },
         );
     }
@@ -508,6 +540,16 @@ impl Engine {
         }
         let take = async move |bench: Bench, id: String| bench.take_step(id, step, is_closed).await;
         self.tell_and_keep(id, take, cx);
+    }
+
+    /// To moru.gg, with what its page there is to say.
+    pub(super) fn share_with(&mut self, id: &str, note: &str, cx: &mut Context<Self>) {
+        let note = note.to_owned();
+        let share = async move |bench: Bench, id: String| {
+            bench.note_page(id.clone(), note).await?;
+            bench.take_step(id, FinishStep::Share, false).await
+        };
+        self.tell_and_keep(id, share, cx);
     }
 
     /// It was to be shared, and isn't after all.

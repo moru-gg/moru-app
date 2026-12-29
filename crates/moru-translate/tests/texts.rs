@@ -243,6 +243,7 @@ async fn it_is_asked_for_once_written_line_by_line_and_never_asked_for_again() {
     let source = Source {
         kind: Kind::Job,
         version: None,
+        pack: None,
         lock,
     };
     let kept = Previous::decide(&[source], &files, &naming, || false).unwrap();

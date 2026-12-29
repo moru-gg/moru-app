@@ -15,7 +15,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tempfile::TempDir;
+use tempfile::{TempDir, TempPath};
 
 use super::back::{Said, bring_back};
 use super::plan::Faces;
@@ -278,7 +278,7 @@ fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
     copy.set_modified(fs::metadata(from)?.modified()?)?;
     copy.sync_all()?;
     drop(copy);
-    part.persist(to).map_err(|error| error.error)
+    persist(part, to)
 }
 
 /// Remove what is left of copies that were cut short beside `files`.
@@ -311,12 +311,18 @@ fn replace(from: &Path, to: &Path) -> io::Result<()> {
     }
 }
 
-#[cfg(not(windows))]
-fn rename(from: &Path, to: &Path) -> io::Result<()> {
-    fs::rename(from, to)
+/// Give a file that is whole its name, over whatever has that.
+fn persist(file: TempPath, to: &Path) -> io::Result<()> {
+    let mut left = Some(file);
+    patiently(|| {
+        let kept = left.take().map_or(Ok(()), |file| file.persist(to));
+        kept.map_err(|error| {
+            left = Some(error.path);
+            error.error
+        })
+    })
 }
 
-#[cfg(windows)]
 fn rename(from: &Path, to: &Path) -> io::Result<()> {
     patiently(|| fs::rename(from, to))
 }
@@ -336,10 +342,15 @@ fn is_free(path: &Path) -> io::Result<()> {
     found(patiently(|| open.open(path))).map(drop)
 }
 
-/// Windows moves no file while anything reads it, and virus scanners read
-/// every new one.
+/// Windows moves and removes no file while anything reads it, and virus
+/// scanners read every new one.
+#[cfg(not(windows))]
+fn patiently<T>(mut what: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    what()
+}
+
 #[cfg(windows)]
-fn patiently<T>(what: impl Fn() -> io::Result<T>) -> io::Result<T> {
+fn patiently<T>(mut what: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     const ACCESS_DENIED: i32 = 5;
     const SHARING_VIOLATION: i32 = 32;
     const PATIENCE: [u64; 7] = [20, 50, 100, 300, 500, 1000, 2000];
@@ -573,7 +584,7 @@ impl Originals {
             let mut file = tempfile::NamedTempFile::new_in(&self.0)?;
             io::Write::write_all(&mut file, &serde_json::to_vec(what)?)?;
             file.as_file().sync_all()?;
-            file.persist(&path).map_err(|error| error.error)?;
+            persist(file.into_temp_path(), &path)?;
             sync_folder(&self.0);
             Ok(())
         };
@@ -784,8 +795,8 @@ impl Originals {
         let Some(receipt) = receipt else {
             // The receipt first: without it nothing is anybody's.
             let path = self.0.join(RECEIPT);
-            found(fs::remove_file(&path)).map_err(unwritable(&path))?;
-            return found(fs::remove_dir_all(&self.0))
+            found(patiently(|| fs::remove_file(&path))).map_err(unwritable(&path))?;
+            return found(patiently(|| fs::remove_dir_all(&self.0)))
                 .map(drop)
                 .map_err(unwritable(&self.0));
         };

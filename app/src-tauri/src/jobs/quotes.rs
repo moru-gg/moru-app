@@ -60,11 +60,65 @@ pub struct Offer {
     pub preset: Preset,
     #[serde(flatten)]
     pub crew: RunCrew,
+    pub efforts: RunEfforts,
     /// A model that reads pictures surer than the crew's.
     pub better_reader: Option<String>,
     pub quote: Quote,
     /// In batches at the batch price, where the translator's route has them.
     pub slow: Option<Quote>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+pub struct RunEfforts {
+    translate: Option<moru_llm::Effort>,
+    terms: Option<moru_llm::Effort>,
+    pictures: Option<moru_llm::Effort>,
+    review: Option<moru_llm::Effort>,
+    merge: Option<moru_llm::Effort>,
+}
+
+impl RunEfforts {
+    fn of(options: &JobOptions) -> Self {
+        let translate = options.reasoning_effort;
+        let terms = if options.terms_model.is_some() {
+            options.terms_effort
+        } else {
+            translate
+        };
+        let pictures = if options.pictures_model.is_some() {
+            options.pictures_effort
+        } else {
+            terms
+        };
+        let review = if options.review_model.is_some() {
+            options.review_effort
+        } else {
+            translate
+        };
+        let merge = if options.merge_model.is_some() {
+            options.merge_effort
+        } else {
+            review
+        };
+        Self {
+            translate,
+            terms,
+            pictures,
+            review,
+            merge,
+        }
+    }
+
+    pub fn get(&self, role: moru_translate::budget::Role) -> Option<moru_llm::Effort> {
+        use moru_translate::budget::Role;
+        match role {
+            Role::Translate => self.translate,
+            Role::Terms => self.terms,
+            Role::Pictures => self.pictures,
+            Role::Review => self.review,
+            Role::Merge => self.merge,
+        }
+    }
 }
 
 /// Another AI that could translate the pack on the start page, with what that
@@ -97,13 +151,13 @@ pub struct JobAi {
 impl Workbench {
     /// The crew of `preset` with the models `settings` name, or the ones of
     /// the AI they name.
-    pub(super) fn run_crew(&self, settings: &Settings, preset: Preset) -> Option<RunCrew> {
+    pub fn run_crew(&self, settings: &Settings, preset: Preset) -> Option<RunCrew> {
         let pair = self.model_pair(in_use(settings));
         RunCrew::of(settings, pair.as_ref(), preset)
     }
 
     /// What translating a scanned pack comes to with each preset, without the
-    /// rows its earlier version keeps. Two that would run the same way are
+    /// rows an earlier translation keeps. Two that would run the same way are
     /// offered once, as the first of them.
     pub(super) fn offers(&self, scanned: &Scanned) -> Vec<Offer> {
         self.offers_with(scanned, &scanned.tone.over(self.settings()))
@@ -112,7 +166,7 @@ impl Workbench {
     /// The same with the AI and the tone of `settings`.
     fn offers_with(&self, scanned: &Scanned, settings: &Settings) -> Vec<Offer> {
         let Scanned { scan, pair, .. } = scanned;
-        let previous = scanned.previous.as_ref();
+        let previous = scanned.kept();
         let limit = settings.translation.budget_usd;
         let memory = self.remembered(scanned, settings);
         let mut work = Work::of(
@@ -133,19 +187,23 @@ impl Workbench {
                 continue;
             }
             work.pictures = self.unread(None, &crew.pictures, scan);
-            let quote = |slow| {
-                let options = crew.options(settings, Some(slow));
-                let chains = self.chains(&crew.translate, &options).ok()?;
-                (chains.slow == slow)
-                    .then(|| chains.quote(&work, &options, limit, &Before::default()))
+            let mut options = crew.options(settings, Some(false));
+            let quote = |options: &JobOptions| {
+                let chains = self.chains(&crew.translate, options).ok()?;
+                (chains.slow == options.slow)
+                    .then(|| chains.quote(&work, options, limit, &Before::default()))
             };
-            let Some(streamed) = quote(false) else {
+            let Some(streamed) = quote(&options) else {
                 continue;
             };
             offers.push(Offer {
                 preset,
+                efforts: RunEfforts::of(&options),
                 quote: streamed,
-                slow: quote(true),
+                slow: {
+                    options.slow = true;
+                    quote(&options)
+                },
                 better_reader: self.better_reader(&crew.pictures),
                 crew,
             });
@@ -265,6 +323,7 @@ impl Workbench {
                 work.pictures = this.unread(Some(&job), record.pictures_reader(), &scan);
                 offers.push(Offer {
                     preset,
+                    efforts: RunEfforts::of(&record.options),
                     better_reader: this.better_reader(&crew.pictures),
                     crew,
                     quote: chains.quote(&work, &record.options, limit, &before),
@@ -334,7 +393,7 @@ impl Workbench {
         if options.no_tm {
             return None;
         }
-        let installed = installed(scan, scanned.previous.as_ref());
+        let installed = installed(scan, scanned.kept());
         let names = installed.as_deref().unwrap_or(&scan.files);
         let style = style_directives(&pair.target, options.speech_level, options.term_style);
         moru_runtime::pack_memory(

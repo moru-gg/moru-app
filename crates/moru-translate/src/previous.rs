@@ -1,15 +1,15 @@
-//! A pack update starts from the previous version's translation: a row whose
-//! source text is the one an earlier `moru.lock` was made from keeps that
-//! translation, once the checks a fresh answer goes through accept it, and
-//! reaches neither the model nor the translation memory. Changed and new
-//! rows go to the lanes as before.
+//! A pack starts from the translation there is of it, of this version or
+//! another: a row whose source text is the one an earlier `moru.lock` was made
+//! from keeps that translation, once the checks a fresh answer goes through
+//! accept it, and reaches neither the model nor the translation memory. Changed
+//! and new rows go to the lanes as before.
 //!
 //! The earlier translation is, in this order: a finished job for another
-//! version of the pack, the newest moru.gg translation of an older version,
-//! and, for packs translated before `moru.lock` existed, an older version's
-//! folder with its translation installed (v1's old-folder comparison). The
-//! rows are decided once, before the job asks to spend anything, and kept
-//! with the job, so a resumed run takes exactly the same rows.
+//! version of the pack, the one on moru.gg that comes nearest, and, for packs
+//! translated before `moru.lock` existed, an older version's folder with its
+//! translation installed (v1's old-folder comparison). The rows are decided
+//! once, before the job asks to spend anything, and kept with the job, so a
+//! resumed run takes exactly the same rows.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -47,6 +47,9 @@ pub enum Kind {
     Part,
     /// The newest moru.gg translation of an older version.
     Site,
+    /// One of this very version from there, or of one that isn't known to be
+    /// older: what is left is not new.
+    Shared,
     /// An older version's folder and the translation installed in it.
     Folder,
 }
@@ -57,6 +60,8 @@ pub struct Source {
     pub kind: Kind,
     /// The pack version it was made for, when known.
     pub version: Option<String>,
+    /// Its number on moru.gg.
+    pub pack: Option<String>,
     pub lock: Lock,
 }
 
@@ -111,6 +116,7 @@ impl Source {
         Some(Source {
             kind: Kind::Folder,
             version,
+            pack: None,
             lock,
         })
     }
@@ -137,6 +143,13 @@ pub struct Row {
     pub origin: Origin,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Which of the sources it is from.
+    #[serde(default, skip_serializing_if = "is_first")]
+    from: usize,
+}
+
+fn is_first(source: &usize) -> bool {
+    *source == 0
 }
 
 /// What one source gave.
@@ -145,12 +158,16 @@ pub struct Taken {
     pub kind: Kind,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// Its number on moru.gg.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pack: Option<String>,
     pub rows: usize,
 }
 
 /// The sources as `previous.json` keeps them. An older moru on the same machine
 /// opens no job with a word it doesn't know there, and 2.2 has none for
-/// [`Kind::Part`]: it reads of a job, and beside it stands the exact word.
+/// [`Kind::Part`] and [`Kind::Shared`]: it reads of a job or of the site, and
+/// beside it stands the exact word.
 mod kept_sources {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -166,11 +183,13 @@ mod kept_sources {
 
     pub fn serialize<S: Serializer>(sources: &[Taken], out: S) -> Result<S::Ok, S::Error> {
         out.collect_seq(sources.iter().cloned().map(|mut source| {
-            let is_part = source.kind == Kind::Part;
-            let exact = is_part.then(|| serde_json::json!(source.kind));
-            if is_part {
-                source.kind = Kind::Job;
-            }
+            let known = match source.kind {
+                Kind::Part => Kind::Job,
+                Kind::Shared => Kind::Site,
+                kind => kind,
+            };
+            let exact = (known != source.kind).then(|| serde_json::json!(source.kind));
+            source.kind = known;
             Kept { source, exact }
         }))
     }
@@ -317,7 +336,7 @@ impl Previous {
             ) else {
                 continue;
             };
-            let mut taken = 0;
+            let (mut taken, from) = (0, previous.sources.len());
             for Named {
                 file,
                 id,
@@ -356,6 +375,7 @@ impl Previous {
                         text,
                         origin: entry.origin(),
                         model: entry.model().map(str::to_owned),
+                        from,
                     };
                     previous
                         .rows
@@ -368,6 +388,7 @@ impl Previous {
             previous.sources.push(Taken {
                 kind: source.kind,
                 version: source.version.clone(),
+                pack: source.pack.clone(),
                 rows: taken,
             });
         }
@@ -429,6 +450,7 @@ impl Previous {
                     text,
                     origin: Origin::Model,
                     model: patch.model.clone(),
+                    from: 0,
                 };
                 (key, row)
             };
@@ -438,6 +460,7 @@ impl Previous {
         previous.sources.push(Taken {
             kind: Kind::Site,
             version: None,
+            pack: None,
             rows,
         });
         previous
@@ -486,6 +509,12 @@ impl Previous {
     /// The decided row, whatever its source text now.
     pub fn row(&self, file: &str, key: &str) -> Option<&Row> {
         self.rows.get(file)?.get(key)
+    }
+
+    /// The number on moru.gg of the translation that the decided row is from.
+    pub fn pack_of(&self, file: &str, key: &str) -> Option<&str> {
+        let row = self.row(file, key)?;
+        self.sources.get(row.from)?.pack.as_deref()
     }
 
     /// The row to keep for `key` of `file` while its source text is still

@@ -566,4 +566,4 @@ fn stamp(
 
 /// Another moru may see other lines in the same files. The number goes up when
 /// this one does.
-const RULES: &str = concat!(env!("CARGO_PKG_VERSION"), " 8");
+const RULES: &str = concat!(env!("CARGO_PKG_VERSION"), " 9");

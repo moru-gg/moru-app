@@ -69,7 +69,7 @@ pub use packs::{Last, Pack, Phase};
 pub use pictures::Gallery;
 pub use play::{Game, HandsOver};
 pub use rate::{Tally, rate};
-pub use renewal::{Newest, Waits};
+pub use renewal::{Newest, Waits, this_moru};
 pub use settings::{Kept, Settings, Spot, settings};
 pub use translator::APP_ID;
 pub use workbench::{
@@ -131,6 +131,7 @@ pub struct Engine {
     projects: Projects,
     rates: Rates,
     settings: Kept,
+    advanced: settings::Advanced,
     ways: Ways,
     javas: Javas,
     folder: PackFolder,
@@ -250,6 +251,7 @@ impl Engine {
             projects: Projects::default(),
             rates: Rates::default(),
             settings,
+            advanced: settings::Advanced::default(),
             ways: Ways::default(),
             javas: Javas::default(),
             folder: PackFolder::default(),

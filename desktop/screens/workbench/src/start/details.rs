@@ -63,6 +63,47 @@ pub fn beside(
             }
             all.push(names(speech, terms, cx));
         }
+        let crew = match stage {
+            Stage::Start(start) => {
+                super::offer(start)
+                    .filter(|offer| offer.custom_roles)
+                    .map(|offer| {
+                        let rows = offer
+                            .crew
+                            .iter()
+                            .map(|member| {
+                                setting(member.role.say(cx))
+                                    .what_for(member.ai.say(cx))
+                                    .control(
+                                        div()
+                                            .flex()
+                                            .flex_col()
+                                            .items_end()
+                                            .child(
+                                                text(member.model.clone())
+                                                    .style(Type::of(14., 550, 20.)),
+                                            )
+                                            .child(
+                                                text(member.effort.say(cx))
+                                                    .style(Type::of(13., 450, 20.))
+                                                    .color(cx.colors().fg_muted),
+                                            ),
+                                    )
+                            })
+                            .collect();
+                        div()
+                            .mt(px(20.))
+                            .child(
+                                div().mb(px(10.)).child(
+                                    text(Word("모델과 추론 강도", "Models & reasoning").say(cx))
+                                        .style(Type::of(17., 650, 24.)),
+                                ),
+                            )
+                            .child(settings(rows).in_drawer())
+                    })
+            }
+            _ => None,
+        };
         let fg_2 = cx.colors().fg_2;
         div()
             .child(
@@ -74,6 +115,7 @@ pub fn beside(
                 ),
             )
             .child(settings(all).in_drawer())
+            .children(crew)
             .child(
                 div().mt(px(16.)).child(
                     text(words::from_into(source, target, cx))

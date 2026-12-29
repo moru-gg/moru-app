@@ -331,13 +331,13 @@ impl Launcher {
         }
         self.fetch(&releases, tell, cancel).await?;
         // Only the file itself says whether it is what is missing.
-        let store = self.0.store.clone();
+        let (store, version) = (self.0.store.clone(), instance.version());
         let ids: Vec<String> = missing.into_iter().map(str::to_owned).collect();
         let releases = worker(move || {
             let mut ids = ids;
             releases.retain(|release| {
                 let file = release.file.as_ref();
-                let info = file.and_then(|file| ModInfo::read(&store.file(&file.sha1)));
+                let info = file.and_then(|file| ModInfo::read(&store.file(&file.sha1), &version));
                 let Some(info) = info else {
                     return false;
                 };
@@ -416,7 +416,7 @@ impl Launcher {
         let ids: Vec<String> = missing.map(|one| one.id.clone()).collect();
         let contents = self.contents(instance, Kind::Mod).await?;
         let (home, game) = (self.home(&instance.id)?, self.game_folder(instance));
-        let store = self.0.store.clone();
+        let (store, version) = (self.0.store.clone(), instance.version());
         worker(move || {
             let base = Base::read(&home)?;
             // What moru switched off does not run in this version.
@@ -433,7 +433,7 @@ impl Launcher {
                 if !is_mod(path) || whereabouts(&game, path).is_some() {
                     continue;
                 }
-                let Some(info) = stock.info(piece) else {
+                let Some(info) = stock.info(piece, &version) else {
                     continue;
                 };
                 all.push(Own {
@@ -492,6 +492,7 @@ impl Launcher {
         let _hold = self.0.store.hold()?;
         let (home, game) = (self.home(&instance.id)?, self.game_folder(instance));
         let (store, one) = (self.0.store.clone(), content.clone());
+        let version = instance.version();
         let found = worker(move || {
             let base = Base::read(&home)?;
             let mut stock = Stock::open(&store, base.archive.as_deref());
@@ -502,7 +503,7 @@ impl Launcher {
                     .iter()
                     .filter(|(name, _)| is_mod(name) && whereabouts(&game, name).is_none());
                 gone.find(|(_, piece)| {
-                    let was = stock.info(piece);
+                    let was = stock.info(piece, &version);
                     was.is_some_and(|was| one.ids.first().is_some_and(|id| was.answers_to(id)))
                 })
             });
@@ -797,7 +798,7 @@ impl Launcher {
             (From::Store, None) => return Ok(None),
         };
         let info = (wanted.kind == Kind::Mod)
-            .then(|| ModInfo::read(&from))
+            .then(|| ModInfo::read(&from, &instance.version()))
             .flatten()
             .unwrap_or_default();
         let same = there.iter().position(|content| {

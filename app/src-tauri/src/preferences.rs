@@ -13,13 +13,14 @@ use uuid::Uuid;
 use crate::{Settings, detail, read_json, write_json};
 
 /// Every setting 2.0 does not know.
-const LATER: [&str; 12] = [
+const LATER: [&str; 13] = [
     "theme",
     "target",
     "notify",
     "ai",
     "claude_path",
     "pictures_model",
+    "role_efforts",
     "preset",
     "review",
     "auto_apply",
@@ -410,6 +411,78 @@ mod tests {
         later.retain(|name, _| LATER.contains(&name.as_str()));
         write_json(&path, &file).unwrap();
         assert_eq!(open().1, (true, "ja".to_owned(), false));
+    }
+
+    #[test]
+    fn all_role_choices_from_2_2_survive_and_new_efforts_stay_beside_the_old_shape() {
+        use moru_llm::Effort;
+        use moru_translate::budget::Role;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("workbench.json");
+        std::fs::write(&path, include_str!("preferences/fixtures/v2.2.0.json")).unwrap();
+        let mut kept = Preferences::read(&path).unwrap().unwrap();
+        let s = &kept.settings;
+        assert_eq!(
+            [
+                &*s.translate_model,
+                &*s.terms_model,
+                &*s.pictures_model,
+                &*s.review_model,
+                &*s.review_merge_model
+            ],
+            [
+                "openai-codex/gpt-6-luna",
+                "google/gemini-3.8-flash",
+                "openai-codex/gpt-6.2-sol",
+                "anthropic/claude-sonnet-5-5",
+                "openai/gpt-6.1-terra"
+            ],
+        );
+        assert_eq!(s.model_efforts["google/gemini-3.8-flash"], Effort::High);
+        assert_eq!(
+            s.fallbacks[&crate::Role::TermsModel],
+            ["openai/gpt-6-luna", "anthropic/claude-haiku-5-5"]
+        );
+        assert_eq!(
+            (
+                s.translation.batch_size,
+                s.translation.max_concurrent,
+                s.translation.budget_usd
+            ),
+            (18, Some(6), Some(7.))
+        );
+        assert_eq!(s.translation.skip_mods, ["jade"]);
+        assert!(
+            !s.notify
+                && !s.share_mods
+                && !s.propose_terms
+                && !s.report_errors
+                && s.report_untranslatable
+        );
+        assert_eq!(s.target, "ja_jp");
+        kept.settings
+            .role_efforts
+            .insert(Role::Terms, Some(Effort::Low));
+        kept.settings.role_efforts.insert(Role::Translate, None);
+        kept.write(&path).unwrap();
+
+        let file: Value = read_json(&path).unwrap().unwrap();
+        assert!(file["settings"].get("role_efforts").is_none());
+        assert_eq!(
+            file["later"]["role_efforts"],
+            json!({"terms": "low", "translate": null})
+        );
+        assert_eq!(
+            file["settings"]["model_efforts"]["google/gemini-3.8-flash"],
+            "high"
+        );
+        for name in file["settings"].as_object().unwrap().keys() {
+            assert!(V2_0.contains(&name.as_str()), "{name}");
+        }
+        let again = Preferences::read(&path).unwrap().unwrap();
+        assert_eq!(again.settings.role_efforts, kept.settings.role_efforts);
+        assert_eq!(again.settings.terms_model, "google/gemini-3.8-flash");
+        assert_eq!(again.settings.fallbacks, kept.settings.fallbacks);
     }
 
     #[test]

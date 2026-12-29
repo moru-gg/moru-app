@@ -43,6 +43,15 @@ pub struct Accounts {
     /// Whether what most people never need is unfolded in the settings.
     #[serde(skip)]
     pub for_experts: bool,
+    #[serde(skip)]
+    pub reconnect: Option<Reconnect>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Reconnect {
+    pub model: SharedString,
+    pub name: SharedString,
+    pub address: Option<SharedString>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -133,6 +142,8 @@ pub struct Ai {
     /// Whether one can sign in to it with a code too, for a browser that doesn't come back here.
     #[serde(default)]
     pub takes_code: bool,
+    #[serde(default)]
+    pub key_page: Option<SharedString>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -250,6 +261,8 @@ pub enum Act {
     /// The page its keys are made on.
     MakeKey(SharedString),
     GiveKey(SharedString, Given),
+    GiveRoleKey(SharedString, Given),
+    OpenedRole(SharedString),
     CancelConnecting,
     /// New translations are made with it.
     Translate(SharedString),

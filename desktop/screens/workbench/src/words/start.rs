@@ -51,6 +51,12 @@ pub const ASK_NEW: Word = Word(
     "새로 생긴 {n}줄만 번역할까요?",
     "Translate just the {n} new {n|line|lines}?",
 );
+pub const ASK_KEPT: Word = Word(
+    "번역한 {n}줄을 그대로 쓸까요?",
+    "Reuse {n} translated {n|line|lines}?",
+);
+pub const ALL_ANEW: Word = Word("전부 새로 번역", "Translate everything anew");
+pub const KEEP_TRANSLATED: Word = Word("번역한 줄 그대로 쓰기", "Reuse translated lines");
 pub const ASK_CHOSEN: Word = Word(
     "고른 {n}줄을 번역할까요?",
     "Translate the {n} selected {n|line|lines}?",

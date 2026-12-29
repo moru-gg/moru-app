@@ -28,7 +28,7 @@ use tokio::{
     sync::mpsc::{UnboundedSender, unbounded_channel},
 };
 use translator::{
-    INTO_WORLD, InstanceMetadata, Now, Order, Rest, ScanEvent, ScanSummary, ScopePreview,
+    INTO_WORLD, InstanceMetadata, Keep, Now, Order, Rest, ScanEvent, ScanSummary, ScopePreview,
     SharedMap, Tone, Unread, WayView,
 };
 
@@ -41,6 +41,43 @@ use crate::{Changed, Engine, JobId, accounts, import};
 
 /// How often it is shown how far the mods of a file are.
 const FAR: Duration = Duration::from_millis(500);
+
+fn changes_price(
+    patch: &serde_json::Map<String, serde_json::Value>,
+    settings: &translator::Settings,
+) -> bool {
+    let mut changes = patch.iter().filter(|(name, _)| {
+        matches!(
+            name.as_str(),
+            "translate_model"
+                | "terms_model"
+                | "pictures_model"
+                | "review_model"
+                | "review_merge_model"
+                | "role_efforts"
+                | "model_efforts"
+                | "fallbacks"
+                | "translation"
+                | "compact_short_batches"
+                | "review"
+        )
+    });
+    let Some(first) = changes.next() else {
+        return false;
+    };
+    let current = serde_json::to_value(settings).expect("settings are JSON");
+    std::iter::once(first).chain(changes).any(|(name, value)| {
+        if name == "translation"
+            && let Some(group) = value.as_object()
+        {
+            group.iter().any(|(name, value)| {
+                name != "auto_resume" && current["translation"].get(name) != Some(value)
+            })
+        } else {
+            current.get(name) != Some(value)
+        }
+    })
+}
 
 /// What is looked at now. There is only ever one: reading a pack takes all the computer has.
 pub(super) struct Look {
@@ -81,8 +118,6 @@ enum Named {
     Asking,
     /// It has one for just this version, by its id there.
     Has(String),
-    /// One for an older version, whose lines are kept.
-    HasOlder,
     HasNothing,
     Unanswered,
 }
@@ -96,11 +131,13 @@ pub(super) struct Found {
     usual: Scope,
     /// Nothing shows the text in the code of its mods, so nobody is asked about that.
     hides_code: bool,
-    /// The same as in `scan`, for the screen.
+    /// What is left of its mods and places without the lines that an earlier translation has.
+    left: Option<Vec<scope::Unit>>,
+    /// Those of them that somebody would see translated, for the screen.
     units: Arc<[data::Unit]>,
     kept: Kept,
-    /// The translation of a map on moru.gg whose lines are kept.
-    keep: Option<String>,
+    /// Which lines of an earlier translation are to be kept.
+    keep: Keep,
     /// What moru.gg has of a map.
     shared: Option<SharedMap>,
     before: Option<Before>,
@@ -313,9 +350,10 @@ async fn see(
         let mut found = Found {
             folder,
             is_map,
+            left: None,
             units: say::units(&scan.units, hides_code),
             kept: Kept::default(),
-            keep: None,
+            keep: Keep::Usual,
             shared: map.ok().flatten(),
             before,
             rest: rest.filter(|rest| rest.lines > 0),
@@ -388,7 +426,7 @@ async fn take_code(
 #[derive(Clone, Copy, Default)]
 struct Kept {
     lines: usize,
-    /// That one was for a part of what is wanted now, so what is left isn't new.
+    /// That one was for a part of what is wanted now, or for this very version, so what is left isn't new.
     was_part: bool,
 }
 
@@ -401,23 +439,44 @@ fn recount(scan: &mut ScanSummary, counted: ScopePreview) -> Kept {
     let Some(previous) = counted.previous else {
         return Kept::default();
     };
-    // Of its mods too only what that one doesn't have is work.
-    if !previous.units.is_empty() {
-        scan.units = previous.units;
-    }
-    let mut sources = previous.sources.iter();
+    let mut sources = previous.sources.iter().filter(|source| source.rows > 0);
+    let is_part = |kind| matches!(kind, previous::Kind::Part | previous::Kind::Shared);
     Kept {
         lines: previous.reused,
-        was_part: sources.any(|source| source.kind == previous::Kind::Part && source.rows > 0),
+        was_part: sources.any(|source| is_part(source.kind)),
     }
 }
 
 impl Found {
-    fn recount(&mut self, counted: ScopePreview) {
+    /// Remembers what an earlier translation leaves of its mods and places.
+    fn learn(&mut self, counted: &mut ScopePreview) {
+        let units = counted.previous.as_mut();
+        let units = units.map(|previous| std::mem::take(&mut previous.units));
+        if let Some(units) = units.filter(|units| !units.is_empty()) {
+            self.left = Some(units);
+        }
+    }
+
+    fn recount(&mut self, mut counted: ScopePreview) {
+        self.learn(&mut counted);
         self.kept = recount(&mut self.scan, counted);
-        if self.kept.lines > 0 {
+        if self.left.is_some() {
+            self.units = say::units(self.work(), self.hides_code);
+        }
+    }
+
+    /// The settings keep nothing any more, so all of its mods and places are work again. Once they do, it is compared anew.
+    fn forget_left(&mut self) {
+        if self.left.take().is_some() {
             self.units = say::units(&self.scan.units, self.hides_code);
         }
+    }
+
+    /// Its mods and places. Of those too only what an earlier translation doesn't have is work, where that is kept.
+    fn work(&self) -> &[scope::Unit] {
+        let left = self.left.as_deref();
+        left.filter(|_| self.keep != Keep::Nothing)
+            .unwrap_or(&self.scan.units)
     }
 
     fn has_pictures(&self) -> bool {
@@ -505,7 +564,7 @@ impl Found {
 
     /// Lines that the game would never show, which are left out by themselves.
     fn unseen(&self) -> usize {
-        let files = self.scan.units.iter().flat_map(|unit| &unit.files);
+        let files = self.work().iter().flat_map(|unit| &unit.files);
         let of_code = files.filter(|file| self.hides_code && file.kind == TextKind::Code);
         of_code.map(|file| file.work.lines).sum()
     }
@@ -547,7 +606,7 @@ impl Found {
             Only::Parts(parts) => parts.iter().any(|part| is_of(part, &unit.root)),
             Only::Kind(_) | Only::World(_) => true,
         };
-        let (wanted, others): (Vec<_>, Vec<_>) = self.scan.units.iter().partition(is_wanted);
+        let (wanted, others): (Vec<_>, Vec<_>) = self.work().iter().partition(is_wanted);
         if wanted.is_empty() {
             return None;
         }
@@ -580,7 +639,7 @@ impl Found {
     }
 
     fn only_for(&self, wanted: Purpose) -> Option<Scope> {
-        let files = self.scan.units.iter().flat_map(|unit| &unit.files);
+        let files = self.work().iter().flat_map(|unit| &unit.files);
         let purposes = files.flat_map(|file| &file.purposes);
         let (wanted, others): (BTreeSet<_>, BTreeSet<_>) = purposes
             .filter(|(_, lines)| *lines > 0)
@@ -1001,7 +1060,7 @@ impl Engine {
         if let Some(stands) = stands {
             look.looked = stands;
         }
-        let keeps = !found.is_map && found.rest.is_none() && scope.is_none();
+        let keeps = !found.is_map && found.rest.is_none();
         let folder = found.folder.clone();
         let with = found.is_map.then(|| With::of(&found.scan));
         // It was counted as it is usually written.
@@ -1020,7 +1079,12 @@ impl Engine {
             self.translating.lies.insert(folder.clone(), lies);
         }
         if keeps {
-            self.keep_earlier(turn, folder, cx);
+            // Somebody has had moru.gg asked about it by its name before, and it has some.
+            let offers = self.translations_offered(&page).unwrap_or_default();
+            match offers.is_empty() || self.is_on_a_site(&page) {
+                true => self.keep_earlier(turn, folder, cx),
+                false => self.ask_by_name(cx),
+            }
         }
     }
 
@@ -1064,7 +1128,7 @@ impl Engine {
         true
     }
 
-    /// What an older version's translation keeps is known a little after the first numbers.
+    /// What an earlier translation keeps is known a little after the first numbers.
     fn keep_earlier(&mut self, turn: u64, folder: String, cx: &mut Context<Self>) {
         if !self.translating.settings.translation.reuse_previous {
             return;
@@ -1079,16 +1143,26 @@ impl Engine {
             async move || bench.previous_translation(folder, source, target).await,
             cx,
             move |engine, kept, cx| {
+                let reuses = engine.translating.settings.translation.reuse_previous;
                 let Some(look) = engine.look_at_turn(turn) else {
                     return;
                 };
                 look.compares = false;
-                // Somebody has chosen something else since, and that has counted it.
                 let is_counted = look.counting.is_none();
-                if let (Ok(Some(kept)), Some(found)) = (kept, &mut look.found)
-                    && is_counted
+                let mut recount = false;
+                // Whoever has turned it off in the settings meanwhile wants none of it.
+                if let (Ok(Some(mut kept)), Some(found)) = (kept, &mut look.found)
+                    && reuses
                 {
-                    found.recount(kept);
+                    found.learn(&mut kept);
+                    match is_counted {
+                        true => found.recount(kept),
+                        // A count that is under way may have begun before this was known.
+                        false => recount = true,
+                    }
+                }
+                if recount {
+                    engine.count_again(cx);
                 }
                 engine.know_estimate();
                 engine.price_again(cx);
@@ -1124,8 +1198,61 @@ impl Engine {
         let offers = offers.iter().map(|offer| {
             let ai = say::provider(&offer.crew.translate);
             let cost = |quote| say::cost(quote, say::payer(ai, &self.translating.ais));
+            let settings = &self.translating.settings;
+            let provider = say::provider(&settings.translate_model);
+            let automatic_local = (say::LOCAL.contains(&provider) || provider == "custom")
+                && settings.ai == provider
+                && !settings.seen.contains("model_roles");
+            let custom_roles = !settings.translate_model.is_empty() && !automatic_local
+                || !settings.terms_model.is_empty()
+                || !settings.pictures_model.is_empty()
+                || !settings.review_model.is_empty()
+                || !settings.review_merge_model.is_empty()
+                || !settings.role_efforts.is_empty()
+                || !settings.model_efforts.is_empty()
+                || !settings.fallbacks.is_empty();
+            let crew = moru_settings::data::Role::ALL
+                .into_iter()
+                .filter(|role| {
+                    !matches!(
+                        role,
+                        moru_settings::data::Role::Review | moru_settings::data::Role::Merge
+                    ) || !offer.crew.depth.is_off()
+                })
+                .map(|role| {
+                    let work = crate::settings::role_work(role);
+                    let id = offer.crew.model(work);
+                    let provider = say::provider(id);
+                    let billing = say::payer(provider, &self.translating.ais);
+                    let suffix = match billing.kind {
+                        data::PayerKind::Plan => moru_frame::Word("구독", "Subscription"),
+                        data::PayerKind::Free => moru_frame::Word("이 컴퓨터", "On this computer"),
+                        data::PayerKind::Key | data::PayerKind::Organization => {
+                            moru_frame::Word("사용량 결제", "Pay per use")
+                        }
+                    };
+                    let ai = moru_frame::Both {
+                        ko: format!("{} · {}", say::ai(provider), suffix.0).into(),
+                        en: format!("{} · {}", say::ai(provider), suffix.1).into(),
+                    };
+                    data::CrewMember {
+                        key: role.key().into(),
+                        id: id.to_owned().into(),
+                        role: moru_settings::role_name(role).into(),
+                        ai,
+                        model: say::model(id),
+                        effort: moru_settings::effort_name(
+                            offer.efforts.get(work).map_or("", |effort| effort.as_str()),
+                        )
+                        .into(),
+                        missing: self.role_account_missing(id),
+                    }
+                })
+                .collect();
             Offer {
                 preset: say::preset(offer.preset),
+                crew,
+                custom_roles,
                 minutes: say::minutes(offer.quote.minutes),
                 cost: cost(&offer.quote),
                 model: say::model(&offer.crew.translate),
@@ -1178,6 +1305,7 @@ impl Engine {
             lines: 0,
             kept: 0,
             kept_part: false,
+            anew: false,
             existing: 0,
             pictures: 0,
             all_pictures: None,
@@ -1211,12 +1339,17 @@ impl Engine {
         let translating = &self.translating;
         let settings = &translating.settings;
         let scan = &found.scan;
-        let offers = self.offers_of(found.offers());
+        let mut offers = self.offers_of(found.offers());
+        let takes_pictures =
+            found.has_pictures() && !scan.scope.kinds.contains(&TextKind::Pictures);
+        if !takes_pictures {
+            for offer in &mut offers {
+                offer.crew.retain(|member| member.key != "pictures");
+            }
+        }
         let chosen = usual_preset(&offers, say::preset(settings.preset));
         let offer = offers.iter().find(|offer| offer.preset == chosen);
         let is_slow = look.is_slow && offer.is_some_and(|offer| offer.slow.is_some());
-        let takes_pictures =
-            found.has_pictures() && !scan.scope.kinds.contains(&TextKind::Pictures);
         // What else comes out of a map is known at once, before it is counted again.
         let whole = found.way().map_or(scan.pending, |way| way.work.lines);
         let (lines, kept) = match &found.rest {
@@ -1226,11 +1359,21 @@ impl Engine {
             None => (whole.saturating_sub(found.kept.lines), found.kept.lines),
         };
         let is_counting = look.counting.is_some() || look.compares || look.chooses_pack;
+        // Lines that are kept are a translation too, even where there is nothing more to do.
+        let takes_over = kept > 0 && !found.is_map && found.rest.is_none();
         let blocked = if is_counting {
             Some(Blocked::Counting)
         } else if offers.is_empty() {
             Some(Blocked::NoAi)
-        } else if lines == 0 && !takes_pictures {
+        } else if self.knows_ais()
+            && offer.is_some_and(|offer| offer.crew.iter().any(|member| member.missing))
+        {
+            Some(if offer.is_some_and(|offer| offer.custom_roles) {
+                Blocked::RoleAccount
+            } else {
+                Blocked::NoAi
+            })
+        } else if lines == 0 && !takes_pictures && !takes_over {
             Some(Blocked::Nothing)
         } else if found.has_no_room() {
             Some(Blocked::NoRoom)
@@ -1257,6 +1400,10 @@ impl Engine {
             lines,
             kept,
             kept_part: found.kept.was_part,
+            // Where the settings keep nothing there is nothing to go back to.
+            anew: found.keep == Keep::Nothing
+                && found.rest.is_none()
+                && settings.translation.reuse_previous,
             existing: scan.existing,
             pictures: found.pictures(),
             lost: found.lost(),
@@ -1370,12 +1517,11 @@ impl Engine {
         match look.named {
             None => Some(ByName::Unasked),
             Some(Named::Asking) => Some(ByName::Asking),
-            Some(Named::HasNothing) => Some(ByName::Nothing),
             Some(Named::Unanswered) => Some(ByName::Unanswered),
             Some(Named::Has(_)) => None,
-            // Its lines stay as they are, and the page says so. Where none of them fits it is as good as nothing.
-            Some(Named::HasOlder) => {
-                let keeps = |found: &Found| found.kept.lines > 0;
+            // The lines of one for another version stay as they are, and the page says so.
+            Some(Named::HasNothing) => {
+                let keeps = |found: &Found| found.kept.lines > 0 || found.keep == Keep::Nothing;
                 let stays = look.compares || look.found().is_some_and(keeps);
                 (!stays).then_some(ByName::Nothing)
             }
@@ -1446,6 +1592,7 @@ impl Engine {
         let Some(bench) = self.bench() else { return };
         self.translating.turn += 1;
         let counting = self.translating.turn;
+        let reuses = self.translating.settings.translation.reuse_previous;
         let Some(look) = &mut self.translating.look else {
             return;
         };
@@ -1453,6 +1600,9 @@ impl Engine {
         let ((source, target), tone) = (look.pair.clone(), look.tone);
         let in_place = look.in_place();
         let Some(found) = &mut look.found else { return };
+        if !reuses {
+            found.forget_left();
+        }
         let keep = found.keep.clone();
         // The switch is over at once, and its numbers follow.
         let before = std::mem::replace(&mut found.scan.scope, scope.clone());
@@ -1490,18 +1640,66 @@ impl Engine {
         let (Some(bench), serde_json::Value::Object(patch)) = (self.bench(), patch) else {
             return;
         };
+        let prices_change = changes_price(&patch, &self.translating.settings);
+        let reuse_enabled = patch
+            .get("translation")
+            .and_then(|group| group.get("reuse_previous"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true);
+        self.advanced.saving += 1;
+        self.advanced.problem = None;
+        self.advanced.cause = None;
+        if prices_change {
+            self.translating.turn += 1;
+            let counting = self.translating.turn;
+            if let Some(look) = &mut self.translating.look
+                && look.found.is_some()
+            {
+                look.counting = Some(counting);
+                look.draft = None;
+            }
+            self.show_translating(cx);
+        }
+        cx.emit(Changed::Settings);
         self.work(
             async move || bench.patch_settings(patch).await,
             cx,
-            |engine, kept, cx| match kept {
-                Ok(settings) => {
-                    engine.translating.settings = settings;
-                    engine.show_translating(cx);
-                    // Of another language, or of other mods, there are other lines.
-                    engine.count_next(cx);
-                    cx.emit(Changed::Settings);
+            move |engine, kept, cx| {
+                engine.advanced.saving -= 1;
+                match kept {
+                    Ok(settings) => {
+                        engine.translating.settings = settings;
+                        if prices_change {
+                            engine.count_again(cx);
+                        }
+                        if reuse_enabled {
+                            let earlier = engine.translating.look.as_ref().and_then(|look| {
+                                let found = look.found.as_ref()?;
+                                (!found.is_map && found.rest.is_none())
+                                    .then(|| (look.turn, found.folder.clone()))
+                            });
+                            if let Some((turn, folder)) = earlier {
+                                engine.keep_earlier(turn, folder, cx);
+                            }
+                        }
+                        engine.show_translating(cx);
+                        engine.count_next(cx);
+                    }
+                    Err(error) => {
+                        log::warn!("the settings can't be kept: {error}");
+                        let problem = moru_frame::Both {
+                            ko: "설정을 저장하지 못했어요".into(),
+                            en: "Could not save settings".into(),
+                        };
+                        engine.say(problem.say(cx), cx);
+                        engine.advanced.problem = Some(problem);
+                        engine.advanced.cause = Some(error.into());
+                        if prices_change {
+                            engine.count_again(cx);
+                        }
+                    }
                 }
-                Err(error) => log::warn!("the settings can't be kept: {error}"),
+                cx.emit(Changed::Settings);
             },
         );
     }
@@ -1529,17 +1727,22 @@ impl Engine {
             }
             Act::TranslateAnyway => {
                 look.is_ready = true;
-                if let Some(found) = &mut look.found
-                    && found.keep.take().is_some()
-                {
-                    self.count_again(cx);
+                if let Some(found) = &mut look.found {
+                    let nothing = match found.is_map {
+                        true => Keep::Usual,
+                        false => Keep::Nothing,
+                    };
+                    if std::mem::replace(&mut found.keep, nothing.clone()) != nothing {
+                        self.count_again(cx);
+                    }
                 }
             }
             Act::TranslateRest => {
-                if let Some(found) = &mut look.found
-                    && let Some(shared) = &found.shared
-                {
-                    found.keep = Some(shared.id.clone());
+                if let Some(found) = &mut look.found {
+                    found.keep = match &found.shared {
+                        Some(shared) => Keep::OfMap(shared.id.clone()),
+                        None => Keep::Usual,
+                    };
                     look.is_ready = true;
                     self.count_again(cx);
                 }
@@ -1547,8 +1750,12 @@ impl Engine {
             Act::TakeShared if look.pack.map => self.take_map(cx),
             Act::TakeShared if is_here => self.apply_shared(page, None, cx),
             Act::TakeShared => self.take_for_file(cx),
-            Act::FindByName if is_here => self.find_shared_by_name(page, cx),
-            Act::FindByName => self.ask_by_name(cx),
+            Act::FindByName => {
+                if is_here {
+                    self.find_shared_by_name(page, cx);
+                }
+                self.ask_by_name(cx);
+            }
             Act::Install => self.take_in_file(cx),
             Act::TranslateFile => {
                 let mut pages = self.translating.pages.iter_mut();
@@ -1878,9 +2085,10 @@ impl Engine {
                 there: There::Text(Box::new(Found {
                     folder: scan.folder.clone(),
                     is_map: true,
+                    left: None,
                     units: say::units(&scan.units, false),
                     kept: Kept::default(),
-                    keep: None,
+                    keep: Keep::Usual,
                     shared: shared.flatten(),
                     before: None,
                     rest: None,
@@ -1954,7 +2162,11 @@ impl Engine {
             slow: Some(start.slow),
             scope: Some(found.scan.scope.clone()),
             tone: look.tone,
-            keep: found.keep.clone(),
+            keep: match &found.keep {
+                Keep::OfMap(id) => Some(id.clone()),
+                Keep::Usual | Keep::Nothing => None,
+            },
+            anew: found.keep == Keep::Nothing,
             in_place: look.goes_in(),
             ..order
         };
@@ -2024,7 +2236,8 @@ impl Engine {
         };
         let Some(found) = &look.found else { return };
         let (turn, folder, target) = (look.turn, found.folder.clone(), look.pair.1.clone());
-        look.named = Some(Named::Asking);
+        // Nobody should agree to a price for lines that it may have.
+        (look.named, look.compares) = (Some(Named::Asking), true);
         let asked = folder.clone();
         let ask = async move || bench.existing_by_name(asked, target).await;
         self.work(ask, cx, move |engine, found, cx| {
@@ -2033,18 +2246,14 @@ impl Engine {
             };
             let named = match found {
                 Ok(Some(found)) if found.exact => Named::Has(found.pack_id),
-                Ok(Some(_)) => Named::HasOlder,
-                Ok(None) => Named::HasNothing,
+                Ok(_) => Named::HasNothing,
                 Err(error) => {
                     log::info!("nobody says which translations {folder} has: {error}");
                     Named::Unanswered
                 }
             };
-            let has_older = matches!(named, Named::HasOlder);
-            look.named = Some(named);
-            if has_older {
-                engine.keep_earlier(turn, folder, cx);
-            }
+            (look.named, look.compares) = (Some(named), false);
+            engine.keep_earlier(turn, folder, cx);
             engine.show_translating(cx);
         });
     }
@@ -2185,7 +2394,7 @@ mod tests {
         CancellationToken, Config, Languages, LoaderKind, LoaderVersion, Sources, Speech, Version,
         Whose,
     };
-    use translator::{Environment, FolderPurpose, Shell, ToolPickKind};
+    use translator::{Environment, FolderPurpose, PreviousPreview, Shell, ToolPickKind};
     use url::Url;
 
     use super::*;
@@ -2194,6 +2403,8 @@ mod tests {
     fn offer(preset: data::Preset) -> Offer {
         Offer {
             preset,
+            crew: Vec::new(),
+            custom_roles: false,
             minutes: None,
             cost: data::Cost {
                 payer: say::payer("ollama", &[]),
@@ -2207,6 +2418,31 @@ mod tests {
             slow: None,
             blind: false,
         }
+    }
+
+    #[test]
+    fn changing_care_or_an_unchanged_value_keeps_the_quotes_already_shown() {
+        let settings = translator::Settings {
+            translation: translator::TranslationDefaults {
+                batch_size: 2,
+                reuse_previous: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let changes =
+            |patch: serde_json::Value| changes_price(patch.as_object().unwrap(), &settings);
+        assert!(!changes(json!({ "preset": "best" })));
+        assert!(!changes(json!({ "translation": { "auto_resume": false } })));
+        assert!(!changes(
+            json!({ "translation": { "batch_size": settings.translation.batch_size } })
+        ));
+        assert!(!changes(json!({ "auto_upload": true, "notify": false })));
+        assert!(changes(json!({ "translation": { "batch_size": 1 } })));
+        assert!(changes(
+            json!({ "translation": { "reuse_previous": false } })
+        ));
+        assert!(changes(json!({ "terms_model": "ollama/another" })));
     }
 
     #[test]
@@ -2472,6 +2708,73 @@ mod tests {
             let without = count(Version::vanilla("1.20.1")).await;
             assert!(kinds.remove(&Purpose::Code).unwrap() > 0);
             assert_eq!((kinds.len(), kinds), (4, without));
+        });
+    }
+
+    /// What moru.gg has of a pack is no work, neither on the page nor among what one chooses from, until somebody wants
+    /// that translated anew.
+    #[test]
+    fn what_there_is_already_is_no_work_unless_all_is_wanted_anew() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let launcher = Launcher::new(Config::new(&root, "test")).unwrap();
+        let pack = Instance::new("Ours", &Version::vanilla("1.20.1")).unwrap();
+        let game = launcher.game_folder(&pack);
+        let chapter = game.join("config/ftbquests/quests/chapters/first.snbt");
+        write(&chapter, &quests("The first day", "Wood comes first."));
+        let words = game.join("kubejs/assets/ours/lang/en_us.json");
+        write(&words, r#"{ "ours.sword": "Old sword" }"#);
+        let bench = alone(&root);
+        threads().block_on(async {
+            let (_, mut found) = seen(&launcher, &bench, &pack).await;
+            let shown = |found: &Found| {
+                let files = found.units.iter().flat_map(|unit| &unit.files);
+                files.map(|file| file.lines).sum::<usize>()
+            };
+            let counted = async || {
+                let (from, to) = ("en_us".to_owned(), "ko_kr".to_owned());
+                let scope = found.scan.scope.clone();
+                let counted = bench.scope_preview(from, to, scope, None, None).await;
+                counted.unwrap()
+            };
+            let (all, mut kept) = (counted().await, counted().await);
+            let turned_off = counted().await;
+            assert_eq!((all.pending, shown(&found)), (3, 3));
+
+            // It has the quests, two of the three lines.
+            let mut units = found.scan.units.clone();
+            let files = units.iter_mut().flat_map(|unit| &mut unit.files);
+            for file in files.filter(|file| file.kind == TextKind::Quests) {
+                file.work.lines = 0;
+                file.purposes.clear();
+            }
+            kept.previous = Some(PreviousPreview {
+                reused: 2,
+                translate: 1,
+                sources: vec![previous::Taken {
+                    kind: previous::Kind::Shared,
+                    version: Some("1.0".to_owned()),
+                    pack: Some("a-number".to_owned()),
+                    rows: 2,
+                }],
+                units,
+            });
+            found.recount(kept);
+            assert_eq!((found.kept.lines, found.kept.was_part), (2, true));
+            assert_eq!(shown(&found), 1);
+            assert!(found.only(&Only::Kind(Purpose::Quests)).is_none());
+
+            found.keep = Keep::Nothing;
+            found.recount(all);
+            assert_eq!((found.kept.lines, shown(&found)), (0, 3));
+            assert!(found.only(&Only::Kind(Purpose::Quests)).is_some());
+
+            // The same without a word of his, once the settings keep nothing.
+            found.keep = Keep::Usual;
+            found.forget_left();
+            found.recount(turned_off);
+            assert_eq!((found.kept.lines, shown(&found)), (0, 3));
+            assert!(found.only(&Only::Kind(Purpose::Quests)).is_some());
         });
     }
 

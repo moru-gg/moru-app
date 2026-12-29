@@ -236,7 +236,7 @@ impl Workbench {
         (best != reader && dearer).then_some(best)
     }
 
-    /// New translations use `provider`, whatever models were named before.
+    /// Changes the translator; other roles keep their explicit choices.
     pub async fn use_ai(&self, provider: String) -> Result<Settings, String> {
         let settings = self.settings_with(&provider)?;
         self.save_settings(settings).await
@@ -258,18 +258,10 @@ impl Workbench {
     pub(super) fn settings_on(&self, provider: &str, model: String) -> Settings {
         let mut settings = self.settings();
         settings.translate_model = model;
-        settings.review_model.clear();
-        settings.terms_model.clear();
-        settings.review_merge_model.clear();
-        settings.pictures_model.clear();
-        for role in [
-            Role::TranslateModel,
-            Role::ReviewModel,
-            Role::TermsModel,
-            Role::ReviewMergeModel,
-        ] {
-            settings.fallbacks.remove(&role);
-        }
+        settings.fallbacks.remove(&Role::TranslateModel);
+        settings
+            .role_efforts
+            .remove(&moru_translate::budget::Role::Translate);
         settings.ai = provider.to_owned();
         settings
     }

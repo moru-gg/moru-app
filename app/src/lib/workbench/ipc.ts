@@ -275,7 +275,7 @@ export type LanguagePair = { source: string; target: string };
 /** Where a kept line came from: a finished job, moru.gg, or an older version's folder. */
 export type PreviousPreview = {
   reused: number; translate: number;
-  sources: { kind: 'job' | 'part' | 'site' | 'folder'; version?: string | null; rows: number }[];
+  sources: { kind: 'job' | 'part' | 'site' | 'shared' | 'folder'; version?: string | null; pack?: string | null; rows: number }[];
 };
 export type Scan = LanguagePair & {
   /** What translating it comes to with each preset; none without an AI. */

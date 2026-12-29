@@ -62,7 +62,7 @@ impl Sample {
             Act::RetryLeft => self.turn("done-retrying"),
             Act::ReviewAll => self.turn("work-review"),
             Act::ReadPictures => self.turn("work-pictures"),
-            Act::Share => self.turn("done-shared"),
+            Act::Share | Act::ShareWith(_) => self.turn("done-shared"),
             Act::Name(name) => {
                 done.named = true;
                 Arc::make_mut(&mut done.pack).name = name;

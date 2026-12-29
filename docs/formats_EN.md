@@ -16,6 +16,8 @@ Text that moru translates and how it is handled. Items marked "3.0" are supporte
 | Scripts | Display text in KubeJS |
 | Data packs | Advancements, `tellraw`, titles, boss bars, loot tables, items, books, signs, lecterns and mob names in structures |
 | Other mods | Origins, Puffish Skills |
+| Text files (3.0) | `.txt` and `.md` that a mod or a FancyMenu screen displays line by line, such as task lists and loading tips |
+| Files of a single mod (3.0) | Text in JSON, SNBT, TOML and scripts that a mod displays. Displayed when the [Mangchi mod](https://github.com/moru-gg/mangchi) is installed. |
 | Images | Text in menu buttons, mod screens and guide book pictures |
 | Hardcoded text (3.0) | Text inside the code of mods. Displayed when the [Mangchi mod](https://github.com/moru-gg/mangchi) is installed. |
 

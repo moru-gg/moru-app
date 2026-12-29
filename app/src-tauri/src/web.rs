@@ -1,3 +1,4 @@
+mod basis;
 mod candidates;
 mod mods;
 mod proposals;
@@ -32,6 +33,7 @@ use crate::{
     safe_id, write_json,
 };
 
+pub use basis::Basis;
 pub(crate) use candidates::Candidates;
 pub use candidates::{Candidate, TermCandidates};
 pub(crate) use proposals::Proposals;
@@ -628,6 +630,10 @@ impl Workbench {
             return self.publish_map(job).await;
         }
         let mut metadata = self.prepare_publication(job).await?;
+        // Once it is there, its page has what somebody has made of it since.
+        if previous.is_none() {
+            metadata.description = self.page_note(job);
+        }
         let web = self.web_client(self.web_token().await?)?;
         if let Some(Some(pack_id)) = previous
             .as_ref()

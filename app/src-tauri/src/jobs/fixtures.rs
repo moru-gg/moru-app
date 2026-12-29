@@ -147,7 +147,7 @@ impl Site {
         *lock(&self.state.refusal) = refusal;
     }
 
-    /// It has a translation of the pack's very version, with this record.
+    /// It has a translation of the pack's version 1.2 by ann, with this record.
     pub(crate) fn offers(&self, record: Vec<u8>) {
         *lock(&self.state.offered) = Some(record);
     }
@@ -249,6 +249,12 @@ async fn serve_site(mut stream: TcpStream, state: Arc<SiteState>, origin: Url) -
             stream.write_all(head.as_bytes()).await.ok()?;
             return stream.write_all(&patch).await.ok();
         }
+        ("GET", "/api/packs/fixture-pack") => (
+            200,
+            json!({"id": "fixture-pack", "kind": "modpack", "name": "Trail", "uploader": "ann",
+                "url": format!("{origin}ko/pack/fixture-pack"), "curseforge": {"project": 7},
+                "target_lang": "ko_kr", "modpack_version": "1.2", "by": "model"}),
+        ),
         ("GET", "/api/packs/fixture-pack/lock") => {
             let moved = format!(
                 "HTTP/1.1 302 Found\r\nLocation: {origin}files/moru.lock\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"

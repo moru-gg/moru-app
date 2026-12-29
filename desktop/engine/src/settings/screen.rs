@@ -73,6 +73,7 @@ fn shown(engine: &Engine, cx: &App) -> Settings {
         java: java(engine, cx),
         shows_all: engine.settings.now().shows_all,
         translating: translating(engine, cx),
+        advanced: super::advanced::shown(engine),
         files: files(engine),
         program: program(engine),
     }
@@ -230,6 +231,10 @@ fn translating(engine: &Engine, cx: &App) -> Option<Translating> {
         goes_on: ways.auto_resume,
         shares: now.auto_upload,
         is_named: engine.site_account().is_some(),
+        share_mods: now.share_mods,
+        propose_terms: now.propose_terms,
+        report_errors: now.report_errors,
+        report_untranslatable: now.report_untranslatable,
         skips: ways.skip_mods.iter().map(|id| id.clone().into()).collect(),
     })
 }
@@ -288,6 +293,12 @@ fn elsewhere(found: &[Arc<Theirs>], pointed_out: &[PathBuf]) -> Vec<Elsewhere> {
 fn files(engine: &Engine) -> Files {
     let kept = engine.settings.now();
     Files {
+        translations: engine.bench().map(|_| {
+            shown_path(&crate::workbench::data_folder(
+                engine.launcher.first_root(),
+                engine.launcher.root(),
+            ))
+        }),
         folder: shown_path(engine.launcher.root()),
         room: engine.usage().and_then(|usage| {
             let usage = usage.as_ref().ok()?;
@@ -328,7 +339,8 @@ static LOG: LazyLock<Option<PathBuf>> = LazyLock::new(|| log_files().find(|log| 
 fn program(engine: &Engine) -> Program {
     let newest = engine.newest();
     Program {
-        version: env!("CARGO_PKG_VERSION").into(),
+        version: crate::this_moru(),
+        notifies: engine.translator_settings().map(|settings| settings.notify),
         logs: LOG.as_deref().map(shown_path).unwrap_or_default(),
         newest: newest.map(|newest| newest.version.clone()),
         is_newest: engine.is_newest(),
@@ -453,6 +465,18 @@ impl Engine {
             Act::LookFirst(on) => self.patch(json!({ "check_existing": on }), cx),
             Act::PutIn(on) => self.patch(json!({ "auto_apply": on }), cx),
             Act::Share(on) => self.patch(json!({ "auto_upload": on }), cx),
+            Act::ShareMods(on) => self.patch(json!({ "share_mods": on }), cx),
+            Act::ProposeTerms(on) => self.patch(json!({ "propose_terms": on }), cx),
+            Act::ReportErrors(on) => self.patch(json!({ "report_errors": on }), cx),
+            Act::ReportUntranslatable(on) => self.patch(json!({ "report_untranslatable": on }), cx),
+            Act::LookAdvanced => self.look_at_roles(cx),
+            Act::ReconnectModel(model) => self.reconnect_model(model.to_string(), cx),
+            Act::SetRole(role, model) => self.set_role(role, model, cx),
+            Act::SetRoleEffort(role, effort) => self.set_role_effort(role, effort, cx),
+            Act::SetFallbacks(role, models) => self.set_fallbacks(role, models, cx),
+            Act::ResetRoles => self.reset_roles(cx),
+            Act::Tune(change) => self.tune_translation(change, cx),
+            Act::ResetTuning => self.reset_tuning(cx),
             Act::Skip(id) => {
                 let same = normalize_mod_id(&id);
                 self.change_skips(
@@ -467,6 +491,10 @@ impl Engine {
             Act::SkipNoMore(id) => self.change_skips(|all| all.retain(|one| *one != *id), cx),
 
             Act::OpenFolder => cx.open_with_system(self.launcher.root()),
+            Act::OpenTranslations => cx.open_with_system(&crate::workbench::data_folder(
+                self.launcher.first_root(),
+                self.launcher.root(),
+            )),
             Act::OpenThere(folder) => cx.open_with_system((*folder).as_ref()),
             Act::OpenLogs => {
                 if let Some(log) = &*LOG {
@@ -487,6 +515,7 @@ impl Engine {
             Act::SetAtOnce(count) => self.limit(|limits| limits.at_once = count, cx),
 
             Act::SetLanguage(language) => self.speak(language, cx),
+            Act::Notify(on) => self.patch(json!({ "notify": on }), cx),
             Act::Renew => self.renew(cx),
         }
     }

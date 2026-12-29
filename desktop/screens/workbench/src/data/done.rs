@@ -72,6 +72,9 @@ pub struct Done {
     /// It can be shared on moru.gg.
     pub shares: bool,
     pub share: Follow,
+    /// New ones are shared without a question, but not this one: somebody has to read first whom its page names.
+    #[serde(default)]
+    pub asks_first: bool,
     /// It has a name to be shared by.
     pub named: bool,
     /// Whose name it is shared under: who is signed in to moru.gg.
@@ -83,6 +86,10 @@ pub struct Done {
     /// New ones are shared without a question.
     #[serde(default)]
     pub always_shares: bool,
+    /// What its page on moru.gg could say of whose translation it is based on. None where there is nothing to say, or where
+    /// that page is there already.
+    #[serde(default)]
+    pub note: Option<Both>,
     pub url: Option<SharedString>,
     /// `apply_state`
     pub applied: Option<Applied>,

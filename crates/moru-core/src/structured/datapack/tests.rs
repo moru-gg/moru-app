@@ -423,6 +423,41 @@ fn display_title_and_description_splice_old_and_new_advancement_json() {
 }
 
 #[test]
+fn what_is_left_to_do_is_read_and_never_written() {
+    let path = "data/trail/advancement/acorns.json";
+    let source = r#"{"display": {"title": "Old Oaks"}, "criteria": {
+  "Obtain Dirt Acorn": {"trigger": "minecraft:inventory_changed"},
+  "Run on 25k RF/t": {"trigger": "minecraft:impossible"},
+  "도토리": {"trigger": "minecraft:impossible"},
+  "has_oak": {"trigger": "minecraft:impossible"},
+  "has oak": {"trigger": "minecraft:impossible"},
+  "HasOak": {"trigger": "minecraft:impossible"},
+  "has_TagKey[minecraft:item / c:Acorns]": {"trigger": "minecraft:impossible"}
+}, "requirements": [["Obtain Dirt Acorn"]]}"#;
+    let entries = extract(path, source.as_bytes()).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .map(|(key, text)| (key.as_str(), text.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            ("display.title.0001", "Old Oaks"),
+            ("criteria.Obtain Dirt Acorn", "Obtain Dirt Acorn"),
+            ("criteria.Run on 25k RF/t", "Run on 25k RF/t"),
+            ("criteria.도토리", "도토리"),
+        ]
+    );
+    let translated: Entries = entries
+        .into_keys()
+        .map(|key| (key, "참나무".to_owned()))
+        .collect();
+    assert_eq!(
+        apply(path, source.as_bytes(), &translated).unwrap(),
+        source.replace("Old Oaks", "참나무").as_bytes()
+    );
+}
+
+#[test]
 fn only_authored_component_literals_are_eligible() {
     let source = r#"tellraw @a [{"translate":"trail.msg"},{"nbt":"dynamic.text","storage":"trail:state","interpret":true},{"score":{"name":"run","objective":"quest"}},{"keybind":"key.drop"},{"text":"$(generated)"}]
 execute if data storage trail:state run

@@ -153,6 +153,81 @@ pub fn all() -> Vec<Shot<Sample>> {
         state("settings-files-moving", InFiles).then(|screen: &mut Settings, _, cx| {
             screen.act(Act::MoveFolder(r"D:\Games\moru".into()), cx)
         }),
+        state("settings-advanced", Translating)
+            .then(|screen: &mut Settings, window, cx| screen.open_advanced(true, window, cx)),
+        state("settings-advanced-changed", Translating)
+            .data(|sample| {
+                sample.act(Act::SetRole(
+                    crate::data::Role::Terms,
+                    Some("google/gemini-3.8-flash".into()),
+                ));
+                sample.act(Act::SetRoleEffort(
+                    crate::data::Role::Terms,
+                    Some("high".into()),
+                ));
+                sample.act(Act::SetFallbacks(
+                    crate::data::Role::Terms,
+                    vec!["openai-codex/gpt-6.1-terra".into()],
+                ));
+            })
+            .then(|screen: &mut Settings, window, cx| screen.open_advanced(true, window, cx)),
+        state("settings-advanced-missing", Translating)
+            .data(|sample| {
+                sample.act(Act::SetRole(
+                    crate::data::Role::Terms,
+                    Some("google/gemini-3.8-flash".into()),
+                ));
+                sample.change(|settings| {
+                    for role in std::sync::Arc::make_mut(&mut settings.advanced.roles) {
+                        if role.role == crate::data::Role::Terms {
+                            role.missing = true;
+                        }
+                    }
+                    for model in std::sync::Arc::make_mut(&mut settings.advanced.models) {
+                        if model.id == "google/gemini-3.8-flash" {
+                            model.connected = false;
+                        }
+                    }
+                });
+            })
+            .then(|screen: &mut Settings, window, cx| screen.open_advanced(true, window, cx)),
+        state("settings-advanced-reset", Translating)
+            .data(|sample| {
+                sample.act(Act::SetRole(
+                    crate::data::Role::Terms,
+                    Some("google/gemini-3.8-flash".into()),
+                ));
+                sample.act(Act::SetRoleEffort(
+                    crate::data::Role::Terms,
+                    Some("high".into()),
+                ));
+                sample.act(Act::ResetRoles);
+            })
+            .then(|screen: &mut Settings, window, cx| screen.open_advanced(true, window, cx)),
+        changed("settings-advanced-saving", Translating, |known| {
+            known.advanced.saving = true
+        })
+        .then(|screen: &mut Settings, window, cx| screen.open_advanced(true, window, cx)),
+        changed("settings-advanced-loading", Translating, |known| {
+            known.advanced.loading = true
+        })
+        .then(|screen: &mut Settings, window, cx| screen.open_advanced(true, window, cx)),
+        changed("settings-advanced-error", Translating, |known| {
+            known.advanced.problem = Some(
+                moru_frame::Word("설정을 저장하지 못했어요", "Could not save settings").into(),
+            );
+        })
+        .then(|screen: &mut Settings, window, cx| screen.open_advanced(true, window, cx)),
+        changed("settings-advanced-empty", Translating, |known| {
+            known.advanced.models = std::sync::Arc::default();
+            for role in std::sync::Arc::make_mut(&mut known.advanced.roles) {
+                role.default = None;
+            }
+        })
+        .then(|screen: &mut Settings, window, cx| screen.open_advanced(true, window, cx)),
+        state("settings-advanced-details", Translating)
+            .then(|screen: &mut Settings, window, cx| screen.open_advanced(true, window, cx))
+            .then(down),
         state("settings-translate", Translating),
         state("settings-translate-end", Translating).then(down),
         translating("settings-translate-set", |now| {

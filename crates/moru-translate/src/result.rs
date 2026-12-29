@@ -202,7 +202,7 @@ pub fn finished_files(job: &JobDir) -> Result<Option<Vec<LaneFile>>, JobError> {
         let file = files.entry(entry.file).or_insert_with_key(|path| LaneFile {
             path: path.clone(),
             handler: handler_for(path)
-                .unwrap_or(Handler::Language)
+                .unwrap_or(Handler::Other)
                 .name()
                 .to_owned(),
             // Only an export asks for it, and reads the pack then.

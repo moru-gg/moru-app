@@ -15,41 +15,13 @@ use moru_web_client::{
     CompatibleQuery, CompatibleTranslation, PackArchive, PublishedPack, WebClient, WebError,
 };
 use serde::{Deserialize, Serialize};
-use translator::{Archives, NotPut, SharedFiles};
+use translator::{Archives, NotPut, SharedFiles, number_elsewhere};
 
 /// Beside the pack's record.
 const NOTE: &str = "note.json";
 const FILES: &str = "files";
 /// What most packs are written in.
 const FROM: &str = "en_us";
-
-/// moru.gg knows packs by the numbers CurseForge gives them. These are the same packs elsewhere, version for version.
-const ELSEWHERE: &[(Site, &str, u32)] = &[
-    (Site::Modrinth, "EGs3lC8D", 466_901),
-    (Site::Modrinth, "Jkb29YJU", 1_210_677),
-    (Site::Modrinth, "FpghCeHO", 1_093_382),
-    (Site::Modrinth, "cgxCkrbh", 1_495_800),
-    (Site::Modrinth, "Czpd74HA", 1_707_590),
-    (Site::Modrinth, "MQkboJhx", 1_010_000),
-    (Site::Modrinth, "1KVo5zza", 396_246),
-    (Site::Modrinth, "75i7psUQ", 846_613),
-    (Site::Modrinth, "Jt84UiCF", 827_597),
-    (Site::Modrinth, "e0oMrxjp", 1_365_629),
-    (Site::Modrinth, "jllZmspO", 1_090_118),
-    (Site::Modrinth, "86xMRUzP", 1_335_955),
-    (Site::Modrinth, "Y5UhUxAD", 1_318_843),
-    (Site::Ftb, "100", 1_091_305),
-    (Site::Ftb, "117", 1_091_253),
-    (Site::Ftb, "120", 1_091_234),
-    (Site::Ftb, "125", 1_131_931),
-    (Site::Ftb, "127", 1_585_530),
-    (Site::Ftb, "128", 1_198_207),
-    (Site::Ftb, "129", 1_294_237),
-    (Site::Ftb, "130", 1_373_378),
-    (Site::Ftb, "134", 1_611_302),
-    (Site::Ftb, "135", 1_731_757),
-    (Site::Ftb, "136", 1_858_876),
-];
 
 /// A translation that moru.gg has for a pack.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -254,11 +226,9 @@ pub fn question(instance: &Instance, language: &str) -> Option<CompatibleQuery> 
     let project = source.project.as_deref()?;
     let number = match source.site {
         Site::CurseForge => Some(project.parse().ok()?),
-        site => {
-            let mut same = ELSEWHERE.iter();
-            let same = same.find(|(known, id, _)| *known == site && *id == project);
-            same.map(|(.., number)| *number)
-        }
+        Site::Modrinth => number_elsewhere("modrinth", project),
+        Site::Ftb => number_elsewhere("ftb", project),
+        Site::File => None,
     };
     let is_named = number.is_none() && source.site == Site::Modrinth;
     let name = is_named.then(|| source.name.clone());

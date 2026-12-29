@@ -388,6 +388,36 @@ fn what_has_no_words_in_its_key_is_told_by_its_file() {
     );
     assert_eq!(
         told(
+            "datapacks/story/data/story/advancement/oaks.json",
+            Handler::Datapack,
+            &[
+                ("criteria.Obtain Dirt Acorn", "Obtain Dirt Acorn"),
+                ("display.title.0001", "Old Oaks"),
+            ],
+        ),
+        [
+            "Advancements of the modpack: a title, then what to do for it: \
+             [title] display.title.0001, \
+             [one thing to do for it] criteria.Obtain Dirt Acorn",
+        ]
+    );
+    assert_eq!(
+        told(
+            "config/triumph/script/bookshelf/oaks.txt",
+            Handler::Other,
+            &[
+                ("setTitle.1", "Old Oaks"),
+                ("addCriteria.1", "Obtain Dirt Acorn"),
+            ],
+        ),
+        [
+            "Advancements of the file config/triumph/script/bookshelf/oaks.txt: \
+             a title, then what to do for it: \
+             [title] setTitle.1, [one thing to do for it] addCriteria.1",
+        ]
+    );
+    assert_eq!(
+        told(
             "datapacks/story/data/story/dialog/help.json",
             Handler::Datapack,
             &[
@@ -513,4 +543,54 @@ fn a_button_is_one_by_its_key_and_what_explains_it_is_not() {
     ] {
         assert_eq!(is_button(note), is_one, "{note}");
     }
+}
+
+#[test]
+fn a_file_only_its_mod_knows_is_what_its_folder_says() {
+    let quest = shown(file(
+        "config/openloader/data/more/data/lamps/quests/first.json",
+        Handler::Other,
+        &[
+            ("start.title.text", "A Light"),
+            (
+                "start.description.text",
+                "Bring me a lamp before it is night.",
+            ),
+            ("complete.description.text", "Now I can see you."),
+        ],
+    ));
+    assert_eq!(
+        quest,
+        [
+            "Quests of the chapter \"first\": [] start.title.text, [] start.description.text, [] complete.description.text"
+        ]
+    );
+    let page = shown(file(
+        "mods/lamps.jar!/data/lamps/infos/red_lamp.md",
+        Handler::Other,
+        &[
+            ("heading.1", "Red Lamp"),
+            ("text.1", "It is warm."),
+            ("text.2", "Don't touch it."),
+        ],
+    ));
+    assert_eq!(
+        page,
+        ["Guide book of the mod lamps, red lamp: [] heading.1, [] text.1, [] text.2"]
+    );
+    let shop = shown(file(
+        "config/lamps/shop.json",
+        Handler::Other,
+        &[
+            ("[0].title", "Old Lamp"),
+            ("[1].title", "New Lamp"),
+            ("[0].description", "Give it another night."),
+        ],
+    ));
+    assert_eq!(
+        shop,
+        [
+            "Interface and messages of the file config/lamps/shop.json: [[0].title] [0].title, [[0].description] [0].description, [[1].title] [1].title"
+        ]
+    );
 }

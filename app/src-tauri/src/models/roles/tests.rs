@@ -139,6 +139,43 @@ fn fallbacks_stay_on_their_models_side_and_follow_the_roles_needs() {
     );
 }
 
+#[tokio::test]
+async fn an_old_missing_model_does_not_block_other_settings_or_its_own_removal() {
+    let temp = tempfile::tempdir().unwrap();
+    let wb = native(&temp.path().canonicalize().unwrap());
+    wb.change_settings(|settings| {
+        settings.review_model = "openai/no-longer-listed".into();
+        settings.terms_model = "openai/gpt-6-luna".into();
+        settings.fallbacks.insert(
+            Role::TermsModel,
+            vec![
+                "openai/removed-first".into(),
+                "openai/removed-second".into(),
+            ],
+        );
+    })
+    .unwrap();
+    let patch = |value: serde_json::Value| wb.patch_settings(value.as_object().unwrap().clone());
+    let saved = patch(serde_json::json!({"translation": {"max_refine": 1}}))
+        .await
+        .unwrap();
+    assert_eq!(saved.review_model, "openai/no-longer-listed");
+    assert_eq!(saved.translation.max_refine, 1);
+    let saved = patch(serde_json::json!({
+        "fallbacks": {"terms_model": ["openai/removed-second"]},
+        "review_model": ""
+    }))
+    .await
+    .unwrap();
+    assert!(saved.review_model.is_empty());
+    assert_eq!(
+        saved.fallbacks[&Role::TermsModel],
+        ["openai/removed-second"]
+    );
+    let saved = patch(serde_json::json!({"fallbacks": {}})).await.unwrap();
+    assert!(saved.fallbacks.is_empty());
+}
+
 #[test]
 fn a_chat_fallback_needs_tools_and_a_64k_window_like_the_chat_model() {
     let temp = tempfile::tempdir().unwrap();

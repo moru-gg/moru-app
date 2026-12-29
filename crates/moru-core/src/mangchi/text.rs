@@ -95,7 +95,7 @@ pub(super) fn uncoloured(text: &str) -> Option<String> {
 /// Whether a text has two words or more, or five letters of a language that
 /// writes without spaces. The mod takes any other for somebody's own, such as
 /// the name of a chest, unless it knows where it is from.
-pub(super) fn is_phrase(text: &str) -> bool {
+pub(crate) fn is_phrase(text: &str) -> bool {
     let mut letters = LETTER
         .captures_iter(text)
         .map(|found| (found.get_match().start(), found.get(1).is_some()))

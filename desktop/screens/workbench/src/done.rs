@@ -218,6 +218,7 @@ fn whole(
         .child(title.balanced().color(fg))
         .child(summary(done, shows_details, window, cx))
         .children(asides(done, window, cx))
+        .children(unshared(done, window, cx))
         .children(shows_details.then(|| details(done, cx)))
         .children(more::line(done, shows_more, window, cx))
         .children(shows_more.then(|| more::list(done, window, cx)))
@@ -384,6 +385,39 @@ fn rest(words: SharedString, above: f32, cx: &App) -> Div {
     div()
         .mt(px(above))
         .child(words.tabular().color(cx.colors().fg_2))
+}
+
+/// The same with the way to more about it.
+fn rest_with(
+    words: SharedString,
+    more: Option<impl IntoElement>,
+    window: &Window,
+    cx: &App,
+) -> Div {
+    let above = if is_short(window) { 2. } else { 6. };
+    let more = more.map(|more| div().flex_none().mt(px(above)).child(more));
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(16.))
+        .child(rest(words, above, cx).min_w_0())
+        .children(more)
+}
+
+/// Whoever has them shared by themselves would think that this one is there.
+fn unshared(done: &Done, window: &mut Window, cx: &mut Context<Workbench>) -> Option<Div> {
+    if !done.asks_first {
+        return None;
+    }
+    let words = words::LOOK_AT_UPLOAD.say(cx);
+    let open = cx.listener(|screen, _: &gpui::ClickEvent, window, cx| {
+        screen.open_sharing(window, cx);
+    });
+    let sign = (Icon::ArrowRight, 14.);
+    let style = Type::of(14., 600, 21.);
+    let look = small_link("look-at-upload", words, sign, style, open, window, cx).gap(px(5.));
+    Some(rest_with(words::NOT_SHARED.say(cx), Some(look), window, cx))
 }
 
 /// What somebody may miss in the game, and why.
@@ -662,6 +696,7 @@ fn files(
     page("files", screen, done, window, cx)
         .child(title.balanced().color(fg))
         .children(paid)
+        .children(unshared(done, window, cx))
         .children(list)
         .children(failed.map(|failed| div().mt(px(12.)).child(failed)))
         .children(first.map(|first| div().mt(px(above)).child(first)))
@@ -729,6 +764,7 @@ impl Workbench {
         if saves > std::mem::replace(&mut self.saves, saves) {
             self.close_export();
         }
+        self.lay_note_out(done.as_deref(), cx);
         let retry = done.map(|done| done.retry.clone());
         let is_retrying = retry.as_ref().is_some_and(|retry| retry.running.is_some());
         let was_retrying = std::mem::replace(&mut self.is_retrying, is_retrying);

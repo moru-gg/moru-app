@@ -5882,6 +5882,10 @@
       },
       "result": [
         [
+          "a._b",
+          "y"
+        ],
+        [
           "tab_all",
           "z"
         ]
@@ -8958,6 +8962,10 @@
         "text": "{\"_cmment\": x\", \"a._b\": \"y\", \"tab_all\": \"z\", \"m\": {\"_meta\": {\"x\": \"y\"}}}"
       },
       "result": [
+        [
+          "a._b",
+          "y"
+        ],
         [
           "tab_all",
           "z"
@@ -13863,6 +13871,10 @@
       },
       "result": [
         [
+          "tooltip._x",
+          "hidden"
+        ],
+        [
           "keep.me",
           "yes"
         ]
@@ -14074,6 +14086,10 @@
       },
       "result": [
         [
+          "tooltip._x",
+          "hidden"
+        ],
+        [
           "keep.me",
           "yes"
         ]
@@ -14188,6 +14204,10 @@
         "text": "_comment=notee\ntooltip._x=ip._x=hiden\nkeep.me=yes\n"
       },
       "result": [
+        [
+          "tooltip._x",
+          "ip._x=hiden"
+        ],
         [
           "keep.me",
           "yes"
@@ -14320,6 +14340,10 @@
         "text": "_comment={note\ntooltip.tiptip._x=hidden\nkeep.me=yes\n"
       },
       "result": [
+        [
+          "tooltip.tiptip._x",
+          "hidden"
+        ],
         [
           "keep.me",
           "yes"
@@ -15320,6 +15344,10 @@
       },
       "result": [
         [
+          "tooltEip._x",
+          "hi._x=hidde"
+        ],
+        [
           "keep.me",
           "yes"
         ]
@@ -15451,6 +15479,10 @@
         "text": "_comment=note\ntooltip._x=hidx=hidden\nkeep.me=yes\n"
       },
       "result": [
+        [
+          "tooltip._x",
+          "hidx=hidden"
+        ],
         [
           "keep.me",
           "yes"
@@ -15652,6 +15684,10 @@
       },
       "result": [
         [
+          "tooltip._x",
+          "hidden"
+        ],
+        [
           "keeep.me",
           "e=yes"
         ]
@@ -15768,6 +15804,10 @@
       },
       "result": [
         [
+          "toltip._x",
+          "hidden"
+        ],
+        [
           "keep.me",
           "yes"
         ]
@@ -15795,6 +15835,10 @@
         "text": "_comment=note\ntooltip._x=hidden+\nkeep.me=ys\n"
       },
       "result": [
+        [
+          "tooltip._x",
+          "hidden+"
+        ],
         [
           "keep.me",
           "ys"
@@ -15871,6 +15915,10 @@
         "text": "_comme_commomment=n\tote\ntooltip._x=hidden\nkeep.me=yes\n"
       },
       "result": [
+        [
+          "tooltip._x",
+          "hidden"
+        ],
         [
           "keep.me",
           "yes"
@@ -16589,6 +16637,10 @@
       },
       "result": [
         [
+          "tooltip._x",
+          "hidden"
+        ],
+        [
           "keep.meep.me",
           "es"
         ]
@@ -16684,6 +16736,10 @@
         "text": "_coment=n\note\ntooltip._x=hiden\nkeep.me=yes\n"
       },
       "result": [
+        [
+          "tooltip._x",
+          "hiden"
+        ],
         [
           "keep.me",
           "yes"

@@ -41,6 +41,25 @@ pub const AUTOMATIC: Word = Word("자동", "Auto");
 pub const ADD: Word = Word("추가하기", "Add");
 pub const REMOVE: Word = Word("지우기", "Remove");
 pub const OPEN: Word = Word("열기", "Open");
+pub const NOTIFY: Word = Word("알림", "Notifications");
+pub const TRANSLATION_DATA: Word = Word("번역 자료", "Translation data");
+pub const SHARING_REPORTS: Word = Word("공개와 보고", "Sharing & reports");
+pub const SHARE_MODS: Word = Word("모드별 번역도 공개", "Publish individual mod translations");
+pub const PROPOSE_TERMS: Word = Word("용어 제안", "Suggest terms");
+pub const REPORT_ERRORS: Word = Word("실패 건수 보고", "Report failed translation counts");
+pub const REPORT_UNTRANSLATABLE: Word = Word("번역 불가 보고", "Report untranslatable files");
+pub const WHEN_SIGNED_IN: Word = Word(
+    "공개할 때 · 로그인 필요",
+    "When publishing · sign-in required",
+);
+pub const WHEN_PUBLIC: Word = Word(
+    "공개하는 모드팩 · 로그인 없이도 · 용어·키 범위·모델·설치 ID",
+    "Published modpacks · also without sign-in · terms, key scopes, model, installation ID",
+);
+pub const REPORT_SCOPE: Word = Word(
+    "공개한 뒤 · 로그인 필요 · 건수·설치 ID·앱 버전·언어",
+    "After publishing · sign-in required · counts, installation ID, app version, languages",
+);
 
 pub const CLOSES: Word = Word(
     "게임을 켜면 모루 창 숨기기",

@@ -25,6 +25,9 @@ pub enum Handler {
     BetterQuesting,
     Heracles,
     Language,
+    /// A format nobody here knows. What of the file is text the code of a mod
+    /// says, never its path.
+    Other,
 }
 
 /// `(relative root, file_type)` for every place a pack can be installed.
@@ -123,6 +126,7 @@ impl Handler {
             Handler::BetterQuesting => "betterquesting",
             Handler::Heracles => "heracles",
             Handler::Language => "language",
+            Handler::Other => "other",
         }
     }
 
@@ -193,6 +197,7 @@ impl Handler {
                     _ => false,
                 }
             }
+            Handler::Other => false,
         }
     }
 }
@@ -395,13 +400,17 @@ pub fn is_picture(path: &str) -> bool {
     path == PICTURES || path.to_ascii_lowercase().ends_with(".png")
 }
 
+/// What a Mac puts beside each file it packs, and what only the website of a
+/// book is made of. The pages of the book are in a folder beside that,
+/// `.content`.
+pub(crate) fn is_beside(entry: &str) -> bool {
+    entry.starts_with("__MACOSX/") || entry.contains("/.assets/")
+}
+
 /// Whether a jar member is worth reading: a supported extension, inside a
 /// folder that can hold text, outside the data folders that never do.
 pub(crate) fn should_read_from_jar(entry: &str) -> bool {
-    // What a Mac puts beside each file it packs, and what only the website of a
-    // book is made of. The pages of the book are in a folder beside that,
-    // `.content`.
-    if entry.starts_with("__MACOSX/") || entry.contains("/.assets/") {
+    if is_beside(entry) {
         return false;
     }
     if crate::structured::datapack::accepts(entry) || crate::structured::guide::accepts(entry) {

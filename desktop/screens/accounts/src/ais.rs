@@ -1,6 +1,8 @@
 //! 「AI 연결」: what translates, and how one comes to have it. It is a part of the settings, and stands wherever an AI is
 //! needed that isn't connected yet.
 
+#[cfg(test)]
+mod tests;
 mod words;
 
 use gpui::{
@@ -17,7 +19,9 @@ use moru_ui::{
 
 pub use self::words::SERVER;
 use crate::{
-    data::{Accounts as Known, Act, Ai, AiKind, Failed, Given, Source, Stands, Step, Why},
+    data::{
+        Accounts as Known, Act, Ai, AiKind, Failed, Given, Reconnect, Source, Stands, Step, Why,
+    },
     parts::{Press, WithCode, code_entry},
     words::KEYCHAIN,
 };
@@ -52,6 +56,7 @@ pub struct Ais {
     key: Entity<Field>,
     /// The one that was picked here, until new translations are made with it.
     picked: Option<SharedString>,
+    reconnecting: Option<Reconnect>,
     _watch: Vec<Subscription>,
 }
 
@@ -88,6 +93,7 @@ impl Ais {
         });
         let mut watch = vec![
             cx.observe_in(&desk, window, |ais, _, window, cx| {
+                ais.follow_reconnect(window, cx);
                 ais.look_at_picked(window, cx);
                 cx.notify();
             }),
@@ -100,7 +106,7 @@ impl Ais {
                 _ => cx.notify(),
             }));
         }
-        Self {
+        let mut this = Self {
             desk,
             shell,
             within,
@@ -111,8 +117,45 @@ impl Ais {
             model,
             key,
             picked: None,
+            reconnecting: None,
             _watch: watch,
+        };
+        this.follow_reconnect(window, cx);
+        this
+    }
+
+    fn follow_reconnect(&mut self, window: &mut Window, cx: &mut Cx) {
+        if self.within != Within::Settings {
+            return;
         }
+        let known = self.desk.read(cx).accounts();
+        let Some(reconnect) = known.reconnect.as_ref() else {
+            return;
+        };
+        if self.reconnecting.as_ref() == Some(reconnect) {
+            return;
+        }
+        let Some((provider, model)) = reconnect.model.split_once('/') else {
+            return;
+        };
+        let id: SharedString = provider.to_owned().into();
+        let ai = known.ais.iter().find(|ai| ai.id == id);
+        let Some(ai) = ai else { return };
+        self.reconnecting = Some(reconnect.clone());
+        self.picked = Some(id.clone());
+        if matches!(ai.kind, AiKind::Key | AiKind::Server)
+            && !matches!(provider, "claude-code" | "chatgpt" | "openai-codex")
+        {
+            self.picked = None;
+            self.ask_for(id, window, cx);
+            if let Some(address) = &reconnect.address {
+                self.address
+                    .update(cx, |field, cx| field.set_words(address.clone(), cx));
+                self.model
+                    .update(cx, |field, cx| field.set_words(model.to_owned(), cx));
+            }
+        }
+        self.act(Act::OpenedRole(reconnect.model.clone()), cx);
     }
 
     fn act(&mut self, act: Act, cx: &mut Cx) {
@@ -130,6 +173,7 @@ impl Ais {
         }
         let asked = self.asks_for.take().is_some();
         if asked {
+            self.reconnecting = None;
             self.shows_others = true;
             self.empty_fields(cx);
         }
@@ -202,7 +246,12 @@ impl Ais {
             && let Some(given) = self.given(ai, cx)
             && !is_busy
         {
-            self.pick(&ai.id, Act::GiveKey(ai.id.clone(), given), cx);
+            let act = if self.reconnecting.is_some() {
+                Act::GiveRoleKey(ai.id.clone(), given)
+            } else {
+                Act::GiveKey(ai.id.clone(), given)
+            };
+            self.pick(&ai.id, act, cx);
         }
     }
 
@@ -215,14 +264,21 @@ impl Ais {
     /// Whether the one that was picked here is in use by now.
     fn look_at_picked(&mut self, window: &mut Window, cx: &mut Cx) {
         let known = self.desk.read(cx).accounts();
-        let used = known.ais.iter().find(|ai| ai.in_use);
-        let used = used.filter(|ai| self.picked.as_ref() == Some(&ai.id));
+        let for_role = self.reconnecting.is_some();
+        let used = known.ais.iter().find(|ai| {
+            self.picked.as_ref() == Some(&ai.id)
+                && (ai.in_use || for_role && matches!(ai.stands, Stands::Connected | Stands::Ready))
+                && known.connecting.is_none()
+        });
         let Some(ai) = used else { return };
+        self.reconnecting = None;
         self.picked = None;
         self.asks_for = None;
         self.shows_others = false;
         self.empty_fields(cx);
-        cx.emit(Chosen(ai.id.clone()));
+        if !for_role {
+            cx.emit(Chosen(ai.id.clone()));
+        }
         if self.within != Within::Settings {
             return;
         }
@@ -612,7 +668,11 @@ impl Ais {
         };
         let about = match is_server {
             true => Some(words::NO_PRICE.say(cx)),
-            false => ai.model.clone(),
+            false => self
+                .reconnecting
+                .as_ref()
+                .map(|role| role.name.clone())
+                .or_else(|| ai.model.clone()),
         };
         let can_give = self.given(ai, cx).is_some();
         let back = button("back", words::BACK.say(cx))
@@ -652,7 +712,7 @@ impl Ais {
                     .justify_between()
                     .gap(px(16.))
                     .child(label(of))
-                    .when(!is_server, |line| line.child(make)),
+                    .when(!is_server && ai.key_page.is_some(), |line| line.child(make)),
             )
             .child(field(&self.key))
             .child(

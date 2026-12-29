@@ -249,10 +249,11 @@ impl Maker<'_> {
         old.map(|piece| &piece.sha1) == new.map(|piece| &piece.sha1)
     }
 
-    /// Who the mod is that a pack has as `piece`.
+    /// Who the mod is that a pack has as `piece`, to the coming version's
+    /// loader.
     fn who(&self, stock: &mut Stock<'_>, name: &str, piece: &Piece) -> Who {
         let known = self.knowledge.files.get(&piece.sha1);
-        let info = stock.info(piece);
+        let info = stock.info(piece, &self.pack.version);
         let item = piece
             .item
             .clone()
@@ -307,7 +308,8 @@ impl Maker<'_> {
                     .and_then(|piece| piece.item.clone())
                     .or_else(|| known.map(|known| known.item.clone()));
                 let version = known.map(|known| known.version.as_str());
-                let who = self.called(&name, item, version, ModInfo::read(&path));
+                let info = ModInfo::read(&path, &self.pack.version);
+                let who = self.called(&name, item, version, info);
                 let is_on = on_disk == name;
                 (File { name, who, is_on }, on_disk)
             })

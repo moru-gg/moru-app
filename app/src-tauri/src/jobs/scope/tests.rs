@@ -132,7 +132,8 @@ async fn a_tone_for_one_translation_is_counted_with_and_is_no_setting() {
 
     let remembered = async |tone: Tone| {
         let (source, target) = ("en_us".into(), "ko_kr".into());
-        let shown = wb.scope_preview_in(source, target, Scope::default(), tone, None, None);
+        let keep = Keep::Usual;
+        let shown = wb.scope_preview_in(source, target, Scope::default(), tone, keep, None);
         shown.await.unwrap().offers[0].quote.remembered
     };
     let casual = Tone {

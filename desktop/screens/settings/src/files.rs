@@ -27,8 +27,20 @@ impl Settings {
             limit("at-once", &AT_ONCE, files.limits.at_once, cx),
         ];
         let trash = self.trash(files.trash.as_ref(), window, cx);
+        let mut folders = vec![folder(files, cx), spare(files, cx)];
+        if let Some(translations) = &files.translations {
+            folders.push(
+                setting(words::TRANSLATION_DATA.say(cx))
+                    .what_for(translations.clone())
+                    .control(
+                        small("open-translations", words::OPEN.say(cx))
+                            .icon(Icon::Folder)
+                            .on_click(ask(Act::OpenTranslations, cx)),
+                    ),
+            );
+        }
         self.part(words::FILES.say(cx), words::AT_ONCE_KEPT.say(cx))
-            .child(settings(vec![folder(files, cx), spare(files, cx)]))
+            .child(settings(folders))
             .child(settings(vec![trash]))
             .child(settings(vec![launchers(files, window, cx)]))
             .child(settings(coming))

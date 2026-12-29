@@ -127,9 +127,16 @@ impl Engine {
                 self.use_ai(&ready, cx);
             }
         }
+        let changed = self.translating.ais != found;
         self.translating.ais = found;
+        if changed && self.advanced.wanted {
+            self.look_at_roles(cx);
+        }
         cx.emit(Changed::Accounts);
-        // Who pays stands beside every price.
+        // Reconnecting a role can change who pays without changing the translator.
+        if changed {
+            self.count_again(cx);
+        }
         self.show_translating(cx);
     }
 
@@ -145,6 +152,25 @@ impl Engine {
             }
             false => self.sign_in(ai, true, cx),
         }
+    }
+
+    /// Restores a role's connection without changing any model assignment.
+    pub(crate) fn reconnect_model(&mut self, model: String, cx: &mut Context<Self>) {
+        let Some((provider, _)) = model.split_once('/') else {
+            return;
+        };
+        let provider = provider.to_owned();
+        self.advanced.reconnect = Some(model);
+        if say::is_account(&provider) {
+            self.sign_in(&provider, false, cx);
+        } else if LOCAL.contains(&provider.as_str()) {
+            self.wants(&provider);
+            self.find_ais(cx);
+            if self.advanced.wanted {
+                self.look_at_roles(cx);
+            }
+        }
+        cx.emit(Changed::Accounts);
     }
 
     /// Begins once more to sign in to the same one: with a code, for a browser that doesn't come back here, or without.
@@ -236,7 +262,7 @@ impl Engine {
                     bench.chatgpt_login(attempt, None, None).await?;
                 }
             }
-            ready(&bench, &id).await
+            ready(&bench, &id, uses).await
         };
         self.work(sign_in, cx, move |engine, found, cx| {
             engine.connected(attempt, found, cx)
@@ -249,21 +275,25 @@ impl Engine {
         ai: &str,
         key: String,
         server: Option<(String, String)>,
+        uses: bool,
         cx: &mut Context<Self>,
     ) {
         self.cancel_connecting(cx);
         let Some(bench) = self.bench() else { return };
-        let attempt = self.begin_connecting(ai, Step::Checking, false, true);
+        let attempt = self.begin_connecting(ai, Step::Checking, false, uses);
         self.connecting_changed(cx);
         let id = ai.to_owned();
         let give = async move || {
             match server {
-                Some((address, model)) => {
+                Some((address, model)) if uses => {
                     bench.connect_server(address, key, model).await?;
+                }
+                Some((address, model)) => {
+                    bench.reconnect_server(address, key, model).await?;
                 }
                 None => bench.connect_key(id.clone(), key).await?,
             }
-            ready(&bench, &id).await
+            ready(&bench, &id, uses).await
         };
         self.work(give, cx, move |engine, found, cx| {
             engine.connected(attempt, found, cx)
@@ -307,6 +337,7 @@ impl Engine {
             Ok(found) => {
                 let (ai, uses) = (connecting.ai.clone(), connecting.uses);
                 self.translating.connecting = None;
+                self.advanced.reconnect = None;
                 self.wants(&ai);
                 let jobs = self.translating.jobs.iter_mut();
                 let each = jobs.map(|Job { crew, now, .. }| (say::provider(&crew.translate), now));
@@ -353,11 +384,14 @@ impl Engine {
         let unseen = self.connecting().filter(|connecting| {
             matches!(&connecting.step, Step::Failed(problem) if problem.code == UNREACHABLE)
         });
-        let Some(Connecting { ai, attempt, .. }) = unseen else {
+        let Some(Connecting {
+            ai, attempt, uses, ..
+        }) = unseen
+        else {
             return;
         };
-        let (ai, attempt) = (ai.clone(), *attempt);
-        let look = async move || ready(&bench, &ai).await;
+        let (ai, attempt, uses) = (ai.clone(), *attempt, *uses);
+        let look = async move || ready(&bench, &ai, uses).await;
         self.work(look, cx, move |engine, found, cx| {
             if found.is_ok() {
                 engine.connected(attempt, found, cx);
@@ -400,8 +434,12 @@ impl Engine {
         let Some(bench) = self.bench() else { return };
         self.settings
             .change(|settings| settings.left_ais.push(ai.clone()));
+        if self.advanced.wanted {
+            self.look_at_roles(cx);
+        }
         let left = self.settings.now().left_ais;
-        let is_used = self.used_ai() == Some(&*ai);
+        let is_used =
+            self.used_ai() == Some(&*ai) && self.translating.settings.translate_model.is_empty();
         let next = is_used.then(|| next_after(&left, self.ais()));
         let leave = async move || {
             let forgotten = match &*ai {
@@ -470,6 +508,9 @@ impl Engine {
         match used {
             Ok(settings) => {
                 self.translating.settings = settings;
+                if self.advanced.wanted {
+                    self.look_at_roles(cx);
+                }
                 cx.emit(Changed::Accounts);
                 // Another one costs something else.
                 self.count_again(cx);
@@ -546,11 +587,13 @@ async fn give_up(bench: &Bench, Connecting { ai, attempt, .. }: Connecting) {
 }
 
 /// All of them, once this one is ready to translate.
-async fn ready(bench: &Bench, ai: &str) -> Result<Vec<AiConnection>, String> {
+async fn ready(bench: &Bench, ai: &str, needs_pair: bool) -> Result<Vec<AiConnection>, String> {
     let found = bench.ai_connections().await?;
     let known = found.iter().find(|known| known.provider == ai);
     match known {
-        Some(known) if known.models.is_some() => Ok(found),
+        Some(known) if known.state == AiState::Ready && (!needs_pair || known.models.is_some()) => {
+            Ok(found)
+        }
         Some(known) => Err(known
             .detail
             .clone()

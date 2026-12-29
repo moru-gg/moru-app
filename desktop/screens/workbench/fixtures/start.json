@@ -142,6 +142,44 @@
    {"preset": "best", "minutes": null, "cost": {"payer": {"kind": "key", "provider": "", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": "llama-4-70b"}, "model": "llama-4-70b", "reads": {"all": "llama-4-70b"}, "slow": null, "blind": false}
   ]
  },
+ "start-kept": {
+  "lines": 7289,
+  "kept": 18335,
+  "kept_part": true,
+  "existing": 18819,
+  "free": true,
+  "offers": [
+   {"preset": "quick", "minutes": [4, 13], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.2546, 2.053], "cap": 2.6613, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.6273, 1.0265], "cap": 1.3306, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [5, 16], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.1671, 3.5357], "cap": 4.5622, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.0835, 1.7679], "cap": 2.2811, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [5, 16], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.1936, 5.1325], "cap": 6.6533, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.5968, 2.5663], "cap": 3.3266, "share": null, "unpriced": null}}, "blind": false}
+  ]
+ },
+ "start-kept-older": {
+  "lines": 7289,
+  "kept": 18335,
+  "existing": 0
+ },
+ "start-anew": {
+  "anew": true,
+  "lines": 25624,
+  "existing": 18819,
+  "free": true,
+  "offers": [
+   {"preset": "quick", "minutes": [16, 46], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [4.4105, 7.2172], "cap": 9.3556, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.2053, 3.6086], "cap": 4.6778, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [19, 56], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [7.6182, 12.4296], "cap": 16.0382, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.8091, 6.2148], "cap": 8.0191, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [19, 56], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [11.2268, 18.043], "cap": 23.3891, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [5.6134, 9.0215], "cap": 11.6945, "share": null, "unpriced": null}}, "blind": false}
+  ]
+ },
+ "start-all-kept": {
+  "lines": 0,
+  "kept": 18335,
+  "existing": 18819,
+  "pictures": 0,
+  "all_pictures": null,
+  "offers": [
+   {"preset": "balanced", "minutes": null, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0, 0.0], "cap": 0.05, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": null, "blind": false}
+  ]
+ },
  "start-new": {
   "is_rest": true,
   "lines": 312,

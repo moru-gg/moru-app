@@ -261,6 +261,12 @@ fn each_kind_of_row_has_an_entry() {
             Some(Route::Override),
         ),
         (
+            "kubejs/data/m/advancements/a.json",
+            "criteria.Obtain Dirt Acorn",
+            Some(Kind::Data),
+            None,
+        ),
+        (
             "config/chatplus/chatplus-v2.7.0.json",
             "a",
             Some(Kind::Names),
@@ -273,6 +279,18 @@ fn each_kind_of_row_has_an_entry() {
             Some(Route::Override),
         ),
         ("config/triumph/script/a.txt", "0", Some(Kind::Other), None),
+        (
+            "config/lamps/pages/a.txt",
+            "text.1.0",
+            Some(Kind::Other),
+            None,
+        ),
+        (
+            "config/lamps/pages/a.txt",
+            "page.1.0",
+            Some(Kind::Other),
+            Some(Route::Override),
+        ),
         (
             "kubejs/assets/m/textures/a.png",
             "1f.0_text",

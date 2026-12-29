@@ -1329,6 +1329,45 @@ fn a_changed_jar_is_read_again() {
     );
 }
 
+/// The game itself shows what a villager's goods are called.
+#[test]
+fn what_only_a_mod_reads_is_kept_until_a_jar_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let cache = tempfile::tempdir().unwrap();
+    let options = ScanOptions {
+        cache_dir: Some(cache.path().to_path_buf()),
+    };
+    let scanner = Scanner::new("en_us", "ko_kr", &[]);
+    let jar = root.path().join("mods/lamps.jar");
+    let path = "data/lamps/villager_trade/lamp.json";
+    let trade = |name: &str| {
+        let item = r#"{"gives": {"components": {"minecraft:item_name": "NAME"}}}"#;
+        zip(&jar, &[(path, &item.replace("NAME", name))]);
+    };
+    let read = || {
+        let (found, _) = scanner.scan_with(root.path(), &options).unwrap();
+        let mut texts = source_entries(&found, &format!("mods/lamps.jar!/{path}")).values();
+        texts.next().unwrap().clone()
+    };
+    trade("Red Lamps");
+    assert_eq!(read(), "Red Lamps");
+
+    let scans = fs::read_dir(cache.path()).unwrap().next().unwrap().unwrap();
+    let records = || fs::read_dir(scans.path()).unwrap().map(|of| of.unwrap());
+    let all = records().find(|of| of.path().extension().is_some_and(|of| of == "json"));
+    let all = all.unwrap().path();
+    let kept = fs::read_to_string(&all).unwrap();
+    fs::write(&all, kept.replace("Red", "Old")).unwrap();
+    assert_eq!(read(), "Old Lamps");
+    // One that was cut off is no record.
+    fs::write(&all, &kept[..kept.len() / 2]).unwrap();
+    assert_eq!(read(), "Red Lamps");
+
+    trade("Red and Warm Lamps");
+    assert_eq!(read(), "Red and Warm Lamps");
+    assert_eq!(records().count(), 2);
+}
+
 #[test]
 fn a_scan_leaves_the_modpack_byte_identical() {
     let tmp = tempfile::tempdir().unwrap();
@@ -1522,6 +1561,8 @@ fn controlled_interruption_does_not_publish_partial_members_or_prune_old_records
         .scan_controlled(root.path(), &options, &|| false, &|_| {})
         .unwrap();
     let record = cache_record(cache.path(), &old_key);
+    let records = || fs::read_dir(record.parent().unwrap()).unwrap().count();
+    let before = records();
     fs::remove_file(old).unwrap();
     let names: Vec<_> = (0..512)
         .map(|i| format!("assets/m{i}/lang/en_us.json"))
@@ -1545,7 +1586,7 @@ fn controlled_interruption_does_not_publish_partial_members_or_prune_old_records
     );
     assert!(matches!(stopped, Err(ControlledScanError::Interrupted)));
     assert!(record.is_file());
-    assert_eq!(fs::read_dir(record.parent().unwrap()).unwrap().count(), 1);
+    assert_eq!(records(), before);
     let (resumed, timing) = scanner
         .scan_controlled(root.path(), &options, &|| false, &|_| {})
         .unwrap();
@@ -1689,6 +1730,21 @@ fn code_jar_with(path: &Path, id: &str, version: &str, change: impl Fn(Vec<u8>) 
         .collect();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(path, write_zip(&members).unwrap()).unwrap();
+}
+
+/// Until 1.12 a mod can show what is in `resources` as a pack.
+#[test]
+fn a_modpack_with_a_resource_pack_in_it_is_no_map() {
+    let root = tempfile::tempdir().unwrap();
+    code_jar(&root.path().join("mods/sample.jar"), "sample", "1.0");
+    let pack = root.path().join("resources");
+    write(&pack.join("pack.mcmeta"), r#"{"pack":{"pack_format":3}}"#);
+    let lines = r#"{"pack.goal":"Find the old lamp"}"#;
+    write(&pack.join("assets/pack/lang/en_us.json"), lines);
+    let found = scan(root.path(), &[]);
+    assert!(found.map.is_none());
+    let mut types = found.translation_files.iter().map(|file| file.file_type);
+    assert!(types.any(|of| of == "mod"));
 }
 
 #[test]

@@ -70,7 +70,9 @@ impl TextKind {
             Handler::Patchouli | Handler::TConstruct | Handler::Guide => Self::Books,
             Handler::KubeJsDisplayName => Self::Scripts,
             Handler::Menu => Self::Menus,
-            Handler::Datapack | Handler::Origins | Handler::PuffishSkills => Self::Data,
+            Handler::Datapack | Handler::Origins | Handler::PuffishSkills | Handler::Other => {
+                Self::Data
+            }
             Handler::World => Self::World,
             Handler::Language => Self::Language,
         }

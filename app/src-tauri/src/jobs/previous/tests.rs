@@ -1,12 +1,15 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use moru_translate::TextKind;
 use moru_translate::job::now_ms;
+use moru_translate::review::{ManualEdit, ReviewFilter};
+use moru_translate::{JobState, TextKind};
+use tempfile::TempDir;
 
-use super::{Kind, Previous, Scope, Workbench, closest_older, same_name};
-use crate::jobs::Order;
-use crate::jobs::fixtures::{ModelServer, open, run, write_pack};
+use super::{Kind, Previous, Scope, ScopePreview, Workbench, closest_older, same_name};
+use crate::jobs::fixtures::{ModelServer, Refusal, Site, Told, open, open_told, run, write_pack};
+use crate::jobs::{FinishStep, Keep, Order, Tone};
+use crate::{lock, path_text};
 
 fn found(versions: &[&str]) -> impl Iterator<Item = (PathBuf, String)> {
     versions
@@ -27,6 +30,11 @@ fn the_newest_older_folder_is_compared() {
     assert_eq!(
         chosen.map(|(_, version)| version).as_deref(),
         Some("1.10.0")
+    );
+    let chosen = closest_older(found(&["1.7.42", "1.8.1-CF", "1.9-CF"]), "1.8.2-CF");
+    assert_eq!(
+        chosen.map(|(_, version)| version).as_deref(),
+        Some("1.8.1-CF")
     );
     // Only newer folders: nothing to update from.
     assert_eq!(closest_older(found(&["2.1.0"]), "2.0.0"), None);
@@ -111,6 +119,277 @@ async fn the_next_job_has_the_part_that_was_done_before() {
     assert_eq!(kept.reused(), 1);
     // The others were left out then, and have not come since.
     assert_eq!(kept.sources[0].kind, Kind::Part);
+}
+
+/// A computer with this version of a pack that moru.gg knows by its number.
+struct Trail {
+    root: TempDir,
+    server: ModelServer,
+    told: Told,
+    wb: Workbench,
+}
+
+impl Trail {
+    async fn new(version: &str, site: &Site) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let pack = root.path().join("pack");
+        write_pack(&pack);
+        let manifest = serde_json::json!({"manifestType": "minecraftModpack", "projectID": 7,
+            "name": "Trail", "version": version});
+        fs::write(pack.join("manifest.json"), manifest.to_string()).unwrap();
+        let server = ModelServer::start().await;
+        let (told, model) = (Told::default(), "ollama/fixture");
+        let wb = open_told(root.path(), &server, model, told.clone(), Some(site)).await;
+        Self {
+            root,
+            server,
+            told,
+            wb,
+        }
+    }
+
+    /// The start page, once it knows what is there already.
+    async fn page(&self) -> Option<ScopePreview> {
+        self.counted(Keep::Usual).await;
+        let folder = path_text(&self.wb.selection().unwrap().path);
+        let page = self
+            .wb
+            .previous_translation(folder, "en_us".into(), "ko_kr".into());
+        page.await.unwrap()
+    }
+
+    async fn counted(&self, keep: Keep) -> ScopePreview {
+        let (source, target) = ("en_us".into(), "ko_kr".into());
+        let (scope, tone) = (Scope::default(), Tone::default());
+        let counted = self
+            .wb
+            .scope_preview_in(source, target, scope, tone, keep, None);
+        counted.await.unwrap()
+    }
+
+    /// The record of a job, as it goes up with it.
+    fn record(&self, id: &str) -> Vec<u8> {
+        let job = self.wb.open_job(id).unwrap();
+        fs::read(self.wb.auto_folder(&job).unwrap().join("moru.lock")).unwrap()
+    }
+
+    fn kept_by(&self, id: &str) -> Previous {
+        let job = self.wb.open_job(id).unwrap();
+        Previous::load(&job.dir).unwrap().unwrap()
+    }
+}
+
+/// moru.gg with what somebody has translated of version 1.2, without what
+/// `scope` leaves out.
+async fn site_with(scope: &Scope) -> Site {
+    let site = Site::start().await;
+    let elsewhere = Trail::new("1.2", &site).await;
+    let mut settings = elsewhere.wb.settings();
+    settings.auto_upload = false;
+    elsewhere.wb.save_settings(settings).await.unwrap();
+    let job = translate_all_but(&elsewhere.wb, scope).await;
+    site.offers(elsewhere.record(&job));
+    site
+}
+
+fn all_of_it() -> Order {
+    Order {
+        scope: Some(Scope::default()),
+        ..Order::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_translation_starts_from_what_somebody_has_shared_of_the_same_version() {
+    let site = site_with(&only_quests()).await;
+    let trail = Trail::new("1.2.0", &site).await;
+    let page = trail.page().await.unwrap();
+    let kept = page.previous.unwrap();
+    assert_eq!((kept.reused, kept.translate), (1, 4));
+    assert_eq!(kept.sources[0].kind, Kind::Shared);
+    // The price is for the others alone, unless somebody wants all of it anew.
+    assert_eq!(page.offers[0].quote.lines, 4);
+    let anew = trail.counted(Keep::Nothing).await;
+    assert!(anew.previous.is_none());
+    assert_eq!(anew.offers[0].quote.lines, 5);
+    let again = trail.counted(Keep::Usual).await;
+    assert_eq!(again.offers[0].quote.lines, 4);
+    assert_eq!(again.previous.unwrap().reused, 1);
+
+    // What was counted is what is translated, though the site is away by now.
+    site.refuses(Some(Refusal {
+        status: 503,
+        body: "{}",
+    }));
+    let job = run(&trail.wb, all_of_it()).await;
+    assert_eq!(job.state, JobState::Completed);
+    let sent = trail.server.take_lines();
+    assert!(
+        sent.len() == 4 && !sent.contains("Punch a tree"),
+        "{sent:?}"
+    );
+    assert_eq!(trail.kept_by(&job.id).reused(), 1);
+    trail.wb.finish_due(now_ms()).await;
+    site.refuses(None);
+
+    // Whoever has done all of it and begins again wants a new one, and there
+    // the shared one is no more help than his own.
+    assert!(trail.page().await.is_none());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn none_of_a_shared_translation_is_kept_where_all_is_wanted_anew() {
+    let site = site_with(&only_quests()).await;
+    let trail = Trail::new("1.2", &site).await;
+    assert!(trail.page().await.is_some());
+    let order = Order {
+        anew: true,
+        ..all_of_it()
+    };
+    let job = run(&trail.wb, order).await;
+    let sent = trail.server.take_lines();
+    assert!(sent.len() == 5 && sent.contains("Punch a tree"), "{sent:?}");
+    // Nor by a run that only goes on.
+    let job = trail.wb.open_job(&job.id).unwrap();
+    assert!(!job.record.options.reuse_previous);
+    assert_eq!(Previous::load(&job.dir).unwrap(), None);
+}
+
+/// Somebody goes to the settings and back, and what the page says is what he
+/// pays for.
+#[tokio::test(flavor = "multi_thread")]
+async fn turned_off_in_the_settings_nothing_is_kept_on_an_open_page_either() {
+    let site = site_with(&only_quests()).await;
+    let trail = Trail::new("1.2", &site).await;
+    let reuses = async |on: bool| {
+        let patch = serde_json::json!({"translation": {"reuse_previous": on}});
+        let patch = patch.as_object().unwrap().clone();
+        trail.wb.patch_settings(patch).await.unwrap();
+    };
+    let kept_and_paid = |page: ScopePreview| {
+        let kept = page.previous.map_or(0, |kept| kept.reused);
+        (kept, page.offers[0].quote.lines)
+    };
+    assert_eq!(kept_and_paid(trail.page().await.unwrap()), (1, 4));
+    reuses(false).await;
+    assert_eq!(kept_and_paid(trail.counted(Keep::Usual).await), (0, 5));
+    reuses(true).await;
+    assert_eq!(kept_and_paid(trail.counted(Keep::Usual).await), (1, 4));
+    assert_eq!(kept_and_paid(trail.page().await.unwrap()), (1, 4));
+
+    reuses(false).await;
+    assert_eq!(kept_and_paid(trail.counted(Keep::Usual).await), (0, 5));
+    run(&trail.wb, all_of_it()).await;
+    let sent = trail.server.take_lines();
+    assert!(sent.len() == 5 && sent.contains("Punch a tree"), "{sent:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pack_starts_from_a_version_whose_name_has_letters() {
+    let site = site_with(&only_quests()).await;
+    for (version, kind) in [("1.2.1-CF", Kind::Site), ("1.1e", Kind::Shared)] {
+        let trail = Trail::new(version, &site).await;
+        let kept = trail.page().await.unwrap().previous.unwrap();
+        assert_eq!((kept.reused, kept.sources[0].kind), (1, kind), "{version}");
+        // Without a look at the page the job finds the same.
+        let job = run(&trail.wb, all_of_it()).await;
+        assert_eq!(trail.kept_by(&job.id).reused(), 1, "{version}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nobody_is_asked_for_lines_that_are_all_there() {
+    let site = site_with(&Scope::default()).await;
+    let trail = Trail::new("1.3", &site).await;
+    let page = trail.page().await.unwrap();
+    assert_eq!(page.previous.unwrap().translate, 0);
+    assert_eq!(page.offers[0].quote.lines, 0);
+    let job = run(&trail.wb, all_of_it()).await;
+    assert_eq!(job.state, JobState::Completed);
+    assert_eq!(trail.server.requests(), 0);
+    trail.wb.finish_due(now_ms()).await;
+    let quests = "pack/config/ftbquests/quests/chapters/one.snbt";
+    let quests = fs::read_to_string(trail.root.path().join(quests)).unwrap();
+    assert!(quests.contains("번역 Punch a tree"), "{quests}");
+}
+
+/// Taking moru.gg's translation makes nobody its translator: what it lacks is
+/// all that a new one is for.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_was_taken_ready_made_is_kept_too() {
+    let site = site_with(&only_quests()).await;
+    let trail = Trail::new("1.2", &site).await;
+    let mut settings = trail.wb.settings();
+    settings.auto_apply = false;
+    trail.wb.save_settings(settings).await.unwrap();
+    let taken = trail.wb.take_existing(
+        "fixture-pack".into(),
+        "en_us".into(),
+        "ko_kr".into(),
+        |_| {},
+    );
+    taken.await.unwrap();
+    let kept = trail.page().await.unwrap().previous.unwrap();
+    assert_eq!((kept.reused, kept.translate), (1, 4));
+    let from = &kept.sources[0];
+    assert_eq!(
+        (from.kind, from.pack.as_deref()),
+        (Kind::Part, Some("fixture-pack"))
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn its_page_can_name_the_translation_it_starts_from() {
+    const NOTE: &str =
+        "바탕 번역: ann · https://moru.gg/ko/pack/e1d6975c-d251-4b22-b294-e3f4028eb8ec";
+    let site = site_with(&only_quests()).await;
+    let trail = Trail::new("1.2", &site).await;
+    trail.page().await.unwrap();
+    let id = run(&trail.wb, all_of_it()).await.id;
+    // The others go up by themselves here. Of this one nobody has read yet
+    // whom it names, and nobody is to think that it is there.
+    trail.wb.finish_due(now_ms()).await;
+    assert!(trail.wb.settings().auto_upload && site.registered().is_empty());
+    let (_, told) = lock(&trail.told).pop().unwrap();
+    assert!(told.ends_with("moru.gg에는 아직 올리지 않았어요"), "{told}");
+    let asks = async || {
+        let job = trail.wb.view_of(id.clone()).await.unwrap();
+        job.after.unwrap().asks_first
+    };
+    assert!(asks().await);
+    let no = trail.wb.leave_step(id.clone(), FinishStep::Share);
+    no.await.unwrap();
+    assert!(!asks().await);
+    let basis = trail.wb.basis_of(id.clone()).await.unwrap().unwrap();
+    assert_eq!(basis.by.as_deref(), Some("ann"));
+    assert_eq!(basis.url, format!("{}ko/pack/fixture-pack", site.origin));
+    assert!(basis.is_named_by(Some("ben")) && !basis.is_named_by(Some("ann")));
+
+    let said = |at: usize| site.registered()[at].get("description").cloned();
+    let share = async || trail.wb.publish_job(id.clone()).await.unwrap();
+    let note = trail.wb.note_page(id.clone(), format!(" {NOTE} "));
+    note.await.unwrap();
+    share().await;
+    assert_eq!(said(0), Some(NOTE.into()));
+
+    // The next time its page has what somebody has made of it since. And once
+    // no line of the other one is left, there is nobody to name.
+    let rows = trail.wb.review_rows(id.clone(), ReviewFilter::All);
+    let rows = rows.await.unwrap();
+    let quest = rows.iter().find(|row| row.source_text == "Punch a tree");
+    let quest = quest.unwrap();
+    let edit = ManualEdit {
+        id: quest.id.clone(),
+        text: "나무를 때려요".into(),
+    };
+    let edited = trail.wb.review_edit(id.clone(), vec![edit]).await.unwrap();
+    let edits = trail
+        .wb
+        .review_commit(id.clone(), edited, vec![quest.id.clone()]);
+    edits.await.unwrap();
+    share().await;
+    assert_eq!(said(1), None);
+    assert_eq!(trail.wb.basis_of(id.clone()).await.unwrap(), None);
 }
 
 #[test]

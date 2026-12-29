@@ -59,13 +59,14 @@ pub use codex::{CodexAccount, CodexStep};
 pub use existing::ExistingTranslation;
 pub use jobs::{
     AfterView, AiOffers, ExportResult, FilePlace, FinishStep, Hold, JobAi, JobDeletion, JobEvent,
-    JobFacts, JobResult, JobScope, JobsEvent, LeftView, Makes, Need, Now, Offer, Order, Pays,
+    JobFacts, JobResult, JobScope, JobsEvent, Keep, LeftView, Makes, Need, Now, Offer, Order, Pays,
     PlanUse, PreviousPreview, Quote, Refusal, Refused, Rest, RetranslateEvent, ReviewPlaces, Room,
     RunCrew, RunSays, Sample, ScanEvent, ScanSummary, ScopePreview, SeenPrice, StepView, Thrown,
     Tone, Unread, WaitsFor, WayLeft, WayView,
 };
 pub use launchers::{LauncherId, LauncherInstance, LauncherList, LauncherRoot};
 pub use locations::InstanceMetadata;
+pub use locations::identity::number_elsewhere;
 pub use maps::{
     Backup, INTO_WORLD, IntoWorld, Made, PackFrom, PackInUse, PackOffer, Place, SaveTo, SavedMap,
     SharedMap,
@@ -91,7 +92,9 @@ pub use translation_defaults::{MAX_BUDGET_USD, TranslationDefaults};
 #[cfg(feature = "native")]
 pub use updater::Updates;
 pub use updater::{Blocker, NotNow, Restart, UpdateView, updates_configured};
-pub use web::{Account, Candidate, ProposalSummary, ProposalUpdate, Publication, TermCandidates};
+pub use web::{
+    Account, Basis, Candidate, ProposalSummary, ProposalUpdate, Publication, TermCandidates,
+};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 1.4.0 (Electron) owns `gg.moru.desktop`; an id of our own keeps both installed.
@@ -324,6 +327,8 @@ pub struct Settings {
     pub compaction: BTreeMap<models::Role, u64>,
     /// Explicit choices only, keyed by the full provider/model identifier.
     pub model_efforts: BTreeMap<String, Effort>,
+    /// Missing inherits the older model preference; null uses the model's default.
+    pub role_efforts: BTreeMap<moru_translate::budget::Role, Option<Effort>>,
     /// Paid chat models the person allowed once, by provider/model. Only the
     /// native prompt adds one; settings can only remove them.
     pub approved_chat_models: BTreeSet<String>,
@@ -383,6 +388,7 @@ impl Default for Settings {
             presets: BTreeMap::new(),
             compaction: BTreeMap::new(),
             model_efforts: BTreeMap::new(),
+            role_efforts: BTreeMap::new(),
             approved_chat_models: BTreeSet::new(),
             custom_server: String::new(),
             claude_path: String::new(),
@@ -982,27 +988,28 @@ impl Workbench {
     }
 
     async fn check_settings(&self, settings: &Settings) -> Result<(), String> {
-        for model in [
-            &settings.lead_model,
-            &settings.translate_model,
-            &settings.review_model,
-            &settings.terms_model,
-            &settings.summarize_model,
-            &settings.review_merge_model,
+        let current = self.settings();
+        for (model, before) in [
+            (&settings.lead_model, &current.lead_model),
+            (&settings.translate_model, &current.translate_model),
+            (&settings.review_model, &current.review_model),
+            (&settings.terms_model, &current.terms_model),
+            (&settings.summarize_model, &current.summarize_model),
+            (&settings.review_merge_model, &current.review_merge_model),
         ] {
-            if !model.is_empty() {
+            if !model.is_empty() && model != before {
                 self.resolve_model(model)?;
             }
         }
         let reads = &settings.pictures_model;
         if !reads.is_empty()
-            && *reads != self.settings().pictures_model
+            && *reads != current.pictures_model
             && !self.resolve_model(reads)?.accepts_images()
         {
             return Err("pictures-blind: This model reads only text.".into());
         }
         self.validate_model_efforts(settings).await?;
-        self.validate_roles(settings, &self.settings())?;
+        self.validate_roles(settings, &current)?;
         models::check_saved_presets(&settings.presets)?;
         if !matches!(settings.ui_locale.as_str(), "ko" | "en" | "ja" | "zh-CN") {
             return Err("Unsupported app language.".into());

@@ -1,6 +1,9 @@
 //! A newer moru: it is looked for now and then, comes by itself, and takes this one's place when the person says so.
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, LazyLock},
+    time::Duration,
+};
 
 use gpui::{Context, SharedString};
 use moru_launcher::{CancellationToken, Error, Feed, Launcher, Package, Then};
@@ -9,9 +12,20 @@ use crate::{Changed, Engine, ground, words};
 
 const NEWEST: &str = "/api/app/latest.json?current=";
 const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// Two programs to try out can have the same version. A release has none of this.
+const COMMIT: Option<&str> = option_env!("MORU_COMMIT");
 const PAUSE: Duration = Duration::from_secs(6 * 60 * 60);
 /// After it came to nothing.
 const SHORT_PAUSE: Duration = Duration::from_secs(30 * 60);
+
+/// The version of this moru, and the commit where its build has named one: 「3.0.0-dev.9 · 17b0edf」.
+pub fn this_moru() -> SharedString {
+    static SAYS: LazyLock<SharedString> = LazyLock::new(|| match COMMIT {
+        Some(commit) => format!("{VERSION} · {commit}").into(),
+        None => VERSION.into(),
+    });
+    SAYS.clone()
+}
 
 /// A newer moru that is here.
 #[derive(Clone, Debug)]

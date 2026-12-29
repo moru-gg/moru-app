@@ -498,6 +498,12 @@ impl Field {
         }
     }
 
+    /// Shows how it begins, where what is in it is longer than the field and is there to be read first.
+    pub fn show_start(&mut self, cx: &mut Context<Self>) {
+        self.line.put(0);
+        cx.notify();
+    }
+
     /// Goes to it with all that is in it, to be written over. It comes into sight wherever it is.
     pub fn take_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         window.focus(&self.focus, cx);

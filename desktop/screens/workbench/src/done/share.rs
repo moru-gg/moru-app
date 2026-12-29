@@ -90,9 +90,17 @@ fn asks(
     cx: &mut Context<Workbench>,
 ) -> Single {
     let always = screen.always_shares.unwrap_or(done.always_shares);
-    let no = button("decline", words::DONT_SHARE.say(cx))
-        .on_click(cx.listener(|screen, _, window, cx| screen.close_sharing(window, cx)));
+    let asks_first = done.asks_first;
+    let no = button("decline", words::DONT_SHARE.say(cx)).on_click(cx.listener(
+        move |screen, _, window, cx| {
+            if asks_first {
+                screen.act(Act::SkipSharing, cx);
+            }
+            screen.close_sharing(window, cx);
+        },
+    ));
     let was_always = done.always_shares;
+    let has_note = done.note.is_some();
     let yes = button("publish", words::SHARE_IT.say(cx))
         .primary()
         .icon(Icon::Upload)
@@ -100,7 +108,11 @@ fn asks(
             if always != was_always {
                 screen.act(Act::AlwaysShare(always), cx);
             }
-            screen.act(Act::Share, cx);
+            let share = match has_note {
+                true => Act::ShareWith(screen.note.read(cx).words().trim().to_owned().into()),
+                false => Act::Share,
+            };
+            screen.act(share, cx);
         }));
     let failed = match &done.share {
         Follow::Failed { problem } => Some(problem),
@@ -117,6 +129,7 @@ fn asks(
         .child(what(done, window, cx))
         .child(terms(done, window, cx))
         .child(whose(done, window, cx))
+        .children(has_note.then(|| note(screen, window, cx)))
         .child(consent)
         .child(answers(no, yes, window))
 }
@@ -224,6 +237,21 @@ fn whose(done: &Done, window: &Window, cx: &mut Context<Workbench>) -> Div {
         .border_color(p.line)
         .child(div().min_w_0().child(says.color(p.fg_2)))
         .child(press.on_click(cx.listener(move |screen, _, _, cx| screen.act(act.clone(), cx))))
+}
+
+/// What its page will say, for whoever shares it to change or to take away.
+fn note(screen: &Workbench, window: &Window, cx: &App) -> Div {
+    let p = cx.colors();
+    let label = text(words::NOTE.say(cx)).style(Type::of(14., 400, 22.));
+    div()
+        .flex()
+        .items_center()
+        .gap(px(16.))
+        .py(px(if is_short(window) { 6. } else { 10. }))
+        .border_b_1()
+        .border_color(p.line)
+        .child(div().flex_none().child(label.color(p.fg_2)))
+        .child(div().flex_1().min_w_0().child(screen.note.clone()))
 }
 
 /// All of its line turns it.
@@ -438,8 +466,12 @@ impl Workbench {
     pub(crate) fn open_sharing(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         (self.is_sharing, self.always_shares) = (true, None);
         self.turn_to(Turn::On, cx);
-        let is_unnamed = match self.desk.read(cx).stage(&self.pack) {
-            Stage::Done(done) => Stands::of(&done) == Stands::Unnamed,
+        let stage = self.desk.read(cx).stage(&self.pack);
+        let is_unnamed = match stage {
+            Stage::Done(done) => {
+                self.lay_note_out(Some(&done), cx);
+                Stands::of(&done) == Stands::Unnamed
+            }
             _ => false,
         };
         match is_unnamed {
@@ -453,6 +485,21 @@ impl Workbench {
         self.is_sharing = false;
         self.turn_to(Turn::Back, cx);
         window.focus(&self.focus, cx);
+    }
+
+    /// Has what its page could say ready to be changed. What somebody has made of it stays as long as it is about the same.
+    pub(super) fn lay_note_out(&mut self, done: Option<&Done>, cx: &mut Context<Self>) {
+        let note = done.and_then(|done| done.note.as_ref());
+        let note = note.map(|note| note.say(cx));
+        if note == self.noted {
+            return;
+        }
+        let words = note.clone().unwrap_or_default();
+        self.note.update(cx, |field, cx| {
+            field.set_words(words, cx);
+            field.show_start(cx);
+        });
+        self.noted = note;
     }
 
     /// Shares it by the name that was typed.
@@ -480,6 +527,7 @@ mod tests {
         for (name, stands) in [
             ("done", Stands::Asks),
             ("done-asking-failed", Stands::Asks),
+            ("done-asking-based", Stands::Asks),
             ("done-name", Stands::Unnamed),
             ("done-sending", Stands::Goes),
             ("done-waiting", Stands::Waits(Hold::Network)),

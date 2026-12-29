@@ -14,6 +14,7 @@ use crate::java;
 use crate::pack::OFF;
 use crate::process::computer_mb;
 use crate::progress::Tell;
+use crate::setup::Version;
 use crate::version::compare;
 use crate::{CancellationToken, Launcher, MissingMod, Trouble};
 
@@ -85,8 +86,8 @@ impl Launcher {
             }
             Trouble::TwiceTheSame { files, .. } => {
                 let mods = self.game_folder(instance).join("mods");
-                let files = files.clone();
-                let found = worker(move || newest_first(&mods, &files)).await;
+                let (files, version) = (files.clone(), instance.version());
+                let found = worker(move || newest_first(&mods, &files, &version)).await;
                 (found.len() > 1).then(|| Remedy::KeepNewest {
                     file: file_name(&found[0]),
                 })
@@ -135,8 +136,8 @@ impl Launcher {
             (Remedy::OwnJava { .. }, _) => instance.java = None,
             (Remedy::KeepNewest { .. }, Trouble::TwiceTheSame { files, .. }) => {
                 let mods = self.game_folder(&instance).join("mods");
-                let files = files.clone();
-                return worker(move || leave_newest(&mods, &files))
+                let (files, version) = (files.clone(), instance.version());
+                return worker(move || leave_newest(&mods, &files, &version))
                     .await
                     .map(|()| true);
             }
@@ -213,13 +214,13 @@ fn file_name(path: &Path) -> String {
 }
 
 /// Which of `files` are there, the newest version of the mod first.
-fn newest_first(mods: &Path, files: &[String]) -> Vec<PathBuf> {
+fn newest_first(mods: &Path, files: &[String], version: &Version) -> Vec<PathBuf> {
     let mut found: Vec<_> = files
         .iter()
         .filter_map(|name| {
             let name = name.rsplit(['/', '\\']).next()?;
             let path = mods.join(name);
-            Some((ModInfo::read(&path)?.version, path))
+            Some((ModInfo::read(&path, version)?.version, path))
         })
         .collect();
     found.sort_by(|left, right| compare(&right.0, &left.0));
@@ -227,8 +228,8 @@ fn newest_first(mods: &Path, files: &[String]) -> Vec<PathBuf> {
 }
 
 /// Switches off all of `files` but the newest.
-fn leave_newest(mods: &Path, files: &[String]) -> Result<(), Error> {
-    for path in newest_first(mods, files).into_iter().skip(1) {
+fn leave_newest(mods: &Path, files: &[String], version: &Version) -> Result<(), Error> {
+    for path in newest_first(mods, files, version).into_iter().skip(1) {
         let mut off = path.clone().into_os_string();
         off.push(OFF);
         files::rename(&path, off.as_ref()).map_err(|error| Error::file(path, error))?;
@@ -241,7 +242,6 @@ mod tests {
     use super::*;
     use crate::Config;
     use crate::fake::zipped;
-    use crate::setup::Version;
 
     #[tokio::test]
     async fn what_moru_can_do_is_done_for_the_next_start() {

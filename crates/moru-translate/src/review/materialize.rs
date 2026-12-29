@@ -320,10 +320,7 @@ fn routed(
         let mut group = group.into_iter();
         let first = group.next().expect("a place has a file");
         let merges = output::route_for(&first.source_path) == Route::ResourcePack
-            && matches!(
-                handler_for(&first.source_path),
-                None | Some(Handler::Language)
-            );
+            && handler_for(&first.source_path) == Some(Handler::Language);
         let mut taken: HashSet<String> = first.full.keys().cloned().collect();
         routed.push(first);
         for mut file in group {

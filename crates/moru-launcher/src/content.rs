@@ -228,11 +228,12 @@ impl Launcher {
         cancel: &CancellationToken,
     ) -> Result<(), Error> {
         let (game, mods) = (self.game_folder(instance), mods.to_vec());
+        let version = instance.version();
         let misses = worker(move || {
             let mut mods = mods.iter().filter(|path| is_mod(path));
             mods.any(|path| {
                 let on = whereabouts(&game, path).filter(|(_, is_on)| *is_on);
-                let info = on.and_then(|(file, _)| ModInfo::read(&file));
+                let info = on.and_then(|(file, _)| ModInfo::read(&file, &version));
                 info.is_some_and(|info| info.has_things)
             })
         });

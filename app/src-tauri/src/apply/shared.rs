@@ -9,7 +9,9 @@
 use std::path::{Path, PathBuf};
 
 use super::root::Dir;
-use super::{Datapack, GameState, Plan, Receipt, Role, Rows, Store, game, options, revert};
+use super::{
+    Datapack, GameState, Plan, Receipt, Role, Rows, SAVES, Store, game, options, revert, said_in,
+};
 use crate::detail;
 
 /// Where a shared translation goes, and where what it replaced is kept.
@@ -115,12 +117,15 @@ impl SharedFiles {
     /// Puts them in. The one that was there before goes out first. When it
     /// can't be done everything is as it was.
     pub fn put(&self, archives: &Archives, minecraft: &str) -> Result<Put, NotPut> {
-        self.take_out()?;
         let root = Dir::open(&self.game).map_err(failed)?;
+        let before = self.receipt()?.map(|receipt| said_in(&root, &receipt));
+        self.take_out()?;
         let format =
             moru_core::output::pack_format_for_minecraft_version(Some(minecraft), u32::MAX);
         let mut plan = Plan::new(&root, "");
         plan.is_shared = true;
+        plan.saves = self.game.join(SAVES);
+        plan.before = before.unwrap_or_default();
         let rows = Rows(None);
         if let Some(overrides) = archives.overrides {
             plan.overrides(overrides, &rows).map_err(NotPut::Failed)?;
@@ -396,6 +401,44 @@ mod tests {
         fs::write(lab.folder.path().join("game").join(QUESTS), "{ mine }").unwrap();
         assert_eq!(lab.files().take_out(), Ok(Some(1)));
         assert_eq!(lab.game()[QUESTS], "{ mine }");
+    }
+
+    #[test]
+    fn a_list_stays_as_it_is_once_a_world_knows_what_is_done_of_it() {
+        let lab = Lab::new();
+        let tasks = "config/lamps/tasks.txt";
+        let english = "#The first night\nLight a lamp\nFeed the fire\n";
+        let korean = "#첫날 밤\n등불 켜기\n불 지피기\n";
+        let game = lab.folder.path().join("game");
+        fs::create_dir_all(game.join("config/lamps")).unwrap();
+        fs::write(game.join(tasks), english).unwrap();
+        let known = game.join("saves/World/data/lamps.json");
+        fs::create_dir_all(known.parent().unwrap()).unwrap();
+        let put = |list: &str| {
+            let quests = (QUESTS, "{ quest.1: \"파기\" }");
+            let overrides = lab.zip("o.zip", &[(tasks, list), quests]);
+            let archives = Archives {
+                overrides: Some(&overrides),
+                ..Archives::default()
+            };
+            lab.files().put(&archives, "1.20.1").unwrap().left_out
+        };
+
+        assert!(put(korean).is_empty());
+        assert_eq!(lab.game()[tasks], korean);
+        // Done while it was in Korean: that line stays, and any other can change.
+        fs::write(&known, r#"["등불 켜기"]"#).unwrap();
+        assert!(put(&korean.replace("등불 켜기", "등불을 켜요")).is_empty());
+        assert_eq!(lab.game()[tasks], korean);
+        let better = korean.replace("불 지피기", "불을 지펴요");
+        assert!(put(&better).is_empty());
+        assert_eq!(lab.game()[tasks], better);
+
+        lab.files().take_out().unwrap();
+        assert_eq!(lab.game()[tasks], english);
+        fs::write(&known, r#"["Light a lamp"]"#).unwrap();
+        assert_eq!(put(korean), [tasks]);
+        assert_eq!(lab.game()[tasks], english);
     }
 
     #[test]

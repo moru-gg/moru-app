@@ -182,6 +182,7 @@ impl Workbench {
             let source = Source {
                 kind: Kind::Site,
                 version: Some(offered.modpack_version),
+                pack: Some(offered.pack_id),
                 lock,
             };
             let rows =

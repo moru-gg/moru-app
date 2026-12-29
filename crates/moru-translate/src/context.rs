@@ -24,7 +24,7 @@ use regex::Regex;
 
 pub use quests::QuestOrder;
 pub use values::Values;
-use what::What;
+use what::{LEFT_TO_DO, What};
 
 use crate::graph::is_name_entry;
 use crate::job::{JobDir, JobError, write_atomic};
@@ -145,6 +145,7 @@ impl<'f> FileScenes<'f> {
     fn of(file: &'f LaneFile, order: &'f QuestOrder, map: bool) -> Self {
         let handler = Handler::REGISTRY
             .into_iter()
+            .chain([Handler::Other])
             .find(|handler| handler.name() == file.handler);
         let path = file.path.replace('\\', "/");
         let space = space(&path).to_owned();
@@ -222,17 +223,21 @@ impl<'f> FileScenes<'f> {
                     }
                     kind => kind,
                 };
-                if self.handler == Some(Handler::Language) {
+                match self.handler {
                     // The mod's own order, its name first.
-                    rows.sort_by_key(|(key, text)| !is_title(key, text));
-                } else if let Some(what) = self.what(rows[0].0) {
-                    rows.sort_by_cached_key(|(key, _)| (what.rank(key), order(key)));
-                } else {
+                    Some(Handler::Language) => {
+                        rows.sort_by_key(|(key, text)| !is_title(key, text));
+                    }
+                    // The file's: nobody here knows what comes first.
+                    Some(Handler::Other) => {}
+                    _ if let Some(what) = self.what(rows[0].0) => {
+                        rows.sort_by_cached_key(|(key, _)| (what.rank(key), order(key)));
+                    }
                     // A quest's own text, then its tasks, as its file has them.
-                    rows.sort_by_cached_key(|(key, _)| {
+                    _ => rows.sort_by_cached_key(|(key, _)| {
                         let read = order(key);
                         (read[0].0, self.placed(key).1, read)
-                    });
+                    }),
                 }
                 let mut rows: Vec<Placed<'f>> = rows
                     .into_iter()
@@ -265,7 +270,7 @@ impl<'f> FileScenes<'f> {
                 }
             })
             .collect();
-        if self.handler != Some(Handler::Language) {
+        if !matches!(self.handler, Some(Handler::Language | Handler::Other)) {
             subjects.sort_by_cached_key(|subject| {
                 // All signs of a building, then all it has in its chests.
                 let kind = self.what(subject.rows[0].key).map(|_| subject.kind);
@@ -325,6 +330,16 @@ impl<'f> FileScenes<'f> {
             Some(Handler::Guide | Handler::Patchouli | Handler::TConstruct) => {
                 (SceneKind::Book, String::new())
             }
+            // Each script of Triumph makes one.
+            Some(Handler::Other) if is_in_folder(&self.file.path, &["triumph/"]) => {
+                (SceneKind::Advancement, String::new())
+            }
+            Some(Handler::Other) if is_of_a_book(&self.file.path, key) => {
+                (SceneKind::Book, String::new())
+            }
+            Some(Handler::Other) if is_in_folder(&self.file.path, &["quest"]) => {
+                (SceneKind::Quest, quest(key))
+            }
             _ if is_name_kind(key) => (SceneKind::Tooltip, thing(key)),
             _ if ADVANCEMENT_RE.is_match(key) => (SceneKind::Advancement, stem(key)),
             _ if QUEST_TABLE_RE.is_match(key) => (SceneKind::Quest, stem(key)),
@@ -364,7 +379,11 @@ impl<'f> FileScenes<'f> {
                 "title" => "heading".to_owned(),
                 _ => String::new(),
             },
-            SceneKind::Advancement if field == "title" || field == "name" => "title".to_owned(),
+            SceneKind::Advancement => match field.as_str() {
+                "title" | "name" | "settitle" => "title".to_owned(),
+                "addcriteria" => LEFT_TO_DO.to_owned(),
+                _ => String::new(),
+            },
             SceneKind::Tooltip if is_name_entry(key, text) => "name".to_owned(),
             SceneKind::Dialogue => {
                 let own = speaker(key, &self.space);
@@ -735,6 +754,21 @@ pub(crate) fn family(key: &str) -> String {
             segments.join(".")
         }
     }
+}
+
+/// Whether a row of a file that only its mod knows is of a page: a paragraph
+/// of a text file, or anything from where the books are.
+fn is_of_a_book(path: &str, key: &str) -> bool {
+    let is_paragraph = ["text.", "heading.", "page."]
+        .iter()
+        .any(|of| key.starts_with(of));
+    is_paragraph || is_in_folder(path, &["book", "guide", "manual", "wiki"])
+}
+
+/// Whether one of the folders or the name of the file has one of the words.
+fn is_in_folder(path: &str, words: &[&str]) -> bool {
+    let inside = path.rsplit("!/").next().unwrap_or(path).to_lowercase();
+    words.iter().any(|word| inside.contains(word))
 }
 
 /// The quest a row is of: `quests[3]` of `quests[3].tasks[0].title`, nothing

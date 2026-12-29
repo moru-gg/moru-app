@@ -16,6 +16,8 @@ mod flow;
 mod graph;
 mod lines;
 pub mod look;
+#[cfg(feature = "native")]
+mod memory;
 pub(crate) mod nbt;
 pub mod patch;
 pub mod pictures;
@@ -63,6 +65,8 @@ pub use copy::{Changes, Copied, PackFiles};
 #[cfg(feature = "native")]
 pub use lines::{LinePack, pack};
 pub use lines::{MapWay, list_of, needs_copy};
+#[cfg(feature = "native")]
+pub use memory::remembers;
 pub use plan::{
     Left, NAMES, PICTURES, ROWS_ROOT, Reason, conflicts, is_drawn, is_rows, over_by, refusal,
 };

@@ -366,13 +366,7 @@
       "name": "legacy lang, format 1",
       "result": {
         "errors": [],
-        "jar_data_losses": [
-          [
-            "mods/leg.jar!/data/leg/x.json",
-            "leg.jar",
-            1
-          ]
-        ],
+        "jar_data_losses": [],
         "output": [
           {
             "dir": true,
@@ -432,18 +426,6 @@
           },
           {
             "dir": true,
-            "path": "resourcepack/assets/custom"
-          },
-          {
-            "dir": true,
-            "path": "resourcepack/assets/custom/lang"
-          },
-          {
-            "path": "resourcepack/assets/custom/lang/ko_kr.json",
-            "text": "{\n  \"s\": \"에스\"\n}"
-          },
-          {
-            "dir": true,
             "path": "resourcepack/assets/leg"
           },
           {
@@ -453,18 +435,6 @@
           {
             "path": "resourcepack/assets/leg/lang/ko_KR.lang",
             "text": "#PARSE_ESCAPES\n\na=가\\n나"
-          },
-          {
-            "dir": true,
-            "path": "resourcepack/assets/minecraft"
-          },
-          {
-            "dir": true,
-            "path": "resourcepack/assets/minecraft/lang"
-          },
-          {
-            "path": "resourcepack/assets/minecraft/lang/ko_kr.json",
-            "text": "{\n  \"z\": \"제트\"\n}"
           },
           {
             "path": "resourcepack/pack.mcmeta",
@@ -483,9 +453,7 @@
         "pack_mcmeta": "out/resourcepack/pack.mcmeta",
         "resourcepack_files": [
           "out/resourcepack/assets/leg/lang/ko_KR.lang",
-          "out/resourcepack/assets/bq/lang/ko_kr.lang",
-          "out/resourcepack/assets/custom/lang/ko_kr.json",
-          "out/resourcepack/assets/minecraft/lang/ko_kr.json"
+          "out/resourcepack/assets/bq/lang/ko_kr.lang"
         ],
         "skipped_existing": 0,
         "zips": {
@@ -509,18 +477,8 @@
             },
             {
               "method": 8,
-              "name": "assets/custom/lang/ko_kr.json",
-              "text": "{\n  \"s\": \"에스\"\n}"
-            },
-            {
-              "method": 8,
               "name": "assets/leg/lang/ko_KR.lang",
               "text": "#PARSE_ESCAPES\n\na=가\\n나"
-            },
-            {
-              "method": 8,
-              "name": "assets/minecraft/lang/ko_kr.json",
-              "text": "{\n  \"z\": \"제트\"\n}"
             },
             {
               "method": 8,
@@ -722,13 +680,7 @@
       "name": "legacy lang, format 3",
       "result": {
         "errors": [],
-        "jar_data_losses": [
-          [
-            "mods/leg.jar!/data/leg/x.json",
-            "leg.jar",
-            1
-          ]
-        ],
+        "jar_data_losses": [],
         "output": [
           {
             "dir": true,
@@ -788,18 +740,6 @@
           },
           {
             "dir": true,
-            "path": "resourcepack/assets/custom"
-          },
-          {
-            "dir": true,
-            "path": "resourcepack/assets/custom/lang"
-          },
-          {
-            "path": "resourcepack/assets/custom/lang/ko_kr.json",
-            "text": "{\n  \"s\": \"에스\"\n}"
-          },
-          {
-            "dir": true,
             "path": "resourcepack/assets/leg"
           },
           {
@@ -809,18 +749,6 @@
           {
             "path": "resourcepack/assets/leg/lang/ko_kr.lang",
             "text": "#PARSE_ESCAPES\n\na=가\\n나"
-          },
-          {
-            "dir": true,
-            "path": "resourcepack/assets/minecraft"
-          },
-          {
-            "dir": true,
-            "path": "resourcepack/assets/minecraft/lang"
-          },
-          {
-            "path": "resourcepack/assets/minecraft/lang/ko_kr.json",
-            "text": "{\n  \"z\": \"제트\"\n}"
           },
           {
             "path": "resourcepack/pack.mcmeta",
@@ -839,9 +767,7 @@
         "pack_mcmeta": "out/resourcepack/pack.mcmeta",
         "resourcepack_files": [
           "out/resourcepack/assets/leg/lang/ko_kr.lang",
-          "out/resourcepack/assets/bq/lang/ko_kr.lang",
-          "out/resourcepack/assets/custom/lang/ko_kr.json",
-          "out/resourcepack/assets/minecraft/lang/ko_kr.json"
+          "out/resourcepack/assets/bq/lang/ko_kr.lang"
         ],
         "skipped_existing": 0,
         "zips": {
@@ -865,18 +791,8 @@
             },
             {
               "method": 8,
-              "name": "assets/custom/lang/ko_kr.json",
-              "text": "{\n  \"s\": \"에스\"\n}"
-            },
-            {
-              "method": 8,
               "name": "assets/leg/lang/ko_kr.lang",
               "text": "#PARSE_ESCAPES\n\na=가\\n나"
-            },
-            {
-              "method": 8,
-              "name": "assets/minecraft/lang/ko_kr.json",
-              "text": "{\n  \"z\": \"제트\"\n}"
             },
             {
               "method": 8,
@@ -1078,13 +994,7 @@
       "name": "legacy lang, format 15",
       "result": {
         "errors": [],
-        "jar_data_losses": [
-          [
-            "mods/leg.jar!/data/leg/x.json",
-            "leg.jar",
-            1
-          ]
-        ],
+        "jar_data_losses": [],
         "output": [
           {
             "dir": true,
@@ -1144,18 +1054,6 @@
           },
           {
             "dir": true,
-            "path": "resourcepack/assets/custom"
-          },
-          {
-            "dir": true,
-            "path": "resourcepack/assets/custom/lang"
-          },
-          {
-            "path": "resourcepack/assets/custom/lang/ko_kr.json",
-            "text": "{\n  \"s\": \"에스\"\n}"
-          },
-          {
-            "dir": true,
             "path": "resourcepack/assets/leg"
           },
           {
@@ -1165,18 +1063,6 @@
           {
             "path": "resourcepack/assets/leg/lang/ko_kr.lang",
             "text": "#PARSE_ESCAPES\n\na=가\\n나"
-          },
-          {
-            "dir": true,
-            "path": "resourcepack/assets/minecraft"
-          },
-          {
-            "dir": true,
-            "path": "resourcepack/assets/minecraft/lang"
-          },
-          {
-            "path": "resourcepack/assets/minecraft/lang/ko_kr.json",
-            "text": "{\n  \"z\": \"제트\"\n}"
           },
           {
             "path": "resourcepack/pack.mcmeta",
@@ -1195,9 +1081,7 @@
         "pack_mcmeta": "out/resourcepack/pack.mcmeta",
         "resourcepack_files": [
           "out/resourcepack/assets/leg/lang/ko_kr.lang",
-          "out/resourcepack/assets/bq/lang/ko_kr.lang",
-          "out/resourcepack/assets/custom/lang/ko_kr.json",
-          "out/resourcepack/assets/minecraft/lang/ko_kr.json"
+          "out/resourcepack/assets/bq/lang/ko_kr.lang"
         ],
         "skipped_existing": 0,
         "zips": {
@@ -1221,18 +1105,8 @@
             },
             {
               "method": 8,
-              "name": "assets/custom/lang/ko_kr.json",
-              "text": "{\n  \"s\": \"에스\"\n}"
-            },
-            {
-              "method": 8,
               "name": "assets/leg/lang/ko_kr.lang",
               "text": "#PARSE_ESCAPES\n\na=가\\n나"
-            },
-            {
-              "method": 8,
-              "name": "assets/minecraft/lang/ko_kr.json",
-              "text": "{\n  \"z\": \"제트\"\n}"
             },
             {
               "method": 8,
@@ -1434,13 +1308,7 @@
       "name": "legacy lang, format 65",
       "result": {
         "errors": [],
-        "jar_data_losses": [
-          [
-            "mods/leg.jar!/data/leg/x.json",
-            "leg.jar",
-            1
-          ]
-        ],
+        "jar_data_losses": [],
         "output": [
           {
             "dir": true,
@@ -1500,18 +1368,6 @@
           },
           {
             "dir": true,
-            "path": "resourcepack/assets/custom"
-          },
-          {
-            "dir": true,
-            "path": "resourcepack/assets/custom/lang"
-          },
-          {
-            "path": "resourcepack/assets/custom/lang/ko_kr.json",
-            "text": "{\n  \"s\": \"에스\"\n}"
-          },
-          {
-            "dir": true,
             "path": "resourcepack/assets/leg"
           },
           {
@@ -1521,18 +1377,6 @@
           {
             "path": "resourcepack/assets/leg/lang/ko_kr.lang",
             "text": "#PARSE_ESCAPES\n\na=가\\n나"
-          },
-          {
-            "dir": true,
-            "path": "resourcepack/assets/minecraft"
-          },
-          {
-            "dir": true,
-            "path": "resourcepack/assets/minecraft/lang"
-          },
-          {
-            "path": "resourcepack/assets/minecraft/lang/ko_kr.json",
-            "text": "{\n  \"z\": \"제트\"\n}"
           },
           {
             "path": "resourcepack/pack.mcmeta",
@@ -1551,9 +1395,7 @@
         "pack_mcmeta": "out/resourcepack/pack.mcmeta",
         "resourcepack_files": [
           "out/resourcepack/assets/leg/lang/ko_kr.lang",
-          "out/resourcepack/assets/bq/lang/ko_kr.lang",
-          "out/resourcepack/assets/custom/lang/ko_kr.json",
-          "out/resourcepack/assets/minecraft/lang/ko_kr.json"
+          "out/resourcepack/assets/bq/lang/ko_kr.lang"
         ],
         "skipped_existing": 0,
         "zips": {
@@ -1577,18 +1419,8 @@
             },
             {
               "method": 8,
-              "name": "assets/custom/lang/ko_kr.json",
-              "text": "{\n  \"s\": \"에스\"\n}"
-            },
-            {
-              "method": 8,
               "name": "assets/leg/lang/ko_kr.lang",
               "text": "#PARSE_ESCAPES\n\na=가\\n나"
-            },
-            {
-              "method": 8,
-              "name": "assets/minecraft/lang/ko_kr.json",
-              "text": "{\n  \"z\": \"제트\"\n}"
             },
             {
               "method": 8,
@@ -24389,13 +24221,7 @@
       "name": "recorded generate 30",
       "result": {
         "errors": [],
-        "jar_data_losses": [
-          [
-            "mods/m.jar!/data/m/quests/chapter.json",
-            "m.jar",
-            1
-          ]
-        ],
+        "jar_data_losses": [],
         "output": [],
         "override_files": [],
         "pack_icon": null,
@@ -30510,13 +30336,7 @@
       "name": "recorded generate 64",
       "result": {
         "errors": [],
-        "jar_data_losses": [
-          [
-            "mods/m.jar!/data/m/quests/chapter.json",
-            "m.jar",
-            1
-          ]
-        ],
+        "jar_data_losses": [],
         "output": [],
         "override_files": [],
         "pack_icon": null,
@@ -35111,22 +34931,22 @@
     {
       "jar": "",
       "path": "modpack/elsewhere/strings.json",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "modpack/elsewhere/missing",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "leg.jar",
       "path": "modpack/mods/leg.jar!/data/leg/x.json",
-      "route": "skip_jar_data"
+      "route": "game_mod"
     },
     {
       "jar": "leg.jar",
       "path": "modpack/mods/leg.jar!/config/x.json",
-      "route": "skip_extracted"
+      "route": "game_mod"
     },
     {
       "jar": "",
@@ -35386,7 +35206,7 @@
     {
       "jar": "m.jar",
       "path": "modpack/mods/m.jar!/data/m/quests/chapter.json",
-      "route": "skip_jar_data"
+      "route": "game_mod"
     },
     {
       "jar": "Botania-1.20.1-450-FORGE.jar",
@@ -35436,47 +35256,47 @@
     {
       "jar": "",
       "path": "/srv/modpack/config/foo_en_us.json",
-      "route": "override"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "/srv/modpack/a\\b\\EN_US\\c.json",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "/srv/modpack/x/en_us",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "/srv/modpack/x/en_us\n",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "/srv/modpack/x/en_us\nmore",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "/srv/modpack/x/ab_cd.ef_gh/ij_kl",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "/srv/modpack/x/1en_us/_en_us/-en_us.json",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "/srv/modpack/x/İen_us/ünï/ko_kr",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "/srv/modpack/en_us/ko_kr/ja_jp",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
@@ -35516,7 +35336,7 @@
     {
       "jar": "",
       "path": "/srv/modpack/x/ORIGINS/a",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
@@ -35526,12 +35346,12 @@
     {
       "jar": "",
       "path": "/srv/modpack/x/puffish_skills/categories/Definitions.json",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "/srv/modpack/x/tconstruct/book/a.txt",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
@@ -35556,7 +35376,7 @@
     {
       "jar": "",
       "path": "/srv/modpack/x/en_us.lang\n",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
@@ -35566,17 +35386,17 @@
     {
       "jar": "",
       "path": "/srv/modpack/x/en_us.json.bak",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "/srv/modpack/x/.json",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "/srv/modpack/x/a.",
-      "route": "resource_pack"
+      "route": "game_mod"
     },
     {
       "jar": "",
@@ -35591,12 +35411,12 @@
     {
       "jar": "m.jar",
       "path": "mp/mods/m.jar!/data/m/x.json",
-      "route": "skip_jar_data"
+      "route": "game_mod"
     },
     {
       "jar": "",
       "path": "mp/scripts/a.zs",
-      "route": "override"
+      "route": "game_mod"
     }
   ],
   "text_width": [

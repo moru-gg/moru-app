@@ -98,7 +98,7 @@ fn joined_file(file: &str, rows: &IndexMap<String, BaseRow>) -> Joined {
         };
         source.insert(key.clone(), text);
     }
-    let handler = handler_for(file).unwrap_or(Handler::Language);
+    let handler = handler_for(file).unwrap_or(Handler::Other);
     let file = LaneFile {
         path: file.to_owned(),
         handler: handler.name().to_owned(),

@@ -144,6 +144,7 @@ fn decide(job: &JobDir, files: &[LaneFile], lock: Lock) -> Previous {
     let source = Source {
         kind: Kind::Job,
         version: Some("1.0.0".to_owned()),
+        pack: None,
         lock,
     };
     let previous = Previous::decide(&[source], files, &naming(), || false).unwrap();
@@ -424,6 +425,7 @@ fn kept_of<const ROWS: usize>(path: &str, rows: [(&str, &str); ROWS]) -> [Option
     let source = Source {
         kind: Kind::Site,
         version: None,
+        pack: None,
         lock,
     };
     let previous = Previous::decide(&[source], &[file], &naming(), || false).unwrap();

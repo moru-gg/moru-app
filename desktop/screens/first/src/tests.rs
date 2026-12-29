@@ -242,6 +242,7 @@ fn chatgpt(stands: Stands, in_use: bool) -> Arc<Accounts> {
             stands,
             in_use,
             takes_code: true,
+            key_page: None,
         }],
         ..Accounts::default()
     })

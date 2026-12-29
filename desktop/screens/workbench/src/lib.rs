@@ -114,6 +114,9 @@ pub struct Workbench {
     focus: FocusHandle,
     /// What a translation without a name is shared as.
     pub(crate) shared_name: Entity<Field>,
+    /// What the page of one says that is shared, and what was put there first.
+    pub(crate) note: Entity<Field>,
+    noted: Option<SharedString>,
     /// The place in the bar it has said it belongs to.
     area: Option<Place>,
 
@@ -156,6 +159,8 @@ impl Workbench {
         bind_keys(cx);
         let hint = words::NAME_HINT.say(cx);
         let shared_name = cx.new(|cx| Field::new("shared-name", hint, window, cx).high(44.));
+        let no_note = words::NO_NOTE.say(cx);
+        let note = cx.new(|cx| Field::new("page-note", no_note, window, cx));
         let ais = cx.new(|cx| Ais::new(accounts, shell.clone(), Within::Start, window, cx));
         let watch = [
             cx.observe_in(&desk, window, |screen, _, window, cx| {
@@ -210,6 +215,8 @@ impl Workbench {
             beside: None,
             focus,
             shared_name,
+            note,
+            noted: None,
             area: None,
             came: None,
             was_at_work: false,

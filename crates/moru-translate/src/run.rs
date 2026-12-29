@@ -17,7 +17,6 @@ use moru_core::entry::in_target_language;
 use moru_core::glossary::store::RunGlossary;
 use moru_core::glossary::{GlossaryStore, LangPair, TermRule};
 use moru_core::jar::code_text;
-use moru_core::language_folder::is_from_jar;
 use moru_core::lock::Origin;
 use moru_core::mangchi;
 use moru_core::output::{self, FileOutput, GenerationResult, Installable, OutputConfig};
@@ -100,8 +99,7 @@ pub fn lane_files_controlled(
         } else if lacks_mod && !source.is_empty() {
             // Some rows of these nothing but the mod shows, too. Those in code
             // are a kind by themselves, and left out as one.
-            let is_shown = mangchi::without(path, "").is_some();
-            source.retain(|key, _| code_text::is_key(key) || (is_shown && !is_from_jar(key)));
+            source.retain(|key, _| code_text::is_key(key) || mangchi::without(path, key).is_some());
             if source.is_empty() {
                 refused.push(path.to_owned());
                 continue;

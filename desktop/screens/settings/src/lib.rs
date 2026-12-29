@@ -1,6 +1,7 @@
 //! 「설정」: how games start, how translations are made, where everything is, and moru itself. What one pack has of its own
 //! is on that pack's page.
 
+mod advanced;
 pub mod data;
 mod files;
 mod game;
@@ -18,8 +19,9 @@ mod words;
 use std::sync::Arc;
 
 use gpui::{
-    AnyView, App, AppContext as _, ClickEvent, Context, Entity, Focusable as _, IntoElement,
-    Render, ScrollHandle, SharedString, Subscription, WeakEntity, Window,
+    AnyView, App, AppContext as _, ClickEvent, Context, Entity, FocusHandle, Focusable as _,
+    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Render, ScrollHandle,
+    SharedString, Styled as _, Subscription, WeakEntity, Window, div,
 };
 use moru_frame::{
     AmongSettings, Desk, MemoryPanel, Place, Section, Shell, among_settings, say, say_it_is_kept,
@@ -31,6 +33,7 @@ use crate::{
     moving::Moves,
     translating::Typed,
 };
+pub use advanced::{effort_name, role_name};
 pub use words::{PACK_FIRST, size};
 
 /// One part of them, beside the list of all.
@@ -49,6 +52,9 @@ pub struct Settings {
     leads_there: bool,
     /// Whether everything that was thrown away is in the list, and not only what went last.
     shows_all_thrown: bool,
+    focus: FocusHandle,
+    shows_advanced: bool,
+    fallbacks_open: Vec<data::Role>,
     _watch: Vec<Subscription>,
 }
 
@@ -91,6 +97,9 @@ impl Settings {
             says_it_moves: false,
             leads_there: line.is_some(),
             shows_all_thrown: false,
+            focus: cx.focus_handle(),
+            shows_advanced: false,
+            fallbacks_open: Vec::new(),
             _watch: watch,
         };
         if let Some(line) = line {
@@ -175,11 +184,23 @@ impl Render for Settings {
             Section::Game | Section::Mend(_) => self.game(&known, window, cx),
             Section::Java => self.java(&known.java, window, cx),
             Section::Files => self.files(&known.files, window, cx),
+            Section::Translating if self.shows_advanced => self.advanced(&known, window, cx),
             Section::Translating => self.translating(&known, window, cx),
             Section::Program => self.program(&known, cx),
             // A screen of its own, which is asked for elsewhere too.
             Section::Ais => unreachable!("the AIs aren't among these"),
         };
-        part.for_experts(known.shows_all || self.leads_there)
+        div()
+            .size_full()
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(|screen, event: &KeyDownEvent, window, cx| {
+                if event.keystroke.key == "escape" && (screen.shows_advanced || event.is_held) {
+                    cx.stop_propagation();
+                    if !event.is_held {
+                        screen.open_advanced(false, window, cx);
+                    }
+                }
+            }))
+            .child(part.for_experts(known.shows_all || self.leads_there))
     }
 }

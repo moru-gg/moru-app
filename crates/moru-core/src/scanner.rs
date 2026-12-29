@@ -11,6 +11,7 @@ pub mod cache;
 mod code_rows;
 mod global_packs;
 pub mod minecraft_version;
+mod other_files;
 pub mod overrides;
 pub mod walk;
 
@@ -37,7 +38,7 @@ use crate::parsers::{Entries, json};
 pub(crate) use crate::progress::{Inventory, Observer};
 use crate::scene::Scene;
 use crate::script::has_letter_of;
-use crate::structured::RowRule;
+use crate::structured::{RowRule, other};
 use crate::text;
 use crate::textures::{self, Named, Texture};
 use crate::world::{self, MapInfo, MapSource};
@@ -134,12 +135,13 @@ impl<C: Fn() -> bool + Sync, P: Fn(ScanProgress) + Sync> Observer for Controlled
 }
 
 /// The folders of a modpack a scan looks in.
-pub const FOLDERS: [&str; 14] = [
+pub const FOLDERS: [&str; 15] = [
     "mods",
     "config",
     "configureddefaults",
     "kubejs",
     "kubegroovy",
+    "scripts",
     "patchouli_books",
     "resourcepacks",
     "datapacks",
@@ -801,17 +803,18 @@ fn push_loose(
 ) -> Result<(), ControlledScanError> {
     for rel in paths {
         observer.check()?;
-        if let Some(handler) = handlers::handler_for(&rel) {
-            if file_type == "resourcepacks" && handler == Handler::Datapack {
-                continue;
-            }
-            sources.push(Source::Loose {
-                rel,
-                handler,
-                file_type,
-                category,
-            });
-        }
+        let handler = match handlers::handler_for(&rel) {
+            Some(Handler::Datapack) if file_type == "resourcepacks" => continue,
+            Some(handler) => handler,
+            None if other::accepts(&rel) => Handler::Other,
+            None => continue,
+        };
+        sources.push(Source::Loose {
+            rel,
+            handler,
+            file_type,
+            category,
+        });
     }
     Ok(())
 }
@@ -1274,6 +1277,25 @@ impl Scanner {
             }
         }
         code_rows::add(&mut result, &self.long_texts);
+        let excluded = result.excluded_mods.iter().map(|of| of.jar_name.as_str());
+        let excluded: Vec<&str> = excluded.collect();
+        let settings = excluded.iter().copied().chain([&*self.source_locale]);
+        let key = ScanCache::key_of_all(&keep, settings);
+        let others = other_files::find(
+            modpack,
+            &sources,
+            &result.code,
+            &excluded,
+            overlay,
+            &other_files::Kept {
+                cache: &cache,
+                key: &key,
+                is_right: timings.archives_cached == timings.archives,
+            },
+            observer,
+        )?;
+        result.translation_files.extend(others);
+        keep.insert(key);
 
         let mark = Instant::now();
         observer.begin(ScanPhase::Pair, Some(result.translation_files.len()));
@@ -1504,6 +1526,13 @@ impl Scanner {
                 });
             }
         }
+        push_loose(
+            &mut sources,
+            below("scripts", NamePattern::AnyDotted)?,
+            "scripts",
+            "Scripts",
+            observer,
+        )?;
         for (folder, category) in handlers::SCRIPT_FOLDERS
             .into_iter()
             .zip(["KubeJS", "KubeGroovy"])
@@ -1651,6 +1680,11 @@ impl Scanner {
         overlay: Option<&archive::Overlay>,
     ) -> Result<Outcome, ControlledScanError> {
         match source {
+            // Whether there is something in it only the code of all mods tells.
+            Source::Loose {
+                handler: Handler::Other,
+                ..
+            } => Ok(Outcome::default()),
             Source::Loose {
                 rel,
                 handler,

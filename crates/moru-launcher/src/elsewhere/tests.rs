@@ -333,6 +333,20 @@ async fn modrinths_database_is_read_in_its_old_and_its_new_shape() {
     assert_eq!((old.played, old.last_played), (60, Some(1_798_206_763_000)));
     assert_eq!(old.source.as_ref().unwrap().project.as_deref(), Some("P"));
     assert_eq!(found.packs[1].version, Version::vanilla("26.4.1"));
+    let inherited = computer.find(&["old/profiles", "new one/profiles"]).await;
+    assert!(inherited.broken.is_empty(), "{:?}", inherited.broken);
+    assert_eq!(
+        inherited
+            .packs
+            .iter()
+            .map(|pack| (&pack.name, &pack.place))
+            .collect::<Vec<_>>(),
+        found
+            .packs
+            .iter()
+            .map(|pack| (&pack.name, &pack.place))
+            .collect::<Vec<_>>(),
+    );
     assert_eq!(files::all_in(computer.folder.path()), before);
 }
 

@@ -66,6 +66,7 @@ impl Source for Known {
     }
 
     fn act(&mut self, act: Act) -> Option<SharedString> {
+        let for_role = matches!(&act, Act::GiveRoleKey(..));
         self.ask.of(move |engine, cx| match act {
             Act::SignIn(_) => engine.sign_in_to_play(Way::Browser, cx),
             Act::SignInWithCode => engine.sign_in_to_play(Way::Code, cx),
@@ -95,13 +96,23 @@ impl Source for Known {
                     cx.open_url(page);
                 }
             }
-            Act::GiveKey(ai, given) => {
+            Act::GiveKey(ai, given) | Act::GiveRoleKey(ai, given) => {
                 let server = given
                     .server
                     .map(|(address, model)| (address.into(), model.into()));
-                engine.give_key(&ai, given.key.into(), server, cx)
+                engine.give_key(&ai, given.key.into(), server, !for_role, cx)
             }
-            Act::CancelConnecting => engine.cancel_connecting(cx),
+            Act::OpenedRole(model) => {
+                if engine.advanced.reconnect.as_deref() == Some(&*model) {
+                    engine.advanced.reconnect = None;
+                    cx.emit(Changed::Accounts);
+                }
+            }
+            Act::CancelConnecting => {
+                engine.advanced.reconnect = None;
+                engine.cancel_connecting(cx);
+                cx.emit(Changed::Accounts);
+            }
             Act::Disconnect(ai) => engine.leave_ai(ai.into(), cx),
             Act::LookAgain => {
                 engine.look_for_network(cx);
@@ -128,6 +139,17 @@ fn known(engine: &Engine, _: &App) -> Accounts {
         connecting: ais::connecting(engine),
         offline: engine.is_offline(),
         for_experts: engine.settings.now().shows_all,
+        reconnect: engine.advanced.reconnect.as_ref().map(|model| {
+            let provider = model.split('/').next().unwrap_or_default();
+            moru_accounts::data::Reconnect {
+                model: model.clone().into(),
+                name: crate::workbench::model_name(model),
+                address: engine
+                    .translator_settings()
+                    .filter(|_| provider == "custom")
+                    .map(|settings| settings.custom_server.clone().into()),
+            }
+        }),
     }
 }
 

@@ -152,6 +152,61 @@ fn trash() -> Trash {
     }
 }
 
+fn advanced() -> crate::data::Advanced {
+    use crate::data::{Advanced, Assignment, Billing, Model, Role};
+    let models: Arc<[Model]> = [
+        (
+            "openai-codex/gpt-6-luna",
+            "GPT-6 Luna",
+            "ChatGPT",
+            Billing::Plan,
+        ),
+        (
+            "openai-codex/gpt-6.1-terra",
+            "GPT-6.1 Terra",
+            "ChatGPT",
+            Billing::Plan,
+        ),
+        (
+            "openai/gpt-6.1-terra",
+            "GPT-6.1 Terra",
+            "OpenAI",
+            Billing::Usage,
+        ),
+        (
+            "google/gemini-3.8-flash",
+            "Gemini 3.8 Flash",
+            "Google Gemini",
+            Billing::Usage,
+        ),
+    ]
+    .map(|(id, name, ai, billing)| Model {
+        id: id.into(),
+        name: name.into(),
+        ai: ai.into(),
+        billing,
+        connected: true,
+        sees: true,
+        efforts: ["low", "medium", "high"].map(Into::into).into(),
+    })
+    .into();
+    let roles = Role::ALL
+        .map(|role| Assignment {
+            role,
+            named: None,
+            default: Some(models[usize::from(role != Role::Translate)].id.clone()),
+            missing: false,
+            effort: None,
+            fallbacks: Vec::new(),
+        })
+        .into();
+    Advanced {
+        roles,
+        models,
+        ..Advanced::default()
+    }
+}
+
 fn settings() -> Settings {
     Settings {
         game: Game {
@@ -192,7 +247,7 @@ fn settings() -> Settings {
                 both("중국어(간체)", "Simplified Chinese"),
             ]
             .into(),
-            ai: Some("Gemini 3.5 Flash Lite".into()),
+            ai: Some("GPT-6 Luna".into()),
             care: Care::Even,
             speech: Some(Speech::Automatic),
             names: Names::Automatic,
@@ -206,9 +261,15 @@ fn settings() -> Settings {
             goes_on: true,
             shares: false,
             is_named: false,
+            share_mods: true,
+            propose_terms: true,
+            report_errors: true,
+            report_untranslatable: true,
             skips: Arc::default(),
         }),
+        advanced: advanced(),
         files: Files {
+            translations: Some(r"C:\Users\Moru\AppData\Local\gg.moru.app".into()),
             folder: r"C:\Users\Moru\moru".into(),
             room: Some(Room {
                 packs: gigabytes(5.1),
@@ -239,6 +300,7 @@ fn settings() -> Settings {
         },
         program: Program {
             version: "3.0.0-beta.1".into(),
+            notifies: Some(true),
             logs: r"C:\Users\Moru\moru\moru.log".into(),
             newest: Some("3.0.0-beta.2".into()),
             is_newest: false,
@@ -364,6 +426,38 @@ fn done(settings: &mut Settings, act: Act) {
         Act::StopMoving => files.moving = None,
         Act::SetSpeed(speed) => files.limits.speed = speed,
         Act::SetAtOnce(count) => files.limits.at_once = count,
+        Act::Notify(on) => settings.program.notifies = Some(on),
+        Act::SetRole(role, model) => {
+            let roles = Arc::make_mut(&mut settings.advanced.roles);
+            if let Some(assignment) = roles.iter_mut().find(|assignment| assignment.role == role) {
+                assignment.named = model;
+                assignment.effort = None;
+                assignment.fallbacks.clear();
+                assignment.missing = false;
+            }
+        }
+        Act::SetRoleEffort(role, effort) => {
+            let roles = Arc::make_mut(&mut settings.advanced.roles);
+            if let Some(assignment) = roles.iter_mut().find(|assignment| assignment.role == role) {
+                assignment.effort = effort;
+            }
+        }
+        Act::SetFallbacks(role, models) => {
+            let roles = Arc::make_mut(&mut settings.advanced.roles);
+            if let Some(assignment) = roles.iter_mut().find(|assignment| assignment.role == role) {
+                assignment.fallbacks = models;
+            }
+        }
+        Act::ResetRoles => {
+            for assignment in Arc::make_mut(&mut settings.advanced.roles) {
+                assignment.named = None;
+                assignment.effort = None;
+                assignment.fallbacks.clear();
+                assignment.missing = false;
+            }
+        }
+        Act::Tune(change) => settings.advanced.tuning.change(change),
+        Act::ResetTuning => settings.advanced.tuning = crate::data::Tuning::default(),
         Act::FreeUp => {
             if let Some(room) = &mut files.room {
                 (room.free, room.spare) = (room.free + room.spare, 0);
@@ -395,6 +489,10 @@ fn translate(now: &mut Translating, act: Act) {
         Act::PutIn(on) => now.puts_in = on,
         Act::GoOn(on) => now.goes_on = on,
         Act::Share(on) => now.shares = on,
+        Act::ShareMods(on) => now.share_mods = on,
+        Act::ProposeTerms(on) => now.propose_terms = on,
+        Act::ReportErrors(on) => now.report_errors = on,
+        Act::ReportUntranslatable(on) => now.report_untranslatable = on,
         Act::Skip(id) => now.skips = now.skips.iter().cloned().chain([id]).collect(),
         Act::SkipNoMore(id) => {
             now.skips = now

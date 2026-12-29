@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::SharedString;
 use moru_accounts::data::Ai;
-use moru_frame::{ByName, Seen};
+use moru_frame::{Both, ByName, Seen};
 use serde::Deserialize;
 
 use super::{Cost, MapFacts, MapWay, Pack, Problem, Span, Way};
@@ -120,9 +120,12 @@ pub struct Start {
     pub lines: usize,
     /// Lines an earlier translation has already: `previous_translation`.
     pub kept: usize,
-    /// That one was for a part of what is wanted now, so the others aren't new.
+    /// That one was for a part of what is wanted now, or for this very version, so the others aren't new.
     #[serde(default)]
     pub kept_part: bool,
+    /// There are lines like that, and somebody has them translated all the same.
+    #[serde(default)]
+    pub anew: bool,
     /// Lines that are in the language already.
     pub existing: usize,
     /// Pictures that may have words.
@@ -223,6 +226,7 @@ pub struct Lost {
 #[serde(rename_all = "snake_case")]
 pub enum Blocked {
     NoAi,
+    RoleAccount,
     Nothing,
     /// The disk is too full for what comes out of a map.
     NoRoom,
@@ -284,6 +288,10 @@ pub struct Draft {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Offer {
     pub preset: Preset,
+    #[serde(default)]
+    pub crew: Vec<CrewMember>,
+    #[serde(default)]
+    pub custom_roles: bool,
     pub minutes: Option<Span>,
     pub cost: Cost,
     /// The model that translates, by its name.
@@ -293,6 +301,17 @@ pub struct Offer {
     pub slow: Option<Slow>,
     /// Its models can't see pictures.
     pub blind: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct CrewMember {
+    pub key: SharedString,
+    pub id: SharedString,
+    pub role: Both,
+    pub ai: Both,
+    pub model: SharedString,
+    pub effort: Both,
+    pub missing: bool,
 }
 
 /// What is read once more after it was translated.

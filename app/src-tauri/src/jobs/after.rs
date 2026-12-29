@@ -107,6 +107,10 @@ struct After {
     files: Step,
     place: Step,
     share: Step,
+    /// It would be shared by itself, but somebody has to read first whom its
+    /// page names.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    asks_first: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     found: Option<Found>,
     /// What was written for a map.
@@ -185,6 +189,9 @@ pub struct AfterView {
     pub files: StepView,
     pub place: StepView,
     pub share: StepView,
+    /// The others are shared by themselves, but nobody has said yet whether
+    /// this one is.
+    pub asks_first: bool,
     /// What the job wrote for its map.
     pub made: Vec<Made>,
     /// Texts of the map that are in the source language in that.
@@ -319,6 +326,12 @@ impl After {
         }
     }
 
+    /// The person has said whether a step is taken.
+    fn decide(&mut self, kind: FinishStep, wants: bool) {
+        *self.step(kind) = Step::when(wants);
+        self.asks_first &= kind != FinishStep::Share;
+    }
+
     /// What came out of the job's map is there now.
     fn saved(&mut self, saved: &SavedMap, stamp: Option<&String>) {
         self.pictures = saved.pictures;
@@ -424,13 +437,16 @@ impl Workbench {
     pub(super) fn begin_after(&self, job: &JobDir, run: &Translated) -> Result<(), String> {
         let options = &job.record.options;
         let mine = !self.is_example(job);
+        let shares = mine && self.shares(job);
+        let asks_first = shares && self.names_another(job);
         self.keep_after(
             job,
             &After {
                 files: Step::when(!options.map),
                 // One that is in the game already is brought up to date there.
                 place: Step::when(mine && (options.apply || self.has_apply(job))),
-                share: Step::when(mine && self.shares(job)),
+                share: Step::when(shares && !asks_first),
+                asks_first,
                 found: Some(Found {
                     failed: run.stats.failed_entries,
                     unsupported: run.unsupported.len(),
@@ -556,10 +572,12 @@ impl Workbench {
                 None => step.view(doing, kept),
             }
         };
+        let is_off = after.share.state == StepState::Off;
         Some(AfterView {
             files: view(&after.files, FinishStep::Files),
             place: view(&after.place, FinishStep::Place),
             share: view(&after.share, FinishStep::Share),
+            asks_first: after.asks_first && is_off && self.shares(job),
             pictures: after.pictures,
             only_mod: after.only_mod,
             made,
@@ -612,7 +630,7 @@ impl Workbench {
             }
             change(&mut job)?;
             let mut after = this.after(&job);
-            *after.step(step) = Step::when(true);
+            after.decide(step, true);
             after.told = true;
             this.keep_after(&job, &after)
         })
@@ -641,7 +659,7 @@ impl Workbench {
         let Some(mut after) = After::load(&job.dir) else {
             return Ok(());
         };
-        *after.step(step) = Step::default();
+        after.decide(step, false);
         after.save(&job.dir)
     }
 

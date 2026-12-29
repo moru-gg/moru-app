@@ -100,6 +100,12 @@ info:
     with the mod alone. An older app sends none of it, and its archives are
     read as before; a server before v13 answers 400
     `unknown file kind: moru_json`.
+    Contract v14 is additive: an uploader can close the downloads of a
+    translation and open them again. While they are closed nothing hands its
+    files out: the lookups and the bundles leave it out, its files and its
+    lock answer 404, GET /api/packs/{id} answers 410. Its page, reviews and
+    counts stay, and opening it brings everything back as it was. An older
+    app has nothing to learn: to it the translation is one that is not there.
     Every `source_lang` / `target_lang` / `lang` / `source` locale is one of
     the locales Minecraft ships (any language to any other; the server keeps
     the list from the game's pack.mcmeta, currently 145 codes from 26.3,
@@ -107,8 +113,8 @@ info:
     subtags such as `be_latn`, `zlm_arab`); unknown codes get 400, and the
     source and target of one translation must differ. Before v8 only ko_kr,
     ja_jp, zh_cn and zh_tw were accepted as targets.
-  version: "0.13.0"
-  x-contract-version: 13
+  version: "0.14.0"
+  x-contract-version: 14
 servers:
   - url: "https://moru.gg"
 paths:
@@ -227,6 +233,9 @@ paths:
         request as its `resource_pack` and `overrides`. It counts for as long
         as the translation has these very archives: once one of them is
         replaced, the site reads the archives again.
+        v14: a new version leaves closed downloads closed, and the answer is
+        the same. An anonymous call without pack_id revises no closed pack; it
+        registers one of its own.
       security: [{ apiToken: [] }]
       requestBody:
         required: true
@@ -261,7 +270,7 @@ paths:
         `moru://pack/<modrinth|ftb|curseforge>/<project>/<id>`: the first of
         the three that the answer has, that project's number, and the
         translation's. The link holds nothing else; the launcher asks here for
-        the rest. The 200 is edge-cached for five minutes, so its counters can
+        the rest. The 200 is edge-cached for one minute, so its counters can
         be that old. A server before v12 answers 405. Fields may be added.
       security: []
       parameters:
@@ -272,7 +281,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/PublishedPack" }
         "404": { description: no such translation }
-        "410": { description: it was taken down }
+        "410": { description: "it was taken down, or its uploader has closed its downloads (v14)" }
   /api/packs/{id}/lock:
     get:
       summary: The moru.lock uploaded with a published pack (v8)
@@ -280,13 +289,13 @@ paths:
         Unauthenticated. 307 to a presigned R2 GET (file name moru.lock) of
         the latest version's lock, or of `version_id`'s. Not a download: no
         counter moves. 404 when the pack or version is missing, unpublished,
-        or was registered without a lock.
+        closed by its uploader (v14), or was registered without a lock.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string } }
         - { name: version_id, in: query, schema: { type: string } }
       responses:
         "307": { description: redirect to the presigned lock }
-        "404": { description: no such published pack or version, or no moru.lock }
+        "404": { description: "no such published pack or version, downloads closed, or no moru.lock" }
   /api/maps:
     post:
       summary: Register a map translation (the app's patches since v11)
@@ -306,7 +315,8 @@ paths:
         downloads and reviews - so a call whose answer was lost can be sent
         again. Uploader = the account; without one, callers of the same IPv4
         /24 or IPv6 /48 (only a keyed hash of it is stored). A patch a
-        moderator took down answers 403 and is not to be sent again.
+        moderator took down answers 403 and is not to be sent again. One with
+        closed downloads (v14) is updated and stays closed.
         Limits: 10 requests/hour per account (per IP when anonymous).
       security: [{ apiToken: [] }]
       requestBody:
@@ -343,7 +353,8 @@ paths:
         `fingerprint` and `name` is required. Patches made from the same text
         come first (`match` = fingerprint), then patches for other releases
         of a map of that name (`match` = name; compared as in POST
-        /api/maps), each by downloads; at most 20. Which rows of a patch fit
+        /api/maps), each by downloads; at most 20. Patches whose uploader has
+        closed the downloads are left out (v14). Which rows of a patch fit
         the map on disk is the app's to decide, by the digests in the patch.
         Nothing found is an empty candidates array with a 200, never a 404.
       parameters:
@@ -381,7 +392,7 @@ paths:
         - { name: kind, in: query, schema: { type: string, enum: [resource_pack, override] } }
       responses:
         "307": { description: redirect to the file }
-        "404": { description: no such published translation, or it has no such file }
+        "404": { description: "no such published translation, its uploader has closed the downloads (v14), or it has no such file" }
         "500": { description: signing failed }
   /api/glossary/proposals:
     post:
@@ -399,16 +410,25 @@ paths:
         keyed hash of the block is stored. Votes from a contributor an admin
         hid count for nothing, and a contributor with at least 10 votes in
         groups that have a winner, at least 80 % of them on candidates that
-        lost, counts at half weight. A group settles when it has at
-        least 3 distinct contributors and its leader holds at least 60 % of
-        the positive weight and leads the runner-up by at least 2; only
-        settled winners, vanilla rules and admin-locked rules reach the
-        glossary snapshot. Terms overlapping a vanilla rule with another
-        translation, and translations holding a listed profanity for the
-        target language, are refused. A malformed batch is a 400; a term that
-        fails a filter is skipped with its reason in `results` (same order
-        as `terms`). Limits per installation and per IP (per account when
-        signed in, doubled): 5 batches/hour, 1,000 terms/day; 256 KB body.
+        lost, counts at half weight. A candidate settles when at least 2
+        contributors back it, one of them signed in (its own network or
+        installation signed out is not another one), and it holds at least
+        60 % of its group's positive weight; translations that differ only in
+        spaces, case or punctuation count as one, and a settled one stays
+        down to 50 %. A vote against it takes it back unless more people
+        voted or corrected for it themselves. Names of mods and loaders,
+        numbers of something (`12 Attack Damage`), things seen under the
+        game's own keys, another word than the game's own names and short
+        texts use and terms an admin hid a translation of are not settled by
+        model suggestions, only by 2 contributors who voted or corrected
+        themselves. Only settled winners, vanilla rules and admin-locked
+        rules reach the glossary snapshot. Terms overlapping a vanilla rule
+        with another translation, and translations holding a listed profanity
+        for the target language, are refused. A malformed batch is a 400; a
+        term that fails a filter is skipped with its reason in `results`
+        (same order as `terms`). Limits per installation and per IP (per
+        account when signed in, doubled): 5 batches/hour, 1,000 terms/day;
+        256 KB body.
       security: [{ apiToken: [] }]
       requestBody:
         required: true
@@ -527,7 +547,8 @@ paths:
         Unauthenticated. Narrows by CurseForge id when the caller has one
         and by modpack name otherwise; at least one of the two is
         required. Returns every published pack for that modpack in the
-        requested language that still has a downloadable artifact.
+        requested language that still has a downloadable artifact and whose
+        uploader has not closed the downloads (v14).
         Compatibility is NOT decided here - the engine applies every rule
         itself, because only the desktop knows the Minecraft version on
         disk and how much untranslated content the local pack has.
@@ -826,6 +847,7 @@ paths:
         Each included pack's download and parent counter increment together,
         at most once per IP/day using the same dl:pack:{id}:{ip} key as direct
         downloads. Only owners crossing a download-point block are rescored.
+        Packs with closed downloads are skipped, too (v14).
       requestBody:
         required: true
         content:

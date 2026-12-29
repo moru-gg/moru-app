@@ -208,6 +208,9 @@ mod tests {
             ("start-pricing", Does::Wait),
             ("start-unpriced", Does::BeginUnlimited),
             ("start-nothing", Does::ChooseWhat),
+            ("start-kept", Does::Begin),
+            // All of it is there already, so nothing is paid.
+            ("start-all-kept", Does::Begin),
             ("start-running", Does::Show),
         ] {
             assert_eq!(does(&start(name)), wanted, "{name}");
@@ -217,6 +220,16 @@ mod tests {
         assert_eq!(does(&unasked), Does::Wait);
         Arc::make_mut(&mut unasked).offers = Some(Vec::new());
         assert_eq!(does(&unasked), Does::Wait);
+    }
+
+    #[test]
+    fn a_role_with_a_missing_account_cannot_start_for_an_old_quote() {
+        let mut missing = start("start");
+        Arc::make_mut(&mut missing).blocked = Some(Blocked::RoleAccount);
+        assert_eq!(does(&missing), Does::Wait);
+        assert!(!needs_ai(&missing));
+        Arc::make_mut(&mut missing).blocked = None;
+        assert_eq!(does(&missing), Does::Begin);
     }
 
     #[test]

@@ -40,6 +40,9 @@ pub struct PublishedPack {
     pub by: PublishedBy,
     #[serde(default)]
     pub uploader: Option<String>,
+    /// `2026-12-30T00:24:00.000Z`, so the later of two is the greater one.
+    #[serde(default)]
+    pub updated_at: Option<String>,
     #[serde(default)]
     pub reviews: Option<PublishedReviews>,
     #[serde(default)]

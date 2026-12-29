@@ -13,7 +13,9 @@ use moru_translate::{
     scope::{Scope, Unit},
 };
 use moru_workbench::data;
-use translator::{AiConnection, AiKind, Hold, Need, Pays, Quote, RunCrew, WaitsFor, WayView};
+use translator::{
+    AiConnection, AiKind, Basis, Hold, Need, Pays, Quote, RunCrew, WaitsFor, WayView,
+};
 
 use crate::words::both;
 
@@ -72,6 +74,16 @@ pub(super) const CLAUDE_CODE: &str = "claude-code";
 /// Signed in to instead of paid by a key.
 const ACCOUNTS: [&str; 3] = ["chatgpt", "openai-codex", CLAUDE_CODE];
 pub(super) const LOCAL: [&str; 5] = ["ollama", "lm-studio", "vllm", "llama.cpp", "litellm"];
+
+/// 「바탕 번역: pkh_ · https://moru.gg/ko/pack/…」, for the page of a translation that has lines of this one. Whoever put that
+/// up without a name has none here either.
+pub(super) fn based_on(basis: &Basis) -> Both {
+    let from = match &basis.by {
+        Some(by) => format!("{by} · {}", basis.url),
+        None => basis.url.clone(),
+    };
+    both(format!("바탕 번역: {from}"), format!("Based on: {from}"))
+}
 
 /// 「COBBLEVERSE 번역 작업을 지웠어요」
 pub(super) fn deleted(pack: &str) -> Both {
@@ -174,7 +186,7 @@ pub(crate) fn is_account(provider: &str) -> bool {
 }
 
 /// As its maker calls it: 「Gemini 2.5 Flash」 for `google/gemini-2.5-flash`.
-pub(super) fn model(id: &str) -> SharedString {
+pub(crate) fn model(id: &str) -> SharedString {
     let Some((provider, name)) = id.split_once('/') else {
         return id.into();
     };
@@ -579,6 +591,13 @@ pub(super) fn cost(quote: &Quote, payer: data::Payer) -> data::Cost {
                 kind: data::PayerKind::Free,
                 ..payer
             },
+            Pays::Money if matches!(payer.kind, data::PayerKind::Plan | data::PayerKind::Free) => {
+                data::Payer {
+                    kind: data::PayerKind::Key,
+                    provider: "API".into(),
+                    account: None,
+                }
+            }
             Pays::Plan | Pays::Money => payer,
         },
         usd: quote
@@ -633,6 +652,28 @@ mod tests {
         ] {
             assert_eq!(loader(raw).as_deref(), Some(said));
         }
+    }
+
+    #[test]
+    fn paid_supporting_roles_are_not_shown_as_included_in_a_subscription() {
+        let quote = Quote {
+            lines: 12,
+            remembered: 0,
+            pays: Pays::Money,
+            expected_usd: Some(0.4),
+            cap_usd: Some(1.2),
+            spent_usd: 0.,
+            unpriced: None,
+            minutes: None,
+            parts: Vec::new(),
+            asks_first: true,
+            sees: true,
+        };
+        let shown = cost(&quote, payer("openai-codex", &[]));
+        assert_eq!(shown.payer.kind, data::PayerKind::Key);
+        assert_eq!(shown.payer.provider, "API");
+        assert_eq!(shown.usd, Some(data::Span(0.4 * 0.8, 0.4 * 1.3)));
+        assert_eq!(shown.cap, Some(1.2));
     }
 
     #[test]

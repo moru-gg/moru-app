@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use super::*;
 use crate::archive::{Archive, NewMember};
+use crate::mangchi::Translation;
 use crate::scanner::Scanner;
 
 pub(crate) fn write(path: &Path, text: &str) -> String {
@@ -151,6 +152,149 @@ fn of_two_language_files_only_the_one_the_game_reads_is_translated() {
     assert_eq!(paths(None), [alone, lines, json]);
 }
 
+/// Nobody here writes into such a file.
+#[test]
+fn what_only_a_mod_reads_is_the_game_mods_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = "data/m/villager_trade/lamp.json";
+    let trade = r#"{"gives": {"components": {"minecraft:item_name": "Old Lamp"}}}"#;
+    jar(tmp.path(), "m.jar", &[(path, trade)]);
+    let scanner = Scanner::new("en_us", "ko_kr", &[]);
+    let scan = scanner.scan(&tmp.path().join("modpack")).unwrap();
+    let found = installable(&scan, Some("26.3"), &|| false).unwrap();
+    assert!(found.pairs.is_empty());
+    let only: Vec<&str> = found
+        .only_mod
+        .iter()
+        .map(|pair| &*pair.source_path)
+        .collect();
+    assert_eq!(only, [format!("mods/m.jar!/{path}")]);
+}
+
+/// The game keeps what a player has done by the names of the criteria.
+#[test]
+fn what_is_left_to_do_is_for_the_game_mod_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path().join("modpack");
+    let (goal, done) = ("Obtain Dirt Acorn", "흙 도토리 얻기");
+    let criteria = format!(r#""criteria": {{"{goal}": {{"trigger": "minecraft:impossible"}}}}"#);
+    let bare = "kubejs/data/oaks/advancement/bare.json";
+    write(&modpack.join(bare), &format!("{{{criteria}}}"));
+    let titled = "kubejs/data/oaks/advancement/titled.json";
+    let title = r#""display": {"title": "Old Oaks", "description": {"translate": "oaks.old"}}"#;
+    write(&modpack.join(titled), &format!("{{{title}, {criteria}}}"));
+    let script = "config/triumph/script/oaks.txt";
+    write(&modpack.join(script), &format!("addCriteria(\"{goal}\")\n"));
+
+    let scan = Scanner::new("en_us", "ko_kr", &[]).scan(&modpack).unwrap();
+    let found = installable(&scan, Some("1.21.1"), &|| false).unwrap();
+    let paths = |pairs: &[&LanguageFilePair]| -> Vec<String> {
+        let paths = pairs.iter().map(|pair| pair.source_path.clone());
+        paths.collect()
+    };
+    assert_eq!(paths(&found.pairs), [titled]);
+    assert_eq!(paths(&found.only_mod), [bare, script]);
+
+    let korean = |path: &str| {
+        let pair = scan
+            .all_translation_pairs()
+            .find(|pair| pair.source_path == path)
+            .unwrap();
+        let source = scan.source_entries(pair).unwrap();
+        let translated = |(key, text): (&String, &String)| {
+            let text = if text == goal {
+                done
+            } else {
+                "오래된 참나무"
+            };
+            (key.clone(), text.to_owned())
+        };
+        let full: Entries = source.iter().map(translated).collect();
+        FileOutput {
+            source_path: path.to_owned(),
+            fresh: full.clone(),
+            full,
+            source,
+            ..FileOutput::default()
+        }
+    };
+    let files = [bare, titled, script].map(korean);
+    let config = config(tmp.path());
+    let result = generate(&config, &files).unwrap();
+    assert_eq!(result.override_files.len(), 1);
+    let written = fs::read_to_string(&result.override_files[0]).unwrap();
+    assert!(written.contains("오래된 참나무") && written.contains(goal));
+    assert!(!written.contains(done));
+    for file in &files {
+        let made = Translation::of(&config, std::slice::from_ref(file));
+        assert!(made.shown.values().any(|text| text == done));
+        assert!(made.mods.is_empty());
+    }
+}
+
+#[test]
+fn tips_that_a_screen_shows_are_written_and_known_to_the_game_mod() {
+    let tmp = tempfile::tempdir().unwrap();
+    let modpack = tmp.path().join("modpack");
+    let tips = "config/fancymenu/assets/tips.txt";
+    write(
+        &modpack.join("config/fancymenu/customization/loading.txt"),
+        &format!(
+            "type = fancymenu_layout\nelement {{\n  source = {{\"placeholder\":\"randomtext\",\"values\":{{\"path\":\"{tips}\"}}}}\n  element_type = text_v2\n}}\n"
+        ),
+    );
+    write(
+        &modpack.join(tips),
+        "Lamps burn oil.\r\n\r\nKeep them fed.\r\n",
+    );
+    // Nobody shows this one.
+    write(
+        &modpack.join("config/fancymenu/assets/notes.txt"),
+        "Lamps are not done yet.\n",
+    );
+    let scan = Scanner::new("en_us", "ko_kr", &[]).scan(&modpack).unwrap();
+    let found = installable(&scan, Some("1.20.1"), &|| false).unwrap();
+    // The layout itself has no words.
+    let has_rows = |pair: &&&LanguageFilePair| {
+        let rows = scan.source_entries(pair);
+        rows.is_some_and(|rows| !rows.is_empty())
+    };
+    let [pair] = found.pairs.iter().filter(has_rows).collect::<Vec<_>>()[..] else {
+        panic!("one file with lines: {:?}", found.pairs);
+    };
+    assert_eq!(pair.source_path, tips);
+    assert!(found.only_mod.is_empty());
+
+    let mut lines = file(
+        tips,
+        &[
+            ("page.1.0", "등불은 기름을 먹어요."),
+            ("page.2.0", "꺼지지 않게 채워 주세요."),
+        ],
+        &[
+            ("page.1.0", "등불은 기름을 먹어요."),
+            ("page.2.0", "꺼지지 않게 채워 주세요."),
+        ],
+        "",
+    );
+    lines.source = scan.source_entries(pair).unwrap();
+    let config = config(tmp.path());
+    let result = generate(&config, std::slice::from_ref(&lines)).unwrap();
+    assert_eq!(result.override_files.len(), 1);
+    assert_eq!(
+        fs::read_to_string(&result.override_files[0]).unwrap(),
+        "등불은 기름을 먹어요.\r\n\r\n꺼지지 않게 채워 주세요.\r\n"
+    );
+    let lock = result.lock.unwrap();
+    assert!(lock.files().contains_key(&format!("overrides/{tips}")));
+    let made = Translation::of(&config, &[lines]);
+    assert!(
+        made.shown
+            .values()
+            .any(|text| text == "등불은 기름을 먹어요.")
+    );
+}
+
 /// Cobblemon makes the id of a pokémon out of the `name` in its file: with a
 /// translated one the pokémon would be gone.
 #[test]
@@ -179,9 +323,13 @@ fn a_file_with_names_its_mod_makes_ids_of_is_written_nowhere() {
     };
     let found = installable(&scan, None, &|| false).unwrap().pairs;
     let mut files: Vec<FileOutput> = found.into_iter().map(korean).collect();
+    // As if their names had been found: those are for the game mod alone.
     let name = [("name", "이상해씨")];
-    let in_jar = format!("mods/cobblemon.jar!/{species}");
-    files.push(file(&in_jar, &name, &name, "cobblemon"));
+    for folder in ["mods/cobblemon.jar!", "kubejs"] {
+        let path = format!("{folder}/{species}");
+        assert_eq!(route_for(&path), Route::GameMod);
+        files.push(file(&path, &name, &name, "cobblemon"));
+    }
     let config = config(tmp.path());
     generate(&config, &files).unwrap();
 
@@ -510,7 +658,7 @@ fn skips_pretranslated_and_jar_data_files() {
                 "m",
             ),
             file(
-                "mods/m.jar!/data/m/quests/chapter.json",
+                "mods/m.jar!/data/m/lang/en_us.json",
                 &[("q", "퀘스트")],
                 &[("q", "퀘스트")],
                 "",
@@ -858,7 +1006,16 @@ fn file_ids_name_where_the_file_lands() {
         id(&config, "config/demo/en_us.json", "").as_deref(),
         Some("overrides/config/demo/ko_kr.json")
     );
-    assert_eq!(id(&config, "mods/x.jar!/data/x/recipes/a.json", "x"), None);
+    assert_eq!(id(&config, "mods/x.jar!/data/x/lang/en_us.json", "x"), None);
+    // Whatever the format of such a file is.
+    assert_eq!(
+        id(&config, "mods/x-1.0.jar!/data/x/wiki/a.md", "x").as_deref(),
+        Some("mod/data/x/wiki/a.md")
+    );
+    assert_eq!(
+        id(&config, "config/x/rewards.json", "x").as_deref(),
+        Some("overrides/config/x/rewards.json")
+    );
     // Old packs keep the locale's case in the file name, and so does the id.
     config.pack_format = 1;
     assert_eq!(

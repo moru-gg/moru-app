@@ -886,6 +886,21 @@ fn annotated_mod(classes: &[ClassFile]) -> Option<String> {
     })
 }
 
+/// The IDs of all mods in the classes of a jar. Forge goes by nothing else up
+/// to 1.12: what a jar says beside them may be left from another mod.
+pub fn annotated_mods<R: Read + Seek>(zip: &mut Archive<R>) -> Vec<String> {
+    let (mut found, mut bytes) = (Vec::new(), Vec::new());
+    for (index, name) in member_names(zip) {
+        if !name.ends_with(".class") || zip.read_index_into(index, &mut bytes, CLASS_LIMIT).is_err()
+        {
+            continue;
+        }
+        let class = ClassFile::read(&bytes, |desc| MOD.contains(&desc));
+        found.extend(class.and_then(|class| annotated_mod(&[class])));
+    }
+    found
+}
+
 /// The first mod the loader metadata of a jar declares, with its version. A
 /// Forge `${file.jarVersion}` is the one in the manifest.
 pub fn declared_mod<R: Read + Seek>(zip: &mut Archive<R>) -> Option<(String, Option<String>)> {

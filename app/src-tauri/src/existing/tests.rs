@@ -102,6 +102,13 @@ impl Seen {
 
 /// A local moru.gg that answers every lookup with `reply`, or never answers.
 async fn site(reply: Option<Value>) -> (Url, mpsc::UnboundedReceiver<Seen>) {
+    site_that(move |_| reply.clone()).await
+}
+
+/// The same with an answer for each path.
+async fn site_that(
+    reply: impl Fn(&str) -> Option<Value> + Send + 'static,
+) -> (Url, mpsc::UnboundedReceiver<Seen>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let origin = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
@@ -129,6 +136,7 @@ async fn site(reply: Option<Value>) -> (Url, mpsc::UnboundedReceiver<Seen>) {
                     headers,
                 }
             };
+            let reply = reply(request.target.split('?').next().unwrap());
             let _ = sender.send(request);
             let Some(reply) = &reply else {
                 // Holds the connection open and never answers.
@@ -236,10 +244,10 @@ async fn otherwise_the_newest_older_version_is_offered_and_never_a_newer_one() {
         })
     );
 
-    // Nothing older than an unorderable version can be known.
+    // Nobody knows whether this one is older.
     let unordered = fixture.wb.offer(
         origin.as_str(),
-        "1.11.0-hotfix".into(),
+        "winter edition".into(),
         "ko_kr".into(),
         serde_json::from_value(json!([published("ancient", "1.9.0", &page("ancient"))])).unwrap(),
     );
@@ -247,27 +255,103 @@ async fn otherwise_the_newest_older_version_is_offered_and_never_a_newer_one() {
 }
 
 #[test]
-fn versions_match_as_moru_gg_spells_them_and_order_only_as_numbers() {
+fn a_release_is_the_same_however_it_is_written() {
     for (a, b) in [
         ("1.20.1-ETA-3-HOTFIX-2", "1.20.1 ETA 3 HOTFIX 2"),
+        ("winter edition", "Winter-Edition"),
+        ("1.8.1-CF", "1.8.1"),
         ("4.01.2", "4.1.2"),
-        ("2.32", "2.32"),
+        ("1.10", "1.10.0"),
     ] {
         assert!(same_release(a, b), "{a} = {b}");
     }
-    for (a, b) in [("1.2.10", "1.21.0"), ("3.2b", "3.2"), ("1.10", "1.10.0")] {
+    for (a, b) in [
+        ("1.2.10", "1.21.0"),
+        ("3.2b", "3.2"),
+        ("4.0.1hf", "4.0.1"),
+        ("winter edition", "1.0"),
+        ("", ""),
+    ] {
         assert!(!same_release(a, b), "{a} ≠ {b}");
     }
-    assert_eq!(release("1.10.1"), Some(vec![1, 10, 1]));
-    for unordered in ["3.2b", "1.20.1-3.2b", "v4", "1..2", "1234567.0", ""] {
-        assert_eq!(release(unordered), None, "{unordered}");
+}
+
+#[test]
+fn a_new_translation_starts_from_what_comes_nearest() {
+    use MadeFor::{Newer, Older, This, Unknown};
+    let page = "https://moru.gg/ko/pack/any";
+    let listed = |version: &&str| Listed {
+        candidate: serde_json::from_value(published("any", version, page)).unwrap(),
+        version: (*version).to_owned(),
+        page: Url::parse(page).unwrap(),
+    };
+    for (installed, all, made_for, wanted) in [
+        (
+            "1.8.1-CF",
+            &["1.8.2", "1.7.42", "1.8.1-CF"][..],
+            This,
+            &[2][..],
+        ),
+        // The Modrinth one of a version has the other one's lines, too.
+        ("1.8.1", &["1.8", "1.8.1-CF"], This, &[1]),
+        ("1.8.1-CF", &["1.8.1", "1.8.1-CF"], This, &[1]),
+        ("1.8.2-CF", &["1.7.42", "1.8.1-CF", "1.9"], Older, &[1]),
+        ("1.1.1e", &["1.1.1c", "1.1.2", "1.1.1d"], Older, &[2]),
+        ("v3.0-beta2", &["2.9", "3.0", "3.0-beta1"], Older, &[2]),
+        // Of two the one that more people have taken.
+        (
+            "1.11.0",
+            &["1.9.0", "1.10.1", "1.10.1", "1.12"],
+            Older,
+            &[1],
+        ),
+        ("winter edition", &["2.1.6", "2.0.4"], Unknown, &[0, 1]),
+        ("1.0", &["2.0", "unknown"], Unknown, &[1]),
+        ("1.0", &["3.0", "2.0", "2.1"], Newer, &[1]),
+    ] {
+        let all: Vec<Listed> = all.iter().map(listed).collect();
+        let found = nearest(installed, &all);
+        assert_eq!(found, Some((made_for, wanted.to_vec())), "{installed}");
     }
+    assert_eq!(nearest("1.0", &[]), None);
+}
+
+#[tokio::test]
+async fn where_no_name_says_it_the_last_translation_is_started_from() {
+    let page = |id: &str| format!("https://moru.gg/ko/pack/{id}");
+    let (origin, mut seen) = site_that(move |path| {
+        let Some(id) = path.strip_prefix("/api/packs/") else {
+            return Some(json!({"candidates": [
+                counted("popular", "first cut", &page("popular"), 1, 900, true),
+                counted("last", "second cut", &page("last"), 1, 5, true),
+                counted("lockless", "third cut", &page("lockless"), 1, 700, false),
+            ]}));
+        };
+        let day = if id == "last" { 24 } else { 11 };
+        Some(
+            json!({"id": id, "kind": "modpack", "url": page(id), "name": "FTB Evolution",
+            "target_lang": "ko_kr", "modpack_version": "any", "by": "model",
+            "updated_at": format!("2026-12-{day}T08:00:00.000Z")}),
+        )
+    })
+    .await;
+    let fixture = fixture(Some(&origin));
+    let base = fixture.wb.base_at(fixture.pack.clone(), "ko_kr".into());
     assert_eq!(
-        choose("1.11.0", &["1.9.0", "1.10.1", "1.10.1", "1.12"]),
-        Some((1, false))
+        base.await,
+        Ok(Some(Base {
+            pack_id: "last".into(),
+            version: "second cut".into(),
+            made_for: MadeFor::Unknown,
+        }))
     );
-    assert_eq!(choose("1.11.0", &["1.12", "1.11.0"]), Some((1, true)));
-    assert_eq!(choose("1.11.0", &["1.12", "2.0"]), None);
+    // Whoever has no lines to give isn't asked.
+    let mut asked = Vec::new();
+    while let Ok(request) = seen.try_recv() {
+        asked.push(request.target.split('?').next().unwrap().to_owned());
+    }
+    let packs = ["/api/packs/popular", "/api/packs/last"];
+    assert_eq!(asked[1..], packs);
 }
 
 #[tokio::test]

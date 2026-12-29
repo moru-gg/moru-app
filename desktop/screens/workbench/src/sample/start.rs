@@ -74,6 +74,8 @@ impl Sample {
                 });
                 (start.source, start.target) = (source, target);
             }
+            Act::TranslateAnyway => self.turn("start-anew"),
+            Act::TranslateRest => self.turn("start-kept"),
             Act::Begin(_) | Act::Watch => self.turn("work"),
             Act::FindByName => start.by_name = Some(ByName::Asking),
             _ => {}
@@ -85,6 +87,67 @@ impl Sample {
     pub fn asks_by_name(&mut self, asked: ByName) {
         if let Stage::Start(start) = &mut self.stage {
             Arc::make_mut(start).by_name = Some(asked)
+        }
+    }
+
+    pub fn with_roles(&mut self, missing: bool) {
+        use crate::data::{CrewMember, PayerKind};
+        use moru_frame::Word;
+        let Stage::Start(start) = &mut self.stage else {
+            return;
+        };
+        let start = Arc::make_mut(start);
+        start.blocked = missing.then_some(Blocked::RoleAccount);
+        for offer in start.offers.iter_mut().flatten() {
+            offer.custom_roles = true;
+            offer.cost.payer.kind = PayerKind::Key;
+            offer.cost.payer.provider = "API".into();
+            offer.cost.payer.account = None;
+            offer.crew = [
+                (
+                    "translate",
+                    Word("번역", "Translation"),
+                    Word("ChatGPT · 구독", "ChatGPT · Subscription"),
+                    "GPT-6 Luna",
+                    Word("기본", "Default"),
+                ),
+                (
+                    "terms",
+                    Word("용어 정하기", "Terms"),
+                    Word("Google Gemini · 사용량 결제", "Google Gemini · Pay per use"),
+                    "Gemini 3.8 Flash",
+                    Word("높음", "High"),
+                ),
+                (
+                    "review",
+                    Word("검수", "Review"),
+                    Word("ChatGPT · 구독", "ChatGPT · Subscription"),
+                    "GPT-6.1 Terra",
+                    Word("기본", "Default"),
+                ),
+                (
+                    "merge",
+                    Word("검수 정리", "Review decisions"),
+                    Word("ChatGPT · 구독", "ChatGPT · Subscription"),
+                    "GPT-6.1 Terra",
+                    Word("기본", "Default"),
+                ),
+            ]
+            .map(|(key, role, ai, model, effort)| CrewMember {
+                key: key.into(),
+                id: if key == "terms" {
+                    "google/gemini-3.8-flash"
+                } else {
+                    "openai-codex/gpt-6-luna"
+                }
+                .into(),
+                role: role.into(),
+                ai: ai.into(),
+                model: model.into(),
+                effort: effort.into(),
+                missing: missing && key == "terms",
+            })
+            .into();
         }
     }
 

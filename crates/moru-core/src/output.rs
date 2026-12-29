@@ -35,7 +35,8 @@ pub use crate::mcmeta::{
 use crate::parsers::{self, Entries, Format, json::to_pretty};
 use crate::scanner::{LanguageFilePair, ScanResult, overrides};
 pub use crate::structured::RowRule;
-use crate::structured::datapack::component::may_lead_into;
+use crate::structured::datapack::{self, component::may_lead_into};
+use crate::structured::{self, other};
 use crate::text;
 use crate::translated::localized;
 pub use crate::translated::{FileOutput, RefusedRow, replace_locale_in_path};
@@ -61,8 +62,9 @@ pub enum Route {
     SkipExtracted,
     /// Rows of a map, which only its translated copy takes.
     World,
-    /// Names in a file with a player's own settings. The rows are in the lock
-    /// for the game mod, and the file stays with the player.
+    /// Names in a file with a player's own settings, and texts in a file whose
+    /// format nobody here knows. The rows are for the game mod, and the file
+    /// stays as it is.
     GameMod,
 }
 
@@ -105,6 +107,10 @@ pub fn route_for(source_path: &str) -> Route {
     let in_archive = norm.contains(archive::MEMBER_SEPARATOR);
     if in_archive && handlers::is_picture(&norm) {
         return Route::ResourcePack;
+    }
+    // Nobody writes into a file whose format nobody knows.
+    if !handlers::is_picture(&norm) && handlers::handler_for(source_path).is_none() {
+        return Route::GameMod;
     }
     if in_archive
         && crate::scanner::overrides::is_config_pack_lang_member(&norm)
@@ -154,12 +160,27 @@ pub fn route_for(source_path: &str) -> Route {
 #[derive(Debug, Default)]
 pub struct Installable<'s> {
     pub pairs: Vec<&'s LanguageFilePair>,
-    /// Those of the refused that the game reads all the same, and that
-    /// [Mangchi](crate::mangchi) can show.
+    /// Those of the refused that the game or a mod reads all the same, and
+    /// that [Mangchi](crate::mangchi) can show.
     pub only_mod: Vec<&'s LanguageFilePair>,
     /// Files that cannot be read, and those the game has no place for beside
     /// the pack's own.
     pub refused: Vec<String>,
+}
+
+/// [`route_for`] a file with the rows `source`. A page takes its translation
+/// though nobody knows its format.
+pub(crate) fn route_of(path: &str, source: &Entries) -> Route {
+    match route_for(path) {
+        Route::GameMod if other::is_page(path, source) => Route::Override,
+        route => route,
+    }
+}
+
+/// Whether any of the rows goes into their file. Some are for the game mod
+/// alone.
+fn changes(path: &str, rows: &Entries) -> bool {
+    rows.keys().any(|key| !datapack::is_of_goal(path, key))
 }
 
 /// Which files of `scan` can be translated, of those the game reads. `None`
@@ -185,11 +206,9 @@ pub fn installable<'s>(
             .filter(|file| file.handler == Handler::Datapack)
             .filter(|file| !replaced.contains(file.input_path.as_str()))
             .map(|file| {
-                let has_text = file
-                    .entries
-                    .as_ref()
-                    .is_some_and(|entries| !entries.is_empty());
-                (file.input_path.as_str(), has_text)
+                let path = file.input_path.as_str();
+                let entries = file.entries.as_ref();
+                (path, entries.is_some_and(|entries| changes(path, entries)))
             }),
         interrupted,
     )?;
@@ -214,8 +233,18 @@ pub fn installable<'s>(
             continue;
         }
         let is_blocked = server.blocks(path);
-        let route = route_for(path);
-        let is_out = matches!(route, Route::SkipJarData | Route::SkipExtracted);
+        let route = match &file.entries {
+            Some(entries) => route_of(path, entries),
+            None => route_for(path),
+        };
+        // Names beside a player's settings are in a file of the pack.
+        let is_unknown = route == Route::GameMod && file.handler == Handler::Other;
+        let is_out = is_unknown
+            || matches!(route, Route::SkipJarData | Route::SkipExtracted)
+            || file
+                .entries
+                .as_ref()
+                .is_some_and(|entries| !entries.is_empty() && !changes(path, entries));
         match &file.entries {
             Some(_) if !is_out && !is_blocked => {
                 found.pairs.push(pair);
@@ -418,9 +447,10 @@ pub fn generate_trees(config: &OutputConfig, files: &[FileOutput]) -> io::Result
     let server = preflight_server_pack(
         Path::new(&config.modpack_root),
         config.minecraft_version.as_deref(),
-        files
-            .iter()
-            .map(|file| (file.source_path.as_str(), !file.fresh.is_empty())),
+        files.iter().map(|file| {
+            let path = file.source_path.as_str();
+            (path, changes(path, &file.fresh))
+        }),
     );
     let mut result = GenerationResult::default();
     for tree in [config.resourcepack_dir(), config.overrides_dir()] {
@@ -434,7 +464,7 @@ pub fn generate_trees(config: &OutputConfig, files: &[FileOutput]) -> io::Result
         if handlers::is_picture(&file.source_path) {
             continue;
         }
-        let route = match route_for(&file.source_path) {
+        let route = match route_of(&file.source_path, &file.source) {
             Route::ResourcePack if file.source.keys().any(|key| is_from_jar(key)) => Route::GameMod,
             route => route,
         };
@@ -456,8 +486,10 @@ pub fn generate_trees(config: &OutputConfig, files: &[FileOutput]) -> io::Result
             result.skipped_existing += 1;
             continue;
         }
-        let structured = handlers::handler_for(&file.source_path)
-            .filter(|&handler| handler != Handler::Language);
+        if !changes(&file.source_path, &file.fresh) {
+            continue;
+        }
+        let structured = structured::writer(&file.source_path, &file.source);
         let written = if let Some(reason) = server.reason(&file.source_path) {
             Err(reason)
         } else if let Some(handler) = structured {
@@ -603,7 +635,7 @@ fn write_structured(
         config.overlay.as_deref(),
     )
     .map_err(|error| cause(&error))?;
-    let written = crate::structured::apply(
+    let written = structured::apply(
         handler,
         &file.source_path,
         &original,
@@ -634,7 +666,8 @@ fn write_structured(
 /// The name `moru.lock` gives a translated file: where it lands in the
 /// export, `resourcepack/<path in the pack>` or `overrides/<path in the
 /// modpack>`. A map's rows are named by their list, since they land all over
-/// its copy. `None` for files no channel delivers.
+/// its copy, and what only the game mod shows of a jar is `mod/<path in it>`.
+/// `None` for files no channel delivers.
 pub fn file_id(config: &OutputConfig, source_path: &str, namespace: &str) -> Option<String> {
     let id = match route_for(source_path) {
         Route::ResourcePack
@@ -650,6 +683,10 @@ pub fn file_id(config: &OutputConfig, source_path: &str, namespace: &str) -> Opt
             "{RESOURCEPACK_DIRNAME}/{}",
             lang_pack_path(config, source_path, namespace)
         ),
+        // The jar has another name with every version of the mod.
+        Route::GameMod if let Some((_, member)) = archive::split_member(source_path) => {
+            format!("mod/{member}")
+        }
         Route::Override | Route::GameMod => format!(
             "{OVERRIDES_DIRNAME}/{}",
             override_pack_path(config, source_path)
@@ -755,10 +792,9 @@ fn build_lock(
 /// the files.
 pub fn refused(files: &[FileOutput]) -> Vec<RefusedRow> {
     let refused = files.iter().flat_map(|file| {
-        let handler = handlers::handler_for(&file.source_path);
-        let handler = handler.filter(|&handler| handler != Handler::Language);
+        let handler = structured::writer(&file.source_path, &file.source);
         let refused = handler.map(|handler| {
-            crate::structured::refused(handler, &file.source_path, &file.full, &file.source)
+            structured::refused(handler, &file.source_path, &file.full, &file.source)
         });
         let row = |(key, reasons)| RefusedRow {
             source_path: file.source_path.clone(),

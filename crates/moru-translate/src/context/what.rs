@@ -40,6 +40,9 @@ const OF_AN_ITEM: [&str; 16] = [
     "text",
 ];
 
+/// The name of a criterion of an advancement.
+pub(super) const LEFT_TO_DO: &str = "one thing to do for it";
+
 impl<'k> What<'k> {
     /// `None` where the words of the key say it.
     pub fn of(handler: Option<Handler>, path: &str, key: &'k str) -> Option<Self> {
@@ -95,19 +98,20 @@ impl<'k> What<'k> {
     /// first, the back of a sign last. Of a window a player sees the button
     /// that opens it, then what it says, then its own buttons.
     pub fn rank(self, key: &str) -> u8 {
-        if self == What::Data(DataText::Dialog) {
-            return match first(in_window(key).1, 1) {
+        match self {
+            What::Data(DataText::Dialog) => match first(in_window(key).1, 1) {
                 "external_title" => 0,
                 "title" => 1,
                 "body" => 2,
                 "inputs" => 3,
                 _ => 4,
-            };
-        }
-        match self.note(key).as_str() {
-            "title" | "name" => 0,
-            note if note.starts_with("back") => 2,
-            _ => 1,
+            },
+            What::Data(DataText::Advancement) if first(key, 1) == "criteria" => 2,
+            _ => match self.note(key).as_str() {
+                "title" | "name" => 0,
+                note if note.starts_with("back") => 2,
+                _ => 1,
+            },
         }
     }
 
@@ -116,6 +120,7 @@ impl<'k> What<'k> {
         let line = component_of(key).map_or(key, |(line, _)| line);
         let last = line.rsplit('.').next().unwrap_or(line);
         let note = match self {
+            What::Data(DataText::Advancement) if first(key, 1) == "criteria" => LEFT_TO_DO,
             What::Data(DataText::Advancement | DataText::Book) if last == "title" => "title",
             What::Data(DataText::Book) => {
                 let page = last.parse::<usize>();

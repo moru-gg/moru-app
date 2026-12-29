@@ -70,8 +70,11 @@ impl Workbench {
                 let check = |scan: &Scan| require_files(scan, Some(scope));
                 this.with_scan(selection.source(), &pair, check)??;
             }
-            // The run scans for itself.
-            *lock(&this.0.scanned) = None;
+            // The run scans for itself, and keeps the lines that were counted
+            // out of what somebody has agreed to.
+            let scanned = lock(&this.0.scanned).take();
+            let scanned = scanned.filter(|scanned| scanned.is_of(selection.source(), &pair));
+            let counted_out = scanned.and_then(|scanned| scanned.previous);
             let starting = lock(&this.0.starting);
             if let Some(job) = this.under_way(&selection.path, &pair) {
                 return this.view(&job, true);
@@ -94,6 +97,7 @@ impl Workbench {
                     && !selection.is_example
                     && zip.is_none_or(|zip| zip.missing_mods == 0)
                     && this.web_origin().is_some(),
+                reuse_previous: settings.translation.reuse_previous && !order.anew,
                 ..crew.options(&settings, order.slow)
             };
             this.check_price(&this.chains(&crew.translate, &options)?, &order)?;
@@ -126,6 +130,10 @@ impl Workbench {
             }
             if let Some(patch) = keep {
                 Workbench::start_from(&job, &patch)?;
+            }
+            let is_reused = job.record.options.reuse_previous && !map;
+            if let Some(counted_out) = counted_out.filter(|_| is_reused) {
+                counted_out.save(&job.dir).map_err(detail)?;
             }
             approved.save(&job.dir)?;
             job.record.state = JobState::Running;
@@ -801,9 +809,9 @@ impl Run<'_> {
         Ok(Some(scan))
     }
 
-    /// Decide which rows the job keeps from an earlier version's translation:
-    /// once, before it asks to spend anything, and kept with it so a resume
-    /// keeps exactly those. `false` once the run stops.
+    /// Decide which rows the job keeps from an earlier translation, unless the
+    /// start page has: once, before it asks to spend anything, and kept with it
+    /// so a resume keeps exactly those. `false` once the run stops.
     fn keep_previous(
         &self,
         job: &JobDir,

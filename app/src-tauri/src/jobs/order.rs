@@ -39,6 +39,8 @@ pub struct Order {
     pub ai: Option<String>,
     /// The translation of a map on moru.gg whose lines a new job keeps.
     pub keep: Option<String>,
+    /// None of the lines that an earlier translation of a pack has are kept.
+    pub anew: bool,
     /// Change the map's folder where it is, which is the usual, or write a
     /// copy beside it. A map that is a ZIP is never changed.
     pub in_place: Option<bool>,
@@ -92,9 +94,7 @@ pub struct RunCrew {
 }
 
 impl RunCrew {
-    /// The crew of `preset`. The models a person named for translating and
-    /// reviewing stand in for the fast and the strong one of `pair`, and
-    /// their own model for terms or merging stays; `None` without any model.
+    /// Explicit roles win; the preset chooses only roles left at their defaults.
     pub(crate) fn of(
         settings: &Settings,
         pair: Option<&ModelPair>,
@@ -110,20 +110,39 @@ impl RunCrew {
                 Some(pair.strong.clone())
             })
             .unwrap_or_else(|| fast.clone());
-        let of = |work, own: &str| match preset.model(work) {
-            Strength::Fast => fast.clone(),
-            Strength::Strong => named(own).unwrap_or_else(|| strong.clone()),
+        let of = |work, own: &str| {
+            named(own).unwrap_or_else(|| match preset.model(work) {
+                Strength::Fast => fast.clone(),
+                Strength::Strong => strong.clone(),
+            })
         };
         let terms = of(Work::Terms, &settings.terms_model);
         Some(RunCrew {
-            translate: of(Work::Translate, ""),
-            // Without one of their own the preset's reads them.
+            translate: of(Work::Translate, &settings.translate_model),
             pictures: named(&settings.pictures_model).unwrap_or_else(|| terms.clone()),
             terms,
-            review: of(Work::Review, ""),
+            review: of(Work::Review, &settings.review_model),
             merge: of(Work::Merge, &settings.review_merge_model),
             depth: settings.review.unwrap_or(preset.review()),
         })
+    }
+
+    pub fn model(&self, role: Work) -> &str {
+        match role {
+            Work::Translate => &self.translate,
+            Work::Terms => &self.terms,
+            Work::Pictures => &self.pictures,
+            Work::Review => &self.review,
+            Work::Merge => &self.merge,
+        }
+    }
+
+    pub fn effort(&self, settings: &Settings, role: Work) -> Option<moru_llm::Effort> {
+        settings
+            .role_efforts
+            .get(&role)
+            .copied()
+            .unwrap_or_else(|| settings.model_efforts.get(self.model(role)).copied())
     }
 
     /// The crew of a job: whom its record leaves out follows the one before.
@@ -193,34 +212,48 @@ impl RunCrew {
     /// The options a new job of this crew starts with: today's settings, and
     /// each model with its reasoning level and stand-ins, frozen.
     pub(crate) fn options(&self, settings: &Settings, slow: Option<bool>) -> JobOptions {
-        let effort = |model: &str| settings.model_efforts.get(model).copied();
-        // What the job's record leaves out follows the model before it.
-        let other = |model: &str, than: &str| (model != than).then(|| model.to_owned());
-        let terms_model = other(&self.terms, &self.translate);
-        let pictures_model = other(&self.pictures, &self.terms);
-        let review_model = other(&self.review, &self.translate);
-        let merge_model = other(&self.merge, &self.review);
-        let chain = |model: &Option<String>| {
-            model
-                .as_ref()
-                .map(|model| stand_ins(settings, model))
-                .unwrap_or_default()
+        let effort = |role| self.effort(settings, role);
+        let translate = stand_ins(settings, Role::TranslateModel, &self.translate);
+        let terms = stand_ins(settings, Role::TermsModel, &self.terms);
+        let review = stand_ins(settings, Role::ReviewModel, &self.review);
+        let merge = stand_ins(settings, Role::ReviewMergeModel, &self.merge);
+        let other = |role, before, distinct_chain| {
+            (self.model(role) != self.model(before)
+                || effort(role) != effort(before)
+                || distinct_chain)
+                .then(|| self.model(role).to_owned())
         };
+        let terms_model = other(Work::Terms, Work::Translate, terms != translate);
+        let pictures_model = other(Work::Pictures, Work::Terms, false);
+        let review_model = other(Work::Review, Work::Translate, review != translate);
+        let merge_model = other(Work::Merge, Work::Review, merge != review);
         JobOptions {
-            reasoning_effort: effort(&self.translate),
+            reasoning_effort: effort(Work::Translate),
             compact_short_batches: settings.compact_short_batches,
-            fallbacks: stand_ins(settings, &self.translate),
-            terms_effort: terms_model.as_deref().and_then(effort),
-            terms_fallbacks: chain(&terms_model),
+            fallbacks: translate,
+            terms_effort: terms_model.as_ref().and_then(|_| effort(Work::Terms)),
+            terms_fallbacks: if terms_model.is_some() {
+                terms
+            } else {
+                Vec::new()
+            },
             terms_model,
-            pictures_effort: pictures_model.as_deref().and_then(effort),
+            pictures_effort: pictures_model.as_ref().and_then(|_| effort(Work::Pictures)),
             pictures_model,
             review: self.depth,
-            review_effort: review_model.as_deref().and_then(effort),
-            review_fallbacks: chain(&review_model),
+            review_effort: review_model.as_ref().and_then(|_| effort(Work::Review)),
+            review_fallbacks: if review_model.is_some() {
+                review
+            } else {
+                Vec::new()
+            },
             review_model,
-            merge_effort: merge_model.as_deref().and_then(effort),
-            merge_fallbacks: chain(&merge_model),
+            merge_effort: merge_model.as_ref().and_then(|_| effort(Work::Merge)),
+            merge_fallbacks: if merge_model.is_some() {
+                merge
+            } else {
+                Vec::new()
+            },
             merge_model,
             // Only a route with a batch endpoint goes slow.
             slow: slow.unwrap_or(settings.translation.slow)
@@ -232,8 +265,9 @@ impl RunCrew {
 
 /// The fallbacks a person gave `model`, whichever role they named it for,
 /// each at its reasoning level.
-fn stand_ins(settings: &Settings, model: &str) -> Vec<Fallback> {
+fn stand_ins(settings: &Settings, own: Role, model: &str) -> Vec<Fallback> {
     [
+        own,
         Role::TranslateModel,
         Role::ReviewModel,
         Role::TermsModel,
