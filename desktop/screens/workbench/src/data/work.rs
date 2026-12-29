@@ -188,6 +188,9 @@ pub enum LastStep {
 pub enum Wait {
     Limit,
     Network,
+    /// Its AI doesn't answer, and others do.
+    Silent,
+    /// The last run went wrong.
     Retry,
 }
 

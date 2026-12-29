@@ -892,42 +892,48 @@ async fn a_sign_in_refused_mid_run_pauses_instead_of_failing_the_rest() {
 
 #[tokio::test]
 async fn throttling_that_never_lifts_pauses_resumably() {
-    let model = ScriptedModel::new("test/throttled", |_: &Messages| {
-        Reply::error(Some(429), "Too Many Requests")
-    });
-    let config = LaneConfig {
-        pair: LangPair::new("en_us", "ja_jp"),
-        options: JobOptions {
-            max_concurrent: 1,
-            ..plain_options()
-        },
-        // Backoff 5 ms then 10 ms: the third refusal comes after the window.
-        transport: TransportPolicy {
-            throttle_give_up: Duration::from_millis(8),
-            ..quick_transport()
-        },
-        session: "s".to_owned(),
-    };
-    let control = JobControl::new();
-    let events = |_: &LaneEvent| {};
-    let terms = StaticTerms::default();
-    let lane = Lane::new(&config, &model, &terms, None, &control, &events, None, None);
-    // One file, one batch: the slot freed during backoff has no taker.
-    let jar: Vec<LaneFile> = files("ja_jp")
-        .into_iter()
-        .filter(|f| f.path.contains(".jar!"))
-        .collect();
-    let outcome = lane.run(&jar).await;
-    let Stop::Paused(pause) = &outcome.stop else {
-        panic!("not paused: {:?}", outcome.stop);
-    };
-    assert_eq!(pause.reason, PauseReason::RateLimit);
-    // No wait it named came true, so there is no time to promise.
-    assert_eq!(pause.resume_at_ms, None);
-    // Retried the same batch with backoff, never split, nothing failed.
-    let users = user_messages(&model);
-    assert!(users.len() >= 2 && users.iter().all(|u| *u == users[0]));
-    assert_eq!(outcome.stats.failed_entries, 0);
+    for (status, says, reason) in [
+        (429, "Too Many Requests", PauseReason::RateLimit),
+        // Too much for the server, and not from this account.
+        (529, "Overloaded", PauseReason::Unreachable),
+    ] {
+        let model = ScriptedModel::new("test/throttled", move |_: &Messages| {
+            Reply::error(Some(status), says)
+        });
+        let config = LaneConfig {
+            pair: LangPair::new("en_us", "ja_jp"),
+            options: JobOptions {
+                max_concurrent: 1,
+                ..plain_options()
+            },
+            // Backoff 5 ms then 10 ms: the third refusal comes after the window.
+            transport: TransportPolicy {
+                throttle_give_up: Duration::from_millis(8),
+                ..quick_transport()
+            },
+            session: "s".to_owned(),
+        };
+        let control = JobControl::new();
+        let events = |_: &LaneEvent| {};
+        let terms = StaticTerms::default();
+        let lane = Lane::new(&config, &model, &terms, None, &control, &events, None, None);
+        // One file, one batch: the slot freed during backoff has no taker.
+        let jar: Vec<LaneFile> = files("ja_jp")
+            .into_iter()
+            .filter(|f| f.path.contains(".jar!"))
+            .collect();
+        let outcome = lane.run(&jar).await;
+        let Stop::Paused(pause) = &outcome.stop else {
+            panic!("not paused: {:?}", outcome.stop);
+        };
+        assert_eq!(pause.reason, reason);
+        // No wait it named came true, so there is no time to promise.
+        assert_eq!(pause.resume_at_ms, None);
+        // Retried the same batch with backoff, never split, nothing failed.
+        let users = user_messages(&model);
+        assert!(users.len() >= 2 && users.iter().all(|u| *u == users[0]));
+        assert_eq!(outcome.stats.failed_entries, 0);
+    }
 }
 
 #[tokio::test]

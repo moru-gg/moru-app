@@ -236,7 +236,7 @@ impl Blank {
                             .child(
                                 text(self.title)
                                     .style(Type::of(17., 690, 24.))
-                                    .wrap()
+                                    .balanced()
                                     .color(p.fg),
                             )
                             .child(

@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 use super::back::{Said, bring_back};
+use super::plan::Faces;
 use super::save::disk::{self, Access};
 use crate::cause::{at, is_denied};
 use crate::parallel::*;
@@ -34,6 +35,8 @@ const BACKUPS: &str = "files";
 /// The folders that files wait in, as long as they do.
 const STAGES: &str = "stages.json";
 const STAGE: &str = ".moru-world-";
+/// How a copy is called until all of it is there.
+const PART: &str = ".moru-";
 
 /// What something a map's translation came out as is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -267,7 +270,7 @@ fn aside(from: &Path, to: &Path) -> io::Result<()> {
 fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
     let folder = to.parent().unwrap_or(Path::new("."));
     let part = tempfile::Builder::new()
-        .prefix(".moru-")
+        .prefix(PART)
         .tempfile_in(folder)?
         .into_temp_path();
     fs::copy(from, &part)?;
@@ -276,6 +279,23 @@ fn copy_whole(from: &Path, to: &Path) -> io::Result<()> {
     copy.sync_all()?;
     drop(copy);
     part.persist(to).map_err(|error| error.error)
+}
+
+/// Remove what is left of copies that were cut short beside `files`.
+fn sweep<'f>(root: &Path, files: impl Iterator<Item = &'f String>) {
+    let folders: HashSet<&Path> = files.filter_map(|file| Path::new(file).parent()).collect();
+    let there = folders
+        .into_iter()
+        .filter_map(|folder| fs::read_dir(root.join(folder)).ok());
+    for file in there.flatten().flatten() {
+        let is_part = file
+            .file_name()
+            .as_encoded_bytes()
+            .starts_with(PART.as_bytes());
+        if is_part && file.file_type().is_ok_and(|kind| kind.is_file()) {
+            let _ = fs::remove_file(file.path());
+        }
+    }
 }
 
 /// Move `from` over whatever is at `to`.
@@ -620,9 +640,9 @@ impl Originals {
 
     /// Keep what the translation that goes into the map says, with what
     /// earlier ones did.
-    pub(super) fn say(&self, files: &[FileOutput]) -> Result<()> {
+    pub(super) fn say(&self, files: &[FileOutput], faces: &Faces) -> Result<()> {
         let mut said = self.said()?;
-        said.add(files);
+        said.add(files, faces);
         self.write(SAID, &said)
     }
 
@@ -692,7 +712,7 @@ impl Originals {
 
     /// What is in place after all, should moru have been stopped while it was
     /// written, and nothing left lying about that belongs to nothing.
-    pub(super) fn settle(&self) -> Result<Option<Receipt>> {
+    pub fn settle(&self) -> Result<Option<Receipt>> {
         for stage in self.stages() {
             let name = stage.file_name().unwrap_or_default().as_encoded_bytes();
             if name.len() <= STAGE.len() || !name.starts_with(STAGE.as_bytes()) {
@@ -749,9 +769,11 @@ impl Originals {
             if now == original.digest {
                 return Ok(None);
             }
-            // The backup of a file that never moved is that file itself.
-            let is_same = digest(&self.backup(original))? != original.digest;
-            Ok((!is_same).then(|| file.clone()))
+            // The backup of a file that never moved is that file itself, and
+            // that of one that went back is gone.
+            let backup = found(digest(&self.backup(original)))?;
+            let is_in = backup.is_some_and(|backup| backup == original.digest);
+            Ok(is_in.then(|| file.clone()))
         };
         look().map_err(unreadable(&live))
     }
@@ -884,6 +906,11 @@ impl Originals {
     fn prepare(&self, ready: &Ready<'_>, known: Option<&Part>) -> Result<Prepared> {
         let held = ready.stage.join(HELD);
         fs::create_dir_all(&held).map_err(unwritable(&held))?;
+        if ready.what == MadeKind::Map {
+            let known = known.iter().flat_map(|part| &part.files);
+            let known = known.map(|file| &file.path);
+            sweep(ready.root, ready.files.iter().chain(known));
+        }
         let first = self.free();
         let files: Vec<&String> = ready.files.iter().collect();
         let files: Vec<(Changed, String, Move)> = files
@@ -1111,6 +1138,9 @@ impl Originals {
         }
         if changed == IfChanged::Ask && !since.is_empty() {
             return Ok(MapUndo::Changed { files: since });
+        }
+        if let Some(map) = map {
+            sweep(&map.root, map.files.iter().map(|file| &file.path));
         }
         in_order(&mut moves);
         are_free(&moves)?;

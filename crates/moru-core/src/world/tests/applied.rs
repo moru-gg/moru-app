@@ -1,5 +1,6 @@
 //! A translation in the world folder itself, and out of it again.
 
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 
 use super::*;
@@ -382,7 +383,7 @@ fn a_text_goes_back_though_its_first_place_is_gone() {
     world.region(TERRAIN, &[(0, 2, &chunk(title))]);
     put_in(&world, |_, text| Some(loud(text))).unwrap();
     // Somebody takes the command block away, and the game writes both anew.
-    world.region(TERRAIN, &[(0, 2, &chunk(""))]);
+    world.region(TERRAIN, &[(0, 2, &chunk("")), (1, 2, &chunk(""))]);
     let level = r#"{Data:{version:19133,DataVersion:3465,Time:9L,Version:{Id:3465,Name:"1.20.1"},LevelName:"CASTLE TOWN"}}"#;
     world.data("level.dat", level);
     assert_eq!(undo(&world, IfChanged::Keep), MapUndo::Undone { kept: 2 });
@@ -406,6 +407,71 @@ fn what_was_too_long_before_goes_back_as_well() {
     })
     .unwrap();
     assert_ne!(rows(&scan(&world.root)), before);
+    // The game puts the file together anew.
+    let region = std::fs::read(world.root.join(TERRAIN)).unwrap();
+    world.file(TERRAIN, [region.as_slice(), &[0; 4096]].concat());
+    assert_eq!(undo(&world, IfChanged::Keep), MapUndo::Undone { kept: 1 });
+    assert_eq!(rows(&scan(&world.root)), before);
+}
+
+/// A translation takes what lines it needs, and says nothing of the space
+/// that somebody put before the words.
+#[test]
+fn a_sign_gets_its_own_lines_back() {
+    let sign = r#"{id:"minecraft:sign",x:1,y:64,z:1,front_text:{messages:['""','{"text":"    KING"}','{"text":"  AMAZING "}','""']}}"#;
+    let world = small(3465, "1.20.1", sign, "say hi\n");
+    let shown = || sample::chunk_text(&std::fs::read(world.root.join(TERRAIN)).unwrap(), 0);
+    let before = shown();
+    put_in(&world, |_, text| {
+        (text == "KING\nAMAZING").then(|| "왕의\n놀라운\n가게\n입니다".to_owned())
+    })
+    .unwrap();
+    assert!(shown().contains("입니다"));
+    // The game puts the file together anew.
+    let region = std::fs::read(world.root.join(TERRAIN)).unwrap();
+    world.file(TERRAIN, [region.as_slice(), &[0; 4096]].concat());
+    assert_eq!(undo(&world, IfChanged::Keep), MapUndo::Undone { kept: 1 });
+    assert_eq!(shown(), before);
+}
+
+/// A translation can leave a piece of a text empty, lose its quotes, and be
+/// the same for two that differ in a space.
+#[test]
+fn what_the_translation_made_of_pieces_goes_back_into_them() {
+    let sign = r#"{id:"minecraft:sign",x:1,y:64,z:1,front_text:{messages:[
+      '{"text":"Whoever wants the"}','{"text":"resource pack,"}',
+      '{"extra":[{"text":"it is on the "},{"text":"MC","bold":true}],"text":""}',
+      '{"extra":[{"text":"Maps","bold":true},{"text":" website."}],"text":""}']}}"#;
+    let commands = [
+        r#"title @a subtitle {"text":"\\"Timeworn\\""}"#,
+        r#"tellraw @a ["",{"text":"Press "},{"text":"here","clickEvent":{"action":"run_command","value":"/trigger go"}}]"#,
+        r#"tellraw @a ["",{"text":"Go on","clickEvent":{"action":"run_command","value":"/trigger on"}},{"text":" to the end"}]"#,
+        r#"tellraw @a ["",{"text":"Look for  "},{"text":"Mira","color":"gold"}]"#,
+        r#"tellraw @a ["",{"text":"Look for "},{"text":"Mira","color":"gold"}]"#,
+    ];
+    let commands = commands.iter().zip(2..).map(|(command, x)| {
+        format!(r#"{{id:"minecraft:command_block",x:{x},y:64,z:1,Command:'{command}'}}"#)
+    });
+    let blocks: Vec<String> = [sign.to_owned()].into_iter().chain(commands).collect();
+    let world = small(3465, "1.20.1", &blocks.join(","), "");
+    let before = rows(&scan(&world.root));
+    let korean = [
+        (
+            "Whoever wants the\nresource pack,\nit is on the <4>MC\nMaps<6> website.",
+            "리소스팩은\n누리집에:\n<4>MC Maps\n<6>에서",
+        ),
+        ("\"Timeworn\"", "세월의 흔적"),
+        ("Press <click:2>here", "<click:2>여기를 누르기"),
+        ("<click:1>Go on<2> to the end", "<click:1>끝까지 가기<2>"),
+        ("Look for  <2>Mira", "찾기:  <2>미라"),
+        ("Look for <2>Mira", "찾기: <2>미라"),
+    ];
+    let texts: HashSet<&str> = before.iter().map(|(_, text)| text.as_str()).collect();
+    assert_eq!(texts, korean.iter().map(|(text, _)| *text).collect());
+    let korean = HashMap::from(korean);
+    let korean = |_: &str, text: &str| korean.get(text).map(|text| (*text).to_owned());
+    let copied = put_in(&world, korean).unwrap();
+    assert_eq!((copied.translated, copied.refused), (6, Vec::new()));
     // The game puts the file together anew.
     let region = std::fs::read(world.root.join(TERRAIN)).unwrap();
     world.file(TERRAIN, [region.as_slice(), &[0; 4096]].concat());
@@ -483,6 +549,14 @@ fn a_chunk_is_there_for_as_long_as_its_region_needs_it() {
     assert!(world.root.join(loose).is_file());
 }
 
+/// The receipt of `world` says that the translation is on its way in.
+fn is_writing(world: &World) {
+    let mut receipt = receipt(world);
+    receipt["writing"] = true.into();
+    let path = job(world).join("applied/receipt.json");
+    std::fs::write(path, receipt.to_string()).unwrap();
+}
+
 /// What a crash leaves: some files are new, some are not, and the receipt says
 /// that it was on the way.
 #[test]
@@ -498,11 +572,9 @@ fn a_world_moru_was_stopped_in_is_set_right() {
         for path in changed.iter().step_by(2) {
             world.file(path, &before[path]);
         }
-        let path = store.join("receipt.json");
-        let mut receipt: serde_json::Value =
-            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-        receipt["writing"] = true.into();
-        std::fs::write(&path, receipt.to_string()).unwrap();
+        is_writing(world);
+        // It was copied from another disk.
+        world.file("region/.moru-Ab12Cd", b"half of it");
         let waits = world.out.join(".moru-world-stopped");
         std::fs::create_dir_all(waits.join("new")).unwrap();
         let stages = serde_json::json!([waits]);
@@ -522,6 +594,33 @@ fn a_world_moru_was_stopped_in_is_set_right() {
     assert!(files_below(&world.root) == after);
     assert_eq!(undo(&world, IfChanged::Ask), UNDONE);
     assert!(files_below(&world.root) == before);
+}
+
+/// What a game leaves that got in between: files went back, one it had open did
+/// not, and then somebody played.
+#[test]
+fn a_put_that_went_back_in_part_goes_on_whatever_was_played_since() {
+    let never_translated = castle();
+    play(&never_translated, "Golden Key");
+    let expected = played_in(&never_translated.root);
+    for goes_in in [false, true] {
+        let world = castle();
+        put_in(&world, |_, text| Some(loud(text))).unwrap();
+        for path in [SCORES, TERRAIN] {
+            std::fs::rename(backup_of(&world, path), world.root.join(path)).unwrap();
+        }
+        is_writing(&world);
+        play(&world, &loud("Golden Key"));
+        if goes_in {
+            Originals::of(&job(&world)).settle().unwrap();
+            put_in(&world, |_, text| Some(loud(text))).unwrap();
+        }
+        let asked = undo(&world, IfChanged::Ask);
+        assert!(matches!(asked, MapUndo::Changed { .. }), "{asked:?}");
+        undo(&world, IfChanged::Keep);
+        assert_eq!(played_in(&world.root), expected);
+        assert!(!job(&world).join("applied").exists());
+    }
 }
 
 /// What a crash leaves of an undo: some files are back, and their backups are

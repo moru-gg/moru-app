@@ -353,7 +353,7 @@ fn title_of(words: SharedString, is_small: bool) -> Text {
         tabular: true,
         ..style
     };
-    text(words).style(style).wrap()
+    text(words).style(style).balanced()
 }
 
 /// Something that went wrong with the game: what, the one thing to do about it, and behind a word what the game itself said.

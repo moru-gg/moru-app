@@ -358,6 +358,7 @@ fn of_the_tab() -> Vec<Shot<Sample>> {
                 name: "ChatGPT".into(),
             });
         }),
+        job("pack-silent", Going::Waiting(Wait::Silent), Some(4)),
         job("pack-needs", Going::Needs(Need::SignIn), None),
         job("pack-placing", Going::Placing, None),
         // It got through while somebody looked on.

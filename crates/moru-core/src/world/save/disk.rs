@@ -491,16 +491,28 @@ impl Drop for Noted {
     }
 }
 
+/// A lock file where there is none, unless a game was faster.
+fn make(path: &Path) -> Result<Option<Made>> {
+    let mut file = match File::create_new(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => return Ok(None),
+        Err(error) => return Err(unwritable(path)(error)),
+    };
+    // A full disk takes the file, but not what is written into it.
+    let made = Made(path.to_owned());
+    let written = file.write_all(LOCKED);
+    drop(file);
+    written.map_err(unwritable(path))?;
+    Ok(Some(made))
+}
+
 /// Hold the world folder `root` for `access`.
 pub(in crate::world) fn hold(root: &Path, access: Access) -> Result<Hold> {
     let guard = lock(&OPERATION);
     let mut held = lock(&HELD);
     let path = root.join(LOCK);
     let made = match access == Access::Change && !path.exists() {
-        true => {
-            fs::write(&path, LOCKED).map_err(unwritable(&path))?;
-            Some(Made(path.clone()))
-        }
+        true => make(&path)?,
         false => None,
     };
     // A game from before 1.16 doesn't lock it.

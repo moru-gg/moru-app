@@ -29,7 +29,7 @@
 > **[다운로드](https://moru.gg/ko/download-app)** | **[moru.gg](https://moru.gg)** | **[망치 모드](https://github.com/moru-gg/mangchi)** | **[Discord](https://discord.gg/UBkvjNgvYX)**
 
 <p align="center">
-  <img src="docs/images/work-ko.webp" alt="모드팩 번역 화면 (2.2.0)" width="800" />
+  <img src="docs/images/home-ko.webp" alt="내 모드팩 화면 (3.0 베타)" width="800" />
 </p>
 
 ## 버전
@@ -59,6 +59,10 @@
 - `%s`, `§a`, `$(item)` 등의 코드 유지. 코드가 맞지 않는 줄은 원문으로 표시
 - 모드에 포함된 번역 유지. 모드팩이 업데이트되면 추가, 변경된 줄만 번역
 - 줄 단위 수정, 다시 번역, 용어 일괄 변경. 표지판, 책, 채팅은 게임에 표시되는 모습으로 확인
+
+<p align="center">
+  <img src="docs/images/review-ko.webp" alt="맵 번역 검수 화면 (3.0 베타)" width="800" />
+</p>
 
 ### Launcher (런처, 3.0 베타)
 - Modrinth 모드팩 검색, 다운로드

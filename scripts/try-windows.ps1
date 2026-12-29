@@ -180,6 +180,14 @@ try {
         if ((Get-FileHash "$job\job.json").Hash -ne $translated) { throw 'updated: the job has changed' }
         Assert-Tidy 'updated'
 
+        # Someone signed in to Microsoft. Uninstalling must sign out.
+        $id = '555d2168225a11febb534044cc5470d2'
+        $accounts = Join-Path $env:USERPROFILE 'moru\accounts.json'
+        New-Item -ItemType Directory -Force (Split-Path $accounts) | Out-Null
+        ConvertTo-Json -InputObject @(@{ uuid = $id; name = 'Steve'; skin = $null }) | Set-Content $accounts -Encoding ascii
+        cmdkey "/generic:minecraft:$id.moru" /user:moru /pass:token | Out-Null
+        if (-not (cmdkey /list | Select-String "minecraft:$id")) { throw 'updated: the sign-in was not stored' }
+
         $folder = Get-Folder
         Start-Process (Join-Path $folder 'uninstall.exe') -ArgumentList '/S' -Wait
         for ($second = 0; $second -lt 30 -and (Test-Path $Entry); $second++) { Start-Sleep 1 }
@@ -187,6 +195,8 @@ try {
         if (Get-Shortcuts 'Desktop') { throw 'uninstalled: the shortcut is still there' }
         if (Test-Path $Links) { throw 'uninstalled: links are still registered' }
         if (-not (Test-Path "$job\job.json")) { throw 'uninstalled: the translations are gone' }
+        if (cmdkey /list | Select-String "minecraft:$id") { throw 'uninstalled: still signed in to Microsoft' }
+        Remove-Item $accounts
         Remove-Item -Recurse -Force $Data
     }
 
@@ -198,6 +208,23 @@ try {
     Close-App $app
     Assert-Log 'installed'
     Assert-Tidy 'installed'
+
+    # Something reads the program during an update, as virus scanners do. The installer must wait for it.
+    $before = Join-Path (Get-Folder) 'before'
+    $reader = [IO.File]::Open((Get-Program), 'Open', 'Read', 'ReadWrite')
+    try {
+        Write-Host "Installing $(Split-Path $Installer -Leaf) while the app is being read"
+        $setup = Start-Process $Installer -ArgumentList '/S', '/UPDATE' -PassThru
+        [void] $setup.Handle
+        for ($second = 0; $second -lt 120 -and -not (Test-Path $before) -and -not $setup.HasExited; $second++) { Start-Sleep 1 }
+        Start-Sleep 3
+    }
+    finally { $reader.Dispose() }
+    if (-not $setup.WaitForExit(60000)) { throw 'read: the installer did not end' }
+    if ($setup.ExitCode -ne 0) { throw "read: the installer ended with $($setup.ExitCode)" }
+    $waited = Select-String -Path (Join-Path (Get-Folder) 'moru2.log') -Pattern '^installer.*was replaced after' | Select-Object -Last 1
+    if (-not $waited) { throw 'read: the installer did not wait' }
+    Write-Host $waited.Line
     Write-Host 'Passed.'
 }
 catch {

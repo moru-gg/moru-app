@@ -1313,6 +1313,11 @@ async fn throttled_submissions_wait_then_pause_with_when_to_try_again() {
             PauseReason::RateLimit,
         ),
         (
+            Some(529),
+            "529 overloaded_error: Overloaded",
+            PauseReason::Unreachable,
+        ),
+        (
             None,
             "error sending request: connection refused",
             PauseReason::Unreachable,
@@ -1352,7 +1357,7 @@ async fn throttled_submissions_wait_then_pause_with_when_to_try_again() {
         };
         assert_eq!(pause.reason, reason);
         assert!(pause.detail.contains(message));
-        // Throttling says when to try again; a provider out of reach cannot.
+        // One that answers says when to try again; one out of reach cannot.
         match status {
             Some(_) => assert!(pause.resume_at_ms.is_some_and(|at| at > before)),
             None => assert_eq!(pause.resume_at_ms, None),

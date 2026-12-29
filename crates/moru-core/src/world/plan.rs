@@ -93,6 +93,8 @@ pub struct Left {
 
 /// Index into [`Plan::rows`].
 pub(super) type RowId = usize;
+/// The lines of signs, by the lists and the keys of their rows.
+pub(super) type Faces<'p> = HashMap<(&'p str, &'p str), String>;
 /// A document that was read, and a text in it.
 pub(super) type SiteRef = (usize, usize);
 
@@ -972,6 +974,12 @@ impl Plan {
         accepts: Accepts,
     ) -> (Answers, Vec<RefusedRow>) {
         let loose = accepts != Accepts::Fitting;
+        let is_former = accepts == Accepts::Former;
+        // What was there before is fine wherever it goes.
+        let check = |class: Class, source: &str, text: &str| match is_former {
+            true => None,
+            false => check(class, source, text),
+        };
         // A line with no spelling at one of its steps has none.
         let mut unwritable = Cow::Borrowed(unwritable);
         for typed in &self.typed {
@@ -1037,7 +1045,7 @@ impl Plan {
             let collided: HashSet<String> = by_text
                 .into_values()
                 .filter(|names| {
-                    accepts != Accepts::Former
+                    !is_former
                         && names.len() > 1
                         && names.iter().any(|name| self.names[*name].compared)
                 })
@@ -1127,7 +1135,7 @@ impl Plan {
             let mut said = String::new();
             for ((at, own), text) in line.letters.iter().zip(own).zip(texts) {
                 let text = match text {
-                    Some(text) if line.quoted => Some(curled(&said, own, text)),
+                    Some(text) if line.quoted && !is_former => Some(curled(&said, own, text)),
                     text => text,
                 };
                 said.push_str(text.as_deref().unwrap_or(own));
@@ -1139,6 +1147,22 @@ impl Plan {
         refused.sort_by(|a, b| (&a.source_path, &a.key).cmp(&(&b.source_path, &b.key)));
         refused.dedup();
         (answers, refused)
+    }
+
+    /// The signs whose lines are more than their rows say.
+    pub fn faces(&self) -> Faces<'_> {
+        let mut faces = Faces::new();
+        for (unit, meanings) in &self.units {
+            for (sentence, row) in meanings.iter().flatten() {
+                if let (Some(row), Some(face)) = (*row, sentence.face(unit)) {
+                    let (path, key, text) = self.source(row);
+                    if face != text {
+                        faces.entry((path, key)).or_insert(face);
+                    }
+                }
+            }
+        }
+        faces
     }
 
     /// How many rows have a translation a copy takes.

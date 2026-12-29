@@ -113,8 +113,10 @@ fn ending(name: &str) -> Ending {
     let Some(last) = letters.next() else {
         return Ending::Vowel;
     };
-    let before = letters.next().map(|letter| letter.to_ascii_lowercase());
+    let mut before = || letters.next().map(|letter| letter.to_ascii_lowercase());
+    let (before, earlier) = (before(), before());
     let is_short = |of: Option<char>| of.is_some_and(|letter| "aeiouck".contains(letter));
+    let is_vowel = |of: Option<char>| of.is_some_and(|letter| "aeiou".contains(letter));
     match last.to_ascii_lowercase() {
         '가'..='힣' => match (last as u32 - '가' as u32) % 28 {
             0 => Ending::Vowel,
@@ -126,8 +128,18 @@ fn ending(name: &str) -> Ending {
         'e' if before == Some('l') => Ending::Rieul,
         'e' if matches!(before, Some('m' | 'n')) => Ending::Consonant,
         'g' if before == Some('n') => Ending::Consonant,
-        'k' | 'p' | 't' | 'b' | 'c' if is_short(before) => Ending::Consonant,
+        // 시크 for `seek` and 비트 for `beat`, but 북 for `book`.
+        'k' | 't' if is_vowel(before) && is_vowel(earlier) && before != Some('o') => Ending::Vowel,
+        'k' | 'p' | 't' | 'b' | 'c' | 'q' if is_short(before) => Ending::Consonant,
         _ => Ending::Vowel,
+    }
+}
+
+/// 「이」 or 「가」, whichever goes behind this.
+pub fn subject(name: &str) -> &'static str {
+    match ending(name) {
+        Ending::Vowel => "가",
+        Ending::Rieul | Ending::Consonant => "이",
     }
 }
 
@@ -249,5 +261,26 @@ mod tests {
         assert_eq!(of("3.0.3"), ("을", "으로"));
         assert_eq!(of("4.2"), ("를", "로"));
         assert_eq!(of("…"), ("를", "로"));
+    }
+
+    #[test]
+    fn an_ai_is_named_the_way_it_is_said() {
+        let said = |names: &[&str], particle| {
+            for name in names {
+                assert_eq!(subject(name), particle, "{name}");
+            }
+        };
+        said(
+            &[
+                "ChatGPT",
+                "Claude Code",
+                "DeepSeek",
+                "OpenAI",
+                "Ollama",
+                "LM Studio",
+            ],
+            "가",
+        );
+        said(&["Google", "Groq", "Mistral", "Qwen", "vLLM"], "이");
     }
 }

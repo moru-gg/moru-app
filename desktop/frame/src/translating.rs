@@ -3,7 +3,7 @@
 use gpui::{App, SharedString};
 use serde::Deserialize;
 
-use crate::words::{Word, is_korean};
+use crate::words::{Word, is_korean, subject};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 #[serde(default)]
@@ -40,7 +40,9 @@ pub enum Wait {
     /// The AI does no more for now.
     Limit,
     Network,
-    /// The AI didn't answer, and is asked again.
+    /// The AI doesn't answer, and others do.
+    Silent,
+    /// Something went wrong, and it is tried again.
     Retry,
     /// All of it is translated, and the game it goes into still runs.
     Game,
@@ -114,7 +116,15 @@ impl Translating {
                 "인터넷에 다시 연결되면 이어서 번역해요",
                 "Translation resumes as soon as you’re back online",
             ),
-            (Going::Waiting(Wait::Limit | Wait::Retry), _) => {
+            (Going::Waiting(Wait::Silent), Some(minutes)) => {
+                let (ai, time) = (&self.ai, duration(minutes, cx));
+                return either(
+                    cx,
+                    format!("{ai}{} 답하지 않아 {time} 뒤에 다시 확인해요", subject(ai)),
+                    format!("{ai} isn’t responding. Checking again in {time}."),
+                );
+            }
+            (Going::Waiting(Wait::Limit | Wait::Silent | Wait::Retry), _) => {
                 Word("잠시 뒤에 다시 해요", "Trying again shortly")
             }
             (Going::Waiting(Wait::Game), _) => Word(

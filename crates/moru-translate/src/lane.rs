@@ -62,7 +62,7 @@ use crate::terms::{TermLog, TermMessage};
 use crate::texts::{self, Known, Lines, Texts};
 use crate::throttle::{self, Dropped};
 use crate::translator::{
-    BatchAnswer, CallError, Check, OnKept, Pace, Translator, WorkerEvents, classify,
+    BatchAnswer, CallError, Check, OnKept, Pace, Throttle, Translator, WorkerEvents, classify,
 };
 use crate::warmup::{self, Warmup};
 use waves::{At, BatchJob, BatchResult, Layout};
@@ -562,12 +562,12 @@ impl<'l> Slot<'l, '_> {
 }
 
 impl Pace for Slot<'_, '_> {
-    fn readmit(&self, retry_after_ms: Option<u64>) -> BoxFuture<'_, bool> {
+    fn readmit(&self, throttle: Throttle) -> BoxFuture<'_, bool> {
         Box::pin(async move {
             let Some(permit) = self.held().take() else {
                 return false;
             };
-            let next = self.lane.readmit(permit, retry_after_ms).await;
+            let next = self.lane.readmit(permit, throttle).await;
             let admitted = next.is_some();
             *self.held() = next;
             admitted
@@ -827,15 +827,11 @@ impl<'a> Lane<'a> {
 
     /// The next slot for a call the provider throttled ([`throttle`]);
     /// `None` when the run ends first.
-    async fn readmit<'l>(
-        &'l self,
-        permit: Permit<'l>,
-        retry_after_ms: Option<u64>,
-    ) -> Option<Permit<'l>> {
+    async fn readmit<'l>(&'l self, permit: Permit<'l>, throttle: Throttle) -> Option<Permit<'l>> {
         let next = throttle::readmit(
             &self.limiter,
             permit,
-            retry_after_ms,
+            throttle,
             &self.config.transport,
             self.control,
             self.events,
@@ -1194,7 +1190,7 @@ impl<'a> Lane<'a> {
                 };
                 drop(slot);
                 let kept = kept.into_inner().unwrap_or_else(|e| e.into_inner());
-                let (rate_limited, reached) = match result {
+                let (throttled, reached) = match result {
                     Ok(answer) => {
                         // Repairs are new requests. If admission closed after
                         // a partial reply, retain usable paid rows and leave
@@ -1219,13 +1215,11 @@ impl<'a> Lane<'a> {
                     }
                     // It waited for its turn until the run ended.
                     Err(CallError::Transport {
-                        rate_limited: true, ..
+                        throttled: Some(_), ..
                     }) if task.is_none() => return BatchResult::unsent(job),
                     Err(CallError::Transport {
-                        rate_limited,
-                        reached,
-                        ..
-                    }) => (rate_limited, reached),
+                        throttled, reached, ..
+                    }) => (throttled, reached),
                     Err(CallError::Output(_)) => break,
                 };
                 let dropped = throttle::dropped(&self.limiter, &mut passed, reached, policy);
@@ -1242,11 +1236,7 @@ impl<'a> Lane<'a> {
                     Dropped::Pause(pause) => {
                         self.interrupt(Pause {
                             // A round's requests, throttled one by one.
-                            reason: if rate_limited {
-                                PauseReason::RateLimit
-                            } else {
-                                pause.reason
-                            },
+                            reason: throttled.map_or(pause.reason, Throttle::pause_reason),
                             ..pause
                         });
                         return BatchResult::unsent(job);

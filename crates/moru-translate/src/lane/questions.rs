@@ -342,10 +342,9 @@ impl<'a> Lane<'a> {
             };
             let next = match reply {
                 Err(CallError::Transport {
-                    rate_limited: true,
-                    retry_after_ms,
+                    throttled: Some(throttle),
                     ..
-                }) => self.readmit(permit, retry_after_ms).await,
+                }) => self.readmit(permit, throttle).await,
                 Err(CallError::Transport { reached, .. }) => {
                     drop(permit);
                     let policy = &self.config.transport;

@@ -873,7 +873,7 @@ impl Engine {
             Now::Queued if !is_at_work => Going::Waiting(Wait::Turn),
             // Who is at work already waits for no turn, whatever was read of the job last.
             Now::Running | Now::Queued => Going::Running,
-            Now::Waiting { why, .. } => Going::Waiting(say::waits_for(*why)),
+            Now::Waiting { why, .. } => Going::Waiting(say::waits_for(*why, self.is_cut_off(job))),
             Now::Paused { .. } => Going::Paused,
             Now::Needs { what, .. } => Going::Needs(say::needs(*what)),
             Now::Done if working::is_placing(job) => Going::Placing,

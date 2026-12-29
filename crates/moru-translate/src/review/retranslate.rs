@@ -26,7 +26,7 @@ use crate::terms::Ledger;
 use crate::terms::ledger::LedgerView;
 use crate::texts::{self, Lines};
 use crate::throttle;
-use crate::translator::{CallError, Pace, Translator, Verdict};
+use crate::translator::{CallError, Pace, Throttle, Translator, Verdict};
 
 use super::storage::{BaseFiles, BaseRow, Snapshot};
 use super::{
@@ -245,13 +245,13 @@ struct InTurn {
 }
 
 impl Pace for InTurn {
-    fn readmit(&self, retry_after_ms: Option<u64>) -> BoxFuture<'_, bool> {
+    fn readmit(&self, throttle: Throttle) -> BoxFuture<'_, bool> {
         Box::pin(async move {
             let permit = self.limiter.acquire().await;
             throttle::readmit(
                 &self.limiter,
                 permit,
-                retry_after_ms,
+                throttle,
                 &self.policy,
                 &self.control,
                 &|_| {},

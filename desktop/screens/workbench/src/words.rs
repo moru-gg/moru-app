@@ -177,6 +177,7 @@ pub fn standing(
         (_, Some(waits), _) => match waits {
             Wait::Limit => Word("한도가 풀리면 이어갈게요", "Waiting for AI limit"),
             Wait::Network => Word("인터넷이 되면 이어갈게요", "Resuming when online"),
+            Wait::Silent => Word("AI가 답하면 이어갈게요", "Waiting for AI to respond"),
             Wait::Retry => Word("곧 다시 해 볼게요", "Trying again soon"),
         },
         (_, _, Some(hold)) => match hold {

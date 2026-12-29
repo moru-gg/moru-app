@@ -50,7 +50,7 @@
 2. 모루 3 제거 창에서 "번역 작업과 설정도 지우기"를 선택하지 않고 "제거"를 누른 다음 "닫음"을 누릅니다.
 3. 나머지 단계에서 "다음"을 누릅니다.
 
-번역 작업, 설정, 로그인은 유지됩니다. 모루 3에서 받은 모드팩은 `C:\Users\<사용자 이름>\moru`에 남으며 모루 2에는 표시되지 않습니다.
+번역 작업, 설정, AI와 Discord 로그인은 유지됩니다. Microsoft 계정에서는 로그아웃됩니다. 모루 3에서 받은 모드팩은 `C:\Users\<사용자 이름>\moru`에 남으며 모루 2에는 표시되지 않습니다.
 
 ## 문제 신고
 
@@ -66,4 +66,4 @@ The first beta of moru 3. Windows only.
 - Installed in place of moru 2. Translation jobs, settings and sign-ins are kept
 - Not supported: macOS, Linux, Japanese and Chinese as app languages, downloading modpacks from CurseForge
 
-To return to 2.2.0, run the [2.2.0 installer](https://github.com/moru-gg/moru-app/releases/download/v2.2.0/moru_2.2.0_x64-setup.exe) and leave "Delete translations and settings too" unchecked in the uninstaller of moru 3.
+To return to 2.2.0, run the [2.2.0 installer](https://github.com/moru-gg/moru-app/releases/download/v2.2.0/moru_2.2.0_x64-setup.exe) and leave "Delete translations and settings too" unchecked in the uninstaller of moru 3. Microsoft accounts are signed out.

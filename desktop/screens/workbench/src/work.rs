@@ -11,7 +11,7 @@ use gpui::{
 };
 use moru_frame::{
     Place, Seen, Shell, Tab, Word,
-    words::{self as common, language},
+    words::{self as common, language, subject},
 };
 use moru_ui::{
     Asking, Breadth, Button, Colors, Icon, Kind as Look, Room, Type, art, asking, button, dialog,
@@ -131,7 +131,7 @@ fn foot(work: &Work, came: Standing) -> Foot {
         }
         Standing::Needs(Trouble::Nothing) => vec![Does::Home],
         Standing::Needs(_) | Standing::Paused | Standing::Stopped => vec![Does::Home, Does::GoOn],
-        Standing::Waits(Wait::Network) => vec![Does::GoOn],
+        Standing::Waits(Wait::Network | Wait::Silent) => vec![Does::GoOn],
         Standing::Waits(Wait::Limit) => {
             let play = work.game.map(|_| Does::Play);
             switch().into_iter().chain(play).collect()
@@ -249,7 +249,7 @@ fn column(share: f32) -> Div {
 /// Whether something on the page is another word a second later.
 fn tells_time(work: &Work, standing: Standing) -> bool {
     match standing {
-        Standing::Waits(Wait::Limit | Wait::Retry) => true,
+        Standing::Waits(Wait::Limit | Wait::Silent | Wait::Retry) => true,
         Standing::Running => work.live.is_empty(),
         Standing::Ending => work.last.is_some() && work.by_mod.is_none(),
         _ => false,
@@ -286,6 +286,7 @@ fn title(work: &Work, standing: Standing, cx: &App) -> (SharedString, Option<Sha
             return (word.say(cx), left.and_then(time));
         }
         Standing::Waits(Wait::Network) => words::WAITS_NETWORK,
+        Standing::Waits(Wait::Silent) => words::WAITS_SILENT,
         Standing::Waits(Wait::Retry) => words::WAITS_RETRY,
         Standing::Paused => words::PAUSED,
         Standing::Stopped => words::STOPPED,
@@ -332,6 +333,7 @@ fn said_of(word: Word, work: &Work, cx: &App) -> SharedString {
         word,
         &[
             ("name", &work.ai),
+            ("subject", subject(&work.ai)),
             ("cost", &cost.unwrap_or_default()),
             ("lines", &lines),
         ],
@@ -361,6 +363,11 @@ fn note(work: &Work, standing: Standing, cx: &App) -> Option<Note> {
         Standing::Turn => return None,
         Standing::Waits(Wait::Limit) => words::LIMIT_SAYS,
         Standing::Waits(Wait::Network) => words::NETWORK_SAYS,
+        Standing::Waits(Wait::Silent) => {
+            let left = minutes_until(work.waiting.as_ref()?.until);
+            let time = figures::whole_time(left, language(cx));
+            return Some((None, words::fill(words::CHECKS_IN, &[("time", &time)], cx)));
+        }
         Standing::Waits(Wait::Retry) => {
             let left = work.waiting.as_ref()?.until;
             let left = left.duration_since(SystemTime::now()).unwrap_or_default();
@@ -962,7 +969,7 @@ fn says(work: &Work, standing: Standing, came: Standing, cx: &App) -> Vec<Shared
         }],
         Standing::Game if map::goes_into_world(work) => vec![words::COPY_MEANWHILE.say(cx)],
         Standing::Needs(_) | Standing::Paused | Standing::Stopped | Standing::Game => Vec::new(),
-        Standing::Waits(Wait::Network) => vec![words::CLOSING_STOPS.say(cx)],
+        Standing::Waits(Wait::Network | Wait::Silent) => vec![words::CLOSING_STOPS.say(cx)],
         Standing::Waits(Wait::Limit) => {
             let fine = std::iter::once(words::CLOSING_IS_FINE.say(cx));
             let costs = plan(work)

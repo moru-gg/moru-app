@@ -38,6 +38,7 @@ const WAIT: &[&str] = &[
     // Rarer ones.
     "work-paused-limit",
     "work-limit-unsure",
+    "work-silent",
     "work-map-open",
     "work-map-game",
 ];

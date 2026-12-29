@@ -500,19 +500,22 @@ pub(super) fn hold(hold: Hold) -> data::Hold {
     }
 }
 
-pub(super) fn waits(why: WaitsFor) -> data::Wait {
+/// `is_cut_off`: nobody can be reached, and not only its AI.
+pub(super) fn waits(why: WaitsFor, is_cut_off: bool) -> data::Wait {
     match why {
         WaitsFor::Limit => data::Wait::Limit,
-        WaitsFor::Network => data::Wait::Network,
+        WaitsFor::Network if is_cut_off => data::Wait::Network,
+        WaitsFor::Network => data::Wait::Silent,
         WaitsFor::Retry => data::Wait::Retry,
     }
 }
 
 /// The same two for wherever the pack stands.
-pub(super) fn waits_for(why: WaitsFor) -> Wait {
+pub(super) fn waits_for(why: WaitsFor, is_cut_off: bool) -> Wait {
     match why {
         WaitsFor::Limit => Wait::Limit,
-        WaitsFor::Network => Wait::Network,
+        WaitsFor::Network if is_cut_off => Wait::Network,
+        WaitsFor::Network => Wait::Silent,
         WaitsFor::Retry => Wait::Retry,
     }
 }

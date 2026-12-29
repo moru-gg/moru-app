@@ -29,7 +29,7 @@ moru is a desktop app that translates Minecraft modpacks and maps. It finds the 
 > **[Download](https://moru.gg/en/download-app)** | **[moru.gg](https://moru.gg)** | **[Mangchi mod](https://github.com/moru-gg/mangchi)** | **[Discord](https://discord.gg/UBkvjNgvYX)**
 
 <p align="center">
-  <img src="docs/images/work-en.webp" alt="Translating a modpack (2.2.0)" width="800" />
+  <img src="docs/images/home-en.webp" alt="My modpacks (3.0 beta)" width="800" />
 </p>
 
 ## Versions
@@ -59,6 +59,10 @@ moru is a desktop app that translates Minecraft modpacks and maps. It finds the 
 - Codes such as `%s`, `§a` and `$(item)` are kept. Lines with broken codes are displayed in the original language
 - Translations included in mods are kept. After a modpack update, only new and changed lines are translated
 - Editing and retranslating single lines, replacing terms in all lines. Signs, books and chat are previewed as displayed in the game
+
+<p align="center">
+  <img src="docs/images/review-en.webp" alt="Reviewing the translation of a map (3.0 beta)" width="800" />
+</p>
 
 ### Launcher (3.0 beta)
 - Search and download of Modrinth modpacks

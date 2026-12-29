@@ -145,8 +145,9 @@ pub enum PauseReason {
     /// the batch has surely ended (`resume_at_ms`): then its hold counts as
     /// spent and its requests go out again.
     BatchUnknown,
-    /// Slow mode could not reach the provider to submit — no connection,
-    /// an upload cut short — for longer than a per-minute window lasts.
+    /// Nothing got through to the provider for longer than a run waits: no
+    /// connection, or its servers are down or have too much to do. The
+    /// account is fine.
     Unreachable,
 }
 

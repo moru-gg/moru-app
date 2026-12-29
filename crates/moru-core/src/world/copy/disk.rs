@@ -305,7 +305,7 @@ pub(in crate::world) fn overwrite(
     beside.extend(waits_for(&store, to.added)?);
     ready.extend(beside.iter().map(|(what, waits)| waits.ready(*what)));
     save.verify()?;
-    store.say(changes.files)?;
+    store.say(changes.files, &scanned.plan.faces())?;
     store.put(ready, changes.locales.0, to.now_ms)?;
     Ok(done.copied(folder.root().to_owned(), pack, save, scanned))
 }

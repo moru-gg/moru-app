@@ -239,8 +239,7 @@ impl<'a> Calls<'a> {
                     return Err(NoAnswer::Unsent);
                 }
                 CallError::Transport {
-                    rate_limited: true,
-                    retry_after_ms,
+                    throttled: Some(throttle),
                     ..
                 } => {
                     shown.finish(
@@ -251,7 +250,7 @@ impl<'a> Calls<'a> {
                     let next = throttle::readmit(
                         &self.limiter,
                         permit,
-                        retry_after_ms,
+                        throttle,
                         self.policy,
                         self.control,
                         self.events,

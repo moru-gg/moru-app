@@ -1116,6 +1116,26 @@ async fn a_map_in_a_game_is_translated_where_it_is_and_put_back() {
         assert_eq!(undone, MapUndo::Undone { kept: 1 });
         assert_eq!(said_in(&map), format!("{intro}say Bye\n"));
 
+        // Moru was stopped on the way into the map, and somebody played there
+        // before it went on. All of it is in the map then.
+        fs::write(map.join(FUNCTION), intro).unwrap();
+        wb.take_step(id.clone(), FinishStep::Place, false)
+            .await
+            .unwrap();
+        let receipt = wb.jobs_dir().join(&id).join("applied/receipt.json");
+        let mut stopped: Value = serde_json::from_slice(&fs::read(&receipt).unwrap()).unwrap();
+        stopped["writing"] = true.into();
+        fs::write(&receipt, stopped.to_string()).unwrap();
+        let said = format!("{}say Bye\n", said_in(&map));
+        fs::write(map.join(FUNCTION), &said).unwrap();
+        wb.take_step(id.clone(), FinishStep::Place, false)
+            .await
+            .unwrap();
+        assert_eq!(said_in(&map), said);
+        let undone = wb.undo_map(id.clone(), IfChanged::Keep).await.unwrap();
+        assert_eq!(undone, MapUndo::Undone { kept: 1 });
+        assert_eq!(said_in(&map), format!("{intro}say Bye\n"));
+
         // Who doesn't wait for the game gets a copy, and the world stays.
         fs::write(map.join(FUNCTION), intro).unwrap();
         let world = files_below(&map);

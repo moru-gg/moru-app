@@ -301,6 +301,12 @@ pub fn save_map(
         ));
     }
     let source = job.map_source(in_it.as_deref());
+    if places.in_place {
+        // Moru may have been stopped here and somebody played since. Until it is
+        // known whose the files are, the translation in them reads as the map's
+        // own text, which is no line of the job.
+        Originals::of(&job.dir).settle()?;
+    }
     let Translated {
         info,
         files,

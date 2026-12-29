@@ -40,14 +40,16 @@ pub const NETWORK_SAYS: Word = Word(
     "인터넷에 다시 연결되면 이어서 번역해요",
     "Translation resumes as soon as you’re back online",
 );
+/// `{subject}`: 이 or 가.
+pub const WAITS_SILENT: Word = Word("{name}{subject} 답하지 않아요", "{name} isn’t responding");
 pub const WAITS_RETRY: Word = Word("잠시 뒤에 다시 해요", "Trying again shortly");
 pub const RETRY_SAYS: Word = Word(
-    "AI가 답하지 않아 {n}초 뒤에 다시 해 봐요",
-    "The AI didn’t respond. Retrying in {n} {n|second|seconds}.",
+    "오류가 나서 {n}초 뒤에 다시 해 봐요",
+    "Something went wrong. Retrying in {n} {n|second|seconds}.",
 );
 pub const RETRY_SAYS_MINUTES: Word = Word(
-    "AI가 답하지 않아 {n}분 뒤에 다시 해 봐요",
-    "The AI didn’t respond. Retrying in {n} {n|minute|minutes}.",
+    "오류가 나서 {n}분 뒤에 다시 해 봐요",
+    "Something went wrong. Retrying in {n} {n|minute|minutes}.",
 );
 pub const WAITS_FOR_GAME: Word = Word("번역은 끝났어요", "Translation is ready");
 pub const GAME_SAYS: Word = Word(

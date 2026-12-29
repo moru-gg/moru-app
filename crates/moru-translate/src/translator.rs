@@ -34,15 +34,35 @@ pub enum CallError {
     /// 429, 5xx): retry the same batch with less load, never split it.
     Transport {
         message: String,
-        /// A throttling refusal, with the provider's wait when it gave one.
-        rate_limited: bool,
-        retry_after_ms: Option<u64>,
+        /// The provider takes fewer calls for now.
+        throttled: Option<Throttle>,
         /// The server answered, if only with an error of its own.
         reached: bool,
     },
     /// The model answered, but not in shape: split the batch and ask again.
     Output(String),
     Aborted,
+}
+
+/// A refusal that only fewer calls and some time clear.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Throttle {
+    /// The provider's wait, when it gave one.
+    pub retry_after_ms: Option<u64>,
+    /// Its servers have too much to do, whoever asks: nothing the account
+    /// has used up.
+    pub overloaded: bool,
+}
+
+impl Throttle {
+    /// Why a run pauses when it does not lift.
+    pub(crate) fn pause_reason(self) -> PauseReason {
+        if self.overloaded {
+            PauseReason::Unreachable
+        } else {
+            PauseReason::RateLimit
+        }
+    }
 }
 
 /// Statuses meaning "retry later", never "your request was wrong".
@@ -68,8 +88,7 @@ pub fn classify(message: &AssistantMessage) -> CallError {
     if model::fallback::is_unconnected(message) {
         return CallError::Transport {
             message: text,
-            rate_limited: false,
-            retry_after_ms: None,
+            throttled: None,
             reached: false,
         };
     }
@@ -78,13 +97,8 @@ pub fn classify(message: &AssistantMessage) -> CallError {
     let id = message.error_id.unwrap_or(0);
     // The one call that tried was refused: the run ends on it.
     if model::probe::is_closed(message) {
-        let throttled = matches!(limits::limit(status, id, &text), Some(Limit::Throttled(_)));
         return CallError::Quota(Pause {
-            reason: if throttled {
-                PauseReason::RateLimit
-            } else {
-                PauseReason::Unreachable
-            },
+            reason: limits::pause_reason(status, id, &text),
             resume_at_ms: None,
             detail: String::new(),
         });
@@ -103,11 +117,10 @@ pub fn classify(message: &AssistantMessage) -> CallError {
         Some(Limit::Credit) => return out(PauseReason::Credit, None),
         // Without a time from the provider there is none to show.
         Some(Limit::Window(reopens_ms)) => return out(PauseReason::Quota, reopens_ms),
-        Some(Limit::Throttled(retry_after_ms)) => {
+        Some(Limit::Throttled(throttle)) => {
             return CallError::Transport {
                 message: text,
-                rate_limited: true,
-                retry_after_ms,
+                throttled: Some(throttle),
                 reached: true,
             };
         }
@@ -121,9 +134,8 @@ pub fn classify(message: &AssistantMessage) -> CallError {
         && (retry::is(id, Flag::TRANSIENT) || retry::is(id, Flag::TIMEOUT));
     if transient || status.is_some_and(|s| TRANSPORT_STATUS.contains(&s)) {
         return CallError::Transport {
-            retry_after_ms: retry::extract_retry_hint(None, Some(&text), None),
             message: text,
-            rate_limited: false,
+            throttled: None,
             reached: status.is_some(),
         };
     }
@@ -329,7 +341,7 @@ fn unsent(error: &CallError, admission_closed: bool) -> bool {
         CallError::Quota(_) => true,
         CallError::Aborted
         | CallError::Transport {
-            rate_limited: true, ..
+            throttled: Some(_), ..
         } => admission_closed,
         _ => false,
     }
@@ -343,7 +355,7 @@ pub type Check<'a> = &'a (dyn Fn(&str, &IndexMap<String, String>) -> Verdict + S
 /// for its next try.
 pub trait Pace: Send + Sync {
     /// `false` when the run ends first: the refusal stands.
-    fn readmit(&self, retry_after_ms: Option<u64>) -> BoxFuture<'_, bool>;
+    fn readmit(&self, throttle: Throttle) -> BoxFuture<'_, bool>;
 }
 
 /// Told of the answers, by their number, that a call's repair leaves alone.
@@ -386,12 +398,11 @@ impl Translator<'_> {
             let error = classify(&message);
             // The same call again, so what its batch already has stands.
             if let CallError::Transport {
-                rate_limited: true,
-                retry_after_ms,
+                throttled: Some(throttle),
                 ..
             } = &error
                 && let Some(pace) = self.pace
-                && pace.readmit(*retry_after_ms).await
+                && pace.readmit(*throttle).await
             {
                 continue;
             }
@@ -581,7 +592,7 @@ fn unanswered() -> Vec<String> {
 mod tests {
     use moru_llm::{AssistantMessage, Protocol, StopReason};
 
-    use super::{CallError, classify};
+    use super::{CallError, Throttle, classify};
     use crate::job::{PauseReason, now_ms};
 
     fn error(status: Option<u16>, text: &str) -> AssistantMessage {
@@ -623,8 +634,10 @@ mod tests {
         assert!(matches!(
             classify(&error(Some(429), &format!("{limit} Try again in ~3 min."))),
             CallError::Transport {
-                rate_limited: true,
-                retry_after_ms: Some(180_000),
+                throttled: Some(Throttle {
+                    retry_after_ms: Some(180_000),
+                    overloaded: false,
+                }),
                 ..
             }
         ));
@@ -635,14 +648,14 @@ mod tests {
         assert!(matches!(
             classify(&error(Some(429), "Too Many Requests")),
             CallError::Transport {
-                rate_limited: true,
+                throttled: Some(_),
                 ..
             }
         ));
         assert!(matches!(
             classify(&error(Some(503), "server busy, please try again.")),
             CallError::Transport {
-                rate_limited: false,
+                throttled: None,
                 ..
             }
         ));
@@ -666,8 +679,7 @@ mod tests {
             classify(&unsent),
             CallError::Transport {
                 message: "Save an API key for anthropic in Settings first.".into(),
-                rate_limited: false,
-                retry_after_ms: None,
+                throttled: None,
                 reached: false,
             }
         );

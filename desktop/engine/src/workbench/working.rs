@@ -206,6 +206,11 @@ impl Engine {
         })
     }
 
+    /// Whether there is no network for what a job asks of its AI. One on this computer needs none.
+    pub(super) fn is_cut_off(&self, job: &Job) -> bool {
+        self.is_offline() && !say::LOCAL.contains(&say::provider(&job.crew.translate))
+    }
+
     /// A job among all of them.
     pub(super) fn listed(&self, job: &Job) -> data::Job {
         let heard = self.translating.heard.get(&job.id);
@@ -221,7 +226,10 @@ impl Engine {
         let hold = after.and_then(|after| after.place.hold.or(after.share.hold));
         let (need, waits, until) = match &job.now {
             Now::Needs { what, .. } => (Some(say::need(*what).0), None, None),
-            Now::Waiting { why, at_ms, .. } => (None, Some(say::waits(*why)), Some(at(*at_ms))),
+            Now::Waiting { why, at_ms, .. } => {
+                let waits = say::waits(*why, self.is_cut_off(job));
+                (None, Some(waits), Some(at(*at_ms)))
+            }
             _ => (None, None, None),
         };
         let is_running = status == Status::Running;
@@ -320,7 +328,7 @@ impl Engine {
                     sure,
                     error,
                 } => Some(Waiting {
-                    why: say::waits(*why),
+                    why: say::waits(*why, self.is_cut_off(job)),
                     until: at(*at_ms),
                     sure: *sure,
                     detail: error.clone().unwrap_or_default().into(),
@@ -329,7 +337,9 @@ impl Engine {
             },
             paused_by_limit: matches!(
                 &job.now,
-                Now::Paused { why: Some(why) } if *why != PauseReason::User
+                Now::Paused {
+                    why: Some(PauseReason::Quota | PauseReason::RateLimit)
+                }
             ),
             need: match &job.now {
                 Now::Needs { what, error } => {

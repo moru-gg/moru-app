@@ -88,8 +88,8 @@ impl Engine {
                     engine.find_folders(cx);
                     engine.look_around(cx);
                 }
-                // Whose name a translation is shared under stands where that is asked.
-                Changed::Accounts => engine.show_translating(cx),
+                // Where a translation is shared stands under whose name, and where one waits whether it is for the network.
+                Changed::Accounts | Changed::Network => engine.show_translating(cx),
                 _ => {}
             }
         })
@@ -109,8 +109,13 @@ impl Engine {
         translating.settings = state.settings;
         translating.jobs = state.jobs;
         translating.bench = Some(bench.clone());
+        let mut jobs = translating.jobs.iter();
+        let is_cut_off = jobs.any(|job| job.now.waits_for_network());
         if translating.jobs.iter().any(super::working::is_lasting) {
             self.show_lasting(cx);
+        }
+        if is_cut_off {
+            self.miss_network(cx);
         }
         self.hear_jobs(bench, cx);
         self.settle_all(cx);

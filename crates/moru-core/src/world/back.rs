@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::applied::{Originals, region_of};
 use super::copy::{self, Changes, PackFiles};
-use super::plan::{self, LaneRows};
+use super::plan::{self, Faces, LaneRows};
 use super::save::disk::{self, Access, Folder, MapSource};
 use super::save::{Save, unread};
 use super::{all_rows, sentence};
@@ -24,6 +24,10 @@ struct Line {
     key: String,
     source: String,
     text: String,
+    /// All the lines of the sign it was on, as they were there: a translation
+    /// is broken anew and has no white space around them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    face: Option<String>,
 }
 
 /// A text as it is found again, however its pieces and lines were put
@@ -38,7 +42,7 @@ fn words(text: &str) -> String {
 
 impl Said {
     /// Files that keep an earlier translation still say what that did.
-    pub fn add(&mut self, files: &[FileOutput]) {
+    pub fn add(&mut self, files: &[FileOutput], faces: &Faces) {
         fn translation<'f>(
             file: &'f FileOutput,
             (key, source): (&String, &String),
@@ -58,10 +62,12 @@ impl Said {
                 // One that was in the other language before stays in it.
                 let text = translation(file, (key, source))
                     .or_else(|| said.contains(&words(source)).then_some(source))?;
+                let face = faces.get(&(file.source_path.as_str(), key.as_str()));
                 let line = Line {
                     key: key.clone(),
                     source: source.clone(),
                     text: text.clone(),
+                    face: face.cloned(),
                 };
                 (!known.contains(&line)).then_some(line)
             });
@@ -73,11 +79,9 @@ impl Said {
     fn back(&self, lanes: &[LaneRows]) -> Vec<FileOutput> {
         // A text of several places is in the list of the first one. Once that
         // place is gone, or isn't translated, it is in the next one's.
-        let mut anywhere: HashMap<String, &Line> = HashMap::new();
+        let mut anywhere: HashMap<String, Vec<&Line>> = HashMap::new();
         for line in self.0.values().flatten() {
-            if line.source != line.text {
-                anywhere.insert(words(&line.text), line);
-            }
+            anywhere.entry(words(&line.text)).or_default().push(line);
         }
         let back = |lane: &LaneRows| {
             let mut said: HashMap<String, Vec<&Line>> = HashMap::new();
@@ -86,16 +90,20 @@ impl Said {
             }
             let rows = lane.rows.iter().filter_map(|(key, text)| {
                 let words = words(text);
-                let line = match said.get(&words) {
-                    // Two texts can have one translation: the place tells them
-                    // apart, and what a player took along has none.
-                    Some(lines) => {
-                        let own = lines.iter().rfind(|line| line.key == *key);
-                        own.or_else(|| lines.iter().rfind(|line| line.source != line.text))
-                    }
-                    None => anywhere.get(&words),
-                };
-                Some((key.clone(), line?.source_of(text)))
+                // Two texts can have one translation: the place tells them
+                // apart, or else the white space in it. What a player took
+                // along has no place.
+                let here = said.get(&words);
+                let own = here.and_then(|lines| lines.iter().rfind(|line| line.key == *key));
+                let line = own.or_else(|| {
+                    let lines = here.or_else(|| anywhere.get(&words))?;
+                    let others = || lines.iter().rev().filter(|line| line.source != line.text);
+                    let seen = sentence::visible(text);
+                    let same = others().find(|line| sentence::visible(&line.text) == seen);
+                    same.or_else(|| others().next())
+                })?;
+                let face = line.face.clone().filter(|_| here.is_some());
+                Some((key.clone(), face.unwrap_or_else(|| line.source_of(text))))
             });
             FileOutput {
                 source_path: lane.path.clone(),

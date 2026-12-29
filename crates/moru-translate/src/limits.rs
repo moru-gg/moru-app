@@ -8,7 +8,8 @@ use std::sync::LazyLock;
 use moru_llm::retry::{self, Flag};
 use regex::Regex;
 
-use crate::job::now_ms;
+use crate::job::{PauseReason, now_ms};
+use crate::translator::Throttle;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Limit {
@@ -17,8 +18,8 @@ pub(crate) enum Limit {
     /// A plan's, a day's or a month's allowance is used up. It reopens by
     /// itself, after this many ms when the provider says.
     Window(Option<u64>),
-    /// Too much at once, with the provider's wait in ms when it names one.
-    Throttled(Option<u64>),
+    /// Too much at once.
+    Throttled(Throttle),
 }
 
 /// No per-minute limit asks for a wait this long.
@@ -63,10 +64,10 @@ static ACCOUNT_WINDOW: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 static THROTTLED: LazyLock<Regex> = LazyLock::new(|| {
-    pattern(
-        r"(?i)\brate[ _-]?limit|\btoo many requests\b|\bresource[_ ]exhausted\b|\boverloaded|\bquota\b",
-    )
+    pattern(r"(?i)\brate[ _-]?limit|\btoo many requests\b|\bresource[_ ]exhausted\b|\bquota\b")
 });
+
+static OVERLOADED: LazyLock<Regex> = LazyLock::new(|| pattern(r"(?i)\boverloaded"));
 
 /// A provider declining what this request says: a moderation flag, a
 /// content filter or a refusal. The next batch may go through on the same
@@ -120,7 +121,7 @@ pub(crate) fn limit(status: Option<u16>, id: u32, text: &str) -> Option<Limit> {
     if retry::is_dashscope_token_limit_text(text)
         || (matches!(status, None | Some(402 | 429)) && text.contains("in-flight requests"))
     {
-        return Some(throttled(wait));
+        return Some(throttled(wait, false));
     }
     if status.is_some_and(|status| REQUEST_STATUS.contains(&status)) {
         return if ACCOUNT_WINDOW.is_match(text) {
@@ -153,8 +154,8 @@ pub(crate) fn limit(status: Option<u16>, id: u32, text: &str) -> Option<Limit> {
         {
             // A window about to reopen is worth waiting out.
             return Some(match wait {
-                Some(wait) if wait < LONG_WAIT_MS => Limit::Throttled(Some(wait)),
-                wait => Limit::Window(wait),
+                Some(_) => throttled(wait, false),
+                None => Limit::Window(None),
             });
         }
         // Looser wording about money: a free day's limit offers credits too.
@@ -162,17 +163,31 @@ pub(crate) fn limit(status: Option<u16>, id: u32, text: &str) -> Option<Limit> {
             return Some(Limit::Credit);
         }
     }
-    (matches!(status, Some(429 | 529))
+    let overloaded = status == Some(529) || OVERLOADED.is_match(text);
+    (overloaded
+        || status == Some(429)
         || THROTTLED.is_match(text)
         || retry::is(id, Flag::USAGE_LIMIT))
-    .then(|| throttled(wait))
+    .then(|| throttled(wait, overloaded))
 }
 
 /// A wait longer than any minute's limit is a window's.
-fn throttled(wait: Option<u64>) -> Limit {
+fn throttled(wait: Option<u64>, overloaded: bool) -> Limit {
     match wait {
         Some(wait) if wait >= LONG_WAIT_MS => Limit::Window(Some(wait)),
-        wait => Limit::Throttled(wait),
+        retry_after_ms => Limit::Throttled(Throttle {
+            retry_after_ms,
+            overloaded,
+        }),
+    }
+}
+
+/// Why a run pauses when a call is refused like this and no other gets
+/// through.
+pub(crate) fn pause_reason(status: Option<u16>, id: u32, text: &str) -> PauseReason {
+    match limit(status, id, text) {
+        Some(Limit::Throttled(throttle)) => throttle.pause_reason(),
+        _ => PauseReason::Unreachable,
     }
 }
 
