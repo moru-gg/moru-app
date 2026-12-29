@@ -4,7 +4,7 @@ use gpui::{App, SharedString};
 use moru_frame::{Both, Folder, Word, is_korean};
 use moru_launcher::{AccountError, Error, Unfit};
 
-use crate::{Waits, play::NoStart};
+use crate::{Waits, accounts::refused, play::NoStart};
 
 pub const WITHOUT_MANGCHI: Word = Word(
     "망치 모드를 넣지 못해 번역이 안 보일 수 있어요",
@@ -21,8 +21,6 @@ pub const TAKEN_OUT_AT_ONCE: Word = Word(
     "Reverted in the game right away",
 );
 pub const TAKEN_OUT: Word = Word("번역을 되돌렸어요", "Translation undone");
-pub const OFFICIAL_IS_OPEN: Word = Word("공식 런처를 열었어요", "The official launcher is open");
-pub const OFFICIAL: &str = "Minecraft Launcher";
 pub const SHORTCUT: Word = Word(
     "바탕화면에 바로가기를 만들었어요",
     "We added a shortcut to your desktop",
@@ -64,17 +62,9 @@ pub const NO_OFFICIAL: Word = Word(
     "공식 런처를 찾지 못했어요",
     "We couldn’t find the official launcher",
 );
-const SIGN_IN: Word = Word(
-    "먼저 Microsoft 계정으로 로그인해 주세요",
-    "Sign in with Microsoft first",
-);
-const NOT_WITH_THIS: Word = Word(
-    "이 계정으로는 게임을 켜지 못했어요",
-    "We couldn’t start the game with this account",
-);
-const NOT_OWNED: Word = Word(
-    "이 계정에서 마인크래프트를 산 기록을 찾지 못했어요",
-    "We couldn’t find Minecraft on this account",
+const SIGN_IN_AGAIN: Word = Word(
+    "Microsoft 계정에 다시 로그인해 주세요",
+    "Sign in to your Microsoft account again",
 );
 const OFFLINE: Word = Word("인터넷에 연결되지 않았어요", "You’re offline");
 const COMING: Word = Word("아직 파일을 받고 있어요", "Files are still downloading");
@@ -243,16 +233,17 @@ pub fn no_start(why: &NoStart, cx: &App) -> SharedString {
     match why {
         NoStart::Error(why) => error(why, cx),
         NoStart::NoOfficial => NO_OFFICIAL.say(cx),
-        NoStart::Account(why) => match why {
-            AccountError::NotOwned => NOT_OWNED.say(cx),
-            AccountError::Offline => OFFLINE.say(cx),
-            AccountError::NoAccount | AccountError::SignInAgain => SIGN_IN.say(cx),
-            why => {
-                log::warn!("this account doesn't play: {why:?}");
-                NOT_WITH_THIS.say(cx)
-            }
-        },
+        NoStart::Account(why) => no_player(why).0.say(cx),
     }
+}
+
+/// Why an account can't play, and what can be done about it where that isn't said already.
+pub fn no_player(why: &AccountError) -> (Word, Option<Word>) {
+    if matches!(why, AccountError::NoAccount | AccountError::SignInAgain) {
+        return (SIGN_IN_AGAIN, None);
+    }
+    let (what, then) = moru_accounts::refusal(refused(why).0);
+    (what, Some(then))
 }
 
 /// 「AnvilWalker 계정으로 로그인했어요」
@@ -260,6 +251,15 @@ pub fn signed_in(name: &str, cx: &App) -> SharedString {
     both(
         format!("{name} 계정으로 로그인했어요"),
         format!("You’re signed in as {name}"),
+    )
+    .say(cx)
+}
+
+/// 「AnvilWalker 계정에서 로그아웃했어요」
+pub fn signed_out(name: &str, cx: &App) -> SharedString {
+    both(
+        format!("{name} 계정에서 로그아웃했어요"),
+        format!("Signed out of {name}"),
     )
     .say(cx)
 }

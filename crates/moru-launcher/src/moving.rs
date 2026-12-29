@@ -193,6 +193,7 @@ impl Launcher {
             sites: inner.sites.clone(),
             scans: inner.scans.as_ref().map(there),
             defaults: RwLock::new(self.defaults()),
+            secrets: inner.secrets.clone(),
             building: tokio::sync::Mutex::new(()),
             root,
         }))

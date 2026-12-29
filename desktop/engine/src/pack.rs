@@ -285,6 +285,7 @@ fn nobody(id: &str) -> Pack {
         own: true,
         game: Game::Off,
         place: None,
+        offers_sign_in: false,
         played_for: None,
         last_played: None,
         reading: Reading {
@@ -410,6 +411,7 @@ fn show(engine: &Engine, pack: &crate::Pack, page: Option<&Page>, cx: &App) -> P
         last_played: pack.played.max(page.places.last()).map(places::ago),
         game: page.game(engine, pack),
         place: pack.place.clone(),
+        offers_sign_in: engine.players().is_empty(),
         reading: Reading {
             contents: page.contents.each_ref().map(|contents| contents.state),
             newer: match page.contents[Kind::Mods as usize].knows_newer {
@@ -559,6 +561,8 @@ impl Engine {
             Act::StopGame => self.stop(id),
             Act::FixAndPlay => self.mend(id, cx),
             Act::GetLauncher => Self::open_official_page(cx),
+            Act::PlayOfficially => self.play_there(id, cx),
+            Act::SignIn => self.sign_in_for(id, cx),
             Act::OpenPage(page) => cx.open_url(&page),
             Act::OpenFolder(folder) => self.open_folder(id, folder, cx),
             Act::Duplicate => self.duplicate(id, cx),

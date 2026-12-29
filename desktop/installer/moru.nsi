@@ -106,6 +106,7 @@ Var WasHere
 !macroend
 !insertmacro SAY Trying "이 컴퓨터에서 켜지는지 확인하는 중" "Checking that it runs on this computer" "このパソコンで動くか確認しています" "正在确认能否在此电脑上运行"
 !insertmacro SAY Closing "켜져 있는 ${SHOWN}가 닫히기를 기다리는 중" "Waiting for ${SHOWN} to close" "${SHOWN} が終了するのを待っています" "正在等待 ${SHOWN} 关闭"
+!insertmacro SAY Held "다른 프로그램이 파일을 다 볼 때까지 기다리는 중" "Waiting for another program to finish with the file" "ほかのプログラムがファイルを使い終わるのを待っています" "正在等待其他程序用完文件"
 !insertmacro SAY IsOpen "${SHOWN}가 켜져 있어요. 닫고 계속할까요?" "${SHOWN} is open. Close it and go on?" "${SHOWN} が起動しています。終了して続けますか？" "${SHOWN} 正在运行。要关闭并继续吗？"
 !insertmacro SAY DoesNotRun "이 컴퓨터에서는 moru ${VERSION}이 켜지지 않아요. 지금 있는 것은 그대로예요." "moru ${VERSION} doesn't run on this computer. What was here is as it was." "このパソコンでは moru ${VERSION} が動きません。今のものはそのままです。" "moru ${VERSION} 无法在此电脑上运行。原有版本未作改动。"
 !insertmacro SAY StaysOpen "${SHOWN}가 닫히지 않아 설치하지 못했어요. 지금 있는 것은 그대로예요." "${SHOWN} didn't close, so nothing was installed. What was here is as it was." "${SHOWN} が終了しないためインストールできませんでした。今のものはそのままです。" "${SHOWN} 未能关闭，因此没有安装。原有版本未作改动。"
@@ -143,16 +144,34 @@ Function OnlyTheFirstTime
   ${EndIf}
 FunctionEnd
 
-; Leaves everything as it was, and says why ($R9).
+; What helps to find a cause later ($R8) goes into the log of the version that is there: moru 3 has it beside the program,
+; moru 2 beside its settings.
+Function Note
+  StrCpy $R3 "$INSTDIR\${FILE}.log"
+  ${IfNot} ${FileExists} "$R3"
+    StrCpy $R3 "$LOCALAPPDATA\${APP}\logs\moru.log"
+  ${EndIf}
+  ${If} ${FileExists} "$R3"
+    FileOpen $R2 "$R3" a
+    FileSeek $R2 0 END
+    FileWrite $R2 "installer of moru ${VERSION}: $R8$\r$\n"
+    FileClose $R2
+  ${EndIf}
+FunctionEnd
+
+; Leaves everything as it was, and says why: $R9 to people, $R8 to the log.
 Function Stay
   SetOutPath "$TEMP"
   RMDir /r "$INSTDIR\next"
   RMDir "$INSTDIR"
+  StrCpy $R8 "it stays away, $R8"
+  Call Note
   ${If} $WasHere = 1
   ${AndIf} $Starts = 1
     Exec '"$INSTDIR\${EXE}" $Arguments'
   ${EndIf}
-  MessageBox MB_OK|MB_ICONINFORMATION "$R9" /SD IDOK
+  ; The version that was here has just been started, and its window would come over this one.
+  MessageBox MB_OK|MB_ICONINFORMATION|MB_TOPMOST "$R9" /SD IDOK
   SetErrorLevel 2
   Quit
 FunctionEnd
@@ -194,11 +213,6 @@ FunctionEnd
 !macroend
 !insertmacro CLOSE ""
 !insertmacro CLOSE "un."
-
-; Puts a file that lies in `next` in the place of the one that is there. $R0 is 0 when that can't be done.
-!macro PUT FILE
-  System::Call 'kernel32::MoveFileExW(w "$INSTDIR\next\${FILE}", w "$INSTDIR\${FILE}", i 9) i .R0'
-!macroend
 
 ; The next two are after `utils.nsh` of tauri-bundler, which made the installer of moru 2.
 
@@ -270,6 +284,26 @@ FunctionEnd
   SetDetailsPrint listonly
 !macroend
 
+; Puts a file that lies in `next` in the place of the one that is there. A virus scanner that looks into one of them is waited
+; for, half a minute at most. $R0 is 0 when it can't be done. $R2 says how often it failed, and $R5 is Windows' number for why.
+!macro PUT FILE
+  StrCpy $R2 0
+  ${Do}
+    System::Call 'kernel32::MoveFileExW(w "$INSTDIR\next\${FILE}", w "$INSTDIR\${FILE}", i 9) i .R0 ?e'
+    Pop $R1
+    ${If} $R0 != 0
+    ${OrIf} $R2 = 120
+      ${ExitDo}
+    ${EndIf}
+    StrCpy $R5 $R1
+    ${If} $R2 = 8
+      !insertmacro TELL "$(Held)"
+    ${EndIf}
+    IntOp $R2 $R2 + 1
+    Sleep 250
+  ${Loop}
+!macroend
+
 Section
   ; moru opens when it is done.
   SetAutoClose true
@@ -280,6 +314,7 @@ Section
   ${GetRoot} "$INSTDIR" $R1
   ${DriveSpace} "$R1\" "/D=F /S=M" $R2
   ${If} $R2 < ${MEGABYTES}
+    StrCpy $R8 "$R1 has only $R2 MB"
     StrCpy $R9 "$(NoRoom)"
     Call Stay
   ${EndIf}
@@ -293,20 +328,40 @@ Section
   ; wait for somebody. nsExec starts programs hidden, and in a hidden window nothing is ever drawn.
   !insertmacro TELL "$(Trying)"
   System::Call 'kernel32::SetErrorMode(i 0x8003) i .R1'
-  ClearErrors
-  ExecWait '"$INSTDIR\next\${EXE}" --check' $R0
-  ${If} ${Errors}
-    StrCpy $R0 1
-  ${EndIf}
+  ; A virus scanner may hold the first start of a program it has never seen, so there is a second try. Not after 4, when no
+  ; window came in all the time there is (app/src/arrival.rs).
+  StrCpy $R4 0
+  ${Do}
+    ClearErrors
+    ExecWait '"$INSTDIR\next\${EXE}" --check' $R0
+    ${If} ${Errors}
+      StrCpy $R0 1
+    ${EndIf}
+    ${If} $R0 = 0
+    ${OrIf} $R0 = 4
+    ${OrIf} $R4 != 0
+      ${ExitDo}
+    ${EndIf}
+    StrCpy $R4 $R0
+    Sleep 2000
+  ${Loop}
   System::Call 'kernel32::SetErrorMode(i R1)'
   ${If} $R0 != 0
+    StrCpy $R8 "its trial ended with $R0"
+    ${If} $R4 != 0
+      StrCpy $R8 "$R8, the first one with $R4"
+    ${EndIf}
     StrCpy $R9 "$(DoesNotRun)"
     Call Stay
+  ${ElseIf} $R4 != 0
+    StrCpy $R8 "its first trial ended with $R4, the second one went well"
+    Call Note
   ${EndIf}
 
   !insertmacro TELL "$(Closing)"
   Call Close
   ${If} $R0 = 0
+    StrCpy $R8 "${EXE} stays open"
     StrCpy $R9 "$(StaysOpen)"
     Call Stay
   ${EndIf}
@@ -325,8 +380,12 @@ Section
   !insertmacro PUT "${EXE}"
   ${If} $R0 = 0
     RMDir /r "$INSTDIR\before"
+    StrCpy $R8 "${EXE} can't be replaced, error $R5"
     StrCpy $R9 "$(CannotReplace)"
     Call Stay
+  ${ElseIf} $R2 != 0
+    StrCpy $R8 "${EXE} was replaced after $R2 times in vain, error $R5"
+    Call Note
   ${EndIf}
   !insertmacro PUT "uninstall.exe"
   SetOutPath "$INSTDIR"
@@ -395,6 +454,11 @@ Section "un.${SHOWN}"
   ${If} $R0 = 0
     Abort "$(StaysOpen)"
   ${EndIf}
+  ; Nobody stays signed in to Microsoft here. A moru 2 that has come back doesn't know what is meant and opens, so it is ended
+  ; after five seconds.
+  nsExec::Exec /TIMEOUT=5000 '"$INSTDIR\${EXE}" --sign-out'
+  Pop $R2
+  Call un.Close
   Delete "$INSTDIR\${EXE}"
   Delete "$INSTDIR\${FILE}.fell.exe"
   Delete "$INSTDIR\${FILE}.log"

@@ -43,6 +43,16 @@ pub(crate) struct Sites {
     pub curseforge: String,
     /// Translations, laid out for the mod that shows them.
     pub words: String,
+    pub sign_in: SignInSites,
+}
+
+/// Whom somebody who signs in is asked by, one after the other.
+#[derive(Clone, Debug)]
+pub(crate) struct SignInSites {
+    pub microsoft: String,
+    pub xbox: String,
+    pub xsts: String,
+    pub minecraft: String,
 }
 
 impl Default for Sites {
@@ -79,6 +89,12 @@ impl Default for Sites {
             ftb: site("https://api.feed-the-beast.com/v1/modpacks"),
             curseforge: site("https://api.curseforge.com/v1"),
             words: site("https://files.moru.gg/mod/1"),
+            sign_in: SignInSites {
+                microsoft: site("https://login.microsoftonline.com/consumers/oauth2/v2.0"),
+                xbox: site("https://user.auth.xboxlive.com/user/authenticate"),
+                xsts: site("https://xsts.auth.xboxlive.com/xsts/authorize"),
+                minecraft: site("https://api.minecraftservices.com"),
+            },
         }
     }
 }
@@ -106,6 +122,12 @@ impl Sites {
             ftb: site("ftb"),
             curseforge: site("curseforge"),
             words: site("words"),
+            sign_in: SignInSites {
+                microsoft: site("microsoft"),
+                xbox: site("xbox"),
+                xsts: site("xsts"),
+                minecraft: site("minecraft"),
+            },
         }
     }
 }

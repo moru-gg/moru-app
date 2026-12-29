@@ -248,6 +248,59 @@ fn what_was_played_since_is_told_and_goes_only_when_the_person_says_so() {
     }
 }
 
+/// Such a file was never without what was played in it, so an older one of it
+/// is nobody's.
+#[test]
+fn what_a_player_did_after_moru_looked_at_the_world_stays() {
+    let carrying = |key: &str| {
+        format!(
+            r#"{{Inventory:[{{Slot:3b,id:"minecraft:tripwire_hook",Count:1b,tag:{{display:{{Name:'{{"text":"{key}"}}'}}}}}}],foodLevel:7}}"#
+        )
+    };
+    let nothing = "{Inventory:[],foodLevel:7}".to_owned();
+    for (now, expected) in [
+        (carrying(&loud("Golden Key")), carrying("Golden Key")),
+        (nothing.clone(), nothing),
+    ] {
+        let world = castle();
+        put_in(&world, |_, text| Some(loud(text))).unwrap();
+        play(&world, &loud("Golden Key"));
+        rows_before(&world);
+        world.data(PLAYER, &now);
+        assert_eq!(undo(&world, IfChanged::Lose), UNDONE);
+        let left = gunzipped(&world.root.join(PLAYER));
+        world.data(PLAYER, &expected);
+        assert!(left == gunzipped(&world.root.join(PLAYER)), "{expected}");
+    }
+}
+
+/// The game may be writing a file while moru reads it.
+#[cfg(unix)]
+#[test]
+fn what_moru_read_of_an_open_world_is_read_again_before_it_goes_back() {
+    let never_translated = castle();
+    play(&never_translated, "Golden Key");
+    let world = castle();
+    put_in(&world, |_, text| Some(loud(text))).unwrap();
+    play(&world, &loud("Golden Key"));
+    let game = Game::opens(&world);
+    rows_before(&world);
+    assert_eq!(undo(&world, IfChanged::Keep), MapUndo::Open);
+    game.closes();
+    // It got half of each.
+    let receipt = receipt(&world);
+    let files = receipt["parts"][0]["files"].as_array().unwrap().iter();
+    let read: Vec<&str> = files
+        .filter_map(|file| file["base"]["file"].as_str())
+        .collect();
+    assert_eq!(read.len(), 3);
+    for name in read {
+        std::fs::write(job(&world).join("applied/files").join(name), "half").unwrap();
+    }
+    assert_eq!(undo(&world, IfChanged::Keep), MapUndo::Undone { kept: 3 });
+    assert_eq!(played_in(&world.root), played_in(&never_translated.root));
+}
+
 #[test]
 fn a_played_world_is_translated_again_from_its_own_language() {
     let never_translated = castle();
@@ -422,10 +475,8 @@ fn a_chunk_is_there_for_as_long_as_its_region_needs_it() {
     let world = castle();
     put_in(&world, |_, text| Some(loud(text))).unwrap();
     let loose = outgrown(&world);
-    // The region doesn't go back: a folder takes no file's place.
-    let backup = backup_of(&world, TERRAIN);
-    std::fs::remove_file(&backup).unwrap();
-    std::fs::create_dir(&backup).unwrap();
+    // The region can't go back: what it was is gone.
+    std::fs::remove_file(backup_of(&world, TERRAIN)).unwrap();
     let undone = Originals::of(&job(&world)).undo(IfChanged::Ask);
     let error = undone.unwrap_err();
     assert!(error.starts_with("world-destination: "), "{error}");

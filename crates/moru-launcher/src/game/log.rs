@@ -7,11 +7,12 @@ use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
+use super::token::hide;
+
 const EVENT: &str = "<log4j:Event";
 const EVENT_END: &str = "</log4j:Event>";
 /// An event that grows beyond this is a game gone wrong, and shown as it is.
 const LONGEST: usize = 1024 * 1024;
-const HIDDEN: &str = "…";
 /// As much of the end of a log is read for its last lines.
 const END: u64 = 64 * 1024;
 
@@ -290,26 +291,6 @@ fn clock(time: &str) -> Option<At> {
     Some(At::Clock(number()?, number()?, number()?))
 }
 
-/// Old versions write down the token they sign in with, and people post
-/// their logs.
-fn hide(text: String) -> String {
-    let mut text = text;
-    for (before, end) in [
-        ("token:", [':', ')']),
-        ("--accessToken ", [' ', '\n']),
-        ("--accessToken, ", [',', ']']),
-    ] {
-        let mut from = 0;
-        while let Some(at) = text[from..].find(before) {
-            let start = from + at + before.len();
-            let length = text[start..].find(end).unwrap_or(text.len() - start);
-            text.replace_range(start..start + length, HIDDEN);
-            from = start + HIDDEN.len();
-        }
-    }
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -380,19 +361,6 @@ mod tests {
             ]
         );
         assert_eq!(lines[1].thread, "Render thread");
-    }
-
-    #[test]
-    fn a_token_is_never_shown() {
-        let lines = read(&[
-            "[12:00:00] [Client thread/INFO]: (Session ID is token:eyJhbGciOi.abc-_:0123456789abcdef)\n",
-            "[12:00:00] [main/INFO]: args [--uuid, 1, --accessToken, eyJhbGciOi, --clientId, ]\n",
-        ]);
-        assert_eq!(lines[0].text, "(Session ID is token:…:0123456789abcdef)");
-        assert_eq!(
-            lines[1].text,
-            "args [--uuid, 1, --accessToken, …, --clientId, ]"
-        );
     }
 
     #[test]

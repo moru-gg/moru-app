@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
+use moru_login::secret::{KeyringBackend, SecretBackend};
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 
@@ -46,6 +47,8 @@ pub struct Config {
     pub defaults: Defaults,
     /// What the person allows of his network.
     pub limits: Limits,
+    /// Where the accounts keep what nobody else may see: the system's keychain.
+    pub secrets: Arc<dyn SecretBackend>,
 }
 
 impl Config {
@@ -62,6 +65,7 @@ impl Config {
             sites: None,
             defaults: Defaults::default(),
             limits: Limits::default(),
+            secrets: Arc::new(KeyringBackend),
         }
     }
 }
@@ -77,6 +81,7 @@ pub(crate) struct Inner {
     pub sites: Sites,
     pub scans: Option<PathBuf>,
     pub defaults: RwLock<Arc<Defaults>>,
+    pub secrets: Arc<dyn SecretBackend>,
     /// Two packs may want the same loader, and its installer writes where
     /// both look.
     pub building: tokio::sync::Mutex<()>,
@@ -115,6 +120,7 @@ impl Launcher {
             sites,
             scans: config.scans,
             defaults: RwLock::new(Arc::new(config.defaults)),
+            secrets: config.secrets,
             building: tokio::sync::Mutex::new(()),
         })))
     }

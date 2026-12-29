@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    # What is to become a release is tried like main, before it gets there.
+    # 릴리스 준비 브랜치 포함
     branches: [main, "release/**"]
   pull_request:
 
@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain (rust-toolchain.toml)
+      - name: Install Rust toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Format
@@ -23,57 +23,56 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test
-      - name: Browser build
+      - name: Check WASM build
         run: |
           rustup target add wasm32-unknown-unknown
           cargo clippy -p moru-wasm --target wasm32-unknown-unknown -- -D warnings
-      - name: Golden check
+      - name: Compare with golden results
         run: cargo run -p moru-cli -- golden check
 
-  # Files and folders behave differently there, and most people run moru on it.
+  # Windows의 파일 시스템, 자격 증명 저장소, 앱 테스트
   windows:
     runs-on: windows-latest
     steps:
-      - name: Keep line endings as they are
+      - name: Disable line ending conversion
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - name: Install toolchain (rust-toolchain.toml)
+      - name: Install Rust toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             .
             app/src-tauri
-      # Whoever works on Linux wants to see everything that is wrong here at once.
-      - name: Test the engine
+      # 실패한 테스트를 모두 확인하기 위해 --no-fail-fast 사용
+      - name: Test engine
         run: cargo test --no-fail-fast
-      - name: Test the keychain of this computer
+      - name: Test credential store
         if: ${{ !cancelled() }}
         run: cargo test -p moru-login -- --ignored
-      - name: Test the desktop app
+      - name: Test app
         if: ${{ !cancelled() }}
         working-directory: app/src-tauri
         run: cargo test --no-fail-fast
 
-  # What only a Mac shows: that it links with Apple's own tools, and how the
-  # keychain, folders and shortcuts are there. Now and then GitHub finds no Mac
-  # for a quarter of an hour and gives up. `macs` says whether one found a fault.
+  # macOS의 링크, 키체인, 폴더, 바로 가기 테스트
+  # 러너를 배정받지 못해 취소되는 경우가 있어 테스트 실패 여부는 macs에서 확인
   macos:
     continue-on-error: true
     runs-on: macos-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain (rust-toolchain.toml)
+      - name: Install Rust toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
-      - name: Test the engine, the launcher and signing in
+      - name: Test engine, launcher and sign-in
         run: cargo test --no-fail-fast -p moru-core -p moru-launcher -p moru-login
-      - name: Test the keychain of this computer
+      - name: Test credential store
         if: ${{ !cancelled() }}
         run: cargo test -p moru-login -- --ignored
 
-  # moru 3 on the systems people have: it is built there, and draws a window.
+  # 모루 3 빌드, 창 표시 테스트
   desktop:
     strategy:
       fail-fast: false
@@ -88,17 +87,17 @@ jobs:
         working-directory: desktop
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain (rust-toolchain.toml)
+      - name: Install Rust toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: desktop
       - name: Build
         run: cargo build --locked -p moru-window
-      - name: Draw a window
+      - name: Check window
         run: target/debug/moru --check
-      # What people download is only made for a release, and that is late to learn that it can't be.
-      - name: Make the app for a Mac
+      # 배포용 파일을 만들 수 있는지 미리 확인
+      - name: Build macOS app
         if: runner.os == 'macOS'
         run: |
           installer/bundle.sh target/debug/moru 0.0.0 "$RUNNER_TEMP/moru"
@@ -108,7 +107,7 @@ jobs:
           scheme=$(plutil -extract CFBundleURLTypes.0.CFBundleURLSchemes.0 raw "$app/Contents/Info.plist")
           test "$scheme" = moru
           "$app/Contents/MacOS/moru2" --check
-      - name: Make the installer for Windows
+      - name: Build Windows installer
         if: runner.os == 'Windows'
         run: |
           choco install nsis --yes --no-progress
@@ -121,7 +120,7 @@ jobs:
     permissions:
       actions: read
     steps:
-      - name: Ask what became of the jobs on a Mac
+      - name: Check macOS job results
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

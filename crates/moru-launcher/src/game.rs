@@ -6,6 +6,7 @@ mod loading;
 pub(crate) mod log;
 pub(crate) mod memory;
 mod mend;
+mod token;
 pub(crate) mod trouble;
 
 use std::fs::{self, File};
@@ -56,6 +57,9 @@ const LISTEN: Duration = Duration::from_millis(500);
 const CLOSES: Duration = Duration::from_secs(2);
 /// How often a game somebody else started is asked whether it still is.
 const ASK: Duration = Duration::from_secs(1);
+/// After so long, in milliseconds, all of it stands in the logs what a game
+/// says of its start, also when nobody has seen its window.
+const LATE: u64 = if cfg!(test) { 1_000 } else { 180_000 };
 /// How much of a log is read in one go.
 const PIECE: usize = 256 * 1024;
 
@@ -360,6 +364,7 @@ impl Launcher {
             }
             // It ended while nobody looked, and its log was the last to know.
             let ended = note.log.metadata().and_then(|found| found.modified());
+            token::conceal(&note.log, &game, note.pid, note.started);
             let run = Run {
                 started: note.started,
                 ended: ended.map_or(note.started, millis).max(note.started),
@@ -514,6 +519,7 @@ impl Running {
         // Since when its loader goes no further.
         let mut stuck = None;
         let mut is_closing = false;
+        let mut is_late = false;
         let code = loop {
             tokio::time::sleep(LOOK).await;
             // Looked at before the log is read, so that nothing it said last
@@ -532,9 +538,17 @@ impl Running {
                     (!worker(move || process.is_alive()).await).then_some(None)
                 }
             };
+            let before = heard.milestones();
             follower = follower
                 .read(ended.is_some(), &mut |line| heard.line(line, hear))
                 .await?;
+            // By then it has said who plays, and it may run for days.
+            let was_late = std::mem::replace(&mut is_late, now() >= self.started + LATE);
+            if heard.milestones() != before || is_late != was_late {
+                let (log, game) = (self.log.clone(), self.game.clone());
+                let (pid, started) = (self.pid, self.started);
+                tokio::spawn(worker(move || token::conceal(&log, &game, pid, started)));
+            }
             if !heard.is_ready() && listened.elapsed() >= LISTEN {
                 listened = tokio::time::Instant::now();
                 let mut listen = |line: Line| heard.debug_line(&line, hear);
@@ -560,6 +574,7 @@ impl Running {
         let (started, home, pid) = (self.started, self.home, self.pid);
         let (game, memory_mb, log) = (self.game, self.memory_mb, self.log);
         worker(move || {
+            token::conceal(&log, &game, pid, started);
             let report = report(&game, pid, started);
             // Somebody ends a game that hangs, and wants to know why it did.
             let how = if was_stopped && !(has_hung && heard.serious().is_some()) {
@@ -632,7 +647,7 @@ fn code(status: ExitStatus) -> Option<i32> {
 
 /// What the game, or Java, wrote about its end since `started`.
 fn report(game: &Path, pid: u32, started: u64) -> Option<PathBuf> {
-    let java = game.join(format!("hs_err_pid{pid}.log"));
+    let java = game.join(token::java_report(pid));
     if java.is_file() {
         return Some(java);
     }
@@ -678,6 +693,11 @@ impl Heard {
 
     fn is_ready(&self) -> bool {
         self.ready.is_some()
+    }
+
+    /// Whether it has a window, and whether it is ready.
+    fn milestones(&self) -> (bool, bool) {
+        (self.window.is_some(), self.is_ready())
     }
 
     /// What stops the game, if it has said so.

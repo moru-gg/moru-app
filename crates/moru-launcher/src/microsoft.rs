@@ -6,19 +6,19 @@ mod steps;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use moru_login::callback::CallbackServer;
 use moru_login::pkce::{Pkce, hex_state};
-use moru_login::secret::{KeyringBackend, SecretBackend};
+use moru_login::secret::SecretBackend;
 use serde::{Deserialize, Serialize};
 
 use crate::account::{AccountError, Accounts, Later, Player};
 use crate::download::worker;
 use crate::{CancellationToken, Launcher, files, time};
-use steps::{Addresses, CLIENT, Kept, Tokens, Web};
+use steps::{CLIENT, Kept, Tokens, Web};
 
 /// In the folder that moru is told of, wherever the packs are.
 pub(crate) const ACCOUNTS: &str = "accounts.json";
@@ -69,7 +69,7 @@ pub struct Microsoft {
     web: Web,
     secrets: Arc<dyn SecretBackend>,
     file: PathBuf,
-    /// Who played last is first.
+    /// Who was picked last is first, and plays when nobody is named.
     all: Mutex<Vec<Account>>,
     /// Two starts at once need one new token between them.
     turn: tokio::sync::Mutex<()>,
@@ -79,7 +79,17 @@ pub struct Microsoft {
 impl Launcher {
     /// The accounts people signed in with here. One of these is enough.
     pub fn microsoft(&self) -> Microsoft {
-        Microsoft::new(self, Arc::new(KeyringBackend), Addresses::default())
+        let inner = &self.0;
+        let file = inner.first.join(ACCOUNTS);
+        Microsoft {
+            web: Web::new(inner.sites.sign_in.clone(), inner.downloads.clone()),
+            secrets: inner.secrets.clone(),
+            // Without it everybody signs in once more.
+            all: Mutex::new(files::read_json(&file).unwrap_or_default()),
+            file,
+            turn: tokio::sync::Mutex::new(()),
+            patience: PATIENCE,
+        }
     }
 }
 
@@ -88,21 +98,31 @@ fn entry(uuid: &str) -> String {
     format!("minecraft:{uuid}")
 }
 
-impl Microsoft {
-    fn new(launcher: &Launcher, secrets: Arc<dyn SecretBackend>, at: Addresses) -> Self {
-        let file = launcher.0.first.join(ACCOUNTS);
-        Self {
-            web: Web::new(at, launcher.0.downloads.http().clone()),
-            secrets,
-            // Without it everybody signs in once more.
-            all: Mutex::new(files::read_json(&file).unwrap_or_default()),
-            file,
-            turn: tokio::sync::Mutex::new(()),
-            patience: PATIENCE,
-        }
+/// Signs everybody out who plays from `root`, and opens nothing else: for
+/// whoever takes moru off this computer. Nobody would find the tokens later.
+pub fn sign_out_all(root: &Path, secrets: &dyn SecretBackend) -> Result<(), AccountError> {
+    let file = root.join(ACCOUNTS);
+    let mut all: Vec<Account> = files::read_json(&file).unwrap_or_default();
+    if all.is_empty() {
+        return Ok(());
     }
+    let mut stays = None;
+    all.retain(|account| match secrets.delete(&entry(&account.uuid)) {
+        Ok(()) => false,
+        Err(reason) => {
+            stays = Some(reason);
+            true
+        }
+    });
+    let written = files::write_json(&file, &all).map_err(|error| error.to_string());
+    match stays.map_or(written, Err) {
+        Ok(()) => Ok(()),
+        Err(reason) => Err(AccountError::Unkept { reason }),
+    }
+}
 
-    /// Who played last is first.
+impl Microsoft {
+    /// Who plays when nobody is named is first.
     pub fn accounts(&self) -> Vec<Account> {
         self.all().clone()
     }
@@ -141,14 +161,20 @@ impl Microsoft {
         };
         let (account, kept) = unless(cancel, work).await?;
         let _turn = self.turn.lock().await;
-        self.keep(&account.uuid, kept).await?;
-        let listed = self.change(|all| {
-            all.retain(|other| other.uuid != account.uuid);
-            all.insert(0, account.clone());
-        });
-        if let Err(error) = listed.await {
-            // Nobody would know of the token.
-            let _ = self.forget(&account.uuid).await;
+        let is_known = self.all().iter().any(|other| other.uuid == account.uuid);
+        let kept = async {
+            self.keep(&account.uuid, kept).await?;
+            let list = |all: &mut Vec<Account>| {
+                all.retain(|other| other.uuid != account.uuid);
+                all.insert(0, account.clone());
+            };
+            self.change(list).await
+        };
+        if let Err(error) = kept.await {
+            if !is_known {
+                // Nobody would know of the token.
+                let _ = self.forget(&account.uuid).await;
+            }
             return Err(error);
         }
         Ok(account)
@@ -190,11 +216,9 @@ impl Microsoft {
         let _turn = self.turn.lock().await;
         let account = {
             let all = self.all();
-            let found = match wanted {
-                Some(uuid) => all.iter().find(|account| account.uuid == uuid),
-                None => all.first(),
-            };
-            found.cloned()
+            let found = all.iter().find(|account| Some(&*account.uuid) == wanted);
+            // A pack may still name one that has signed out since.
+            found.or_else(|| all.first()).cloned()
         };
         let mut account = account.ok_or(AccountError::NoAccount)?;
         let name = entry(&account.uuid);
@@ -208,7 +232,7 @@ impl Microsoft {
             match self.renew(&account.uuid, &mut kept).await {
                 Ok(now) => account = now,
                 // He owned the game when he was last asked: he plays alone.
-                Err(AccountError::Offline) if !kept.token.is_empty() => {}
+                Err(AccountError::Offline | AccountError::TooOften) if !kept.token.is_empty() => {}
                 Err(error) => {
                     if error == AccountError::SignInAgain {
                         self.lost(&account.uuid).await?;
@@ -217,8 +241,6 @@ impl Microsoft {
                 }
             }
         }
-        // Who is first the next time keeps nobody from playing now.
-        let _ = self.prefer(&account.uuid).await;
         Ok(Player {
             name: account.name,
             uuid: account.uuid,

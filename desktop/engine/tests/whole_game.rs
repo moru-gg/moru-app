@@ -6,19 +6,23 @@ mod apart;
 use std::{
     collections::{BTreeMap, HashSet},
     fs,
-    io::{BufRead as _, BufReader, Write as _},
+    io::{self, BufRead as _, BufReader, Read as _, Write as _},
     net::{TcpListener, TcpStream},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{Arc, Mutex},
     thread,
     time::Duration,
 };
 
 use gpui::{AppContext as _, Entity, TestAppContext};
+use moru_accounts::data::{Accounts, Act as OnAccounts, Source};
 use moru_downloads::data::Act;
-use moru_engine::{Engine, Job, Kept};
-use moru_frame::Language;
-use moru_launcher::{Config, Door, Launcher, Version, download::Checksum};
+use moru_engine::{Engine, Job, Kept, Phase};
+use moru_frame::{Desk, Language};
+use moru_launcher::{
+    AccountError, Config, Door, Launcher, MemoryBackend, Version, download::Checksum,
+};
+use moru_pack::data::Act as OnPack;
 use moru_ui::Tone;
 use serde_json::{Map, Value, json};
 
@@ -31,6 +35,16 @@ const SOUND: (&str, &str) = ("minecraft/sounds/dig/stone1.ogg", "a sound");
 const MUSIC: (&str, &str) = ("minecraft/sounds/music/game/one.ogg", "some music");
 const RECORD: (&str, &str) = ("minecraft/sounds/records/cat.ogg", "a record");
 const WORDS: (&str, &str) = ("minecraft/lang/ja_jp.json", "{}");
+
+/// What nobody else may ever see: what Microsoft gives, what Xbox makes of it, and what the game gets for it.
+const SECRETS: [&str; 5] = [
+    "secret-of-ms",
+    "secret-refresh",
+    "secret-user",
+    "secret-xsts",
+    "secret-game",
+];
+const UUID: &str = "0123456789abcdef0123456789abcdef";
 
 fn sha1(bytes: &str) -> String {
     Checksum::sha1_of(bytes.as_bytes()).to_string()
@@ -52,7 +66,8 @@ fn game(address: &str) -> BTreeMap<String, String> {
         shelf.insert(place.to_owned(), bytes);
         listed
     };
-    let java = put("/java/program", "#!/bin/sh\n".to_owned());
+    // It says how it was started, as Java does when something is wrong with it.
+    let java = put("/java/program", "#!/bin/sh\necho \"$*\"\n".to_owned());
     let java = json!({ "type": "file", "executable": true, "downloads": { "raw": java } });
     let programs = [
         "bin/java",
@@ -83,7 +98,7 @@ fn game(address: &str) -> BTreeMap<String, String> {
         "id": GAME, "type": "release", "mainClass": "Main",
         "javaVersion": { "component": "java-runtime-delta", "majorVersion": 21 },
         "assetIndex": list, "downloads": { "client": program }, "libraries": [],
-        "arguments": { "game": [], "jvm": [] },
+        "arguments": { "game": ["--accessToken", "${auth_access_token}"], "jvm": [] },
     });
     let mut game = put("/game.json", game.to_string());
     game["id"] = json!(GAME);
@@ -92,6 +107,32 @@ fn game(address: &str) -> BTreeMap<String, String> {
     let latest = json!({ "release": GAME, "snapshot": GAME });
     let games = json!({ "latest": latest, "versions": [game] });
     put("/games.json", games.to_string());
+
+    let [ms, refresh, user, xsts, game] = SECRETS;
+    let claims = json!({ "xui": [{ "uhs": "hash" }] });
+    let answers = [
+        (
+            "/microsoft/token",
+            json!({ "access_token": ms, "refresh_token": refresh }),
+        ),
+        ("/xbox", json!({ "Token": user, "DisplayClaims": claims })),
+        ("/xsts", json!({ "Token": xsts, "DisplayClaims": claims })),
+        (
+            "/minecraft/authentication/login_with_xbox",
+            json!({ "access_token": game, "expires_in": 86_400 }),
+        ),
+        (
+            "/minecraft/entitlements/license",
+            json!({ "items": [{ "name": "product_minecraft" }] }),
+        ),
+        (
+            "/minecraft/minecraft/profile",
+            json!({ "id": UUID, "name": "Somebody" }),
+        ),
+    ];
+    for (place, answer) in answers {
+        put(place, answer.to_string());
+    }
     shelf
 }
 
@@ -144,9 +185,17 @@ fn answer(
     asked: &Mutex<Vec<String>>,
     held: &Mutex<HashSet<String>>,
 ) {
-    let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+    let mut asks = BufReader::new(&stream);
+    let mut lines = asks.by_ref().lines().map_while(Result::ok);
     let question = lines.next().unwrap_or_default();
-    lines.find(String::is_empty);
+    let head = lines.take_while(|line| !line.is_empty());
+    let length = head.filter_map(|line| {
+        let (name, value) = line.split_once(": ")?;
+        name.eq_ignore_ascii_case("content-length")
+            .then(|| value.parse().ok())?
+    });
+    let length = length.last().unwrap_or(0);
+    io::copy(&mut asks.take(length), &mut io::sink()).ok();
     let place = question.split([' ', '?']).nth(1).unwrap_or_default();
     asked.lock().unwrap().push(place.to_owned());
     while held.lock().unwrap().contains(place) {
@@ -166,6 +215,7 @@ fn answer(
 struct Trial {
     site: Site,
     root: PathBuf,
+    secrets: MemoryBackend,
     cx: TestAppContext,
 }
 
@@ -183,13 +233,14 @@ impl Trial {
         Some(Self {
             site: Site::new(),
             root,
+            secrets: MemoryBackend::new(),
             cx: cx.clone(),
         })
     }
 
     /// For the next moru that is opened. Nobody has a token for him, so his starts are soon over.
     fn sign_in(&self) {
-        let somebody = json!([{ "uuid": "0123", "name": "Somebody", "skin": null }]);
+        let somebody = json!([{ "uuid": UUID, "name": "Somebody", "skin": null }]);
         fs::create_dir_all(&self.root).unwrap();
         fs::write(self.root.join("accounts.json"), somebody.to_string()).unwrap();
     }
@@ -198,6 +249,7 @@ impl Trial {
     fn open(&self) -> Entity<Engine> {
         let launcher = Launcher::new(Config {
             sites: Some(self.site.address.clone()),
+            secrets: Arc::new(self.secrets.clone()),
             ..Config::new(&self.root, "moru-gg/moru-app/test (moru.gg)")
         });
         let (launcher, kept) = (launcher.unwrap(), Kept::read(&self.root));
@@ -470,4 +522,171 @@ fn another_pack_for_the_same_game(cx: &mut TestAppContext) {
     trial.wait();
     let times = [SOUND, MUSIC, RECORD, WORDS].map(|file| trial.site.times(file));
     assert_eq!(times, [1; 4]);
+}
+
+type OnesAccounts = Entity<Desk<dyn Source>>;
+
+impl Trial {
+    fn accounts(&self, desk: &OnesAccounts) -> Arc<Accounts> {
+        desk.read_with(&self.cx, |desk, _| desk.accounts())
+    }
+
+    fn act(&self, desk: &OnesAccounts, act: OnAccounts) {
+        desk.update(&mut self.cx.clone(), |desk, cx| {
+            desk.act(cx, |source| source.act(act))
+        });
+    }
+
+    /// The page the browser was told to open last.
+    fn opened(&self) -> Option<String> {
+        self.cx.platform().opened_url()
+    }
+
+    /// Whoever sits at the browser says yes on the page that opens there.
+    fn say_yes(&self, desk: &OnesAccounts, times: usize) {
+        let is_open = || {
+            self.opened()
+                .is_some_and(|page| page.contains("/authorize?"))
+        };
+        self.until("Microsoft's page is open", is_open);
+        let page = url::Url::parse(&self.opened().unwrap()).unwrap();
+        let of = |name: &str| {
+            let found = page.query_pairs().find(|(of, _)| of == name);
+            found.unwrap().1.into_owned()
+        };
+        let (back, state) = (of("redirect_uri"), of("state"));
+        let door = back.replace("http://localhost", "127.0.0.1");
+        let mut door = TcpStream::connect(door).unwrap();
+        write!(door, "GET /?code=yes&state={state} HTTP/1.1\r\n\r\n").unwrap();
+        self.until("he is signed in", || self.accounts(desk).signed_in == times);
+    }
+
+    fn phase(&self, engine: &Entity<Engine>, pack: &str) -> Phase {
+        engine.read_with(&self.cx, |engine, _| {
+            engine.pack(pack).unwrap().phase.clone()
+        })
+    }
+
+    /// Plays it, and says what the game has said once it is over. None when there was no game.
+    fn plays_here(&self, engine: &Entity<Engine>, pack: &str) -> Option<String> {
+        let log = self.root.join("i").join(pack).join("log.txt");
+        fs::remove_file(&log).ok();
+        self.play(engine, pack);
+        self.until_nothing_starts(engine);
+        fs::read_to_string(log).ok()
+    }
+
+    /// The files that have a secret in them, from `folder` on.
+    fn leaks(&self, folder: &Path, found: &mut Vec<PathBuf>) {
+        for entry in fs::read_dir(folder).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                self.leaks(&path, found);
+            } else if let Ok(bytes) = fs::read(&path) {
+                let text = String::from_utf8_lossy(&bytes);
+                if SECRETS.iter().any(|secret| text.contains(secret)) {
+                    found.push(path);
+                }
+            }
+        }
+    }
+}
+
+const HEARD: &str = "somebody listens";
+
+#[test]
+fn whoever_signs_in_plays_here_and_tells_nobody_how() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut game = apart::command("a_sign_in_and_a_game", folder.path(), NOWHERE);
+    // All that moru ever says of itself, and what others in it say when something is wrong.
+    let ended = game.env("RUST_LOG", "warn,moru=trace").output().unwrap();
+    let said = [ended.stdout, ended.stderr].map(|said| String::from_utf8(said).unwrap());
+    let said = said.concat();
+    assert!(ended.status.success(), "{said}");
+    assert!(said.contains(HEARD), "{said}");
+    assert!(
+        !SECRETS.iter().any(|secret| said.contains(secret)),
+        "{said}"
+    );
+}
+
+#[gpui::test]
+#[ignore = "started by the test above"]
+fn a_sign_in_and_a_game(cx: &mut TestAppContext) {
+    let Some(trial) = Trial::with_nobody(cx) else {
+        return;
+    };
+    log::trace!(target: "moru", "{HEARD}");
+    let engine = trial.open();
+    let pack = trial.make(&engine, "My pack");
+    let desk = cx.update(|cx| moru_engine::accounts(&engine, cx));
+    trial.until("nobody is there", || trial.accounts(&desk).officially);
+    assert_eq!(trial.plays_here(&engine, &pack), None);
+    assert!(matches!(trial.phase(&engine, &pack), Phase::NoLauncher));
+
+    trial.act(&desk, OnAccounts::SignIn(None));
+    trial.say_yes(&desk, 1);
+    let said = trial.plays_here(&engine, &pack).expect("a game");
+    assert!(said.contains("--accessToken *"), "{said}");
+    let player = trial.accounts(&desk).players[0].clone();
+    assert_eq!((&*player.name, player.in_use), ("Somebody", true));
+    assert_eq!(trial.secrets.names(), [format!("minecraft:{UUID}")]);
+
+    // moru is opened again, and he is still there.
+    drop((desk, engine));
+    let engine = trial.open();
+    let desk = cx.update(|cx| moru_engine::accounts(&engine, cx));
+    trial.until("he is there", || !trial.accounts(&desk).players.is_empty());
+    assert!(trial.plays_here(&engine, &pack).is_some());
+
+    // The official launcher plays for as long as somebody wants that.
+    trial.act(&desk, OnAccounts::PlayOfficially);
+    trial.until("it plays", || trial.accounts(&desk).officially);
+    assert_eq!(trial.plays_here(&engine, &pack), None);
+    trial.act(&desk, OnAccounts::Use(UUID.into()));
+    trial.until("he plays", || !trial.accounts(&desk).officially);
+    assert!(trial.plays_here(&engine, &pack).is_some());
+
+    // He signs out while a game of his is on its way.
+    let log = trial.root.join("i").join(&pack).join("log.txt");
+    fs::remove_file(&log).unwrap();
+    trial.play(&engine, &pack);
+    trial.act(&desk, OnAccounts::SignOut(UUID.into()));
+    trial.until("he has gone", || trial.accounts(&desk).players.is_empty());
+    trial.until_nothing_starts(&engine);
+    assert!(!log.exists());
+    assert!(trial.accounts(&desk).officially);
+    assert!(trial.secrets.names().is_empty());
+    let mut leaks = Vec::new();
+    trial.leaks(trial.root.parent().unwrap(), &mut leaks);
+    assert!(leaks.is_empty(), "{leaks:?}");
+}
+
+#[test]
+fn a_pack_that_needs_a_sign_in_starts_after_it() {
+    start("a_sign_in_that_ran_out");
+}
+
+#[gpui::test]
+#[ignore = "started by the test above"]
+fn a_sign_in_that_ran_out(cx: &mut TestAppContext) {
+    let Some(trial) = Trial::new(cx) else { return };
+    let engine = trial.open();
+    let pack = trial.make(&engine, "My pack");
+    let desk = cx.update(|cx| moru_engine::accounts(&engine, cx));
+    let page = cx.update(|cx| moru_engine::pack(&engine, cx));
+    assert_eq!(trial.plays_here(&engine, &pack), None);
+    let phase = trial.phase(&engine, &pack);
+    assert!(matches!(phase, Phase::NoPlayer(AccountError::SignInAgain)));
+    let signed_out = || trial.accounts(&desk).players[0].signed_out.is_some();
+    trial.until("the accounts say so as well", signed_out);
+
+    page.update(cx, |desk, cx| {
+        desk.act(cx, |source| source.act(&pack, OnPack::SignIn))
+    });
+    trial.say_yes(&desk, 1);
+    let log = trial.root.join("i").join(&pack).join("log.txt");
+    trial.until("the game has begun by itself", || log.exists());
+    trial.until_nothing_starts(&engine);
+    assert!(!signed_out());
 }

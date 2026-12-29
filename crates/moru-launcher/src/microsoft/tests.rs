@@ -8,14 +8,19 @@ use serde_json::json;
 
 use super::*;
 use crate::account::Refusal;
-use crate::fake::{Reply, Request, Site};
+use crate::download::Downloads;
+use crate::fake::{Reply, Request, Site, token};
 use crate::launcher::Config;
+use crate::sites::Sites;
 
 /// Microsoft, Xbox and Mojang in one, and what they think of everybody.
 struct World {
     owns: &'static [&'static str],
     named: bool,
-    approved: bool,
+    /// Mojang has had enough of the questions.
+    busy: bool,
+    /// What is asked here is answered somewhere else.
+    moved: &'static str,
     /// Whether a sign-in from before is still good.
     trusted: bool,
     down: bool,
@@ -33,7 +38,8 @@ impl Default for World {
         Self {
             owns: &["product_minecraft", "game_minecraft"],
             named: true,
-            approved: true,
+            busy: false,
+            moved: "nothing",
             trusted: true,
             down: false,
             lasts: 86_400,
@@ -50,14 +56,17 @@ fn answer(world: &mut World, request: &Request) -> Reply {
     if world.down {
         return Reply::new(503, "");
     }
+    if request.path.starts_with(world.moved) {
+        return Reply::new(307, "").header("location", "/elsewhere");
+    }
     let sent: serde_json::Value = serde_json::from_str(&request.body).unwrap_or_default();
     match request.path.split('?').next().unwrap() {
-        "/ms/devicecode" => said(
+        "/microsoft/devicecode" => said(
             200,
             json!({"user_code": "ABCD1234", "device_code": "steve", "expires_in": 900, "interval": 1,
                 "verification_uri": "https://microsoft.com/link"}),
         ),
-        "/ms/token" => {
+        "/microsoft/token" => {
             let form = form_urlencoded::parse(request.body.as_bytes()).into_owned();
             let form: HashMap<String, String> = form.collect();
             assert_eq!(form["client_id"], CLIENT);
@@ -106,27 +115,22 @@ fn answer(world: &mut World, request: &Request) -> Reply {
                 )
             }
         },
-        "/mc/authentication/login_with_xbox" if !world.approved => said(
-            403,
-            json!({"error": "FORBIDDEN", "errorMessage": "Invalid app registration"}),
-        ),
-        "/mc/authentication/login_with_xbox" => {
+        "/minecraft/authentication/login_with_xbox" if world.busy => said(429, json!({})),
+        "/minecraft/authentication/login_with_xbox" => {
             let identity = sent["identityToken"].as_str().unwrap();
             let who = identity.strip_prefix("XBL3.0 x=hash;").unwrap();
-            // {"xuid":"25"}
-            let token = format!("game.eyJ4dWlkIjoiMjUifQ.{who}");
             said(
                 200,
-                json!({"access_token": token, "expires_in": world.lasts}),
+                json!({"access_token": token(who), "expires_in": world.lasts}),
             )
         }
-        "/mc/entitlements/license" => {
+        "/minecraft/entitlements/license" => {
             let (_, id) = request.path.split_once("?requestId=").unwrap();
             let items = world.owns.iter().map(|name| json!({ "name": name }));
             let items: Vec<_> = items.collect();
             said(200, json!({"items": items, "requestId": id}))
         }
-        "/mc/minecraft/profile" if world.named => {
+        "/minecraft/minecraft/profile" if world.named => {
             let who = request.header("authorization").unwrap();
             let who = who.rsplit('.').next().unwrap();
             let skin = "http://textures.minecraft.net/texture/abc";
@@ -136,7 +140,7 @@ fn answer(world: &mut World, request: &Request) -> Reply {
                     "skins": [{"state": "ACTIVE", "url": skin}]}),
             )
         }
-        "/mc/minecraft/profile" => said(404, json!({"error": "NOT_FOUND"})),
+        "/minecraft/minecraft/profile" => said(404, json!({"error": "NOT_FOUND"})),
         other => panic!("nobody asks for {other}"),
     }
 }
@@ -172,14 +176,12 @@ impl Test {
     }
 
     fn with(&self, secrets: Arc<dyn SecretBackend>) -> Microsoft {
-        let launcher = Launcher::new(Config::new(self.folder.path(), "test")).unwrap();
-        let at = Addresses {
-            microsoft: self.site.url("/ms"),
-            xbox: self.site.url("/xbox"),
-            xsts: self.site.url("/xsts"),
-            minecraft: self.site.url("/mc"),
-        };
-        let mut microsoft = Microsoft::new(&launcher, secrets, at);
+        let launcher = Launcher::new(Config {
+            sites: Some(self.site.origin.clone()),
+            secrets,
+            ..Config::new(self.folder.path(), "test")
+        });
+        let mut microsoft = launcher.unwrap().microsoft();
         microsoft.web.pacing = Pacing {
             second: Duration::from_millis(1),
         };
@@ -260,18 +262,18 @@ async fn whoever_owns_the_game_signs_in_once_and_plays() {
 
     let microsoft = test.started();
     let player = test.player(&microsoft).await.unwrap();
-    assert_eq!(player.token, "game.eyJ4dWlkIjoiMjUifQ.steve");
+    assert_eq!(player.token, token("steve"));
     assert_eq!(
         (player.xuid.as_str(), player.client_id.as_str()),
         ("25", CLIENT)
     );
     // The token is still good, so nobody was asked.
-    assert_eq!(test.asked("/ms/token"), 1);
+    assert_eq!(test.asked("/microsoft/token"), 1);
     // It lies in the keychain and not on the disk.
     assert_eq!(test.secrets.names(), [entry(&uuid("steve"))]);
     let written = std::fs::read_to_string(test.folder.path().join(ACCOUNTS)).unwrap();
     assert!(
-        !written.contains("eyJ4") && !written.contains("steve/1"),
+        !written.contains("eyJ") && !written.contains("steve/1"),
         "{written}"
     );
 }
@@ -309,18 +311,6 @@ async fn whoever_has_it_from_a_game_pass_plays() {
 }
 
 #[tokio::test]
-async fn as_long_as_mojang_does_not_know_moru_it_says_so() {
-    let test = Test::new().await;
-    let microsoft = test.started();
-    test.world().approved = false;
-    assert_eq!(
-        test.sign_in(&microsoft, "steve").await,
-        Err(AccountError::NotYet)
-    );
-    test.nothing_is_kept(&microsoft);
-}
-
-#[tokio::test]
 async fn a_token_that_ran_out_is_renewed_before_the_start() {
     let test = Test::new().await;
     let microsoft = test.started();
@@ -334,9 +324,9 @@ async fn a_token_that_ran_out_is_renewed_before_the_start() {
     let starts = futures_util::future::join(test.player(&microsoft), test.player(&microsoft));
     let (one, other) = starts.await;
     assert_eq!(one.unwrap().token, other.unwrap().token);
-    assert_eq!(test.asked("/ms/token"), 3);
+    assert_eq!(test.asked("/microsoft/token"), 3);
     // Every new token was one more question whether the game is his.
-    assert_eq!(test.asked("/mc/entitlements/license"), 3);
+    assert_eq!(test.asked("/minecraft/entitlements/license"), 3);
 }
 
 #[tokio::test]
@@ -369,6 +359,10 @@ async fn without_the_network_plays_only_who_owned_the_game_the_last_time() {
     test.sign_in(&microsoft, "steve").await.unwrap();
     test.world().down = true;
     assert_eq!(test.player(&microsoft).await.unwrap().name, "steve");
+    // It says no more than that when Mojang doesn't want to be asked now.
+    (test.world().down, test.world().busy) = (false, true);
+    assert_eq!(test.player(&microsoft).await.unwrap().name, "steve");
+    test.world().busy = false;
     // His Game Pass has run out since.
     (test.world().down, test.world().owns) = (false, &["product_dungeons"]);
     assert_eq!(
@@ -443,7 +437,7 @@ async fn where_no_browser_opens_a_code_does_it() {
         good_for: Duration::from_secs(900),
     };
     assert_eq!(*seen.lock().unwrap(), [code, SignIn::Checking]);
-    assert_eq!(test.asked("/ms/token"), 4);
+    assert_eq!(test.asked("/microsoft/token"), 4);
 }
 
 #[tokio::test]
@@ -472,11 +466,16 @@ async fn several_accounts_play_in_turn_and_leave_nothing_behind() {
     let steve = uuid("steve");
     let player = microsoft.player(Some(&steve), &test.cancel).await.unwrap();
     assert_eq!(player.name, "steve");
-    assert_eq!(names(&test.started()), ["steve", "alex"]);
-    microsoft.prefer(&uuid("alex")).await.unwrap();
+    // Only that pack was his. The others are still for whoever was picked.
     assert_eq!(test.player(&microsoft).await.unwrap().name, "alex");
+    microsoft.prefer(&steve).await.unwrap();
+    assert_eq!(names(&test.started()), ["steve", "alex"]);
 
-    microsoft.sign_out(&uuid("alex")).await.unwrap();
+    let alex = uuid("alex");
+    microsoft.sign_out(&alex).await.unwrap();
+    // A pack was his alone.
+    let player = microsoft.player(Some(&alex), &test.cancel).await.unwrap();
+    assert_eq!(player.name, "steve");
     assert_eq!(names(&test.started()), ["steve"]);
     assert_eq!(test.secrets.names(), [entry(&steve)]);
     assert_eq!(test.player(&microsoft).await.unwrap().name, "steve");
@@ -537,7 +536,7 @@ async fn without_a_keychain_nobody_is_sent_to_the_browser() {
 
 #[test]
 fn the_page_asks_for_no_more_than_the_game_needs() {
-    let web = Web::new(Addresses::default(), reqwest::Client::new());
+    let web = Web::new(Sites::default().sign_in, Downloads::new("test").unwrap());
     let page = Url::parse(&web.page("http://localhost:5", "state", "challenge")).unwrap();
     assert_eq!(page.host_str(), Some("login.microsoftonline.com"));
     assert_eq!(page.path(), "/consumers/oauth2/v2.0/authorize");
@@ -545,4 +544,42 @@ fn the_page_asks_for_no_more_than_the_game_needs() {
     assert_eq!(asked["scope"], "XboxLive.signin offline_access");
     assert_eq!(asked["code_challenge_method"], "S256");
     assert_eq!(asked["redirect_uri"], "http://localhost:5");
+}
+
+#[tokio::test]
+async fn nobody_is_asked_whom_only_an_answer_names() {
+    for moved in [
+        "/microsoft/token",
+        "/xbox",
+        "/xsts",
+        "/minecraft/authentication",
+        "/minecraft/minecraft/profile",
+    ] {
+        let test = Test::new().await;
+        test.world().moved = moved;
+        let microsoft = test.started();
+        let refused = AccountError::Refused {
+            why: Refusal::Other,
+            code: "307".to_owned(),
+        };
+        assert_eq!(test.sign_in(&microsoft, "steve").await, Err(refused));
+        assert_eq!(test.asked("/elsewhere"), 0, "{moved}");
+        test.nothing_is_kept(&microsoft);
+    }
+}
+
+#[tokio::test]
+async fn whoever_takes_moru_off_the_computer_leaves_nobody_signed_in() {
+    let test = Test::new().await;
+    let microsoft = test.started();
+    test.sign_in(&microsoft, "steve").await.unwrap();
+    test.sign_in(&microsoft, "alex").await.unwrap();
+    sign_out_all(test.folder.path(), &test.secrets).unwrap();
+    assert_eq!(test.secrets.names(), [""; 0]);
+    assert_eq!(test.started().accounts(), []);
+
+    // Nobody has ever played here.
+    let nowhere = test.folder.path().join("nowhere");
+    sign_out_all(&nowhere, &test.secrets).unwrap();
+    assert!(!nowhere.exists());
 }

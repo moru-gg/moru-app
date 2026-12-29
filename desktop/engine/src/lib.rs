@@ -49,7 +49,7 @@ use moru_launcher::Microsoft;
 pub use moru_launcher::{Launcher, Process, TRY, shortcut_folders};
 use moru_web_client::WebClient;
 
-pub use accounts::accounts;
+pub use accounts::{SIGN_OUT, accounts, sign_out_all};
 pub use browse::browse;
 pub use connect::{Ask, Shows, connect};
 pub use create::create;
@@ -62,7 +62,7 @@ pub use home::home;
 pub use import::import;
 pub use jobs::{Far, Job, JobId, Progress, Worker};
 pub use look::{Behind, Look};
-pub use mangchi::{Asks, StartOf, Unanswered, mangchi_inside};
+pub use mangchi::{Asks, Unanswered, mangchi_inside};
 pub use open::open;
 pub use pack::pack;
 pub use packs::{Last, Pack, Phase};

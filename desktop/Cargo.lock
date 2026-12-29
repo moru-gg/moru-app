@@ -4084,6 +4084,7 @@ dependencies = [
  "base64",
  "getrandom 0.4.4",
  "keyring",
+ "keyring-core",
  "sha2",
  "tokio",
  "url",

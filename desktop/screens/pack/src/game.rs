@@ -299,12 +299,20 @@ fn official(pack: &Pack, is_short: bool, cx: &mut Cx) -> Div {
     let again = match pack.game {
         Game::Opening => None,
         Game::NoLauncher => Some((words::SITE_AGAIN, Act::GetLauncher)),
-        _ => Some((words::OPEN_AGAIN, Act::Play)),
+        _ => Some((words::OPEN_AGAIN, Act::PlayOfficially)),
     };
     let again = again.map(|(word, act)| {
         button("again", word.say(cx))
             .icon(Icon::External)
             .on_click(ask(act, cx))
+    });
+    let is_offered = pack.offers_sign_in && pack.game != Game::Opening;
+    let offer = is_offered.then(|| {
+        let sign_in = button("sign-in-instead", words::SIGN_IN_INSTEAD.say(cx))
+            .link()
+            .after(Icon::ChevronRight)
+            .on_click(cx.listener(|screen, _, window, cx| screen.sign_in(window, cx)));
+        div().flex().ml(px(-5.)).child(sign_in)
     });
     let p = cx.colors();
     let mark = match pack.game {
@@ -329,7 +337,8 @@ fn official(pack: &Pack, is_short: bool, cx: &mut Cx) -> Div {
                         .child(div().flex_none().child(mark))
                         .child(div().flex_1().min_w_0().child(title.color(p.fg))),
                 )
-                .child(text(says).style(Type::BODY).wrap().color(p.fg_2)),
+                .child(text(says).style(Type::BODY).wrap().color(p.fg_2))
+                .children(offer),
         )
         .children(again)
 }
@@ -353,6 +362,8 @@ struct Problem {
     /// A line of Java's or of the computer's, as it was said.
     raw: Option<SharedString>,
     note: Option<SharedString>,
+    /// Another way, before the one that is recommended.
+    other: Option<AnyElement>,
     action: Option<AnyElement>,
     /// Whether the log is what there is to do, so that its button doesn't stand there twice.
     is_copied: bool,
@@ -404,6 +415,13 @@ fn crash(
             Some(button("mend", words.say(cx)).primary().on_click(go))
         }
         _ if seeks => None,
+        Trouble::NoPlayer { signs_in: true, .. } => {
+            let sign_in = cx.listener(|screen: &mut PackScreen, _: &ClickEvent, window, cx| {
+                screen.sign_in(window, cx)
+            });
+            let again = button("sign-in-again", words::SIGN_IN_AGAIN.say(cx));
+            Some(again.primary().on_click(sign_in))
+        }
         trouble => {
             let words = words::mend(trouble, cx).unwrap_or_else(|| words::START_AGAIN.say(cx));
             let act = ask(Act::FixAndPlay, cx);
@@ -416,6 +434,11 @@ fn crash(
         place.child(waits("seeks")).into_any_element()
     });
     let action = action.map(IntoElement::into_any_element).or(seeking);
+    let other = matches!(trouble, Trouble::NoPlayer { .. }).then(|| {
+        let officially = button("officially", words::PLAY_OFFICIALLY.say(cx));
+        let officially = officially.on_click(ask(Act::PlayOfficially, cx));
+        officially.into_any_element()
+    });
     let harms_worlds = stays_out(trouble).is_some_and(|name| {
         pack.may_harm_worlds(pack.mods.iter().filter(|content| content.name == *name))
     });
@@ -429,6 +452,7 @@ fn crash(
             true => Some(safety::in_short(pack, cx)),
             false => words::besides(trouble, cx),
         },
+        other,
         action,
         is_copied: matches!(trouble, Trouble::Unknown),
     };
@@ -527,7 +551,14 @@ fn panel(
                         .child(icon(Icon::Alert, 23., p.warn))
                         .child(div().flex_1().min_w_0().child(title.color(p.fg))),
                 )
-                .children(problem.action),
+                .child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .gap(px(8.))
+                        .children(problem.other)
+                        .children(problem.action),
+                ),
         )
         .children(raw)
         .children(note)

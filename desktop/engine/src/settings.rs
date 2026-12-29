@@ -45,6 +45,8 @@ pub struct Settings {
     pub window: Option<Spot>,
     /// It stays while a game runs.
     pub keeps_window: bool,
+    /// Packs go to the official launcher, though somebody has signed in here who could play them.
+    pub plays_officially: bool,
     /// How packs start that have nothing of their own.
     pub packs: Defaults,
     /// What only somebody who knows about it changes is unfolded.

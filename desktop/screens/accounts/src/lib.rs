@@ -16,13 +16,14 @@ use gpui::{
     ParentElement, Render, ScrollHandle, SharedString, Styled, Subscription, WeakEntity, Window,
     div, px, size,
 };
-use moru_frame::{Account, Desk, Place, Shell, among_settings, say, words as common};
+use moru_frame::{Account, Desk, Place, Shell, Word, among_settings, say, words as common};
 use moru_ui::{
     Colors, Icon, Setting, Type, button, heading, icon, icon_button, picture, setting, settings,
     stuck, text, waits,
 };
 
 pub use ais::{Ais, Chosen, SERVER, Within};
+pub use words::refusal;
 
 use crate::{
     data::{Accounts as Known, Act, Player, Refusal, SignIn, Source},
@@ -33,6 +34,8 @@ pub struct Accounts {
     desk: Entity<Desk<dyn Source>>,
     shell: WeakEntity<Shell>,
     scroll: ScrollHandle,
+    /// How often somebody had signed in when this was looked at last.
+    signed_in: usize,
     _watch: [Subscription; 2],
 }
 
@@ -71,17 +74,37 @@ pub fn follow(
 }
 
 impl Accounts {
-    pub fn new(desk: Entity<Desk<dyn Source>>, shell: WeakEntity<Shell>, cx: &mut Cx) -> Self {
+    pub fn new(
+        desk: Entity<Desk<dyn Source>>,
+        shell: WeakEntity<Shell>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Self {
         let watch = [
-            cx.observe(&desk, |_, _, cx| cx.notify()),
+            cx.observe_in(&desk, window, |screen, _, window, cx| {
+                screen.follow(window, cx)
+            }),
             say(&desk, &shell, cx),
         ];
         Self {
+            signed_in: desk.read(cx).accounts().signed_in,
             desk,
             shell,
             scroll: ScrollHandle::new(),
             _watch: watch,
         }
+    }
+
+    fn follow(&mut self, window: &mut Window, cx: &mut Cx) {
+        let now = self.desk.read(cx).accounts().signed_in;
+        if std::mem::replace(&mut self.signed_in, now) != now {
+            let shell = self.shell.clone();
+            // The desk is still in the middle of telling everybody. Whoever came only for this goes on where it was needed.
+            window.defer(cx, move |window, cx| {
+                shell.update(cx, |shell, cx| shell.is_done(window, cx)).ok();
+            });
+        }
+        cx.notify();
     }
 
     fn act(&mut self, act: Act, cx: &mut Cx) {
@@ -109,15 +132,11 @@ impl Render for Accounts {
         let known = self.desk.read(cx).accounts();
         let title = words::ACCOUNTS.say(cx);
         let page = among_settings(Place::Accounts, &self.shell, &self.scroll, title)
-            .for_experts(known.for_experts);
-        // As long as nobody can sign in, there is nothing to choose from.
-        let is_choice = known.can_sign_in || !known.players.is_empty();
+            .for_experts(known.for_experts)
+            .note(words::PICK.say(cx));
         let is_idle = matches!(known.sign_in, SignIn::None | SignIn::Refused { .. });
-        let page = match is_choice {
-            true => page.note(words::PICK.say(cx)),
-            false => page,
-        };
-        let page = match known.can_sign_in && is_idle {
+        // The first one has a row of his own for it.
+        let page = match is_idle && !known.players.is_empty() {
             true => page.beside(
                 button("add", words::ADD.say(cx))
                     .in_row()
@@ -131,9 +150,9 @@ impl Render for Accounts {
             SignIn::Browser => vec![waiting(words::GOES_ON_THERE.say(cx), true, cx)],
             SignIn::Checking => vec![waiting(words::LOOKS_FOR_GAME.say(cx), false, cx)],
             SignIn::Refused { why, details } => {
-                vec![refused(*why, details, cx), who_plays(&known, is_choice, cx)]
+                vec![refused(*why, details, cx), who_plays(&known, cx)]
             }
-            SignIn::None => vec![who_plays(&known, is_choice, cx)],
+            SignIn::None => vec![who_plays(&known, cx)],
         };
         page.children(play)
             .child(heading(words::MORU.say(cx), None, cx))
@@ -197,11 +216,9 @@ fn refused(why: Refusal, details: &SharedString, cx: &mut Cx) -> AnyElement {
     let (what, then) = words::refusal(why);
     let other = match why {
         Refusal::Minor | Refusal::Guardian => {
-            Some(small("family", words::FAMILY.say(cx)).on_click(ask(Act::OpenFamily, cx)))
+            small("family", words::FAMILY.say(cx)).on_click(ask(Act::OpenFamily, cx))
         }
-        // It would end the same way.
-        Refusal::NotYet => None,
-        _ => Some(small("again", words::AGAIN.say(cx)).on_click(ask(Act::SignIn(None), cx))),
+        _ => small("again", words::AGAIN.say(cx)).on_click(ask(Act::SignIn(None), cx)),
     };
     let line = stuck("refused", Icon::Alert, what.say(cx))
         .in_line()
@@ -210,25 +227,25 @@ fn refused(why: Refusal, details: &SharedString, cx: &mut Cx) -> AnyElement {
         true => line,
         false => line.raw_cause(common::DETAILS.say(cx), details.clone()),
     };
-    match other {
-        Some(other) => line.action(other),
-        None => line,
-    }
-    .into_any_element()
+    line.action(other).into_any_element()
 }
 
 /// Those who can play, and the official launcher after them.
-fn who_plays(known: &Known, is_choice: bool, cx: &mut Cx) -> AnyElement {
-    if !is_choice {
-        let officially = setting(words::ONLY_OFFICIALLY.say(cx));
-        return settings(vec![officially.what_for(words::OFFICIAL_IS.say(cx))]).into_any_element();
-    }
+fn who_plays(known: &Known, cx: &mut Cx) -> AnyElement {
     let players = known.players.iter().enumerate();
     let mut all: Vec<_> = players.map(|(ix, one)| player(ix, one, cx)).collect();
+    if all.is_empty() {
+        let sign_in = small("sign-in", words::SIGN_IN.say(cx));
+        all.push(
+            setting(words::NOBODY.say(cx))
+                .what_for(words::PLAYS_HERE.say(cx))
+                .control(sign_in.on_click(ask(Act::SignIn(None), cx))),
+        );
+    }
     let officially = setting(words::OFFICIALLY.say(cx))
         .what_for(words::OFFICIAL_IS.say(cx))
-        .control(match known.players.is_empty() {
-            true => in_use(cx).into_any_element(),
+        .control(match known.officially {
+            true => in_use(words::OFFICIAL_IN_USE, cx).into_any_element(),
             false => small("officially", words::PICK_THERE.say(cx))
                 .on_click(ask(Act::PlayOfficially, cx))
                 .into_any_element(),
@@ -238,7 +255,7 @@ fn who_plays(known: &Known, is_choice: bool, cx: &mut Cx) -> AnyElement {
 }
 
 /// What starts the game now.
-fn in_use(cx: &App) -> impl IntoElement + use<> {
+fn in_use(words: Word, cx: &App) -> impl IntoElement + use<> {
     let p = cx.colors();
     div()
         .flex()
@@ -246,7 +263,7 @@ fn in_use(cx: &App) -> impl IntoElement + use<> {
         .gap(px(8.))
         .child(icon(Icon::Check, 16., p.ok))
         .child(
-            text(words::IN_USE.say(cx))
+            text(words.say(cx))
                 .style(Type::of(15., 400, 22.))
                 .color(p.ok),
         )
@@ -268,7 +285,7 @@ fn player(ix: usize, player: &Player, cx: &mut Cx) -> Setting {
             .on_click(ask(Act::SignIn(Some(id.clone())), cx))
             .into_any_element()
     } else if player.in_use {
-        in_use(cx).into_any_element()
+        in_use(words::IN_USE, cx).into_any_element()
     } else {
         small(("use", ix), words::SWITCH.say(cx))
             .on_click(ask(Act::Use(id.clone()), cx))

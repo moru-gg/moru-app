@@ -1,39 +1,24 @@
 name: Release
 
-# A tag builds moru (desktop/) for Windows, installs and starts it on a clean
-# computer (try.yml), signs what installed ones update themselves with, and
-# puts it all into a draft GitHub Release. Publishing the draft stays a
-# person's step, once the pictures of those starts look right: installed apps
-# find updates through moru.gg's /api/app/latest.json, which reads published
-# releases only, and answers with the systems a release has files for. A tag
-# with a prerelease suffix (v3.0.0-beta.1) makes a prerelease: GitHub keeps the
-# last full release as latest, and the feed offers it only to installs that are
-# prereleases themselves. Older versions build with the workflow at their own
-# commit.
+# v* 태그: Windows 설치 파일 빌드, 설치와 실행 테스트(try.yml), 업데이트 서명, 릴리스 초안 생성
+# 초안은 테스트 스크린샷을 확인한 후 직접 게시. 게시된 릴리스는 moru.gg의 /api/app/latest.json을 통해 업데이트로 제공
 #
-# A push to a branch release/<version> does the same without the last job, to
-# see whether it goes through. It needs no secret and may write nothing here,
-# and the program it makes looks for no updates and shares nothing.
+# 프리릴리스 태그(v3.0.0-beta.1): 프리릴리스로 생성. 프리릴리스 사용자에게만 업데이트 제공
+# release/<버전> 브랜치: 초안 생성을 제외한 전체 과정 확인. secret을 사용하지 않으며, 빌드한 앱은 업데이트 확인과 번역 등록을 하지 않음
+# 이전 버전은 해당 커밋의 워크플로로 빌드
 #
-# 1.x apps update from GitHub's latest release, so v1.6.0, which only points
-# them to moru 2, stays latest: publish later releases with --latest=false.
+# 1.x는 GitHub의 latest 릴리스로 업데이트하므로 v1.6.0을 latest로 유지. 이후 버전은 --latest=false로 게시
+# 모루 2의 업데이트로도 설치되므로 이름, 폴더, 실행 파일, 서명 키는 모루 2와 동일 (desktop/installer)
 #
-# moru 2 installs these by itself, so names, folder, program name and key are
-# still those of moru 2 (desktop/installer/).
+# 저장소 설정 (Settings > Secrets and variables > Actions)
+#   secret   TAURI_SIGNING_PRIVATE_KEY           tauri signer generate로 생성한 개인 키
+#   secret   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  개인 키의 비밀번호
+#   variable MORU_UPDATER_PUBKEY                 .pub 파일의 내용. 앱에 포함
 #
-# One-time setup, repository Settings > Secrets and variables > Actions:
-#   secret   TAURI_SIGNING_PRIVATE_KEY           the private key `tauri signer generate` wrote
-#   secret   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  its password
-#   variable MORU_UPDATER_PUBKEY                 the matching .pub file's text; goes into the program
-# Without them a tag fails rather than ship an update no app can verify.
-#
-# moru brings Mangchi, the mod that shows translations in the game, as its own
-# release has it. desktop/mangchi.sha256 says which one: it is the file that lies
-# beside the jar there. Before tagging, fetch that of the newest version:
+# 망치 모드: desktop/mangchi.sha256에 지정한 릴리스를 앱에 포함. 최신 버전이 아니면 태그 빌드 실패
 #   version=0.1.0
 #   curl -fsSLo desktop/mangchi.sha256 \
 #     https://github.com/moru-gg/mangchi/releases/download/v$version/mangchi-$version.jar.sha256
-# With an older one, another jar or none, a tag builds nothing.
 
 on:
   push:
@@ -47,8 +32,7 @@ permissions:
   contents: read
 
 env:
-  # Nobody has seen moru 3 on a Mac yet. `true` builds it for them, too, and
-  # try.yml tries whatever there is.
+  # 모루 3은 macOS에서 테스트하지 않아 제외. true: macOS용 빌드와 테스트 포함
   MAC: "false"
 
 jobs:
@@ -57,7 +41,7 @@ jobs:
     outputs:
       systems: ${{ steps.systems.outputs.systems }}
     steps:
-      - name: Choose the systems
+      - name: Select platforms
         id: systems
         run: |
           systems='{"os": "windows-latest", "target": "x86_64-pc-windows-msvc", "arch": "x64"}'
@@ -67,17 +51,25 @@ jobs:
           fi
           echo "systems=[$systems]" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
-      - name: Check that it brings the newest Mangchi
+      - name: Check Mangchi version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           if [ "$GITHUB_REF_TYPE" != tag ] && ! [ -e desktop/mangchi.sha256 ]; then
-            echo "::warning::desktop/mangchi.sha256 isn't there: this moru is made without Mangchi"
+            echo "::warning::desktop/mangchi.sha256 is missing. Building without Mangchi."
             exit
           fi
           newest=$(gh release view -R moru-gg/mangchi --json tagName -q .tagName)
           if [ "$(cut -d ' ' -f 3 desktop/mangchi.sha256)" != "mangchi-${newest#v}.jar" ]; then
-            echo "::error::desktop/mangchi.sha256 isn't that of Mangchi ${newest#v}; release.yml says at the top how to fetch it"
+            echo "::error::desktop/mangchi.sha256 is not from Mangchi ${newest#v}. See the top of release.yml."
+            exit 1
+          fi
+      - name: Check release notes
+        if: github.ref_type == 'tag' && contains(github.ref_name, '-')
+        run: |
+          title=$(head -1 desktop/installer/beta.md)
+          if [[ "$title" != "# $GITHUB_REF_NAME — "* ]]; then
+            echo "::error::desktop/installer/beta.md does not start with \"# $GITHUB_REF_NAME — <title>\"."
             exit 1
           fi
 
@@ -94,7 +86,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Check the name of the tag or branch against the versions
+      - name: Check version
         run: |
           wanted="${GITHUB_REF_NAME#v}"
           wanted="${wanted#release/}"
@@ -102,13 +94,13 @@ jobs:
           for file in Cargo.toml app/src-tauri/Cargo.toml desktop/Cargo.toml; do
             echo "$file: $(version $file)"
             if [ "$(version $file)" != "$wanted" ]; then
-              echo "::error::$file: run scripts/bump-version.sh $wanted first"
+              echo "::error::Version in $file is not $wanted. Run scripts/bump-version.sh $wanted."
               exit 1
             fi
           done
           echo "VERSION=$wanted" >> "$GITHUB_ENV"
 
-      - name: Install Rust (rust-toolchain.toml)
+      - name: Install Rust toolchain
         run: |
           rustup toolchain install
           rustup target add ${{ matrix.target }}
@@ -122,24 +114,24 @@ jobs:
           choco install nsis --yes --no-progress
           echo 'C:\Program Files (x86)\NSIS' >> "$GITHUB_PATH"
 
-      - name: Fetch Mangchi
+      - name: Download Mangchi
         run: |
-          # The first job has said whether it may be missing.
+          # 파일이 없어도 되는지는 systems에서 확인
           if ! [ -e desktop/mangchi.sha256 ]; then exit; fi
-          # Git writes the end of the line its own way on Windows.
+          # Windows의 CRLF 제거
           read -r sum jar < <(tr -d '\r' < desktop/mangchi.sha256)
           version=${jar#mangchi-} version=${version%.jar}
           release=https://github.com/moru-gg/mangchi/releases/download/v$version
           curl -fsSL --retry 3 -O "$release/$jar"
           if [ "$(openssl dgst -sha256 -r "$jar" | cut -c1-64)" != "$sum" ]; then
-            echo "::error::$jar isn't the one that desktop/mangchi.sha256 is of"
+            echo "::error::Checksum of $jar does not match desktop/mangchi.sha256."
             exit 1
           fi
-          # Beside it the mod says what it is released for. moru offers it by a list of its own.
+          # 망치의 지원 버전과 모루의 목록(games.txt) 비교
           curl -fsSL --retry 3 -O "$release/mangchi-$version.json"
           jq -r '.games | to_entries[] | "\(.key) \(.value | join(" "))"' "mangchi-$version.json" |
             diff --strip-trailing-cr - crates/moru-core/src/mangchi/games.txt || {
-            echo "::error::crates/moru-core/src/mangchi/games.txt isn't what $jar is released for"
+            echo "::error::crates/moru-core/src/mangchi/games.txt does not match the versions supported by $jar."
             exit 1
           }
           jar=$(pwd)/$jar
@@ -149,19 +141,19 @@ jobs:
       - name: Build
         working-directory: desktop
         env:
-          # Only what people get looks for updates, and may upload to moru.gg.
+          # 업데이트 확인과 번역 등록은 태그 빌드에만 포함
           MORU_UPDATER_PUBKEY: ${{ github.ref_type == 'tag' && vars.MORU_UPDATER_PUBKEY || '' }}
           MORU_UPLOADS_TO: ${{ github.ref_type == 'tag' && 'moru.gg' || '' }}
-          # What GPUI needs, and Info.plist says.
+          # GPUI의 최소 버전. Info.plist와 동일
           MACOSX_DEPLOYMENT_TARGET: "12.0"
-          # A new Windows doesn't have Microsoft's runtime library.
+          # C 런타임 정적 링크. Visual C++ 재배포 패키지 불필요
           CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -Ctarget-feature=+crt-static
         run: |
           if [ "$GITHUB_REF_TYPE" = tag ]; then : "${MORU_UPDATER_PUBKEY:?set this repository variable}"; fi
           cargo build --locked --release -p moru-window --target ${{ matrix.target }}
 
-      # The update feed finds each platform's package by these names.
-      - name: Make the installers
+      # 업데이트 정보에 사용되는 파일 이름
+      - name: Build installers
         working-directory: desktop
         run: |
           out="$RUNNER_TEMP/assets"
@@ -199,18 +191,18 @@ jobs:
           merge-multiple: true
           path: assets
 
-      - name: Sign what the updater fetches
+      - name: Sign update packages
         working-directory: assets
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           MORU_UPDATER_PUBKEY: ${{ vars.MORU_UPDATER_PUBKEY }}
         run: |
-          # The number of a key is in its public half and in each signature.
+          # 공개 키와 서명에 포함된 키 ID
           key() { base64 -d | sed -n 2p | base64 -d | head -c 10 | tail -c 8 | od -An -tx1; }
           shopt -s nullglob
           for package in ./*-setup.exe ./*.app.tar.gz; do
-            # moru 2 and 3 take a package only as the version it was signed as.
+            # 서명에 지정된 버전과 다르면 앱이 설치하지 않음
             bunx @tauri-apps/cli@2.12.6 signer sign --app-version "${GITHUB_REF_NAME#v}" "$package" > /dev/null
             if [ "$(printf '%s' "$MORU_UPDATER_PUBKEY" | key)" != "$(key < "$package.sig")" ]; then
               echo "::error::TAURI_SIGNING_PRIVATE_KEY does not match MORU_UPDATER_PUBKEY."
@@ -219,18 +211,21 @@ jobs:
           done
           ls -l
 
-      - name: Put it into a draft
+      - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          kind=(--prerelease=false --notes "")
-          # People read there what a beta is, and how to go back.
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then kind=(--prerelease --notes-file desktop/installer/beta.md); fi
+          kind=(--prerelease=false --title "${GITHUB_REF_NAME#v}" --notes "")
+          # 베타 릴리스 노트의 첫 줄은 제목, 나머지는 본문
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then
+            text=desktop/installer/beta.md
+            kind=(--prerelease --title "$(sed -n '1s/^# //p' "$text")" --notes "$(sed '1,/^$/d' "$text")")
+          fi
           case $(gh release view "$GITHUB_REF_NAME" --json isDraft -q .isDraft 2>/dev/null) in
             true) gh release delete "$GITHUB_REF_NAME" --yes ;;
-            # Installed apps already trust its files.
+            # 게시된 릴리스의 파일은 교체하지 않음
             false)
-              echo "::error::$GITHUB_REF_NAME is already published; tag a new version instead."
+              echo "::error::$GITHUB_REF_NAME is already published."
               exit 1 ;;
           esac
-          gh release create "$GITHUB_REF_NAME" assets/* --draft --verify-tag "${kind[@]}" --title "${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" assets/* --draft --verify-tag "${kind[@]}"

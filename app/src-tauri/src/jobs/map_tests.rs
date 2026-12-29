@@ -1047,7 +1047,7 @@ async fn a_map_in_a_game_is_translated_where_it_is_and_put_back() {
         let made = |what: &str, path: &Path, place: &str, files: usize| {
             let backup = &after["made"].as_array().unwrap().iter();
             let own = backup.clone().find(|made| made["what"] == what).unwrap();
-            assert_eq!(own["path"], path_text(path));
+            assert_eq!(own["path"], path_text(dunce::simplified(path)));
             assert_eq!(
                 (&own["place"], &own["backup"]["files"]),
                 (&json!(place), &json!(files))

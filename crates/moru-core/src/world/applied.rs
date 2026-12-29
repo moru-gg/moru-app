@@ -122,6 +122,10 @@ struct Changed {
     /// one that is in it now is of.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     base: Option<Original>,
+    /// The game had the world open when that was found out, and may have been
+    /// writing the file: it is found out again before the world changes.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    passing: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -390,7 +394,15 @@ impl Changed {
             stamp: None,
             played: false,
             base: None,
+            passing: false,
         }
+    }
+
+    /// Whether the translation only came into it with somebody: what a player
+    /// takes along is in other files than before. Nothing older is known of
+    /// such a file than what it is without that.
+    fn is_carried(&self) -> bool {
+        self.before.is_some() && self.before == self.base
     }
 
     fn is_as_written(&self, live: &Path) -> io::Result<bool> {
@@ -580,7 +592,7 @@ impl Originals {
             // An undo that was cut short may have put it back already.
             let is_known = file
                 .is_as_written(&live)
-                .and_then(|is| Ok(is || file.is_back(&live)?));
+                .and_then(|is| Ok(is && !file.passing || file.is_back(&live)?));
             match is_known.map_err(unreadable(&live)) {
                 Ok(true) => None,
                 Ok(false) => live.exists().then(|| Ok(of(file))),
@@ -614,9 +626,9 @@ impl Originals {
         self.write(SAID, &said)
     }
 
-    /// `files` are what those of the map are without the translation. Nothing
-    /// older is known of one the translation did not go into itself.
-    pub(super) fn rebase(&self, files: &BTreeMap<String, Vec<u8>>) -> Result<()> {
+    /// `files` are what those of the map are without the translation.
+    /// `is_open`: the game may have been writing them while that was found out.
+    pub(super) fn rebase(&self, files: &BTreeMap<String, Vec<u8>>, is_open: bool) -> Result<()> {
         let Some(mut receipt) = self.receipt()? else {
             return Ok(());
         };
@@ -644,13 +656,14 @@ impl Originals {
                     digest: digest(&kept)?,
                     bytes: bytes.len() as u64,
                 };
-                if file.after.is_empty() {
+                if file.after.is_empty() || file.is_carried() {
                     file.before = Some(base.clone());
                 }
                 file.stamp = Stamp::of(&live).map_err(unreadable(&live))?;
                 file.after = vec![digest(&live)?];
                 file.played = true;
                 file.base = Some(base);
+                file.passing = is_open;
                 free += 1;
             }
         }
@@ -1022,8 +1035,10 @@ impl Originals {
     /// Take the job's translation out again. One that was cut short goes on
     /// where it was.
     pub fn undo(&self, changed: IfChanged) -> Result<MapUndo> {
+        let mut is_known = true;
         if self.settle()?.is_some() && changed != IfChanged::Ask {
             let back = bring_back(self);
+            is_known = back.is_ok();
             // What can't be read any more is lost only when that was chosen.
             if changed == IfChanged::Keep {
                 back?;
@@ -1069,7 +1084,7 @@ impl Originals {
                     path: file.path.clone(),
                     at_ms: at.map_or(receipt.applied_ms, millis),
                 });
-                if matches!(now, Now::Theirs(_)) {
+                if matches!(now, Now::Theirs(_)) || file.passing && !is_known {
                     theirs.insert(of(file));
                 }
             }
@@ -1078,7 +1093,7 @@ impl Originals {
                     continue;
                 }
                 let keeps = changed == IfChanged::Keep || back.contains(&of(file));
-                if keeps && theirs.contains(&of(file)) {
+                if (keeps || file.is_carried()) && theirs.contains(&of(file)) {
                     kept += 1;
                     continue;
                 }

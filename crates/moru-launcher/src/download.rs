@@ -18,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::StreamExt;
@@ -254,19 +254,32 @@ pub struct Document {
 pub struct Downloads(Arc<Inner>);
 
 struct Inner {
+    agent: String,
     http: Client,
+    direct: OnceLock<Client>,
     keyed: Option<Keyed>,
     hosts: Mutex<HashMap<String, Arc<Host>>>,
     pace: Arc<Pace>,
     free: fn(&Path) -> io::Result<u64>,
 }
 
-/// The way to a site that only answers who has a key. It follows no
-/// redirects: nobody else gets to see the key.
+/// What opens a site that only answers who has a key.
 struct Keyed {
-    http: Client,
     origin: String,
     key: HeaderValue,
+}
+
+fn client(agent: &str, policy: redirect::Policy) -> Result<Client, Error> {
+    let builder = Client::builder()
+        .user_agent(agent)
+        .connect_timeout(Duration::from_secs(10))
+        // Between two pieces, not for a whole file.
+        .read_timeout(Duration::from_secs(30))
+        .redirect(policy);
+    #[cfg(test)]
+    let builder = builder.no_proxy();
+    let http = builder.build();
+    http.map_err(|error| Error::unreadable("HTTP client", error))
 }
 
 /// What a site is asked.
@@ -313,19 +326,7 @@ impl Downloads {
 
     /// `key` is a site and what opens it.
     pub fn with_key(agent: &str, key: Option<(&str, &str)>, limits: Limits) -> Result<Self, Error> {
-        let build = |policy| {
-            let builder = Client::builder()
-                .user_agent(agent)
-                .connect_timeout(Duration::from_secs(10))
-                // Between two pieces, not for a whole file.
-                .read_timeout(Duration::from_secs(30))
-                .redirect(policy);
-            #[cfg(test)]
-            let builder = builder.no_proxy();
-            let http = builder.build();
-            http.map_err(|error| Error::unreadable("HTTP client", error))
-        };
-        let http = build(redirect::Policy::custom(|attempt| {
+        let policy = redirect::Policy::custom(|attempt| {
             if attempt.previous().len() > 10 {
                 attempt.error("too many redirects")
             } else if is_safe(attempt.url()) {
@@ -333,7 +334,8 @@ impl Downloads {
             } else {
                 attempt.error("redirected to an unprotected address")
             }
-        }))?;
+        });
+        let http = client(agent, policy)?;
         let keyed = match key {
             Some((site, key)) => {
                 let bad = |what: &str| Error::unreadable(what, "it cannot be used");
@@ -341,7 +343,6 @@ impl Downloads {
                 key.set_sensitive(true);
                 let site = Url::parse(site).map_err(|_| bad(site))?;
                 Some(Keyed {
-                    http: build(redirect::Policy::none())?,
                     origin: site.origin().ascii_serialization(),
                     key,
                 })
@@ -349,7 +350,9 @@ impl Downloads {
             None => None,
         };
         Ok(Self(Arc::new(Inner {
+            agent: agent.to_owned(),
             http,
+            direct: OnceLock::new(),
             keyed,
             hosts: Mutex::default(),
             pace: Pace::new(limits),
@@ -803,7 +806,10 @@ impl Downloads {
         let turn = self.host(&url).turn().await;
         let keyed = self.0.keyed.as_ref();
         let keyed = keyed.filter(|keyed| url.origin().ascii_serialization() == keyed.origin);
-        let http = keyed.map_or(&self.0.http, |keyed| &keyed.http);
+        let http = match keyed {
+            Some(_) => self.direct()?,
+            None => &self.0.http,
+        };
         let mut request = match wants {
             Wants::Answer(question) => http
                 .post(url)
@@ -866,9 +872,14 @@ impl Downloads {
         }
     }
 
-    /// For what is asked once and answered with words, not files.
-    pub(crate) fn http(&self) -> &Client {
-        &self.0.http
+    /// For what only the site that is asked may see. It follows no redirects.
+    pub(crate) fn direct(&self) -> Result<&Client, Error> {
+        let Inner { agent, direct, .. } = &*self.0;
+        if direct.get().is_none() {
+            // Another thread may be faster, and then its one is taken.
+            let _ = direct.set(client(agent, redirect::Policy::none())?);
+        }
+        Ok(direct.wait())
     }
 
     fn host(&self, url: &Url) -> Arc<Host> {

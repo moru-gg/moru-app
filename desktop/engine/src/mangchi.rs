@@ -8,10 +8,10 @@ use std::{
 
 use gpui::{App, Context, EventEmitter, SharedString};
 use moru_frame::{Answer, Offer, is_korean, words as common};
-use moru_launcher::{Door, Error, Launcher, Mangchi, Trouble, Version, WithMangchi};
+use moru_launcher::{Error, Launcher, Mangchi, Version, WithMangchi};
 use translator::Workbench;
 
-use crate::{Changed, Engine, words};
+use crate::{Changed, Engine, play::Wanted, words};
 
 /// Its name and what is in it.
 const JAR: Option<(&str, &[u8])> = include!(concat!(env!("OUT_DIR"), "/mangchi.rs"));
@@ -52,22 +52,12 @@ pub(crate) struct Wish {
     start: Option<Unanswered>,
 }
 
-/// A start with packs of which nobody has said it yet. It goes on with the answer ([`Engine::go_on_starting`]). When this is
+/// A start of a pack of which nobody has said it yet. It goes on with the answer ([`Engine::go_on_starting`]). When this is
 /// dropped nothing has been started, and the next start asks again.
 pub struct Unanswered {
+    pub pack: SharedString,
     pub offer: Offer,
-    pub of: StartOf,
-}
-
-pub enum StartOf {
-    /// The game of this pack.
-    Game {
-        pack: SharedString,
-        door: Door,
-        trouble: Option<Trouble>,
-    },
-    /// The official launcher, with all packs there are. These are the ones it is asked about.
-    Official { packs: Vec<String> },
+    wanted: Wanted,
 }
 
 /// There is such a start, for whoever can ask ([`Engine::unanswered`]).
@@ -181,53 +171,19 @@ impl Engine {
         &mut self,
         id: String,
         has_files: bool,
-        door: Door,
-        trouble: Option<Trouble>,
+        wanted: Wanted,
         cx: &mut Context<Self>,
     ) {
         let Some(mut offer) = self.offer_of(&id, cx) else {
             return;
         };
         offer.is_translated |= has_files;
-        let of = StartOf::Game {
+        self.wish.start = Some(Unanswered {
             pack: id.into(),
-            door,
-            trouble,
-        };
-        self.keep_back(Unanswered { offer, of }, cx);
-    }
-
-    fn keep_back(&mut self, start: Unanswered, cx: &mut Context<Self>) {
-        self.wish.start = Some(start);
-        cx.emit(Asks);
-    }
-
-    /// Hands all packs to the official launcher once it is said of these whether they get it.
-    pub(crate) fn ask_about_all(&mut self, packs: Vec<String>, cx: &mut Context<Self>) {
-        let (launcher, bench) = (self.launcher.clone(), self.bench());
-        let look = async move || {
-            let (mut open, mut has_files) = (Vec::new(), false);
-            for id in packs {
-                if let Some(files) = unasked(&launcher, bench.as_ref(), &id).await {
-                    open.push(id);
-                    has_files |= files;
-                }
-            }
-            (open, has_files)
-        };
-        self.work(look, cx, |engine, (packs, has_files), cx| {
-            let offers = packs.iter().filter_map(|id| engine.offer_of(id, cx));
-            let offer = offers.reduce(|all, one| Offer {
-                is_translated: all.is_translated || one.is_translated,
-                ..all
-            });
-            let Some(mut offer) = offer else {
-                return engine.hand_over_all(Vec::new(), None, cx);
-            };
-            offer.is_translated |= has_files;
-            let of = StartOf::Official { packs };
-            engine.keep_back(Unanswered { offer, of }, cx);
+            offer,
+            wanted,
         });
+        cx.emit(Asks);
     }
 
     /// The start that waits for an answer, for whoever shows the question. While moru has no window it stays here and the next
@@ -238,22 +194,8 @@ impl Engine {
 
     pub fn go_on_starting(&mut self, start: Unanswered, answer: Answer, cx: &mut Context<Self>) {
         self.wish_for_all(self.wish.for_all || answer.put && answer.always, cx);
-        match start.of {
-            StartOf::Game {
-                pack,
-                door,
-                trouble,
-            } => {
-                self.offer_no_more(&pack, cx);
-                self.launch(&pack, door, trouble, Some(answer), cx);
-            }
-            StartOf::Official { packs } => {
-                for pack in &packs {
-                    self.offer_no_more(pack, cx);
-                }
-                self.hand_over_all(packs, Some(answer), cx);
-            }
-        }
+        self.offer_no_more(&start.pack, cx);
+        self.launch(&start.pack, start.wanted, Some(answer), cx);
     }
 
     fn offer_no_more(&mut self, id: &str, cx: &mut Context<Self>) {

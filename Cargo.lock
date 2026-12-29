@@ -1998,6 +1998,7 @@ dependencies = [
  "base64",
  "getrandom 0.4.3",
  "keyring",
+ "keyring-core",
  "sha2",
  "tokio",
  "url",

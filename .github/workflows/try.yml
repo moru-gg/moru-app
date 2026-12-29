@@ -1,17 +1,15 @@
-name: Try the installers
+name: Test installers
 
-# Installs what release.yml has built on a clean computer, over the version most
-# people have and then alone, runs the app for a minute and takes a picture of
-# it. An app that ends right after its start can't fetch a better version by
-# itself, so nothing gets into a release before this went through.
-# By hand it takes any release that is out.
+# release.yml에서 빌드한 설치 파일을 새 환경에 설치하고 1분간 실행하여 스크린샷 저장
+# 이전 버전에서 업데이트하는 경우와 새로 설치하는 경우를 모두 테스트. 통과해야 릴리스 초안 생성
+# 수동 실행: 게시된 릴리스 테스트
 
 on:
   workflow_call:
   workflow_dispatch:
     inputs:
       tag:
-        description: Release to try (v3.0.0)
+        description: Release to test (v3.0.0)
         required: true
         type: string
 
@@ -19,26 +17,26 @@ permissions:
   contents: read
 
 jobs:
-  # Not every release is for every system.
+  # 릴리스에 포함된 플랫폼 확인
   files:
     runs-on: ubuntu-latest
     outputs:
       mac: ${{ steps.look.outputs.mac }}
     steps:
-      - name: Take what this run has built
+      - name: Download build artifacts
         if: inputs.tag == ''
         uses: actions/download-artifact@v4
         with:
           pattern: moru-*
           merge-multiple: true
           path: new
-      - name: Take a release
+      - name: Download release
         if: inputs.tag != ''
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D new
-      - name: Look for which systems it is
+      - name: Detect platforms
         id: look
         run: |
           ls -l new
@@ -58,7 +56,7 @@ jobs:
         with:
           name: new
           path: new
-      - name: Fetch the version most people have
+      - name: Download previous version
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
@@ -70,7 +68,7 @@ jobs:
           echo "$version over $before"
           gh release download "$before" -R "$GITHUB_REPOSITORY" -p '*_x64-setup.exe' -D before
           echo "VERSION=$version" >> "$GITHUB_ENV"
-      - name: Install, start and update
+      - name: Test installation and update
         shell: pwsh
         run: |
           scripts/try-windows.ps1 -Version $env:VERSION -Out pictures `
@@ -91,7 +89,7 @@ jobs:
         with:
           name: new
           path: new
-      - name: Fetch the last version there was for Macs
+      - name: Download previous version
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -103,7 +101,7 @@ jobs:
             if gh release download "$before" -R "$GITHUB_REPOSITORY" -p '*_aarch64.dmg' -D before; then break; fi
           done
           echo "$version over $before"
-      - name: Install, start and update
+      - name: Test installation and update
         run: |
           app="/Applications/moru 2.app"
           data="$HOME/Library/Application Support/gg.moru.workbench"
@@ -115,13 +113,13 @@ jobs:
             hdiutil detach -quiet /tmp/moru
             codesign --verify --deep "$app"
           }
-          # Starts it, or opens something with it, and it has to stay for so many seconds.
+          # 앱이나 링크를 열고 지정한 시간(초) 동안 실행되는지 확인
           stays() {
             open "${3:-$app}"
             for second in $(seq "$2"); do
               sleep 1
               if [ "$second" -gt 10 ] && ! pgrep -x moru2 > /dev/null; then
-                echo "::error::$1: ended by itself after $second s"
+                echo "::error::$1: exited after $second s"
                 exit 1
               fi
             done
@@ -132,14 +130,14 @@ jobs:
 
           install before/*.dmg
           stays before 20
-          # What moru 2 reads in it: it is as it was for whoever goes back.
+          # 모루 2가 사용하는 설정. 업데이트 후에도 같아야 함
           chosen() {
             jq -S '.later |= with_entries(select(.key | test("^(own[.].*|seen|private_before_ms)$") | not))' \
               "$data/workbench.json"
           }
           chosen > kept
 
-          # What the app's own updater does: the new one takes the old one's place.
+          # 앱의 업데이트와 같은 방식으로 교체
           rm -rf "$app"
           tar -xzf new/*_aarch64.app.tar.gz -C /Applications
           "$app/Contents/MacOS/moru2" --check

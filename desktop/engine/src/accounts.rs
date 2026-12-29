@@ -2,43 +2,39 @@
 
 mod ais;
 
-use std::{
-    collections::HashMap,
-    fs,
-    path::Path,
-    sync::{Arc, LazyLock, Mutex},
-};
+use std::{collections::HashMap, fs, path::Path, sync::Arc};
 
 use gpui::{App, Context, Entity, SharedString};
-use image::ImageFormat;
+use image::{ImageFormat, ImageReader};
 use moru_accounts::data::{Accounts, Act, Member, Player, Refusal, SignIn, Source};
-use moru_frame::{Answer, Desk, is_korean};
+use moru_frame::{Desk, is_korean};
 use moru_launcher::{
-    Account, AccountError, CancellationToken, Error, Official, Refusal as Why, SignIn as Shown, Way,
+    self as launcher, Account, AccountError, CancellationToken, Door, KeyringBackend,
+    Refusal as Why, SignIn as Shown, Way,
 };
 use tokio::sync::mpsc::unbounded_channel;
 use uuid::Uuid;
 
 pub(crate) use self::ais::{ais, called};
 use crate::{
-    Ask, Changed, Engine, Job, Shows, connect,
+    Ask, Changed, Engine, Ground, Pack, Phase, Shows, connect,
     ground::{spawn, threads},
-    mangchi::remember,
     words,
 };
 
 const FAMILY: &str = "https://account.microsoft.com/family";
-
-/// Mojang has to let moru sign anybody in, and hasn't yet: until then every attempt would end with that. Whoever wants to
-/// try it all the same says so.
-static LETS_US_SIGN_IN: LazyLock<bool> =
-    LazyLock::new(|| std::env::var_os("MORU_SIGN_IN").is_some());
+/// What starts the program only to sign everybody out who plays with it. Whoever takes it off a computer does that first.
+pub const SIGN_OUT: &str = "--sign-out";
 
 /// Somebody who is signing in with Microsoft, and what is known of those who have.
 #[derive(Default)]
 pub(crate) struct Signing {
     stands: SignIn,
     cancel: CancellationToken,
+    /// The pack he wants to play once he is through, however often he has to try.
+    then: Option<String>,
+    /// How often somebody got through.
+    done: usize,
     /// The pictures of their faces, by their ids.
     faces: HashMap<String, SharedString>,
 }
@@ -48,6 +44,15 @@ pub fn accounts(engine: &Entity<Engine>, cx: &mut App) -> Entity<Desk<dyn Source
     connect::<dyn Source, _>(engine, cx, of, known, |shows, ask| {
         Box::new(Known { shows, ask })
     })
+}
+
+/// Does what [`SIGN_OUT`] stands for. False when somebody is still signed in.
+pub fn sign_out_all() -> bool {
+    let done = launcher::sign_out_all(&Ground::root(), &KeyringBackend);
+    if let Err(error) = &done {
+        log::error!("somebody is still signed in: {error:?}");
+    }
+    done.is_ok()
 }
 
 struct Known {
@@ -73,7 +78,10 @@ impl Source for Known {
                 }
             }
             Act::OpenFamily => cx.open_url(FAMILY),
-            Act::PlayOfficially => engine.play_officially(cx),
+            Act::PlayOfficially => {
+                engine.play_officially(true, cx);
+                engine.have_players_changed(cx);
+            }
             Act::ConnectMoru => engine.join_moru(cx),
             Act::CancelMoru => engine.stop_joining(cx),
             Act::LeaveMoru => engine.leave_moru(cx),
@@ -110,8 +118,9 @@ fn known(engine: &Engine, _: &App) -> Accounts {
     });
     Accounts {
         players: players(engine),
+        officially: engine.plays_officially(),
         sign_in: engine.signing.stands.clone(),
-        can_sign_in: *LETS_US_SIGN_IN,
+        signed_in: engine.signing.done,
         moru,
         joins_moru: engine.joins.is_some(),
         ais: ais::ais(engine),
@@ -124,27 +133,30 @@ fn known(engine: &Engine, _: &App) -> Accounts {
 
 fn players(engine: &Engine) -> Vec<Player> {
     let all = engine.accounts.accounts();
-    all.iter()
-        .enumerate()
+    let officially = engine.plays_officially();
+    let players = all.iter().enumerate();
+    let mut players: Vec<_> = players
         .map(|(at, account)| Player {
             id: account.uuid.clone().into(),
             name: account.name.clone().into(),
             head: engine.signing.faces.get(&account.uuid).cloned(),
-            in_use: at == 0,
+            in_use: at == 0 && !officially,
             signed_out: account
                 .sign_in_again
                 .then(|| "Microsoft: invalid_grant".into()),
         })
-        .collect()
+        .collect();
+    // Nobody changes his place when another one is picked.
+    players.sort_by_cached_key(|player| player.name.to_lowercase());
+    players
 }
 
 /// What stands between an account and the game, and the raw reason if there is one.
-fn refused(error: &AccountError) -> (Refusal, SharedString) {
+pub(crate) fn refused(error: &AccountError) -> (Refusal, SharedString) {
     let mut details = SharedString::default();
     let why = match error {
         AccountError::NotOwned => Refusal::NoGame,
         AccountError::NoName => Refusal::NoName,
-        AccountError::NotYet => Refusal::NotYet,
         AccountError::TooOften => Refusal::TooOften,
         AccountError::TooLate => Refusal::TooLate,
         AccountError::Offline => Refusal::Offline,
@@ -175,7 +187,9 @@ fn refused(error: &AccountError) -> (Refusal, SharedString) {
 
 /// The face on a skin with the hat over it, as a picture of its own.
 fn face(skin: &Path, to: &Path) -> Option<()> {
-    let skin = image::open(skin).ok()?.to_rgba8();
+    // Mojang's addresses have no ending, and neither has the file.
+    let skin = ImageReader::open(skin).ok()?.with_guessed_format().ok()?;
+    let skin = skin.decode().ok()?.to_rgba8();
     if skin.width() < 64 || skin.height() < 16 {
         return None;
     }
@@ -187,21 +201,40 @@ fn face(skin: &Path, to: &Path) -> Option<()> {
 }
 
 impl Engine {
-    /// Who can play here. Without anybody packs are played through the official launcher.
-    pub(crate) fn who_plays(&self) -> Option<Arc<dyn moru_launcher::Accounts>> {
+    /// Whether packs go to the official launcher that name nobody: somebody wants that, or nobody has signed in here.
+    fn plays_officially(&self) -> bool {
+        self.settings.now().plays_officially || self.accounts.accounts().is_empty()
+    }
+
+    /// Who plays a pack here; `own` is whom it names. None where it goes to the official launcher.
+    pub(crate) fn who_plays(&self, own: Option<&str>) -> Option<Arc<dyn moru_launcher::Accounts>> {
         #[cfg(feature = "test-player")]
         if let Ok(name) = std::env::var("MORU_PLAY_AS") {
             return Some(Arc::new(stranger::Stranger(name)));
         }
-        match self.accounts.accounts().is_empty() {
-            true => None,
-            false => Some(self.accounts.clone()),
-        }
+        let mut all = self.accounts.accounts().into_iter();
+        let has_own = all.any(|account| Some(&*account.uuid) == own);
+        (has_own || !self.plays_officially()).then(|| self.accounts.clone() as _)
     }
 
     /// All who have signed in to play.
     pub(crate) fn players(&self) -> Vec<Account> {
         self.accounts.accounts()
+    }
+
+    /// Signs somebody in and starts this pack then, unless something has come of it meanwhile.
+    pub(crate) fn sign_in_for(&mut self, id: &str, cx: &mut Context<Self>) {
+        self.sign_in_to_play(Way::Browser, cx);
+        self.signing.then = Some(id.to_owned());
+    }
+
+    /// Whether the last start of it went no further than to the official launcher or to an account.
+    fn waits_for_player(&self, id: &str) -> bool {
+        let phase = self.pack(id).map(|pack| &pack.phase);
+        matches!(
+            phase,
+            Some(Phase::NoPlayer(_) | Phase::NoLauncher | Phase::HandedOver)
+        )
     }
 
     /// Signs somebody in with Microsoft, instead of whoever was about to be.
@@ -257,18 +290,27 @@ impl Engine {
     fn has_signed_in(&mut self, done: Result<Account, AccountError>, cx: &mut Context<Self>) {
         self.signing.stands = match done {
             Ok(account) => {
+                self.signing.done += 1;
+                self.play_officially(false, cx);
                 self.say(words::signed_in(&account.name, cx), cx);
                 self.look_at_faces(cx);
+                let then = self.signing.then.take();
+                if let Some(id) = then.filter(|id| self.waits_for_player(id)) {
+                    self.play(&id, Door::Title, cx);
+                }
                 SignIn::None
             }
-            Err(AccountError::Cancelled) => SignIn::None,
+            Err(AccountError::Cancelled) => {
+                self.signing.then = None;
+                SignIn::None
+            }
             Err(error) => {
                 log::warn!("nobody was signed in: {error:?}");
                 let (why, details) = refused(&error);
                 SignIn::Refused { why, details }
             }
         };
-        cx.emit(Changed::Accounts);
+        self.have_players_changed(cx);
         // Who shows a refusal may be waiting in the browser.
         cx.activate(true);
     }
@@ -276,27 +318,74 @@ impl Engine {
     fn stop_signing_in(&mut self, cx: &mut Context<Self>) {
         self.signing.cancel.cancel();
         self.signing.stands = SignIn::None;
+        self.signing.then = None;
         cx.emit(Changed::Accounts);
     }
 
     fn play_as(&mut self, uuid: String, cx: &mut Context<Self>) {
+        self.play_officially(false, cx);
         let accounts = self.accounts.clone();
         let prefer = async move || accounts.prefer(&uuid).await;
-        self.work(prefer, cx, Self::have_accounts_changed);
+        self.work(prefer, cx, |engine, done, cx| {
+            if let Err(error) = done {
+                log::warn!("nobody else plays: {error:?}");
+                engine.say(words::NOT_LEFT.say(cx), cx);
+            }
+            engine.have_players_changed(cx);
+        });
     }
 
     fn sign_out(&mut self, uuid: String, cx: &mut Context<Self>) {
+        let mut all = self.accounts.accounts().into_iter();
+        let Some(account) = all.find(|account| account.uuid == uuid) else {
+            return;
+        };
+        self.stop_starting(&uuid);
         let accounts = self.accounts.clone();
         let leave = async move || accounts.sign_out(&uuid).await;
-        self.work(leave, cx, Self::have_accounts_changed);
+        self.work(leave, cx, move |engine, done, cx| {
+            let words = match done {
+                Ok(()) => words::signed_out(&account.name, cx),
+                Err(error) => {
+                    log::warn!("somebody is still signed in: {error:?}");
+                    words::NOT_LEFT.say(cx)
+                }
+            };
+            engine.say(words, cx);
+            engine.have_players_changed(cx);
+        });
     }
 
-    fn have_accounts_changed(&mut self, done: Result<(), AccountError>, cx: &mut Context<Self>) {
-        if let Err(error) = done {
-            log::warn!("the accounts are as they were: {error:?}");
-            self.say(words::NOT_LEFT.say(cx), cx);
+    /// No game opens any more that he was to play.
+    fn stop_starting(&self, uuid: &str) {
+        let all = self.accounts.accounts();
+        let is_his = |pack: &Pack| {
+            let own = pack.record.account.as_deref();
+            let own = all.iter().find(|account| Some(&*account.uuid) == own);
+            let plays = own.or(all.first());
+            plays.is_some_and(|account| account.uuid == uuid)
+        };
+        for pack in self.packs().iter().filter(|pack| is_his(pack)) {
+            let starts_here = pack.start.as_ref().is_some_and(|start| !start.hands_over);
+            if let Phase::Starting(cancel) = &pack.phase
+                && starts_here
+            {
+                cancel.cancel();
+            }
         }
+    }
+
+    /// Has the official launcher play what names nobody, or whoever has signed in here.
+    fn play_officially(&self, officially: bool, cx: &mut Context<Self>) {
+        self.settings
+            .change(|settings| settings.plays_officially = officially);
+        cx.emit(Changed::Settings);
+    }
+
+    /// Somebody else plays from now on, or nobody.
+    fn have_players_changed(&mut self, cx: &mut Context<Self>) {
         self.leave_unplayed(cx);
+        self.complete_games(cx);
         cx.emit(Changed::Accounts);
     }
 
@@ -380,96 +469,12 @@ impl Engine {
         });
     }
 
-    /// The official launcher isn't here; its page says how to get it.
-    pub(crate) fn get_official(&mut self, cx: &mut Context<Self>) {
-        self.say(words::NO_OFFICIAL.say(cx), cx);
-        Self::open_official_page(cx);
-    }
-
+    /// Where the official launcher is, for a computer that doesn't have it.
     pub(crate) fn open_official_page(cx: &App) {
         cx.open_url(match is_korean(cx) {
             true => "https://www.minecraft.net/ko-kr/download",
             false => "https://www.minecraft.net/en-us/download",
         });
-    }
-
-    /// Has the official launcher play all packs. As with a start of one, it is asked about Mangchi first.
-    fn play_officially(&mut self, cx: &mut Context<Self>) {
-        if self.moving().is_some() || Official::find().is_none() {
-            return self.hand_over_all(Vec::new(), None, cx);
-        }
-        let whole = self.packs().iter().filter(|pack| !pack.is_new());
-        let asked = whole.filter(|pack| self.asks_mangchi(&pack.record.version(), cx));
-        let asked = asked.map(|pack| pack.record.id.clone()).collect();
-        self.ask_about_all(asked, cx);
-    }
-
-    /// Puts all packs among those of the official launcher, and opens it. `answer` is what was only just said about Mangchi, of
-    /// the packs in `asked`.
-    pub(crate) fn hand_over_all(
-        &mut self,
-        asked: Vec<String>,
-        answer: Option<Answer>,
-        cx: &mut Context<Self>,
-    ) {
-        // It would be written into the place all of it is leaving.
-        if self.moving().is_some() {
-            return self.say(words::MOVING.say(cx), cx);
-        }
-        let Some(official) = Official::find() else {
-            return self.get_official(cx);
-        };
-        let whole = self.packs().iter().filter(|pack| !pack.is_new());
-        let packs: Vec<_> = whole.map(|pack| pack.record.id.clone()).collect();
-        let (to, settling) = (official.clone(), self.settling(cx));
-        let without = Arc::new(Mutex::new(Vec::new()));
-        let missed = without.clone();
-        let answered: Arc<[String]> = asked.into();
-        let look_at = {
-            let answered = answered.clone();
-            move |engine: &mut Self, cx: &mut Context<Self>| {
-                for id in &*answered {
-                    engine.look_at(id, cx);
-                    engine.find_translations(id, cx);
-                }
-            }
-        };
-        let look_anyway = look_at.clone();
-        let job = Job::new("", words::OFFICIAL.to_owned(), async move |worker| {
-            if let Some(answer) = answer {
-                remember(&worker.launcher, &answered, answer).await?;
-            }
-            for (at, id) in packs.iter().enumerate() {
-                let part = 100. / packs.len() as f32;
-                worker.share(at, at as f32 * part, (at + 1) as f32 * part);
-                let (tell, cancel) = (worker.tell(), &worker.cancel);
-                // What was translated is in the game one way, whoever starts it.
-                settling.settle(id, cancel).await;
-                let handed = worker.launcher.hand_over(id, &to, tell, cancel).await?;
-                let why = handed.map(|why| (id.clone(), why.to_string()));
-                missed.lock().expect("nobody panics with it").extend(why);
-            }
-            Ok::<_, Error>(())
-        });
-        self.begin(
-            job.then(move |engine, _, cx| {
-                look_at(engine, cx);
-                let without = std::mem::take(&mut *without.lock().expect("nobody panics with it"));
-                for (id, why) in without {
-                    engine.lacks_mangchi(&id, why.into(), cx);
-                }
-                let words = match official.open() {
-                    true => words::OFFICIAL_IS_OPEN,
-                    false => words::NO_OFFICIAL,
-                };
-                engine.say(words.say(cx), cx);
-            })
-            .failed(move |engine, error, cx| {
-                look_anyway(engine, cx);
-                engine.say(words::error(error, cx), cx)
-            }),
-            cx,
-        );
     }
 }
 
@@ -488,5 +493,33 @@ mod stranger {
         ) -> Later<'a, Result<Player, AccountError>> {
             Box::pin(std::future::ready(Ok(Player::for_tests(&self.0))))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use image::{Rgba, RgbaImage};
+
+    use super::*;
+
+    #[test]
+    fn a_face_is_cut_out_of_a_skin_as_mojang_gives_it() {
+        let folder = tempfile::tempdir().unwrap();
+        let skin = folder.path().join("textures.minecraft.net_texture_0a1b");
+        let to = folder.path().join("faces").join("one.png");
+        let (skin_colour, hat) = (Rgba([1, 2, 3, 255]), Rgba([9, 9, 9, 255]));
+        let whole = RgbaImage::from_fn(64, 64, |x, y| match (x, y) {
+            (8..16, 8..16) => skin_colour,
+            (40, 8) => hat,
+            _ => Rgba([0; 4]),
+        });
+        whole.save_with_format(&skin, ImageFormat::Png).unwrap();
+        face(&skin, &to).unwrap();
+        let face = image::open(to).unwrap().to_rgba8();
+        assert_eq!(face.dimensions(), (8, 8));
+        assert_eq!(
+            [*face.get_pixel(0, 0), *face.get_pixel(1, 0)],
+            [hat, skin_colour]
+        );
     }
 }

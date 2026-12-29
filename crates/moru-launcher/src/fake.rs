@@ -7,6 +7,8 @@ use std::collections::HashMap;
 use std::io::{Cursor, Write};
 use std::sync::{Arc, Mutex};
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
@@ -21,6 +23,14 @@ pub(crate) fn zipped(members: &[(&str, &[u8])]) -> Vec<u8> {
         zip.write_all(bytes).unwrap();
     }
     zip.finish().unwrap().into_inner()
+}
+
+/// What Mojang would give somebody to play with: two objects of JSON, and a
+/// signature.
+pub(crate) fn token(signature: &str) -> String {
+    let [about, says] = [r#"{"alg":"RS256"}"#, r#"{"xuid":"25"}"#];
+    let [about, says] = [about, says].map(|object| URL_SAFE_NO_PAD.encode(object));
+    format!("{about}.{says}.{signature}")
 }
 
 pub(crate) struct Request {

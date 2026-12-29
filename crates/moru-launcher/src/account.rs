@@ -41,9 +41,6 @@ pub enum AccountError {
     /// It owns the game and has no name in it yet. The official launcher asks
     /// for one.
     NoName,
-    /// Mojang does not let moru sign people in yet. The official launcher
-    /// starts the same pack.
-    NotYet,
     /// Microsoft, Xbox or Mojang will not have the account, and the number
     /// they gave for it.
     Refused {

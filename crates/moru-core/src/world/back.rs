@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::applied::{Originals, region_of};
 use super::copy::{self, Changes, PackFiles};
 use super::plan::{self, LaneRows};
-use super::save::disk::{Access, MapSource};
+use super::save::disk::{self, Access, Folder, MapSource};
 use super::save::{Save, unread};
 use super::{all_rows, sentence};
 use crate::translated::FileOutput;
@@ -122,7 +122,9 @@ pub(super) fn bring_back(store: &Originals) -> Result<(), String> {
         return Ok(());
     };
     let said = store.said()?;
+    let is_open = disk::is_open(&played.root) != Some(false);
     let save = Save::open_for(MapSource::from(&played.root), Access::Look)?;
+    let is_open = is_open || save.folder().is_some_and(Folder::is_played);
     let mut scanned = all_rows(&save)?;
     scanned.touched.retain(|touched| {
         let path = &save.files[touched.document.file].path;
@@ -154,5 +156,5 @@ pub(super) fn bring_back(store: &Originals) -> Result<(), String> {
         files.retain(|path, _| *path != region && region_of(path).as_ref() != Some(&region));
     }
     save.verify()?;
-    store.rebase(&files)
+    store.rebase(&files, is_open)
 }

@@ -111,6 +111,12 @@ pub const AFTER_THAT: Word = Word(
     "After installing it, go back to My modpacks and press Play again",
 );
 pub const SITE_AGAIN: Word = Word("받는 곳 다시 열기", "Reopen download page");
+/// Beside that, as long as nobody has.
+pub const SIGN_IN_INSTEAD: Word = Word(
+    "로그인하고 모루에서 바로 켜기",
+    "Sign in to play straight from moru",
+);
+pub const PLAY_OFFICIALLY: Word = Word("공식 런처로 켜기", "Use the official launcher");
 
 pub fn is_there(pack: &str, cx: &App) -> SharedString {
     either(
@@ -124,6 +130,7 @@ pub fn is_there(pack: &str, cx: &App) -> SharedString {
 pub fn trouble(trouble: &Trouble, cx: &App) -> SharedString {
     match trouble {
         Trouble::NoStart { why } => why.clone(),
+        Trouble::NoPlayer { why, .. } => why.say(cx),
         Trouble::Memory { given, .. } => either(
             cx,
             || format!("게임에 쓸 램 {given}GB가 모자라서 게임이 꺼졌어요"),
@@ -302,6 +309,7 @@ pub fn mend(trouble: &Trouble, cx: &App) -> Option<SharedString> {
 /// What should be known before that, or after it.
 pub fn besides(trouble: &Trouble, cx: &App) -> Option<SharedString> {
     let words = match trouble {
+        Trouble::NoPlayer { then, .. } => return then.as_ref().map(|then| then.say(cx)),
         Trouble::Graphics { .. } => Word(
             "설치한 뒤 컴퓨터를 다시 켜 주세요",
             "Restart your computer after installing the driver",

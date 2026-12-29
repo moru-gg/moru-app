@@ -40,7 +40,7 @@ pub fn open(
 fn state(name: &'static str) -> Shot<All> {
     shot(name, Place::First(None)).data(|all: &mut All| {
         all.found();
-        all.accounts.play_officially();
+        all.accounts.sign_out();
     })
 }
 

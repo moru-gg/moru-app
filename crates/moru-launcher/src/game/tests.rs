@@ -446,7 +446,7 @@ async fn a_start_goes_by_what_is_usual_and_by_what_a_pack_has_of_its_own() {
     for word in [
         "-Xmx2048M",
         "-Xms512M",
-        "-Dall=1",
+        "-XX:-UsePerfData\n-Dall=1",
         "--width\n1600\n--height\n900",
     ] {
         assert!(words.contains(word), "{word} in {words}");
@@ -524,4 +524,101 @@ async fn what_cannot_start_is_said_and_not_started() {
     for pack in [&more_than_all, &unknown, &too_old, &failing] {
         assert!(!world.launcher.game_folder(pack).join("words.txt").exists());
     }
+}
+
+/// A Java that says who plays wherever games, loaders and Javas do, and then
+/// ends in the middle of something.
+#[cfg(unix)]
+const TELLS: &str = "#!/bin/sh
+for word in \"$@\"; do
+  [ \"$word\" = -version ] && { echo '    java.version = 21.0.1' >&2; exit; }
+  [ \"$last\" = --accessToken ] && token=$word
+  last=$word
+done
+mkdir -p logs crash-reports
+echo \"[10:00:00] [main/INFO]: args [--accessToken, $token, --clientId, a]\"
+echo \"[10:00:00] [Render thread/DEBUG]: (Session ID is token:$token:0123)\" | tee logs/latest.log > logs/debug.log
+cat logs/latest.log
+echo '[10:00:00] [Render thread/INFO]: Backend library: LWJGL version 3.3.3'
+until [ -e seen ]; do sleep 0.02; done
+echo \"java_command: Main $*\" | tee hs_err_pid$$.log
+echo \"{\\\"accessToken\\\":\\\"$token\\\"}\" > crash-reports/crash-client.txt
+exit 134
+";
+
+#[cfg(unix)]
+#[tokio::test]
+async fn nobody_finds_out_afterwards_what_somebody_played_with() {
+    it_is_told_to_nobody(TELLS).await;
+}
+
+/// Some packs silence their game, and nobody knows when it has a window.
+#[cfg(unix)]
+#[tokio::test]
+async fn nobody_finds_out_from_a_game_without_a_window_either() {
+    let lines = TELLS.lines().filter(|line| !line.contains("LWJGL"));
+    it_is_told_to_nobody(&lines.collect::<Vec<_>>().join("\n")).await;
+}
+
+#[cfg(unix)]
+async fn it_is_told_to_nobody(java: &str) {
+    use crate::fake::{
+        self,
+        game::{open, world_with},
+    };
+    let world = open(world_with(java, |_, game| {
+        let told = ["--accessToken", "${auth_access_token}"].map(Into::into);
+        game["arguments"]["game"]
+            .as_array_mut()
+            .unwrap()
+            .extend(told);
+    }))
+    .await;
+    let pack = pack_of(&world, |_| {}).await;
+    let game = world.launcher.game_folder(&pack);
+    let token = fake::token("c2ln");
+    let play = Play {
+        player: Player {
+            token: token.clone(),
+            ..Player::for_tests("Moru")
+        },
+        door: Door::Title,
+    };
+    // The files that have it.
+    let leaks = || {
+        let mut grep = std::process::Command::new("grep");
+        let found = grep.args(["-rlF", &token]).arg(world.folder.path());
+        String::from_utf8(found.output().unwrap().stdout).unwrap()
+    };
+    let start = async || {
+        let cancel = CancellationToken::new();
+        let running = world.launcher.play(&pack.id, &play, &|_| {}, &cancel);
+        running.await.unwrap()
+    };
+
+    let running = start().await;
+    let mut shown = format!("{play:?} {running:?}");
+    let log = running.log.clone();
+    let look = async {
+        let has_told = || fs::read_to_string(&log).unwrap().contains("Session ID");
+        // Soon after that, though the game goes on.
+        while !has_told() || !leaks().is_empty() {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        fs::write(game.join("seen"), "").unwrap();
+    };
+    let ((events, end), ()) = futures_util::future::join(follow(running), look).await;
+    assert!(end.report.is_some());
+    assert_eq!(leaks(), "");
+    shown += &format!("{events:?} {end:?} {}", last_lines(&log, 100).unwrap());
+    assert!(shown.contains("--accessToken …"), "{shown}");
+    assert!(!shown.contains(&token), "{shown}");
+
+    // Nobody looked when this one ended.
+    let process = start().await.control.process;
+    while process.is_alive() {
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(world.launcher.running(&pack).await.unwrap().is_none());
+    assert_eq!(leaks(), "");
 }

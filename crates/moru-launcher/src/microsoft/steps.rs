@@ -14,6 +14,8 @@ use serde_json::{Value, json};
 
 use super::{Account, SignIn};
 use crate::account::{AccountError, Refusal};
+use crate::download::Downloads;
+use crate::sites::SignInSites;
 use crate::time;
 
 /// What Microsoft knows moru by. Everybody may know it.
@@ -27,24 +29,6 @@ const GAME: [&str; 4] = [
     "product_game_pass_ultimate",
 ];
 const PATIENCE: Duration = Duration::from_secs(30);
-
-pub(super) struct Addresses {
-    pub(super) microsoft: String,
-    pub(super) xbox: String,
-    pub(super) xsts: String,
-    pub(super) minecraft: String,
-}
-
-impl Default for Addresses {
-    fn default() -> Self {
-        Self {
-            microsoft: "https://login.microsoftonline.com/consumers/oauth2/v2.0".to_owned(),
-            xbox: "https://user.auth.xboxlive.com/user/authenticate".to_owned(),
-            xsts: "https://xsts.auth.xboxlive.com/xsts/authorize".to_owned(),
-            minecraft: "https://api.minecraftservices.com".to_owned(),
-        }
-    }
-}
 
 /// What Microsoft gives for a person's yes.
 pub(super) struct Tokens {
@@ -75,7 +59,7 @@ impl Answer {
     }
 
     fn refused(&self) -> AccountError {
-        let said = self.text("error").or_else(|| self.text("errorMessage"));
+        let said = self.text("errorMessage").or_else(|| self.text("error"));
         AccountError::Refused {
             why: Refusal::Other,
             code: said.map_or_else(|| self.status.to_string(), str::to_owned),
@@ -103,16 +87,16 @@ struct User {
 }
 
 pub(super) struct Web {
-    at: Addresses,
-    http: Client,
+    at: SignInSites,
+    downloads: Downloads,
     pub(super) pacing: Pacing,
 }
 
 impl Web {
-    pub(super) fn new(at: Addresses, http: Client) -> Self {
+    pub(super) fn new(at: SignInSites, downloads: Downloads) -> Self {
         Self {
             at,
-            http,
+            downloads,
             pacing: Pacing::default(),
         }
     }
@@ -221,7 +205,6 @@ impl Web {
                     why: Refusal::Suspended,
                     code: "ACCOUNT_SUSPENDED".to_owned(),
                 },
-                403 => AccountError::NotYet,
                 // Whoever asks too often gets an answer with nothing in it.
                 200 => AccountError::TooOften,
                 _ => answer.refused(),
@@ -304,24 +287,38 @@ impl Web {
         })
     }
 
+    fn post(&self, address: &str, kind: &str) -> Result<RequestBuilder, AccountError> {
+        let request = self.direct()?.post(address);
+        Ok(request.header(CONTENT_TYPE, kind))
+    }
+
+    /// Tokens stand in what is asked, so nobody gets it whom an answer names.
+    fn direct(&self) -> Result<&Client, AccountError> {
+        let client = self.downloads.direct();
+        client.map_err(|error| AccountError::Refused {
+            why: Refusal::Other,
+            code: error.to_string(),
+        })
+    }
+
     async fn form(&self, name: &str, fields: &[(&str, &str)]) -> Result<Answer, AccountError> {
         let body = form_urlencoded::Serializer::new(String::new())
             .extend_pairs([("client_id", CLIENT), ("scope", SCOPE)])
             .extend_pairs(fields)
             .finish();
-        let request = self.http.post(format!("{}/{name}", self.at.microsoft));
-        let kind = "application/x-www-form-urlencoded";
-        ask(request.header(CONTENT_TYPE, kind).body(body)).await
+        let address = format!("{}/{name}", self.at.microsoft);
+        let request = self.post(&address, "application/x-www-form-urlencoded")?;
+        ask(request.body(body)).await
     }
 
     async fn json(&self, address: &str, body: &Value) -> Result<Answer, AccountError> {
-        let request = self.http.post(address);
-        let request = request.header(CONTENT_TYPE, "application/json");
+        let request = self.post(address, "application/json")?;
         ask(request.body(body.to_string())).await
     }
 
     async fn mojang(&self, path: &str, token: &str) -> Result<Answer, AccountError> {
-        let request = self.http.get(format!("{}/{path}", self.at.minecraft));
+        let request = self.direct()?;
+        let request = request.get(format!("{}/{path}", self.at.minecraft));
         ask(request.header(AUTHORIZATION, format!("Bearer {token}"))).await
     }
 }

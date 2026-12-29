@@ -2945,12 +2945,51 @@ fn java_lock_child() {
     let _ = std::io::stdin().read(&mut [0]);
 }
 
+/// Another program with the lock of a world, as Minecraft has it as long as
+/// that is open.
+#[cfg(unix)]
+struct Game {
+    program: std::process::Child,
+    /// Kept for libtest's final status line after stdin is closed.
+    _said: std::io::BufReader<std::process::ChildStdout>,
+}
+
+#[cfg(unix)]
+impl Game {
+    fn opens(world: &World) -> Self {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        let mut program = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "world::tests::java_lock_child", "--nocapture"])
+            .env("MORU_TEST_WORLD_LOCK", world.root.join("session.lock"))
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = BufReader::new(program.stdout.take().unwrap());
+        let is_ready = (&mut said)
+            .lines()
+            .take(10)
+            .any(|line| line.unwrap().contains("MORU_TEST_LOCK_READY"));
+        assert!(is_ready);
+        assert_eq!(is_open(&world.root), Some(true));
+        Game {
+            program,
+            _said: said,
+        }
+    }
+
+    fn closes(mut self) {
+        drop(self.program.stdin.take());
+        assert!(self.program.wait().unwrap().success());
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn a_world_open_in_minecraft_is_copied_as_it_lies_there_and_never_changed() {
     use std::fs::File;
-    use std::io::{BufRead, BufReader, Seek, Write};
-    use std::process::{Command, Stdio};
+    use std::io::{Seek, Write};
     use std::time::{Duration, Instant};
     const LEDGER: &str = "data/ledger.bin";
     const PAGE: usize = 4096;
@@ -2981,21 +3020,7 @@ fn a_world_open_in_minecraft_is_copied_as_it_lies_there_and_never_changed() {
     put_in().unwrap();
     let before = quiet(&world.root);
     assert_eq!(is_open(&world.root), Some(false));
-    let mut child = Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "world::tests::java_lock_child", "--nocapture"])
-        .env("MORU_TEST_WORLD_LOCK", world.root.join("session.lock"))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
-    // Keep the reader alive for libtest's final status line after stdin is closed.
-    let mut stdout = BufReader::new(child.stdout.take().unwrap());
-    let ready = (&mut stdout)
-        .lines()
-        .take(10)
-        .any(|line| line.unwrap().contains("MORU_TEST_LOCK_READY"));
-    assert!(ready);
-    assert_eq!(is_open(&world.root), Some(true));
+    let game = Game::opens(&world);
     let scanner = Scanner::new("en_us", "ko_kr", &[]).with_map_job(Some(job.path()));
     assert_eq!(rows(&scanner.scan(&world.root).unwrap()), rows(&found));
 
@@ -3040,8 +3065,7 @@ fn a_world_open_in_minecraft_is_copied_as_it_lies_there_and_never_changed() {
     let undo = || Originals::of(job.path()).undo(IfChanged::Lose).unwrap();
     assert_eq!(undo(), MapUndo::Open);
     assert!(quiet(&world.root) == before);
-    drop(child.stdin.take());
-    assert!(child.wait().unwrap().success());
+    game.closes();
     assert_eq!(is_open(&world.root), Some(false));
     assert_eq!(undo(), MapUndo::Undone { kept: 0 });
     assert_eq!(rows(&scan(&world.root)), rows(&found));

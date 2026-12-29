@@ -29,19 +29,11 @@ impl Sample {
         change(Arc::make_mut(&mut self.0));
     }
 
-    /// As long as only the official launcher starts games.
-    pub fn play_officially(&mut self) {
-        self.change(|accounts| {
-            accounts.can_sign_in = false;
-            accounts.players.clear();
-        });
-    }
-
-    /// As it is before anybody has signed in anywhere.
+    /// As it is before anybody has signed in to play.
     pub fn sign_out(&mut self) {
         self.change(|accounts| {
             accounts.players.clear();
-            accounts.moru = None;
+            accounts.officially = true;
         });
     }
 
@@ -104,6 +96,14 @@ impl Sample {
     }
 }
 
+/// None is the official launcher.
+fn use_player(accounts: &mut Accounts, id: Option<SharedString>) {
+    accounts.officially = id.is_none();
+    for player in &mut accounts.players {
+        player.in_use = Some(&player.id) == id.as_ref();
+    }
+}
+
 impl Source for Sample {
     fn accounts(&self) -> Arc<Accounts> {
         self.0.clone()
@@ -113,18 +113,14 @@ impl Source for Sample {
         self.change(|accounts| match act {
             Act::SignIn(_) | Act::SignInWithCode => accounts.sign_in = Self::code(),
             Act::CancelSignIn => accounts.sign_in = SignIn::None,
-            Act::Use(id) => {
-                for player in &mut accounts.players {
-                    player.in_use = player.id == id;
-                }
-            }
+            Act::Use(id) => use_player(accounts, Some(id)),
+            Act::PlayOfficially => use_player(accounts, None),
             Act::SignOut(id) => {
                 accounts.players.retain(|player| player.id != id);
-                if let Some(first) = accounts.players.first_mut()
-                    && first.signed_out.is_none()
-                {
-                    first.in_use = true;
-                }
+                let mut players = accounts.players.iter();
+                let next = players.find(|player| player.signed_out.is_none());
+                let next = next.map(|player| player.id.clone());
+                use_player(accounts, next);
             }
             Act::ConnectMoru => accounts.joins_moru = true,
             Act::CancelMoru => accounts.joins_moru = false,
@@ -177,8 +173,7 @@ impl Source for Sample {
             | Act::OpenFamily
             | Act::OpenPage
             | Act::OpenCodeSetting
-            | Act::MakeKey(_)
-            | Act::PlayOfficially => {}
+            | Act::MakeKey(_) => {}
         });
         None
     }

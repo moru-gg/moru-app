@@ -1,7 +1,7 @@
 //! A pack that is played: the game, its worlds and servers, and the pictures taken in it.
 
 use gpui::SharedString;
-use moru_frame::Far;
+use moru_frame::{Both, Far};
 use serde::Deserialize;
 
 /// When something was played last.
@@ -178,6 +178,13 @@ pub enum Trouble {
     /// Something else than the game kept it from starting.
     NoStart {
         why: SharedString,
+    },
+    /// The account that was to play couldn't, and what can be done about it. `signs_in`: it takes a sign-in, with this account
+    /// or another one.
+    NoPlayer {
+        why: Both,
+        then: Option<Both>,
+        signs_in: bool,
     },
     /// So many gigabytes were too few, and so many will do.
     Memory {

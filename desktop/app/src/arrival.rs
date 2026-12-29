@@ -28,21 +28,35 @@ const FELL: &str = "moru2.fell.exe";
 /// What else moru 2 and an installer that was cut short leave beside the program.
 const LEFT: [&str; 4] = ["next", "golden", "tutorial", FELL];
 
+/// Why the program doesn't run here. Nobody sees what it says to an installer, so that one writes the number into the log.
+/// Windows' own is 1 when a program can't even be started.
+#[derive(Clone, Copy)]
+enum Falls {
+    /// What moru 2 has written can't be read.
+    Data = 2,
+    /// Nothing can be drawn.
+    Window = 3,
+    /// No window came in time.
+    Late = 4,
+    /// It closed by itself.
+    Closed = 5,
+}
+
 /// Ends with 0 when what moru 2 has written can be read and a window can be drawn, and says what is in this program. Nothing
 /// is changed for that.
 pub fn tried() -> ! {
     thread::spawn(|| {
         thread::sleep(PATIENCE);
-        give_up("no window came");
+        give_up(Falls::Late, "no window came");
     });
     if let Err(why) = moru_engine::can_read_what_is_here() {
-        give_up(&why);
+        give_up(Falls::Data, &why);
     }
     gpui_platform::application()
         .with_assets(Assets(Art::new()))
         .run(|cx: &mut App| {
             if let Err(error) = moru_frame::init(Tone::Dark, Language::Korean, cx) {
-                give_up(&error.to_string());
+                give_up(Falls::Window, &error.to_string());
             }
             // Windows draws nothing in a hidden window. This one is there, but there is nothing to see of it.
             let options = WindowOptions {
@@ -55,17 +69,17 @@ pub fn tried() -> ! {
             let opening = cx.open_window(options, |_, cx| cx.new(|_| Trial));
             cx.spawn(async move |_| {
                 if let Err(error) = opening.await {
-                    give_up(&error.to_string());
+                    give_up(Falls::Window, &error.to_string());
                 }
             })
             .detach();
         });
-    give_up("it closed by itself")
+    give_up(Falls::Closed, "it closed by itself")
 }
 
-fn give_up(why: &str) -> ! {
+fn give_up(falls: Falls, why: &str) -> ! {
     eprintln!("moru {} doesn't run here: {why}", env!("CARGO_PKG_VERSION"));
-    process::exit(1)
+    process::exit(falls as i32)
 }
 
 struct Trial;

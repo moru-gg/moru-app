@@ -9,8 +9,8 @@ use std::{
 use gpui::{Context, SharedString};
 use moru_frame::{Now, pack_menu::Holds};
 use moru_launcher::{
-    self as launcher, CancellationToken, Coming, Control, Door, Error, Instance, Launcher, Loading,
-    Remedy, Speaks, Trouble,
+    self as launcher, AccountError, CancellationToken, Coming, Control, Door, Error, Instance,
+    Launcher, Loading, Remedy, Speaks, Trouble,
 };
 
 use crate::{
@@ -147,6 +147,8 @@ pub enum Phase {
     Trouble(Trouble),
     /// There was no start the last time, and why.
     NoStart(SharedString),
+    /// The same because of who was to play.
+    NoPlayer(AccountError),
 }
 
 impl Phase {
@@ -156,7 +158,10 @@ impl Phase {
 
     /// Whether the last start came to nothing, and nobody has tried again.
     pub fn went_wrong(&self) -> bool {
-        matches!(self, Self::Trouble(_) | Self::NoStart(_))
+        matches!(
+            self,
+            Self::Trouble(_) | Self::NoStart(_) | Self::NoPlayer(_)
+        )
     }
 }
 

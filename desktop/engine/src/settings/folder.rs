@@ -128,7 +128,7 @@ impl Engine {
                 && official.is_open_with_packs().await
             {
                 return Err(Error::Open {
-                    program: common::OFFICIAL.to_owned(),
+                    program: "Minecraft Launcher".to_owned(),
                 });
             }
             let tell = move |stage: Stage| {

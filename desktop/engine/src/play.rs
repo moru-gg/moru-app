@@ -136,6 +136,16 @@ pub struct HandsOver(pub SharedString);
 
 impl gpui::EventEmitter<HandsOver> for Engine {}
 
+/// How somebody wants a pack to start.
+#[derive(Clone, Default)]
+pub(crate) struct Wanted {
+    pub door: Door,
+    /// What is to be put right first.
+    pub trouble: Option<Trouble>,
+    /// By the official launcher this time, whoever could play it here.
+    pub officially: bool,
+}
+
 /// Why there was no start.
 pub(crate) enum NoStart {
     Error(Error),
@@ -258,7 +268,20 @@ async fn opened(official: &Official) {
 impl Engine {
     /// Starts a pack. When nobody here can play, the official launcher gets it and is opened.
     pub fn play(&mut self, id: &str, door: Door, cx: &mut Context<Self>) {
-        self.start(id, door, None, cx);
+        let wanted = Wanted {
+            door,
+            ..Wanted::default()
+        };
+        self.start(id, wanted, cx);
+    }
+
+    /// Has the official launcher play it this time.
+    pub(crate) fn play_there(&mut self, id: &str, cx: &mut Context<Self>) {
+        let wanted = Wanted {
+            officially: true,
+            ..Wanted::default()
+        };
+        self.start(id, wanted, cx);
     }
 
     /// The same from outside the window, where somebody may be faster than the packs are read.
@@ -278,23 +301,27 @@ impl Engine {
             Phase::Trouble(trouble) => Some(trouble.clone()),
             _ => None,
         });
-        self.start(id, Door::Title, trouble, cx);
+        let wanted = Wanted {
+            trouble,
+            ..Wanted::default()
+        };
+        self.start(id, wanted, cx);
     }
 
     /// Every start comes through here, from wherever it is asked for. Before the first one of a pack that Mangchi runs in, somebody
     /// has to say whether it gets it: the official launcher's window covers anything that is asked later.
-    fn start(&mut self, id: &str, door: Door, trouble: Option<Trouble>, cx: &mut Context<Self>) {
+    fn start(&mut self, id: &str, wanted: Wanted, cx: &mut Context<Self>) {
         let Some(pack) = self.pack(id).filter(|pack| !pack.phase.is_on()) else {
             return;
         };
         if self.moving().is_some() || !self.asks_mangchi(&pack.record.version(), cx) {
-            return self.launch(id, door, trouble, None, cx);
+            return self.launch(id, wanted, None, cx);
         }
         let (launcher, bench, id) = (self.launcher.clone(), self.bench(), id.to_owned());
         let look = async move || (unasked(&launcher, bench.as_ref(), &id).await, id);
         self.work(look, cx, |engine, (unasked, id), cx| match unasked {
-            Some(has_files) => engine.ask_first(id, has_files, door, trouble, cx),
-            None => engine.launch(&id, door, trouble, None, cx),
+            Some(has_files) => engine.ask_first(id, has_files, wanted, cx),
+            None => engine.launch(&id, wanted, None, cx),
         });
     }
 
@@ -302,8 +329,7 @@ impl Engine {
     pub(crate) fn launch(
         &mut self,
         id: &str,
-        door: Door,
-        trouble: Option<Trouble>,
+        wanted: Wanted,
         answer: Option<Answer>,
         cx: &mut Context<Self>,
     ) {
@@ -311,7 +337,15 @@ impl Engine {
         if self.moving().is_some() {
             return self.say(words::MOVING.say(cx), cx);
         }
-        let who = self.who_plays();
+        let Wanted {
+            door,
+            trouble,
+            officially,
+        } = wanted;
+        let own = self
+            .pack(id)
+            .and_then(|pack| pack.record.account.as_deref());
+        let who = self.who_plays(own).filter(|_| !officially);
         let hands_over = who.is_none();
         let place = self.name_behind(id, &door).filter(|_| !hands_over);
         let Some(pack) = self.pack_mut(id).filter(|pack| !pack.phase.is_on()) else {
@@ -632,19 +666,31 @@ impl Engine {
                 }
             }
             Ok(Went::HandedOver) => Phase::HandedOver,
-            Err(NoStart::Error(Error::Cancelled)) => before,
+            Err(NoStart::Error(Error::Cancelled) | NoStart::Account(AccountError::Cancelled)) => {
+                before
+            }
             Err(NoStart::NoOfficial) => {
                 Self::open_official_page(cx);
                 Phase::NoLauncher
             }
             Err(why) => {
-                if let NoStart::Error(error) = &why {
-                    self.met(error, cx);
-                }
                 // Whoever has looked away in the meantime finds it on the pack's page.
-                let why = words::no_start(&why, cx);
-                self.say(why.clone(), cx);
-                Phase::NoStart(why)
+                let said = words::no_start(&why, cx);
+                self.say(said.clone(), cx);
+                match why {
+                    NoStart::Account(why) => {
+                        log::warn!("this account doesn't play: {why:?}");
+                        // It may have to sign in again.
+                        cx.emit(Changed::Accounts);
+                        Phase::NoPlayer(why)
+                    }
+                    why => {
+                        if let NoStart::Error(error) = &why {
+                            self.met(error, cx);
+                        }
+                        Phase::NoStart(said)
+                    }
+                }
             }
         };
         let lacked = self

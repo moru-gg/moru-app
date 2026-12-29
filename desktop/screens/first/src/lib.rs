@@ -190,8 +190,7 @@ impl First {
     }
 
     fn plays_officially(&self, cx: &App) -> bool {
-        let known = self.desks.accounts.read(cx).accounts();
-        known.players.is_empty()
+        self.desks.accounts.read(cx).accounts().officially
     }
 
     /// What he is most likely here for: a link leads to a pack to play, and who has translated before does it again.

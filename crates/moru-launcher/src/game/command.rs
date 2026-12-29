@@ -87,6 +87,9 @@ impl Start<'_> {
         // it in the log and say it ourselves.
         all.extend(["-Dfabric.noGui=true", "-Dloader.noGui=true"].map(str::to_owned));
         all.extend(setup.logging.clone());
+        // These words stand in a file as long as Java runs, and stay there when
+        // it is ended by force.
+        all.push("-XX:-UsePerfData".to_owned());
         all.extend(self.java_args.iter().cloned());
         let main = files.iter().rev().find_map(|file| file.main_class.clone());
         all.push(main.unwrap_or_default());

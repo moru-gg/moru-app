@@ -20,5 +20,9 @@ sha2.workspace = true
 tokio.workspace = true
 url = "2"
 
+[target.'cfg(windows)'.dependencies]
+# Only this one can say that something stays on the computer.
+keyring-core = "1"
+
 [lints]
 workspace = true

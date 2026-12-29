@@ -15,12 +15,15 @@ pub trait Source: 'static {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Accounts {
-    /// Who can play. Without any the official launcher starts the game.
+    /// Who can play.
     pub players: Vec<Player>,
+    /// The official launcher starts the game. It does as long as nobody can play here, too.
+    pub officially: bool,
     #[serde(skip)]
     pub sign_in: SignIn,
-    /// Whether anybody can sign in with Microsoft here.
-    pub can_sign_in: bool,
+    /// How often somebody got through that since the program began.
+    #[serde(skip)]
+    pub signed_in: usize,
     /// Who shares translations.
     pub moru: Option<Member>,
     /// The page that connects moru.gg is open in the browser.
@@ -84,8 +87,6 @@ pub enum Refusal {
     NoGame,
     /// It has the game, and no name in it yet.
     NoName,
-    /// Mojang doesn't let moru sign anybody in yet.
-    NotYet,
     /// Its owner has to prove his age.
     Age,
     /// A parent doesn't let it play with others.
@@ -231,7 +232,7 @@ pub enum Act {
     OpenFamily,
     Use(SharedString),
     SignOut(SharedString),
-    /// Hands the packs to the official launcher and opens it.
+    /// From now on the official launcher starts the packs.
     PlayOfficially,
     ConnectMoru,
     CancelMoru,

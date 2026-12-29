@@ -283,6 +283,14 @@ impl PackScreen {
             .ok();
     }
 
+    /// How that goes is seen with the accounts. Whoever is through is back here.
+    fn sign_in(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.act(Act::SignIn, cx);
+        self.shell
+            .update(cx, |shell, cx| shell.go_for(Place::Accounts, window, cx))
+            .ok();
+    }
+
     fn show_downloads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.shell
             .update(cx, |shell, cx| shell.show_downloads(true, window, cx))

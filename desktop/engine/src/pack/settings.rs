@@ -92,7 +92,7 @@ impl Settings {
                 variables: now.variables.map(|all| shown_variables(&all)),
                 // Nobody tries them before the game itself does.
                 args_trouble: None,
-                is_official: engine.who_plays().is_none(),
+                is_official: engine.who_plays(record.account.as_deref()).is_none(),
                 is_of_pack: true,
             },
             group: record.group.clone().map(Into::into),

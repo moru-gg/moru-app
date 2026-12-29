@@ -1,5 +1,5 @@
 #!/bin/sh
-# Makes the app for a Mac out of a built program: `.app.tar.gz` is what the updater fetches, `.dmg` what people download.
+# macOS 앱 생성. .app.tar.gz는 업데이트용, .dmg는 배포용
 #
 #   installer/bundle.sh target/aarch64-apple-darwin/release/moru 3.0.0 moru_3.0.0_aarch64
 set -eu
@@ -8,7 +8,7 @@ here=$(dirname "$0")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 
-# It has been called that since moru 2: whoever drags this one into Applications replaces the other. People see `moru`.
+# 모루 2와 같은 이름으로 Applications 폴더의 앱을 교체. 화면에는 moru로 표시
 name="moru 2.app"
 app="$work/$name"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
@@ -17,11 +17,11 @@ chmod 755 "$app/Contents/MacOS/moru2"
 cp "$here/../../app/src-tauri/icons/icon.icns" "$app/Contents/Resources/moru.icns"
 sed -e "s/@VERSION@/$version/" -e "s/@NUMBERS@/${version%%-*}/" "$here/Info.plist" > "$app/Contents/Info.plist"
 
-# There is no Developer ID yet. Apple silicon starts nothing that isn't signed at all.
+# Developer ID가 없어 임시 서명 사용. Apple Silicon은 서명되지 않은 앱을 실행하지 않음
 codesign --force --sign - "$app"
 codesign --verify --deep --strict "$app"
 
-# Otherwise tar packs a second file for each one that has attributes.
+# 확장 속성이 저장되는 보조 파일(._*) 제외
 COPYFILE_DISABLE=1 tar -czf "$out.app.tar.gz" -C "$work" "$name"
 
 mkdir "$work/disk"

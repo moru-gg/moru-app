@@ -88,14 +88,12 @@ impl Engine {
     /// The versions that may lack something, without those that the person has stopped.
     fn incomplete(&self) -> Vec<String> {
         let mut games = Vec::new();
-        if self.who_plays().is_none() {
-            return games;
-        }
         let silent = self.settings.now().silent_games;
         for pack in self.packs().iter().filter(|pack| !pack.is_new()) {
             let game = &pack.record.game;
             let is_whole = self.later.whole.contains(game);
-            if !is_whole && !silent.contains(game) && !games.contains(game) {
+            let is_new = !is_whole && !silent.contains(game) && !games.contains(game);
+            if is_new && self.starts_here(pack) {
                 games.push(game.clone());
             }
         }
@@ -152,10 +150,15 @@ impl Engine {
         self.later.job.as_ref().is_some_and(|(job, _)| *job == id)
     }
 
-    /// Whether there is a pack for this version, and somebody who can start it here.
+    /// Whether there is somebody who can start it here.
+    fn starts_here(&self, pack: &Pack) -> bool {
+        self.who_plays(pack.record.account.as_deref()).is_some()
+    }
+
+    /// The same of any pack for this version.
     fn starts_any(&self, game: &str) -> bool {
         let mut packs = self.packs().iter();
-        self.who_plays().is_some() && packs.any(|pack| pack.record.game == game)
+        packs.any(|pack| pack.record.game == game && self.starts_here(pack))
     }
 
     /// Stops it when the last pack has gone that it was for, or the last one who can play here.

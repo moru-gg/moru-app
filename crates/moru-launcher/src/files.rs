@@ -131,7 +131,10 @@ pub(crate) fn all_in(folder: &Path) -> Vec<String> {
         }
     }
     let mut all = Vec::new();
-    look(folder, "", &mut Vec::new(), &mut all);
+    // Where it really is: a link that leads back says that, too.
+    if let Ok(folder) = folder.canonicalize() {
+        look(&folder, "", &mut Vec::new(), &mut all);
+    }
     all.sort_unstable();
     all
 }

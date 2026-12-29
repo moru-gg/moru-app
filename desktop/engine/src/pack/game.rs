@@ -4,11 +4,11 @@ use std::{path::Path, time::Duration};
 
 use gpui::{Context, SharedString};
 use moru_frame::Folder;
-use moru_launcher::{self as launcher, Control, Door, Remedy, last_lines};
+use moru_launcher::{self as launcher, AccountError, Control, Door, Remedy, last_lines};
 use moru_pack::data::{Game, Kind, Trouble};
 
 use super::{MB, Page};
-use crate::{Changed, Engine, Phase, ground::spawn, play::clock};
+use crate::{Changed, Engine, Phase, ground::spawn, play::clock, words};
 
 const GB: u64 = 1024 * MB;
 /// How often it is looked how much memory a game takes: often enough to be true, seldom enough to cost it nothing.
@@ -95,6 +95,24 @@ impl Page {
                 log: SharedString::default(),
                 seeks: false,
             },
+            Phase::NoPlayer(why) => {
+                let (what, then) = words::no_player(why);
+                Game::Crashed {
+                    trouble: Trouble::NoPlayer {
+                        why: what.into(),
+                        then: then.map(Into::into),
+                        // Of the others it isn't the account that is in the way.
+                        signs_in: !matches!(
+                            why,
+                            AccountError::Offline
+                                | AccountError::TooOften
+                                | AccountError::Unkept { .. }
+                        ),
+                    },
+                    log: SharedString::default(),
+                    seeks: false,
+                }
+            }
         }
     }
 

@@ -5,15 +5,14 @@ use gpui::{
     ScrollHandle, WeakEntity, Window,
 };
 use moru_frame::{
-    Desk, Offer, Place, Section, Shell, Side, before_start,
+    Desk, Place, Section, Shell, Side,
     shots::{Shot, shot},
-    words::KOREAN,
 };
 use moru_ui::single;
 
 use crate::{
     Accounts, Ais, Within,
-    data::{Failed, Refusal, SignIn, Stands, Step, Why},
+    data::{Act, Failed, Refusal, SignIn, Source as _, Stands, Step, Why},
     sample::Sample,
 };
 
@@ -44,7 +43,7 @@ pub fn open(
             let (ais, scroll) = (ais(Within::Start), ScrollHandle::new());
             cx.new(|_| Host { ais, scroll }).into()
         }
-        _ => cx.new(|cx| Accounts::new(desk, shell, cx)).into(),
+        _ => cx.new(|cx| Accounts::new(desk, shell, window, cx)).into(),
     }
 }
 
@@ -52,26 +51,13 @@ fn state(name: &'static str) -> Shot<Sample> {
     shot(name, Place::Accounts).side(Side::Translate)
 }
 
-/// Before Microsoft lets anybody sign in here.
-fn officially(name: &'static str) -> Shot<Sample> {
-    state(name).data(Sample::play_officially)
+/// Before anybody has signed in here.
+fn nobody(name: &'static str) -> Shot<Sample> {
+    state(name).data(Sample::sign_out)
 }
 
 fn ai(name: &'static str) -> Shot<Sample> {
     shot(name, Place::Settings(Section::Ais))
-}
-
-/// The question before all packs go to the official launcher.
-fn ask_about_all(screen: &mut Accounts, window: &mut Window, cx: &mut Context<Accounts>) {
-    let offer = Offer {
-        to: KOREAN.say(cx),
-        is_translated: true,
-    };
-    let question = before_start(offer, Some(7), screen.shell.clone(), |_, _| {}, cx);
-    screen
-        .shell
-        .update(cx, |shell, cx| shell.ask(Some(question.into()), window, cx))
-        .ok();
 }
 
 /// With what somebody has connected.
@@ -79,37 +65,30 @@ fn connected(name: &'static str) -> Shot<Sample> {
     ai(name).data(Sample::connect)
 }
 
-/// While somebody signs in for the first time, the official launcher is who plays.
+/// Somebody signs in for the first time.
 fn signing_in(name: &'static str, sign_in: fn() -> SignIn) -> Shot<Sample> {
-    state(name).data(move |sample| {
-        sample.change(|accounts| {
-            accounts.players.clear();
-            accounts.sign_in = sign_in();
-        })
-    })
+    nobody(name).data(move |sample| sample.change(|accounts| accounts.sign_in = sign_in()))
 }
 
 pub fn all() -> Vec<Shot<Sample>> {
     vec![
-        officially("settings-accounts").data(|sample| sample.change(|all| all.moru = None)),
-        officially("settings-accounts-signed"),
-        officially("settings-accounts-joining").data(|sample| {
+        nobody("settings-accounts").data(|sample| sample.change(|all| all.moru = None)),
+        nobody("settings-accounts-signed"),
+        nobody("settings-accounts-joining").data(|sample| {
             sample.change(|accounts| {
                 accounts.joins_moru = true;
                 accounts.moru = None;
             })
         }),
         state("settings-accounts-many").data(|sample| sample.change(|all| all.moru = None)),
-        state("settings-accounts-asks").then(|_: &mut Accounts, window, cx| {
-            // The window is still at work on its own.
-            cx.defer_in(window, ask_about_all)
+        state("settings-accounts-official").data(|sample| {
+            sample.act(Act::PlayOfficially);
         }),
-        state("settings-accounts-nobody").data(Sample::sign_out),
         signing_in("settings-accounts-browser", || SignIn::Browser),
         signing_in("settings-accounts-checking", || SignIn::Checking),
         signing_in("settings-accounts-code", Sample::code),
-        signing_in("settings-accounts-not-yet", || SignIn::Refused {
-            why: Refusal::NotYet,
+        signing_in("settings-accounts-no-game", || SignIn::Refused {
+            why: Refusal::NoGame,
             details: "".into(),
         }),
         signing_in("settings-accounts-minor", Sample::refusal),

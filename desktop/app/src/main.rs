@@ -56,6 +56,9 @@ fn main() {
     }
     freed::let_large_go();
     log_file::init();
+    if arguments().eq([moru_engine::SIGN_OUT]) {
+        std::process::exit(i32::from(!moru_engine::sign_out_all()));
+    }
     start::watch();
     // The design's data instead of what is on this computer, for pictures and to try how something feels.
     let is_sample = cfg!(feature = "sample") && std::env::var_os("MORU_SAMPLE").is_some();

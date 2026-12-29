@@ -238,6 +238,9 @@ pub struct Pack {
     /// The world or the server the game went straight into.
     #[serde(skip)]
     pub place: Option<SharedString>,
+    /// Nobody has signed in here who could play it without the official launcher.
+    #[serde(skip)]
+    pub offers_sign_in: bool,
     #[serde(skip)]
     pub reading: Reading,
 
@@ -449,6 +452,10 @@ pub enum Act {
     FixAndPlay,
     /// Opens the page where the official launcher is.
     GetLauncher,
+    /// Has the official launcher play it this time.
+    PlayOfficially,
+    /// Signs somebody in with Microsoft, and starts it then.
+    SignIn,
     /// Opens this page of a maker of graphics cards.
     OpenPage(SharedString),
     Duplicate,

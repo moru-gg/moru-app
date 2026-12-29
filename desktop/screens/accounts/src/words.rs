@@ -9,15 +9,19 @@ pub const LEGAL: &str =
     "NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.";
 
 pub const ACCOUNTS: Word = Word("계정", "Accounts");
-/// Once there is somebody to choose from.
 pub const PICK: Word = Word(
     "마인크래프트를 켤 때 쓸 계정을 골라요",
     "Choose how to sign in to Minecraft",
 );
 pub const ADD: Word = Word("Microsoft 계정 추가하기", "Add Microsoft account");
 pub const MICROSOFT: Word = Word("Microsoft 로그인", "Microsoft sign-in");
-/// As long as nobody can sign in here.
-pub const ONLY_OFFICIALLY: Word = Word("공식 런처로 켜요", "Play through the official launcher");
+/// As long as nobody has.
+pub const NOBODY: Word = Word("Microsoft 계정", "Microsoft account");
+pub const PLAYS_HERE: Word = Word(
+    "플레이를 누르면 모루에서 바로 게임이 켜져요",
+    "Play launches the game straight from moru",
+);
+pub const SIGN_IN: Word = Word("로그인", "Sign in");
 pub const OFFICIALLY: Word = Word("공식 런처로 켜기", "Use the official launcher");
 pub const OFFICIAL_IS: Word = Word(
     "플레이를 누르면 Minecraft Launcher가 열려요. 로그인은 그 창에서 해 주세요.",
@@ -28,6 +32,7 @@ pub const PICK_THERE: Word = Word(
     "Choose an account in the official launcher",
 );
 pub const IN_USE: Word = Word("이 계정으로 게임을 켜요", "Used to launch the game");
+pub const OFFICIAL_IN_USE: Word = Word("게임을 켤 때 써요", "Used to launch the game");
 pub const SWITCH: Word = Word("이 계정 쓰기", "Use this account");
 pub const OFFLINE_TOO: Word = Word("인터넷이 없어도 플레이할 수 있어요", "You can play offline");
 pub const SIGNED_OUT: Word = Word(
@@ -104,8 +109,8 @@ pub fn refusal(why: Refusal) -> (Word, Word) {
         ),
         Refusal::NoGame => (
             Word(
-                "이 계정에서 마인크래프트를 찾지 못했어요",
-                "We couldn’t find Minecraft on this account",
+                "이 계정에는 마인크래프트 자바 에디션이 없어요",
+                "This account doesn’t own Minecraft: Java Edition",
             ),
             another,
         ),
@@ -117,16 +122,6 @@ pub fn refusal(why: Refusal) -> (Word, Word) {
             Word(
                 "공식 런처에서 이름을 정해 주세요",
                 "Choose a name in the official launcher",
-            ),
-        ),
-        Refusal::NotYet => (
-            Word(
-                "지금은 공식 런처로만 플레이할 수 있어요",
-                "For now, you can only play through the official launcher",
-            ),
-            Word(
-                "모루의 Microsoft 로그인은 Mojang의 승인을 기다리고 있어요",
-                "Mojang hasn’t approved Microsoft sign-in for moru yet",
             ),
         ),
         Refusal::Age => (

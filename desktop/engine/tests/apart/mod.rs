@@ -16,7 +16,13 @@ const FOLDER: &str = "APART_TEST_FOLDER";
 
 /// Starts the test with this name, which is ignored otherwise. `site` stands in for moru.gg.
 pub fn start(test: &str, folder: &Path, site: &str) {
-    let started = Command::new(env::current_exe().unwrap())
+    assert!(command(test, folder, site).status().unwrap().success());
+}
+
+/// The same for whoever wants to see to it himself.
+pub fn command(test: &str, folder: &Path, site: &str) -> Command {
+    let mut command = Command::new(env::current_exe().unwrap());
+    command
         .args(["--exact", test, "--ignored", "--nocapture"])
         .env(FOLDER, folder)
         .env("MORU_SITE", site)
@@ -25,9 +31,8 @@ pub fn start(test: &str, folder: &Path, site: &str) {
         .env("APPDATA", folder)
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CODEX_HOME")
-        .env_remove("GEMINI_CLI_HOME")
-        .status();
-    assert!(started.unwrap().success());
+        .env_remove("GEMINI_CLI_HOME");
+    command
 }
 
 /// Its folder. None in one that nobody has started so.

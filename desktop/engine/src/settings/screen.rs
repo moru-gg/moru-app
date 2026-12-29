@@ -97,7 +97,7 @@ fn game(engine: &Engine, cx: &App) -> Game {
             after: Rule::of_all(defaults.after.clone().into()),
             variables: Rule::of_all(shown_variables(&defaults.variables)),
             args_trouble: engine.args_trouble(),
-            is_official: engine.who_plays().is_none(),
+            is_official: engine.who_plays(None).is_none(),
             is_of_pack: false,
         },
         closes_moru: !engine.keeps_window(),

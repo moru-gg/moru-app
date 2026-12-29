@@ -1,7 +1,7 @@
 //! The game, its worlds and servers, and the pictures taken in it, each called as in the design.
 
 use moru_frame::{
-    Offer, Place, Side, Tab, before_start,
+    Offer, Place, Side, Tab, Word, before_start,
     shots::{Shot, shot},
     words::KOREAN,
 };
@@ -35,6 +35,22 @@ fn crash(name: &'static str, trouble: Trouble) -> Shot<Sample> {
     game(name, Sample::crashed(trouble))
 }
 
+fn no_player(name: &'static str, why: Word, then: Option<Word>) -> Shot<Sample> {
+    let trouble = Trouble::NoPlayer {
+        why: why.into(),
+        then: then.map(Into::into),
+        signs_in: true,
+    };
+    game(
+        name,
+        Game::Crashed {
+            trouble,
+            log: "".into(),
+            seeks: false,
+        },
+    )
+}
+
 /// The question before a pack starts for the first time.
 fn asked(name: &'static str, is_translated: bool) -> Shot<Sample> {
     play(name, |_| {}).then(move |_: &mut PackScreen, window, cx| {
@@ -44,7 +60,7 @@ fn asked(name: &'static str, is_translated: bool) -> Shot<Sample> {
         };
         // The window is still at work on its own.
         cx.defer_in(window, move |screen, window, cx| {
-            let question = before_start(offer, None, screen.shell.clone(), |_, _| {}, cx);
+            let question = before_start(offer, screen.shell.clone(), |_, _| {}, cx);
             screen
                 .shell
                 .update(cx, |shell, cx| shell.ask(Some(question.into()), window, cx))
@@ -69,7 +85,12 @@ pub(super) fn games() -> Vec<Shot<Sample>> {
         game("play-running", Sample::running()),
         game("play-opening", Game::Opening),
         game("play-official", Game::HandedOver),
-        game("play-no-official", Game::NoLauncher),
+        play("play-official-first", |pack| {
+            (pack.game, pack.offers_sign_in) = (Game::HandedOver, true);
+        }),
+        play("play-no-official", |pack| {
+            (pack.game, pack.offers_sign_in) = (Game::NoLauncher, true);
+        }),
         asked("mangchi-launch", false),
         asked("mangchi-launch-translated", true),
         play("play-into-world", |pack| {
@@ -164,6 +185,25 @@ pub(super) fn games() -> Vec<Shot<Sample>> {
             },
         ),
         crash("play-crash-unknown", Trouble::Unknown),
+        no_player(
+            "play-sign-in-again",
+            Word(
+                "Microsoft 계정에 다시 로그인해 주세요",
+                "Sign in to your Microsoft account again",
+            ),
+            None,
+        ),
+        no_player(
+            "play-refused",
+            Word(
+                "이 계정에는 마인크래프트 자바 에디션이 없어요",
+                "This account doesn’t own Minecraft: Java Edition",
+            ),
+            Some(Word(
+                "다른 Microsoft 계정으로 로그인해 보세요",
+                "Try signing in with a different Microsoft account",
+            )),
+        ),
         game(
             "play-no-start",
             Game::Crashed {
