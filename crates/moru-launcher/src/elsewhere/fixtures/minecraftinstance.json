@@ -1,0 +1,117 @@
+{
+ "baseModLoader": {
+  "forgeVersion": "0.19.3",
+  "name": "fabric-0.19.3-1.21.1",
+  "type": 4,
+  "filename": "fabric-loader-0.19.3.jar",
+  "minecraftVersion": "1.21.1"
+ },
+ "isUnlocked": false,
+ "javaArgsOverride": null,
+ "lastPlayed": "0001-01-01T00:00:00",
+ "playedCount": 0,
+ "timePlayed": 0,
+ "manifest": {
+  "manifestType": "minecraftModpack",
+  "manifestVersion": 1,
+  "name": "Fabulously Optimized",
+  "version": "6.5.0",
+  "author": "robotkoer",
+  "description": null,
+  "projectID": null,
+  "files": [
+   {
+    "projectID": 433447,
+    "fileID": 3831043,
+    "required": true,
+    "isLocked": false
+   }
+  ],
+  "overrides": "overrides",
+  "image": "https://media.forgecdn.net/avatars/286/772/637305737753885398.png"
+ },
+ "fileDate": "2026-06-08T17:09:26.79Z",
+ "installedModpack": {
+  "modSource": 0,
+  "addonID": 396246,
+  "gameID": 432,
+  "categoryClassID": 4471,
+  "name": "Fabulously Optimized",
+  "fileNameOnDisk": "Fabulously.Optimized-6.5.0.zip",
+  "primaryAuthor": "robotkoer",
+  "webSiteURL": "https://www.curseforge.com/minecraft/modpacks/fabulously-optimized",
+  "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/286/772/256/256/637305737753885398.png",
+  "status": 4,
+  "isEnabled": true,
+  "installedFile": {
+   "id": 8217274,
+   "fileName": "Fabulously.Optimized-6.5.0.zip",
+   "fileDate": "2026-06-08T17:09:26.79Z",
+   "fileLength": 170643,
+   "releaseType": 1,
+   "fileStatus": 4,
+   "downloadUrl": "https://edge.forgecdn.net/files/8217/274/Fabulously.Optimized-6.5.0.zip",
+   "projectId": 396246,
+   "fileNameOnDisk": "Fabulously.Optimized-6.5.0.zip",
+   "hashes": [
+    {
+     "type": 1,
+     "value": "d9e5796def0763a266f1597ea120759f396ac975"
+    },
+    {
+     "type": 2,
+     "value": "21ebaaa4990dadf4a195fdbe1c553ec1"
+    }
+   ]
+  }
+ },
+ "projectID": 396246,
+ "fileID": 8217274,
+ "customAuthor": null,
+ "isMemoryOverride": false,
+ "allocatedMemory": 0,
+ "profileImagePath": null,
+ "isVanilla": false,
+ "gameTypeID": 432,
+ "name": "Fabulously Optimized (1)",
+ "isValid": true,
+ "isEnabled": true,
+ "gameVersion": "1.21.1",
+ "installDate": "2026-12-26T04:37:03.9515567Z",
+ "installedAddons": [
+  {
+   "modSource": 0,
+   "addonID": 433447,
+   "gameID": 432,
+   "categoryClassID": 6,
+   "name": "MixinTrace",
+   "fileNameOnDisk": "mixintrace-1.1.1+1.17.jar",
+   "primaryAuthor": "comp500",
+   "webSiteURL": "https://www.curseforge.com/minecraft/mc-mods/mixintrace",
+   "thumbnailUrl": "https://media.forgecdn.net/avatars/thumbnails/328/698/256/256/637453120714460814.png",
+   "status": 4,
+   "isEnabled": true,
+   "installedFile": {
+    "id": 3831043,
+    "fileName": "mixintrace-1.1.1+1.17.jar",
+    "fileDate": "2022-06-13T19:40:11.703Z",
+    "fileLength": 36039,
+    "releaseType": 1,
+    "fileStatus": 4,
+    "downloadUrl": "https://edge.forgecdn.net/files/3831/43/mixintrace-1.1.1%2b1.17.jar",
+    "projectId": 433447,
+    "fileNameOnDisk": "mixintrace-1.1.1+1.17.jar",
+    "hashes": [
+     {
+      "type": 1,
+      "value": "7fbb0130db0e427ee7180d304dfa65c46f0e3b69"
+     },
+     {
+      "type": 2,
+      "value": "25673336ece740d8127ae7525bc0cd4f"
+     }
+    ]
+   }
+  }
+ ]
+}

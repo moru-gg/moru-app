@@ -1,0 +1,22 @@
+[
+ {"what":"item","source":"Tin Cutlass","translation":"주석 커틀러스","stands":"there"},
+ {"what":"item","source":"Moonlit Sabre","translation":"달빛 세이버","stands":"there"},
+ {"what":"item","source":"Kilnfire Claymore","translation":"가마불 클레이모어","stands":"there"},
+ {"what":"item","source":"The Lamplighter","stands":"open"},
+ {"what":"item","source":"Copper Halberd","stands":"open"},
+ {"what":"item","source":"Galethorn","stands":"open"},
+ {"what":"item","source":"Carved Tablet","stands":"open"},
+ {"what":"item","source":"Dawnfused Gem","stands":"open"},
+ {"what":"about","source":"While a Galethorn stands in the ground, every swing of yours sends a gust to all who come near it.","stands":"open"},
+ {"what":"about","source":"Throws a lantern on a chain to where you look and draws it back to you.","stands":"open"},
+ {"what":"about","source":"Each hit lets its light reach 1% farther and burn 1% longer, until it is 80% more than before.","stands":"open"},
+ {"what":"about","source":"Embers circle around you and singe whoever stands too close.","stands":"open"},
+ {"what":"about","source":"Sends the embers to a foe far away, one after the other. Some bring back a little warmth.","stands":"open"},
+ {"what":"about","source":"On a hit, one gust jumps from foe to foe until there is nobody left nearby.","stands":"open"},
+ {"what":"effect","source":"Kindlewrath","stands":"open"},
+ {"what":"about","source":"You swing 10% faster for each foe nearby that has caught fire.","stands":"open"},
+ {"what":"menu","source":"Use the Skill of This Blade","stands":"open"},
+ {"what":"item","source":"Nightwarden","translation":"밤지기","stands":"there"},
+ {"what":"item","source":"Netherite Fork","translation":"네더라이트 갈퀴","stands":"there"},
+ {"what":"about","source":"When its time is up, the seed bursts open and takes root in everyone who stands around it.","stands":"open"}
+]

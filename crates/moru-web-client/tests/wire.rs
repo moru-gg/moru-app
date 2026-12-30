@@ -11,7 +11,7 @@ use moru_web_client::{
     PackStats, PackUpload, ProposalRejection, PublicModel, ReportKind, ReportMod, ReportStatus,
     RoleStats, StatsRole, StatsV2, TermOrigin, Untranslatable, WebClient, WebError,
 };
-use serde_json::json;
+use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use support::{
     FIRST, SECOND, Server, TOKEN, check_anonymous, check_token, make_zip, profile, slot,
@@ -69,7 +69,7 @@ async fn complete_pack_uses_v8_kinds_sizes_and_public_stats() {
         overrides: archive("overrides", b"overrides"),
         resource_pack_bilingual: archive("resource_pack_bilingual", b"plain and source"),
         overrides_bilingual: archive("overrides_bilingual", b"override and source"),
-        moru_lock: None,
+        ..PackFiles::default()
     };
     let lock_path = temp.path().join("moru.lock");
     let lock = br#"{"lockfileVersion":1,"files":{}}"#.to_vec();
@@ -214,6 +214,7 @@ async fn v7_lock_rejection_preserves_all_archives_and_registers_once() {
             resource_pack_bilingual: archive("resource_pack_bilingual"),
             overrides_bilingual: archive("overrides_bilingual"),
             moru_lock: Some(lock),
+            moru_json: None,
         },
     };
     let server =
@@ -373,6 +374,7 @@ async fn filters_missing_slots_and_empty_zip_without_dropping_a_real_archive() {
             resource_pack_bilingual: Some(empty_zip),
             overrides_bilingual: Some(missing),
             moru_lock: Some(temp.path().join("missing.lock")),
+            moru_json: Some(temp.path().join("missing.json.gz")),
         },
     };
     let cancel = CancellationToken::new();
@@ -410,6 +412,114 @@ async fn filters_missing_slots_and_empty_zip_without_dropping_a_real_archive() {
         WebError::NoArtifacts
     );
     api.assert_idle().await;
+}
+
+#[tokio::test]
+async fn a_site_that_cannot_read_the_mods_file_gets_the_archives_alone() {
+    let api = Server::bind().await;
+    let object = Server::bind().await;
+    let web = WebClient::new(&api.origin(), VERSION, None).unwrap();
+    let temp = tempdir().unwrap();
+    let (resource, lock) = (temp.path().join("r.zip"), temp.path().join("moru.lock"));
+    let json = temp.path().join("moru.json.gz");
+    make_zip(&resource, b"resource");
+    std::fs::write(&lock, b"{}").unwrap();
+    std::fs::write(&json, [0x1f, 0x8b, 8, 0]).unwrap();
+    let mut pack = PackUpload {
+        metadata: metadata(),
+        files: PackFiles {
+            resource_pack: Some(resource),
+            moru_lock: Some(lock),
+            moru_json: Some(json),
+            ..PackFiles::default()
+        },
+    };
+    let cancel = CancellationToken::new();
+    let kinds = |body: &Value| -> Vec<String> {
+        let files = body["files"].as_array().unwrap().iter();
+        files
+            .map(|file| file["kind"].as_str().unwrap().to_owned())
+            .collect()
+    };
+    let grants = |kinds: &[String]| {
+        let slots = kinds
+            .iter()
+            .map(|kind| slot(&object.origin(), FIRST, kind, None));
+        json!({ "uploads": slots.collect::<Vec<_>>() })
+    };
+    let all = ["resource_pack", "moru_lock", "moru_json"];
+    let without = ["resource_pack", "moru_lock"];
+
+    // A site from before the file: it says so before anything goes up.
+    let older = async {
+        let first = api.request().await;
+        assert_eq!(kinds(&first.content()), all);
+        first
+            .reply(
+                "400 Bad Request",
+                json!({"error": "unknown file kind: moru_json"}),
+            )
+            .await;
+        let again = api.request().await;
+        let asked = kinds(&again.content());
+        assert_eq!(asked, without);
+        again.reply("200 OK", grants(&asked)).await;
+        for _ in &without {
+            object.request().await.reply_raw("200 OK", &[], b"").await;
+        }
+        let registration = api.request().await;
+        let body = registration.content();
+        assert_eq!(kinds(&body), without);
+        // It is no v7 site: sizes are still told.
+        assert!(body["files"][0]["size"].is_u64());
+        let receipt = json!({"pack_id": "older", "url": "https://moru.gg/p"});
+        registration.reply("201 Created", receipt).await;
+    };
+    let (result, ()) = tokio::join!(web.upload_pack(&pack, &cancel), older);
+    assert_eq!(result.unwrap().pack_id, "older");
+
+    // One that looks into the file and does not take it.
+    let refusing = async {
+        let slots = api.request().await;
+        let asked = kinds(&slots.content());
+        slots.reply("200 OK", grants(&asked)).await;
+        let mut types = BTreeMap::new();
+        for _ in &all {
+            let put = object.request().await;
+            let name = put.target.split(['/', '?']).find(|part| part.contains('.'));
+            types.insert(
+                name.unwrap().to_owned(),
+                put.header("content-type").map(str::to_owned),
+            );
+            put.reply_raw("200 OK", &[], b"").await;
+        }
+        assert_eq!(types["moru.json.gz"].as_deref(), Some("application/gzip"));
+        let first = api.request().await;
+        assert_eq!(kinds(&first.content()), all);
+        first
+            .reply(
+                "400 Bad Request",
+                json!({"error": "moru_json is not gzipped JSON",
+                    "refused": {"kind": "moru_json", "reason": "format", "path": "mods.create"}}),
+            )
+            .await;
+        let again = api.request().await;
+        assert_eq!(kinds(&again.content()), without);
+        let receipt = json!({"pack_id": "refusing", "url": "https://moru.gg/p"});
+        again.reply("201 Created", receipt).await;
+        api.assert_idle().await;
+    };
+    let (result, ()) = tokio::join!(web.upload_pack(&pack, &cancel), refusing);
+    assert_eq!(result.unwrap().pack_id, "refusing");
+
+    // Only what moru wrote goes up.
+    let other = temp.path().join("other.json");
+    std::fs::write(&other, b"{}").unwrap();
+    pack.files.moru_json = Some(other);
+    assert!(matches!(
+        web.upload_pack(&pack, &cancel).await,
+        Err(WebError::InvalidInput(_))
+    ));
 }
 
 #[tokio::test]

@@ -295,6 +295,16 @@ impl Notes {
             key,
         })
     }
+    /// Those of a job whose folder is not at its place now.
+    pub(crate) fn of_key(data: &Path, key: String) -> Self {
+        Self {
+            dir: data.join("locations"),
+            key,
+        }
+    }
+    pub(crate) fn key(&self) -> &str {
+        &self.key
+    }
     fn path(&self, kind: &str) -> PathBuf {
         self.dir.join(format!("{}-{kind}.json", self.key))
     }
@@ -506,7 +516,8 @@ impl Workbench {
             Some(instance) => instance,
             None => {
                 // Legacy jobs must match an independently authorized current attachment.
-                let selected = self.selection()?;
+                // Without one it is the folder that is missing, which the person can show.
+                let selected = self.selection().map_err(|_| REVOKED)?;
                 Instance {
                     grant: selected.grant,
                     metadata: selected.metadata,
@@ -802,7 +813,7 @@ impl Workbench {
             if renamed || found.map != job.record.options.map {
                 return Err(OTHER.into());
             }
-            job.record.modpack = path_text(&grant.path);
+            let was = std::mem::replace(&mut job.record.modpack, path_text(&grant.path));
             let instance = Instance {
                 grant,
                 metadata: found,
@@ -814,6 +825,9 @@ impl Workbench {
                     .map_err(detail)?;
             }
             job.save().map_err(detail)?;
+            if job.record.options.map {
+                this.map_moved(&job, Path::new(&was))?;
+            }
             drop(lease);
             this.job_found(&job)?;
             this.view(&job, true).map(Some)
@@ -1536,15 +1550,17 @@ mod tests {
         fs::create_dir_all(f.pack.join(file).parent().unwrap()).unwrap();
         fs::write(f.pack.join(file), br#"{"gui.book":"Read the book"}"#).unwrap();
         wb.select(f.pack.clone(), false).unwrap();
-        for (target, base, overrides, bilingual) in [
+        for (target, text, base, overrides, bilingual) in [
             (
                 "ko_kr",
+                "책 읽기",
                 "FTB Evolution Lite 한글패치 1.4.0",
                 "덮어쓰기",
                 "원문 병기",
             ),
             (
                 "ja_jp",
+                "本を読む",
                 "FTB Evolution Lite 日本語 1.4.0",
                 "上書き",
                 "原文併記",
@@ -1556,7 +1572,7 @@ mod tests {
             job.write_result(&serde_json::json!({
                 "job": target,
                 "entries": [{"file": file, "key": "gui.book", "source_text": "Read the book",
-                    "translated_text": "本を読む", "errors": [], "status": "passed"}],
+                    "translated_text": text, "errors": [], "status": "passed"}],
                 "stats": moru_translate::Stats { total_entries: 1, ..Default::default() }
             }))
             .unwrap();

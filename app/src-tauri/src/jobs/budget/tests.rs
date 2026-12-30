@@ -171,11 +171,13 @@ fn a_cap_is_the_persons_own_number_until_it_was_reached() {
     // Room for the next call, or the run could not go on at all.
     assert_eq!(cap(None, 0.45, 0.01, false, 0.2), 0.65);
     // Their own number, above and below what the run may take.
-    assert_eq!(cap(Some(5), 0.45, 0.1, false, 0.1), 5.0);
-    assert_eq!(cap(Some(5), 0.45, 80.0, false, 0.1), 5.0);
+    assert_eq!(cap(Some(5.0), 0.45, 0.1, false, 0.1), 5.0);
+    assert_eq!(cap(Some(5.0), 0.45, 80.0, false, 0.1), 5.0);
+    // 5,000 won, which are no whole cents: it stays below them.
+    assert_eq!(cap(Some(3.109453), 0.45, 80.0, false, 0.1), 3.1);
     // Once it was reached, only a number that covers the rest holds.
-    assert_eq!(cap(Some(5), 4.9, 2.0, true, 0.1), 6.9);
-    assert_eq!(cap(Some(5), 5.2, 2.0, false, 0.1), 7.2);
+    assert_eq!(cap(Some(5.0), 4.9, 2.0, true, 0.1), 6.9);
+    assert_eq!(cap(Some(5.0), 5.2, 2.0, false, 0.1), 7.2);
 }
 
 #[test]

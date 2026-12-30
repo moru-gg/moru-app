@@ -27,7 +27,7 @@ mod tests;
 /// What a restart would cut short, the most specific first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Blocker {
+pub enum Blocker {
     Publishing,
     Applying,
     Translating,
@@ -104,7 +104,7 @@ impl Drop for Busy {
 
 /// Why a restart can't begin now.
 #[derive(Debug, PartialEq, Eq)]
-pub(crate) enum NotNow {
+pub enum NotNow {
     /// Work a restart would cut short.
     Busy(Blocker),
     /// An install already closed the gate.
@@ -113,7 +113,7 @@ pub(crate) enum NotNow {
 
 /// Keeps work from starting until the app exits; dropped when installing
 /// failed, it lets work start again.
-pub(crate) struct Restart(Option<Arc<Inner>>);
+pub struct Restart(Option<Arc<Inner>>);
 
 impl Restart {
     /// Without a workbench (it failed to open) nothing can run.
@@ -150,7 +150,7 @@ impl Workbench {
     /// Close the gate unless work runs, here or in another app on the same
     /// data, or an install already closed it. Leases check the gate under the
     /// same lock, so nothing starts between this check and the exit.
-    pub(crate) fn begin_restart(&self) -> Result<Restart, NotNow> {
+    pub fn begin_restart(&self) -> Result<Restart, NotNow> {
         let operations = lock(&self.0.operations);
         if self.0.restart.closed() {
             return Err(NotNow::Installing);

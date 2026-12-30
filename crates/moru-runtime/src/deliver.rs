@@ -8,17 +8,20 @@ use moru_core::archive;
 use moru_core::cause::at;
 use moru_core::glossary::LangPair;
 use moru_core::golden::validate_relative_path;
+use moru_core::handlers::is_picture;
 use moru_core::lock::{self, Modpack, Origin};
+use moru_core::mangchi::{self, Installed, Kind, Translation, Unused, Why};
 use moru_core::output::{
-    self, FileOutput, GenerationResult, OutputConfig, RefusedRow, RowRule, mcmeta,
+    self, FileOutput, GenerationResult, LeftOut, OutputConfig, RefusedRow, RowRule, mcmeta,
 };
 use moru_core::scanner::{Scanner, minecraft_version, mod_category};
 use moru_core::text::{one_line, prefix};
-use moru_core::textures::is_picture;
 use moru_core::world;
+use moru_recipe::Recipe;
+use moru_translate::elsewhere::Lines;
 use moru_translate::job::{ModelUsage, RESULT_FILE};
 use moru_translate::pictures::Readings;
-use moru_translate::review::{Review, ReviewFilter, Withheld};
+use moru_translate::review::{NewLines, Review, ReviewFilter, ReviewRow, Withheld};
 use moru_translate::scope::{self, FileWork};
 use moru_translate::{
     EntryStatus, JobDir, JobRecord, LaneFile, Quality, Role, Stats, UsageTotals, glossary_version,
@@ -34,7 +37,8 @@ use serde::{Deserialize, Serialize};
 use tempfile::{Builder, TempDir};
 
 use crate::mods::ModIdentity;
-use crate::pictures::{FontShelf, Gallery, Now};
+use crate::pictures::{BESIDE, FontShelf, Gallery, Now, ONLY_HERE};
+use crate::recipes::Recipes;
 
 fn err(e: impl std::fmt::Display) -> String {
     e.to_string()
@@ -327,7 +331,7 @@ fn prepare(
     options: ManualExportOptions,
     names: &Names,
     share: Option<&ModShare>,
-    fonts: Option<FontShelf<'_>>,
+    fonts: FontShelf<'_>,
 ) -> Result<Prepared, String> {
     let record = &job.record;
     let root = Path::new(&record.modpack);
@@ -351,21 +355,21 @@ fn prepare(
     // What the job leaves out is not delivered, and its lines count as the
     // pack's untranslated ones.
     let mut scoped = record.options.clone();
-    let readings = match fonts {
-        Some(_) => Readings::load(job).map_err(err)?,
-        None => Readings::default(),
-    };
-    let (lanes, left, excluded_source_files) = {
+    let readings = Readings::load(job).map_err(err)?;
+    let (lanes, left, excluded_source_files, passed_over) = {
         let scanner = Scanner::new(&record.source, &record.target, &[]);
         let scan = match &overlay {
             Some(overlay) => scanner.scan_over(root, overlay),
             None => scanner.scan(root),
         }
         .map_err(err)?;
-        let (mut lanes, excluded) = lane_files(&scan, record.options.minecraft_version.as_deref());
+        let version = record.options.minecraft_version.as_deref();
+        let loader = record.options.loader.as_deref();
+        let (mut lanes, excluded) = lane_files(&scan, version, loader);
         lanes.extend(readings.files(&record.source, &record.target));
         let parted = scope::part(&scan.mods, &record.target, &mut scoped, lanes, excluded);
-        (parted.files, parted.left, parted.unsupported.len())
+        let unsupported = parted.unsupported.len();
+        (parted.files, parted.left, unsupported, scan.passed_over)
     };
     let left_out = &scoped.left_out;
     let review = Review::new(job);
@@ -375,6 +379,7 @@ fn prepare(
     config.source_locale.clone_from(&record.source);
     config.target_locale.clone_from(&record.target);
     config.overlay = overlay;
+    config.passed_over = passed_over;
     config
         .minecraft_version
         .clone_from(&record.options.minecraft_version);
@@ -389,16 +394,20 @@ fn prepare(
         .map(|terms| glossary_version(terms.rules()));
     let model = PublicModel::new(&record.model).ok();
     config.model = model.as_ref().map(|m| m.as_str().to_owned());
-    let (mut rows, mut withheld, revision) = if publish.is_some() {
+    let (translated, revision) = if publish.is_some() {
         // Read before freezing the rows: a change committed in between only
         // makes the receipt look older, never newer than what was sent.
         let revision = review.revision().map_err(err)?;
-        let (rows, withheld) = review.publication_outputs(&lanes).map_err(err)?;
-        (rows, withheld, revision)
+        (review.publication(&lanes).map_err(err)?, revision)
     } else {
-        let (rows, withheld) = review.file_outputs(&lanes).map_err(err)?;
-        (rows, withheld, 0)
+        (review.translated(&lanes).map_err(err)?, 0)
     };
+    let mut translation = Translation::of(&config, translated.files());
+    let mangchi_only = match &publish {
+        Some(_) => only_shown_by_mod(&config, translated.files(), &translation, root),
+        None => BTreeMap::new(),
+    };
+    let (mut rows, mut withheld) = translated.packed().map_err(err)?;
     if let Some(metadata) = publish.as_deref() {
         // These labels are embedded verbatim in the downloadable lock (and
         // version in pack.mcmeta), outside the client's JSON privacy filter.
@@ -432,15 +441,24 @@ fn prepare(
             }
         }
     }
-    let mut pictures = 0;
-    if let Some(fonts) = fonts {
-        let painted = Painted::of(job, readings, &rows, fonts)?;
-        withheld.extend(&rows, painted.undrawn.clone(), Vec::new());
-        painted.take_undrawn(&mut rows);
-        pictures = painted.count;
-        config.pictures = painted.files;
+    let mut painted = Painted::of(job, readings, &rows, fonts)?;
+    withheld.extend(&rows, painted.undrawn.clone(), Vec::new());
+    painted.take_undrawn(&mut rows);
+    painted.describe_in(&mut translation);
+    // Most of a picture is somebody else's work: only how to draw it goes up.
+    let mut described = Vec::new();
+    if publish.is_some() {
+        withheld.extend(&rows, Vec::new(), painted.unshared(&rows));
+        described = painted.take_shared(&mut rows);
+        config.at_top = painted.shared.at_top();
+    } else {
+        config.pictures = std::mem::take(&mut painted.files);
     }
     let result = output::generate(&config, &rows).map_err(err)?;
+    let written = result.resourcepack_files.len() + result.override_files.len();
+    let files = written - config.at_top.len() + painted.recipes.len();
+    // Neither the bilingual pack nor those of single mods get it.
+    config.at_top.clear();
     withheld.extend(&rows, result.refused, result.left_out);
     let resource = !result.resourcepack_files.is_empty();
     let overrides = !result.override_files.is_empty();
@@ -466,17 +484,25 @@ fn prepare(
         &names.zip(false, false),
     )?;
     let override_archive = zip(overrides, config.overrides_dir(), &names.zip(false, true))?;
-    let lock = result
-        .lock
-        .as_ref()
-        .ok_or("the export has no source-backed translation lock")?;
-    let lock_path = destination.join(lock::FILE_NAME);
-    if let Some(existing) = result.lock_path {
-        fs::rename(existing, &lock_path)
-    } else {
-        fs::write(&lock_path, lock.to_string())
+    // Without it the archives are still all that people had before.
+    let moru_json = translation
+        .fit()
+        .then(|| {
+            let path = destination.join(mangchi::FILE_NAME);
+            let written = fs::write(&path, translation.write());
+            let written = written.map_err(|error| err(at(mangchi::FILE_NAME, error)));
+            written.map(|()| path)
+        })
+        .transpose()?;
+    // It has no rows of pictures that are only described.
+    let lock = result.lock.as_ref();
+    if lock.is_none() && described.is_empty() {
+        return Err("the export has no source-backed translation lock".into());
     }
-    .map_err(|error| err(at(lock::FILE_NAME, error)))?;
+    let lock_path = lock.map(|_| destination.join(lock::FILE_NAME));
+    if let (Some(from), Some(to)) = (&result.lock_path, &lock_path) {
+        fs::rename(from, to).map_err(|error| err(at(lock::FILE_NAME, error)))?;
+    }
 
     let namespace_packs = match &resource_pack {
         Some(primary) if options.per_mod => namespace_archives(primary, destination, names)?,
@@ -490,10 +516,12 @@ fn prepare(
             &rows,
             &lanes,
             &left,
+            &withheld.new,
             &review,
             share,
             destination,
             names,
+            &painted,
         )?,
         None => (Vec::new(), 0, 0),
     };
@@ -501,7 +529,8 @@ fn prepare(
         annotate_bilingual(&mut rows, &lanes);
         config.description = Some(bilingual_description(&config, names));
         // The same files as above: what it goes without is already listed.
-        output::generate_trees(&config, &rows).map_err(err)?;
+        let trees = output::generate_trees(&config, &rows).map_err(err)?;
+        let resource = !trees.resourcepack_files.is_empty();
         let resource_pack_bilingual =
             zip(resource, config.resourcepack_dir(), &names.zip(true, false))?;
         let overrides_bilingual = zip(overrides, config.overrides_dir(), &names.zip(true, true))?;
@@ -515,25 +544,36 @@ fn prepare(
             File::open(job.dir.join(RESULT_FILE)).map_err(err)?,
         ))
         .map_err(err)?;
-        let mut translated = 0;
-        let mut memory = 0;
-        let mut manual = 0;
         let mut folders = BTreeSet::new();
-        for (path, file) in lock.files() {
+        for path in lock.into_iter().flat_map(|lock| lock.files().keys()) {
             if let Some((folder, _)) = path
                 .strip_prefix("overrides/")
                 .and_then(|rest| rest.split_once('/'))
             {
                 folders.insert(folder.to_owned());
             }
-            for entry in file.entries().values() {
-                match entry.origin() {
-                    Origin::Model => translated += 1,
-                    Origin::Tm => memory += 1,
-                    Origin::Hand | Origin::Review => manual += 1,
-                }
+        }
+        // By their rows, as all the other numbers: in the lock a text of
+        // several lines is one.
+        let delivered = withheld.delivered(&rows).filter(|(file, _)| {
+            // Without a name in the lock there is no place for it.
+            output::file_id(&config, &file.source_path, &file.namespace).is_some()
+        });
+        let of_pictures = described.iter();
+        let of_pictures =
+            of_pictures.flat_map(|file| file.fresh.keys().map(move |key| (file, &**key)));
+        let mut brought = HashSet::new();
+        let (mut translated, mut memory, mut manual) = (0, 0, 0);
+        for (file, key) in delivered.chain(of_pictures) {
+            brought.insert(file.source_path.as_str());
+            match file.origins.get(key).map_or(Origin::Model, |(by, _)| *by) {
+                Origin::Model => translated += 1,
+                Origin::Tm => memory += 1,
+                Origin::Hand | Origin::Review => manual += 1,
             }
         }
+        let of_job = review.list(ReviewFilter::All).map_err(err)?;
+        let elsewhere = elsewhere(job, &of_job, &brought);
         // Rows kept from an earlier version carry its maker into the lock; they
         // are 이전 버전 here, not this run's model, memory or hand work.
         let decided = moru_translate::previous::Previous::load(&job.dir).map_err(err)?;
@@ -544,7 +584,7 @@ fn prepare(
                 .iter()
                 .map(|file| file.file.as_str())
                 .collect();
-            for row in review.list(ReviewFilter::All).map_err(err)? {
+            for row in &of_job {
                 if row.status != EntryStatus::Previous || left_out.contains(row.id.file.as_str()) {
                     continue;
                 }
@@ -560,14 +600,20 @@ fn prepare(
                 *count = count.saturating_sub(1);
             }
         }
-        let total = (summary.stats.total_entries + left_out.entries) as u64;
+        let new = withheld.new_lines();
+        let total = (summary.stats.total_entries + left_out.entries + new) as u64;
+        let elsewhere = elsewhere.map(|files| files.map(|(_, lines)| lines).sum::<Lines>());
+        let on_site = elsewhere.map(|lines| lines.on_site as u64);
+        let elsewhere = elsewhere.unwrap_or_default();
         let skipped = (summary.stats.skipped_entries + left_out.entries - left_out.lines) as u64;
+        // What another translation in this game says the pack doesn't.
+        let skipped = skipped.saturating_sub(elsewhere.all as u64);
         let covered = translated + memory + manual + previous;
-        // Unreadable files have no known string count: this denominator is
-        // meaningful for the whole pack only when nothing was excluded.
-        let coverage = (excluded_source_files == 0).then(|| {
-            (covered as f64 * 100.0 / total.saturating_sub(skipped).max(1) as f64).min(100.0)
-        });
+        let share = covered as f64 * 100.0 / total.saturating_sub(skipped).max(1) as f64;
+        // Nobody knows how many lines there are in files that can't be read:
+        // with them it is no more than this.
+        let is_told = excluded_source_files == 0 || share < Stats::WHOLE;
+        let coverage = is_told.then_some(share.min(100.0));
         metadata.source_lang.clone_from(&record.source);
         metadata.target_lang.clone_from(&record.target);
         metadata.artifact_id.clone_from(&summary.artifact);
@@ -575,6 +621,7 @@ fn prepare(
             total_entries: Some(total),
             translated_entries: Some(translated + manual),
             failed_entries: Some(withheld.failed() as u64),
+            elsewhere_entries: on_site,
             tm_hits: Some(memory),
             coverage_percent: coverage,
             model,
@@ -618,12 +665,15 @@ fn prepare(
                 previous_version: Some(previous),
                 skipped: Some(skipped),
                 failed: Some(withheld.failed() as u64),
-                pending: Some((withheld.pending() + left_out.lines) as u64),
+                pending: Some(
+                    (withheld.pending() + left_out.lines + new + elsewhere.all - elsewhere.on_site)
+                        as u64,
+                ),
                 coverage_percent: coverage,
                 ..Default::default()
             }),
             files: Some(FileStats {
-                count: Some((result.resourcepack_files.len() + result.override_files.len()) as u64),
+                count: Some(files as u64),
                 supported_files_only: (excluded_source_files > 0).then_some(true),
                 overrides_folders: folders.into_iter().collect(),
                 ..Default::default()
@@ -638,6 +688,7 @@ fn prepare(
                 cache_read_ratio: (input > 0).then(|| usage.cache_read as f64 / input as f64),
                 ..Default::default()
             }),
+            mangchi_only,
             ..Default::default()
         });
     }
@@ -647,11 +698,12 @@ fn prepare(
             overrides: override_archive,
             resource_pack_bilingual,
             overrides_bilingual,
-            moru_lock: Some(lock_path),
+            moru_lock: lock_path,
+            moru_json,
         },
         namespace_packs,
         excluded_source_files,
-        pictures,
+        pictures: painted.count,
         withheld,
         revision,
         mod_packs,
@@ -668,6 +720,10 @@ struct Painted {
     count: usize,
     /// Rows whose words are not in their picture.
     undrawn: Vec<RefusedRow>,
+    /// How others draw them: those with all of their words.
+    shared: Recipes,
+    /// The same one by one, with the files each is for.
+    recipes: Vec<(Recipe, Vec<String>)>,
 }
 
 impl Painted {
@@ -689,6 +745,11 @@ impl Painted {
         let text = |key: &str| texts.get(key).copied();
         for drawn in Gallery::open(job, readings, fonts)?.draw_all(text) {
             if let Now::InFiles(png, mut paths) = drawn.now {
+                if let Some(recipe) = drawn.recipe
+                    && painted.shared.add(&paths, &recipe)
+                {
+                    painted.recipes.push((recipe, paths.clone()));
+                }
                 painted.count += usize::from(!paths.is_empty());
                 let last = paths.pop();
                 let copies = paths.into_iter().map(|path| (path, png.clone()));
@@ -702,13 +763,76 @@ impl Painted {
 
     /// Take out the rows no picture shows: the lock has what the files have.
     fn take_undrawn(&self, rows: &mut [FileOutput]) {
-        for row in &self.undrawn {
-            let mut files = rows.iter_mut();
-            let file = files.find(|file| file.source_path == row.source_path);
-            if let Some(FileOutput { fresh, full, .. }) = file {
-                fresh.shift_remove(&row.key);
-                full.shift_remove(&row.key);
+        take_out(rows, &self.undrawn);
+    }
+
+    /// Tell the game mod how to draw them.
+    fn describe_in(&self, translation: &mut Translation) {
+        for (recipe, paths) in &self.recipes {
+            for path in paths {
+                translation.add_picture(path, recipe);
             }
+        }
+    }
+
+    /// Those of [`Painted::shared`] that lie in the mod jar `jar`.
+    fn shared_in(&self, jar: &str) -> Recipes {
+        let mut recipes = Recipes::default();
+        for (recipe, paths) in &self.recipes {
+            let paths = paths.iter().filter(|path| jar_of(path) == Some(jar));
+            recipes.add(paths, recipe);
+        }
+        recipes
+    }
+
+    /// Why others don't get the picture `file` translated: they have it with
+    /// all of its words, or as it was.
+    fn kept_back(&self, file: &FileOutput) -> Option<&'static str> {
+        let mut recipes = self.recipes.iter();
+        let is_shared = recipes.any(|(_, paths)| paths.contains(&file.source_path));
+        // It looks as it should without anybody drawing.
+        let is_same = file.fresh.iter().all(|(key, text)| {
+            let source = file.source.get(key);
+            source.is_some_and(|source| moru_picture::is_same(source, text))
+        });
+        let mut undrawn = self.undrawn.iter();
+        if is_shared || is_same {
+            None
+        } else if undrawn.any(|row| row.source_path == file.source_path) {
+            Some(BESIDE)
+        } else {
+            Some(ONLY_HERE)
+        }
+    }
+
+    /// The pictures of these rows that only the person's own pack can have.
+    fn unshared(&self, rows: &[FileOutput]) -> Vec<LeftOut> {
+        let pictures = rows.iter().filter(|file| is_picture(&file.source_path));
+        let left = pictures.filter_map(|file| {
+            Some(LeftOut {
+                source_path: file.source_path.clone(),
+                reason: self.kept_back(file)?.to_owned(),
+            })
+        });
+        left.collect()
+    }
+
+    /// Take all pictures out of `rows`, and give those that others have too.
+    fn take_shared(&self, rows: &mut Vec<FileOutput>) -> Vec<FileOutput> {
+        let pictures = rows.extract_if(.., |file| is_picture(&file.source_path));
+        pictures
+            .filter(|file| self.kept_back(file).is_none())
+            .collect()
+    }
+}
+
+fn take_out(rows: &mut [FileOutput], refused: &[RefusedRow]) {
+    for row in refused {
+        let mut files = rows.iter_mut();
+        let file = files.find(|file| file.source_path == row.source_path);
+        if let Some(FileOutput { fresh, full, .. }) = file {
+            fresh.shift_remove(&row.key);
+            full.shift_remove(&row.key);
         }
     }
 }
@@ -925,22 +1049,48 @@ fn may_have_registered(error: &WebError) -> bool {
     }
 }
 
-#[derive(Default)]
+/// The lines a job's translation goes without, by their files, as the game has
+/// them from another one: in its own files, or shown by the launcher's mod.
+/// `brought` are the files it has something for. `None` for a job nobody
+/// looked for them in.
+fn elsewhere<'j>(
+    job: &'j JobDir,
+    rows: &'j [ReviewRow],
+    brought: &HashSet<&str>,
+) -> Option<impl Iterator<Item = (&'j str, Lines)>> {
+    let found = job.record.options.elsewhere.as_ref()?;
+    let found = found.missing_in(|path| brought.contains(path));
+    let shown = rows.iter().filter(|row| row.is_shown());
+    let shown = shown.map(|row| (row.id.file.as_str(), Lines::on_site(1)));
+    Some(found.collect::<Vec<_>>().into_iter().chain(shown))
+}
+
+#[derive(Clone, Copy, Default)]
 struct JarCounts {
     total: u64,
     translated: u64,
     failed: u64,
     skipped: u64,
+    /// Those of the skipped that only another translation in the game has.
+    elsewhere: Lines,
 }
 
-/// Review rows by the mod jar they come from, with what the job leaves out
-/// of the jar.
-fn jar_counts(
-    review: &Review,
+/// The `rows` of a job by the mod jar they come from, with what it leaves out
+/// of the jar, the `new` lines it has no rows for and those `elsewhere` by
+/// their files.
+fn jar_counts<'f>(
+    rows: &[ReviewRow],
     left: &[LaneFile],
+    new: &[NewLines],
+    elsewhere: impl Iterator<Item = (&'f str, Lines)>,
     target: &str,
-) -> Result<HashMap<String, JarCounts>, String> {
+) -> HashMap<String, JarCounts> {
     let mut counts: HashMap<String, JarCounts> = HashMap::new();
+    for (path, lines) in elsewhere {
+        if let Some((jar, _)) = archive::split_member(path) {
+            counts.entry(jar.to_owned()).or_default().elsewhere += lines;
+        }
+    }
     for file in left {
         if let Some((jar, _)) = archive::split_member(&file.path) {
             let work = FileWork::of(file, target);
@@ -949,7 +1099,12 @@ fn jar_counts(
             count.skipped += (work.entries - work.lines) as u64;
         }
     }
-    for row in review.list(ReviewFilter::All).map_err(err)? {
+    for file in new {
+        if let Some((jar, _)) = archive::split_member(&file.file) {
+            counts.entry(jar.to_owned()).or_default().total += file.rows as u64;
+        }
+    }
+    for row in rows {
         let Some((jar, _)) = archive::split_member(&row.id.file) else {
             continue;
         };
@@ -963,7 +1118,13 @@ fn jar_counts(
             _ => {}
         }
     }
-    Ok(counts)
+    counts
+}
+
+/// The mod jar the file at the scan path `path` lies in.
+fn jar_of(path: &str) -> Option<&str> {
+    let (jar, _) = archive::split_member(path)?;
+    jar.ends_with(".jar").then_some(jar)
 }
 
 /// The installable resource pack in `trees`, zipped at `zip` with its rows of
@@ -997,24 +1158,35 @@ fn mod_packs(
     rows: &[FileOutput],
     lanes: &[LaneFile],
     left: &[LaneFile],
+    new: &[NewLines],
     review: &Review,
     share: &ModShare,
     destination: &Path,
     names: &Names,
+    painted: &Painted,
 ) -> Result<(Vec<ModUpload>, usize, usize), String> {
     let mut by_jar: BTreeMap<&str, Vec<FileOutput>> = BTreeMap::new();
     for row in rows {
-        if let Some((jar, _)) = archive::split_member(&row.source_path)
-            && jar.ends_with(".jar")
+        if let Some(jar) = jar_of(&row.source_path)
             && !row.fresh.is_empty()
         {
             by_jar.entry(jar).or_default().push(row.clone());
         }
     }
+    let described = painted.recipes.iter().flat_map(|(_, paths)| paths);
+    for jar in described.filter_map(|path| jar_of(path)) {
+        by_jar.entry(jar).or_default();
+    }
     if by_jar.is_empty() {
         return Ok((Vec::new(), 0, 0));
     }
-    let counts = jar_counts(review, left, &job.record.target)?;
+    let brought = rows.iter().filter(|row| !row.fresh.is_empty());
+    let brought: HashSet<&str> = brought.map(|row| row.source_path.as_str()).collect();
+    let of_job = review.list(ReviewFilter::All).map_err(err)?;
+    let elsewhere = elsewhere(job, &of_job, &brought);
+    let is_told = elsewhere.is_some();
+    let elsewhere = elsewhere.into_iter().flatten();
+    let counts = jar_counts(&of_job, left, new, elsewhere, &job.record.target);
     let (mut packs, mut skipped, mut failed) = (Vec::new(), 0, 0);
     for (index, (jar, mut jar_rows)) in by_jar.into_iter().enumerate() {
         let Some(identity) = share.identities.get(jar) else {
@@ -1042,6 +1214,7 @@ fn mod_packs(
         // A mod's pack names no modpack release.
         jar_config.modpack = None;
         jar_config.description = None;
+        jar_config.at_top = painted.shared_in(jar).at_top();
         let plain = output::generate(&jar_config, &jar_rows)
             .map_err(err)
             .and_then(|trees| resource_zip(&jar_config, trees, &dir.join("resource_pack.zip")));
@@ -1058,6 +1231,7 @@ fn mod_packs(
         };
         annotate_bilingual(&mut jar_rows, lanes);
         jar_config.description = Some(bilingual_description(&jar_config, names));
+        jar_config.at_top.clear();
         let bilingual = output::generate_trees(&jar_config, &jar_rows)
             .map_err(err)
             .and_then(|trees| {
@@ -1070,13 +1244,16 @@ fn mod_packs(
             continue;
         };
         let file = jar.rsplit('/').next().unwrap_or(jar);
-        let count = counts.get(jar);
-        let (total, translated, failed_rows, skipped_rows) = count.map_or((0, 0, 0, 0), |c| {
-            (c.total, c.translated, c.failed, c.skipped)
-        });
-        let coverage = (translated as f64 * 100.0
-            / total.saturating_sub(skipped_rows).max(1) as f64)
-            .min(100.0);
+        let JarCounts {
+            total,
+            translated,
+            failed: failed_rows,
+            skipped,
+            elsewhere,
+        } = counts.get(jar).copied().unwrap_or_default();
+        let own = skipped.saturating_sub(elsewhere.all as u64);
+        let coverage =
+            (translated as f64 * 100.0 / total.saturating_sub(own).max(1) as f64).min(100.0);
         let name = mod_category(file);
         let name = name.trim_start_matches("Mod: ").trim();
         let version = identity
@@ -1095,6 +1272,7 @@ fn mod_packs(
                 total_entries: Some(total),
                 translated_entries: Some(translated),
                 failed_entries: Some(failed_rows),
+                elsewhere_entries: is_told.then_some(elsewhere.on_site as u64),
                 coverage_percent: Some((coverage * 100.0).round() / 100.0),
                 ..Default::default()
             },
@@ -1198,7 +1376,9 @@ fn namespace_archives(primary: &Path, out: &Path, names: &Names) -> Result<Vec<P
                 .strip_prefix("assets/")
                 .and_then(|rest| rest.split_once('/'))
         {
-            groups.entry(namespace.to_owned()).or_default().push(index);
+            let of = namespace.strip_prefix(output::OTHER_NAME);
+            let of = of.unwrap_or(namespace).to_owned();
+            groups.entry(of).or_default().push(index);
         }
     }
     let mut paths = Vec::with_capacity(groups.len());
@@ -1227,32 +1407,151 @@ fn namespace_archives(primary: &Path, out: &Path, names: &Names) -> Result<Vec<P
 #[derive(Debug)]
 pub struct Exported {
     pub files: Vec<(ExportKind, PathBuf)>,
+    /// All of these in one file, for the game mod.
+    pub translation: Option<PathBuf>,
     /// Pictures with their words translated.
     pub pictures: usize,
     pub withheld: Withheld,
 }
 
 /// Write what the job delivers of `files` as folders into `out`, not packed,
-/// with `moru.lock` beside them. `fonts` are for the words in its pictures.
+/// with `moru.lock` beside them. `fonts` are for the words in its pictures, and
+/// `passed_over` is as the scan has it that the files are of.
 pub fn export_folders(
     job: &JobDir,
     fonts: FontShelf<'_>,
     out: &Path,
     files: &[LaneFile],
+    passed_over: &BTreeSet<String>,
 ) -> Result<GenerationResult, String> {
     let record = &job.record;
     let readings = Readings::load(job).map_err(err)?;
     let mut lanes = files.to_vec();
     lanes.extend(readings.files(&record.source, &record.target));
-    lanes.retain(|file| !record.options.leaves_out(&file.path));
+    record.options.take_out(&mut lanes);
     let (mut rows, _) = Review::new(job).file_outputs(&lanes).map_err(err)?;
     let painted = Painted::of(job, readings, &rows, fonts)?;
     painted.take_undrawn(&mut rows);
     let mut config = output_config(job, &out.to_string_lossy()).map_err(err)?;
     config.pictures = painted.files;
+    config.passed_over.clone_from(passed_over);
     let mut result = output::generate(&config, &rows).map_err(err)?;
     result.refused.extend(painted.undrawn);
     Ok(result)
+}
+
+/// What a job says in a game with the mod.
+pub struct Delivered {
+    pub translation: Translation,
+    /// What it was made with, and the rows it was made of, for
+    /// [`Installed::unused`].
+    pub config: OutputConfig,
+    pub files: Vec<FileOutput>,
+}
+
+/// The translation of `job` for the game mod, as far as the job has come.
+/// `files` are those of a scan of the pack, and `fonts` are for the words in
+/// its pictures.
+pub fn translation_of(
+    job: &JobDir,
+    fonts: FontShelf<'_>,
+    files: &[LaneFile],
+) -> Result<Delivered, String> {
+    let record = &job.record;
+    let readings = Readings::load(job).map_err(err)?;
+    let is_wanted = |file: &&LaneFile| !record.options.out_of(&file.path).has_all_of(file);
+    let mut lanes: Vec<LaneFile> = files.iter().filter(is_wanted).cloned().collect();
+    lanes.extend(readings.files(&record.source, &record.target));
+    record.options.take_out(&mut lanes);
+    let translated = Review::new(job).translated(&lanes).map_err(err)?;
+    let mut rows = translated.into_files();
+    let painted = Painted::of(job, readings, &rows, fonts)?;
+    take_out(&mut rows, &painted.undrawn);
+    let refused = output::refused(&rows);
+    take_out(&mut rows, &refused);
+    let mut config = output_config(job, "").map_err(err)?;
+    config.overlay = crate::originals::lent(Path::new(&record.modpack), &record.source);
+    let mut translation = Translation::of(&config, &rows);
+    painted.describe_in(&mut translation);
+    if !translation.fit() {
+        return Err("The translation is larger than the game mod can take.".into());
+    }
+    Ok(Delivered {
+        translation,
+        config,
+        files: rows,
+    })
+}
+
+/// The same of a job whose run is still going: what it has of `files` so far,
+/// before anybody read it over and without its pictures.
+pub fn translation_so_far(job: &JobDir, files: &[LaneFile]) -> Result<Translation, String> {
+    let mut rows = moru_translate::run::so_far(job, files);
+    let refused = output::refused(&rows);
+    take_out(&mut rows, &refused);
+    let config = output_config(job, "").map_err(err)?;
+    let mut translation = Translation::of(&config, &rows);
+    if !translation.fit() {
+        return Err("The translation is larger than the game mod can take.".into());
+    }
+    Ok(translation)
+}
+
+/// How many lines of the job only the game mod shows in `game`, by their kind:
+/// what whoever plays without it goes without. `files` are those of a scan of
+/// the pack; pictures are no lines.
+pub fn only_with_mod(
+    job: &JobDir,
+    mut files: Vec<LaneFile>,
+    game: &Path,
+) -> Result<BTreeMap<Kind, usize>, String> {
+    let record = &job.record;
+    record.options.take_out(&mut files);
+    let translated = Review::new(job).translated(&files).map_err(err)?;
+    drop(files);
+    let mut rows = translated.into_files();
+    let refused = output::refused(&rows);
+    take_out(&mut rows, &refused);
+    let mut config = output_config(job, "").map_err(err)?;
+    config.overlay = crate::originals::lent(Path::new(&record.modpack), &record.source);
+    let mut translation = Translation::of(&config, &rows);
+    if !translation.fit() {
+        // The mod takes none of it.
+        return Ok(BTreeMap::new());
+    }
+    Ok(only_shown_by_mod(&config, &rows, &translation, game))
+}
+
+/// The same of the lines in `files`, which the `translation` was made of.
+fn only_shown_by_mod(
+    config: &OutputConfig,
+    files: &[FileOutput],
+    translation: &Translation,
+    game: &Path,
+) -> BTreeMap<Kind, usize> {
+    let overlay = config.overlay.as_deref();
+    let version = config.minecraft_version.as_deref();
+    let installed = Installed::read(game, overlay, version, &config.target_locale);
+    let mut unused = installed.unused(config, files, translation);
+    // Of a page the rest is there without them.
+    let refused = output::refused(files).into_iter().map(|row| Unused {
+        source_path: row.source_path,
+        key: row.key,
+        why: Why::NoPlace,
+    });
+    unused.extend(refused);
+    mangchi::only_here(files, &unused)
+}
+
+/// How to draw the job's pictures, for players who have the originals. `fonts`
+/// are to draw them here first: only one with all of its words has a recipe.
+pub fn recipes_of(job: &JobDir, fonts: FontShelf<'_>) -> Result<Recipes, String> {
+    let record = &job.record;
+    let readings = Readings::load(job).map_err(err)?;
+    let mut lanes = readings.files(&record.source, &record.target);
+    lanes.retain(|file| !record.options.leaves_out(&file.path));
+    let (rows, _) = Review::new(job).file_outputs(&lanes).map_err(err)?;
+    Ok(Painted::of(job, readings, &rows, fonts)?.shared)
 }
 
 /// Export into a new folder inside `out`, named after the modpack folder.
@@ -1302,7 +1601,8 @@ pub fn export_job_with_options(
     let stage = fs::create_dir_all(out)
         .and_then(|()| Builder::new().prefix(".moru-").tempdir_in(out))
         .map_err(|error| err(at(out.display(), error)))?;
-    let prepared = prepare(job, stage.path(), None, options, &names, None, Some(fonts))?;
+    let mut prepared = prepare(job, stage.path(), None, options, &names, None, fonts)?;
+    let translation = prepared.files.moru_json.take();
     let files: Vec<_> = kinds(prepared.files)
         .chain(
             prepared
@@ -1318,15 +1618,11 @@ pub fn export_job_with_options(
     };
     // The rename consumed the old path; do not let TempDir try to remove it.
     let _ = stage.keep();
-    let files = files
-        .into_iter()
-        .map(|(kind, path)| {
-            let name = path.file_name().expect("generated export file");
-            (kind, target.join(name))
-        })
-        .collect();
+    let there = |path: PathBuf| target.join(path.file_name().expect("generated export file"));
+    let files = files.into_iter().map(|(kind, path)| (kind, there(path)));
     Ok(Exported {
-        files,
+        files: files.collect(),
+        translation: translation.map(there),
         pictures: prepared.pictures,
         withheld: prepared.withheld,
     })
@@ -1432,10 +1728,12 @@ pub struct JobPublication {
 }
 
 /// Publish only the immutable, validated review snapshot. The staging directory outlives the PUTs and is removed on every exit path.
-/// With `share`, each identified mod jar's own pack is staged for
+/// `fonts` are to draw its pictures here first: how to draw them goes up, and
+/// never a picture. With `share`, each identified mod jar's own pack is staged for
 /// [`JobPublication::pending_mods`]; sharing never fails the publication.
 pub async fn publish_job(
     job: &JobDir,
+    fonts: FontShelf<'_>,
     mut metadata: PackMetadata,
     web: &WebClient,
     cancel: &CancellationToken,
@@ -1448,7 +1746,12 @@ pub async fn publish_job(
         .parent()
         .ok_or_else(|| "invalid job directory".to_owned())?
         .to_owned();
+    let (data, offline) = (fonts.data.to_owned(), fonts.offline);
     let staging = tokio::task::spawn_blocking(move || -> Result<_, String> {
+        let fonts = FontShelf {
+            data: &data,
+            offline,
+        };
         let job = still_approved(&root, &approved)?;
         let dir = TempDir::new().map_err(err)?;
         // Upload slots go by kind; the staged files share the export names.
@@ -1475,8 +1778,7 @@ pub async fn publish_job(
             ManualExportOptions::default(),
             &names,
             sharing.as_ref(),
-            // Most of a picture is somebody else's work: it stays here.
-            None,
+            fonts,
         )?;
         // The site's announcement of the whole pack counts its mod packs.
         if sharing.is_some() {
@@ -1538,7 +1840,7 @@ pub async fn publish_job(
 mod tests {
     use super::*;
 
-    /// These jobs have no pictures.
+    /// No picture can be drawn with these.
     fn no_fonts() -> FontShelf<'static> {
         FontShelf {
             data: Path::new("no-fonts"),
@@ -1547,10 +1849,11 @@ mod tests {
     }
 
     use moru_core::archive::{Archive, NewMember, write_zip};
-    use moru_translate::JobState;
     use moru_translate::budget::{Attempt, Outcome};
+    use moru_translate::elsewhere::Came;
     use moru_translate::job::Fallback;
     use moru_translate::model::fallback::{ChainRole, ModelSwitch, SwitchCause};
+    use moru_translate::{Elsewhere, JobState};
     use serde_json::{Value, json};
 
     const EXCLUDED_BOOK: NewMember<'static> = NewMember {
@@ -1626,6 +1929,145 @@ mod tests {
         job
     }
 
+    /// The game mod's file has what the archives have, and the rows neither of
+    /// them has a place for.
+    #[test]
+    fn every_export_has_one_file_for_the_game_mod() {
+        let temp = TempDir::new().unwrap();
+        let mut job = installable_job(&temp, true);
+        let exported = export_job(&job, no_fonts(), &temp.path().join("exports")).unwrap();
+        let path = exported.translation.unwrap();
+        assert_eq!(path.file_name().unwrap(), mangchi::FILE_NAME);
+        assert_eq!(path.parent(), exported.files[0].1.parent());
+        let written = fs::read(path).unwrap();
+        let read = Translation::read(&written).unwrap();
+        assert!(read.mods.keys().eq(["alpha", "beta", "pack"]));
+        let [line] = &read.mods["alpha"].lang["item.alpha.one"][..] else {
+            panic!("{read:?}");
+        };
+        let made_of = Some(lock::hash(b"Read the book"));
+        assert_eq!((line.text.as_str(), line.source), ("책 읽기", made_of));
+
+        // As far as another caller's scan goes it is the same, to the byte.
+        let pack = temp.path().join("pack");
+        let scan = Scanner::new("en_us", "ko_kr", &[]).scan(&pack).unwrap();
+        let (mut lanes, _) = lane_files(&scan, None, None);
+        let made = translation_of(&job, no_fonts(), &lanes).unwrap();
+        assert_eq!(made.translation.write(), written);
+
+        let book = format!("mods/both.jar!/{}", EXCLUDED_BOOK.name);
+        let text = "Read the NEVER_SEND_PRIVATE_BOOK chapter.";
+        let mut result: Value =
+            serde_json::from_slice(&fs::read(job.dir.join(RESULT_FILE)).unwrap()).unwrap();
+        let entries = result["entries"].as_array_mut().unwrap();
+        entries.push(json!({
+            "file": book, "key": "name", "source_text": text,
+            "translated_text": "그 장을 읽어요.", "errors": [], "status": "passed",
+        }));
+        job.write_result(&result).unwrap();
+        lanes.push(LaneFile {
+            path: book.clone(),
+            handler: "patchouli".into(),
+            namespace: "alpha".into(),
+            source: [("name".to_owned(), text.to_owned())].into(),
+            existing: Default::default(),
+        });
+        let (_, withheld) = Review::new(&job).file_outputs(&lanes).unwrap();
+        assert_eq!(withheld.files.len(), 1);
+        let made = translation_of(&job, no_fonts(), &lanes).unwrap();
+        let page = "patchouli_books/hidden/ko_kr/entries/private_book.json";
+        assert_eq!(
+            made.translation.mods["alpha"].pages[page],
+            r#"{"name":"그 장을 읽어요."}"#
+        );
+        let installed = Installed::read(&pack, None, None, "ko_kr");
+        let unused = installed.unused(&made.config, &made.files, &made.translation);
+        assert_eq!(unused, []);
+        let only_here = mangchi::only_here(&made.files, &unused);
+        assert!(only_here.into_iter().eq([(mangchi::Kind::Pages, 1)]));
+
+        // What the person left out is not in it.
+        job.record.options.scope = Some(moru_translate::Scope {
+            files: ["mods/both.jar!/".to_owned()].into(),
+            ..Default::default()
+        });
+        let made = translation_of(&job, no_fonts(), &lanes).unwrap();
+        assert!(made.translation.mods.keys().eq(["pack"]));
+    }
+
+    /// Whoever plays without the mod is told how many lines he goes without, and
+    /// neither those the archives have nor those the mod does not find count.
+    #[test]
+    fn the_lines_only_the_game_mod_shows_are_counted_by_kind() {
+        let temp = TempDir::new().unwrap();
+        let mut job = installable_job(&temp, false);
+        let pack = temp.path().join("pack");
+        let scan = || Scanner::new("en_us", "ko_kr", &[]).scan(&pack).unwrap();
+        let count = |job: &JobDir, game: &Path| {
+            let (files, _) = lane_files(&scan(), None, None);
+            only_with_mod(job, files, game).unwrap()
+        };
+        assert!(count(&job, &pack).is_empty());
+
+        // Both are texts in the code of a mod.
+        let sample = include_bytes!("../../moru-core/tests/fixtures/code/sample.jar");
+        fs::write(pack.join("mods/sample.jar"), sample).unwrap();
+        let said = [
+            ("The gem is broken", "보석이 깨졌어요"),
+            ("Mode whitelist", "허용 목록 모드"),
+        ];
+        let (lanes, _) = lane_files(&scan(), None, None);
+        let mut result: Value =
+            serde_json::from_slice(&fs::read(job.dir.join(RESULT_FILE)).unwrap()).unwrap();
+        let entries = result["entries"].as_array_mut().unwrap();
+        for (source, text) in said {
+            let found = lanes.iter().find_map(|file| {
+                let (key, _) = file.source.iter().find(|(_, read)| *read == source)?;
+                Some((&file.path, key))
+            });
+            let (file, key) = found.expect("the text in the code is read");
+            entries.push(json!({
+                "file": file, "key": key, "source_text": source,
+                "translated_text": text, "errors": [], "status": "passed",
+            }));
+        }
+        job.write_result(&result).unwrap();
+        // The first is a line of its language file too, which the resource pack has.
+        let one = BTreeMap::from([(Kind::Code, 1)]);
+        assert_eq!(count(&job, &pack), one);
+        // An upload brings the file for the mod, and says the same.
+        let mut metadata = PackMetadata {
+            modpack_name: "Fixture".into(),
+            ..Default::default()
+        };
+        let prepared = prepare(
+            &job,
+            temp.path(),
+            Some(&mut metadata),
+            Default::default(),
+            &names(),
+            None,
+            no_fonts(),
+        );
+        let file = fs::read(prepared.unwrap().files.moru_json.unwrap()).unwrap();
+        let read = Translation::read(&file).unwrap();
+        let mut lines = read.mods.values().flat_map(|texts| texts.lang.values());
+        assert!(lines.any(|rows| rows[0].text == "허용 목록 모드"));
+        assert_eq!(metadata.stats_v2.unwrap().mangchi_only, one);
+
+        // In a game without that mod nobody says them.
+        fs::create_dir_all(temp.path().join("other/mods")).unwrap();
+        let other = temp.path().join("other");
+        assert!(count(&job, &other).is_empty());
+
+        // Nor does the person who left the mod out.
+        job.record.options.scope = Some(moru_translate::Scope {
+            files: ["mods/sample.jar!/".to_owned()].into(),
+            ..Default::default()
+        });
+        assert!(count(&job, &pack).is_empty());
+    }
+
     /// A picture nobody can draw into without its font keeps its words, and
     /// they are listed; the text around it is delivered.
     #[test]
@@ -1693,6 +2135,29 @@ mod tests {
         let lock = lock::Lock::read(file(ExportKind::MoruLock)).unwrap();
         assert!(lock.files().keys().all(|path| !path.ends_with(".png")));
 
+        // It holds back nothing else that goes up.
+        let mut metadata = PackMetadata {
+            modpack_name: "Fixture".into(),
+            ..Default::default()
+        };
+        let stage = tempfile::tempdir().unwrap();
+        let published = prepare(
+            &job,
+            stage.path(),
+            Some(&mut metadata),
+            Default::default(),
+            &names(),
+            None,
+            no_fonts(),
+        )
+        .unwrap();
+        assert_eq!(published.withheld, exported.withheld);
+        let pack = published.files.resource_pack.unwrap();
+        let members = Archive::open(&pack).unwrap().names();
+        assert!(!members.contains(&crate::recipes::FILE_NAME.to_owned()));
+        let strings = metadata.stats_v2.unwrap().strings.unwrap();
+        assert_eq!((strings.total, strings.translated), (Some(4), Some(3)));
+
         // As folders it is the same.
         let lane = |path: &str, key: &str| LaneFile {
             path: path.into(),
@@ -1703,7 +2168,7 @@ mod tests {
         };
         let files = [lane("kubejs/assets/pack/lang/en_us.json", "gui.pack.extra")];
         let folder = temp.path().join("folders");
-        let made = export_folders(&job, no_fonts(), &folder, &files).unwrap();
+        let made = export_folders(&job, no_fonts(), &folder, &files, &Default::default()).unwrap();
         assert_eq!((made.override_files.len(), made.refused.len()), (1, 1));
         assert!(!folder.join("overrides").join(button).exists());
 
@@ -1824,7 +2289,7 @@ mod tests {
             options,
             &names(),
             None,
-            None,
+            no_fonts(),
         )
         .unwrap();
         assert_eq!(
@@ -1948,7 +2413,7 @@ mod tests {
             Default::default(),
             &names(),
             None,
-            None,
+            no_fonts(),
         );
         assert_eq!(
             refusal.err().unwrap(),
@@ -1975,7 +2440,7 @@ mod tests {
             Default::default(),
             &names(),
             None,
-            None,
+            no_fonts(),
         )
         .unwrap();
         assert!(published.files.resource_pack.is_none());
@@ -2350,7 +2815,7 @@ mod tests {
                 Default::default(),
                 &names(),
                 None,
-                None,
+                no_fonts(),
             )
             .unwrap();
             assert_eq!(prepared.excluded_source_files, usize::from(mixed));
@@ -2446,7 +2911,7 @@ mod tests {
                 options,
                 &names(),
                 None,
-                None,
+                no_fonts(),
             )
             .map(|_| ())
         };
@@ -2463,40 +2928,39 @@ mod tests {
     }
 
     #[test]
-    fn newly_unsupported_saved_rows_and_all_excluded_jobs_cannot_publish() {
+    fn an_upload_has_a_public_name_and_a_line_that_still_fits() {
         let temp = tempfile::tempdir().unwrap();
         let job = installable_job(&temp, true);
         let root = Path::new(&job.record.modpack);
         let mut metadata = PackMetadata::default();
         let publish = |metadata: &mut PackMetadata| {
-            prepare(
+            let prepared = prepare(
                 &job,
                 temp.path(),
                 Some(metadata),
                 Default::default(),
                 &names(),
                 None,
-                None,
-            )
-            .err()
-            .unwrap()
+                no_fonts(),
+            );
+            prepared.map(|prepared| prepared.withheld.failed())
         };
         metadata.modpack_name.clone_from(&job.record.modpack);
-        assert!(publish(&mut metadata).contains("not a local path"));
+        let refused = publish(&mut metadata).unwrap_err();
+        assert!(refused.contains("not a local path"));
         metadata.modpack_name = "Fixture".into();
         metadata.modpack_version = Some(r"C:\Users\local\instance".into());
-        assert!(publish(&mut metadata).contains("not a local path"));
+        let refused = publish(&mut metadata).unwrap_err();
+        assert!(refused.contains("not a local path"));
         metadata.modpack_version = None;
-        fs::write(
-            root.join("mods/both.jar"),
-            write_zip(&[EXCLUDED_BOOK]).unwrap(),
-        )
-        .unwrap();
-        assert!(publish(&mut metadata).contains("source changed"));
+
+        // The mod has neither of its two lines any more, the pack has its own.
+        let without = write_zip(&[EXCLUDED_BOOK]).unwrap();
+        fs::write(root.join("mods/both.jar"), without).unwrap();
+        assert_eq!(publish(&mut metadata), Ok(2));
         fs::remove_file(root.join("kubejs/assets/pack/lang/en_us.json")).unwrap();
-        job.write_result(&json!({"job":"export","entries":[],"stats":Stats::default()}))
-            .unwrap();
-        assert!(publish(&mut metadata).contains("no translated rows can be delivered"));
+        let refused = publish(&mut metadata).unwrap_err();
+        assert!(refused.contains("no translated rows can be delivered"));
     }
 
     #[test]
@@ -2518,12 +2982,35 @@ mod tests {
             Default::default(),
             &names(),
             None,
-            None,
+            no_fonts(),
         )
         .unwrap();
         assert!(prepared.excluded_source_files > 0);
         assert_eq!(metadata.description.as_deref(), Some(description.as_str()));
         assert_eq!(metadata.changelog.as_deref(), Some(changelog));
+    }
+
+    /// The book is only to be read with the game mod, which there is for one
+    /// of the loaders of this version.
+    #[test]
+    fn an_export_knows_the_loader_its_job_was_made_for() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut job = installable_job(&temp, true);
+        job.record.options.minecraft_version = Some("1.16.5".into());
+        for (loader, excluded) in [(None, 0), (Some("forge"), 0), (Some("fabric"), 1)] {
+            job.record.options.loader = loader.map(str::to_owned);
+            let prepared = prepare(
+                &job,
+                temp.path(),
+                None,
+                Default::default(),
+                &names(),
+                None,
+                no_fonts(),
+            )
+            .unwrap();
+            assert_eq!(prepared.excluded_source_files, excluded, "{loader:?}");
+        }
     }
 
     #[test]
@@ -2591,7 +3078,7 @@ mod tests {
             Default::default(),
             &names(),
             None,
-            None,
+            no_fonts(),
         )
         .unwrap();
         assert_eq!(
@@ -2658,31 +3145,106 @@ mod tests {
             read(overrides, override_lang)
         );
 
-        let refusal = |metadata: &mut PackMetadata| {
-            prepare(
-                &job,
-                &published,
-                Some(metadata),
-                Default::default(),
-                &names(),
-                None,
-                None,
-            )
-            .err()
-            .unwrap()
-        };
         save(["failed", "failed", "pending", "failed", "pending"]);
-        assert!(refusal(&mut metadata).contains("no translated rows can be delivered"));
-        save(["passed", "failed", "passed", "passed", "pending"]);
-        fs::write(
-            root.join(extra),
-            serde_json::to_vec(
-                &json!({"gui.pack.extra": "Read the book", "gui.pack.later": "Close the gate"}),
-            )
-            .unwrap(),
-        )
-        .unwrap();
-        assert!(refusal(&mut metadata).contains("source changed"));
+        let refused = prepare(
+            &job,
+            &published,
+            Some(&mut metadata),
+            Default::default(),
+            &names(),
+            None,
+            no_fonts(),
+        );
+        let refused = refused.err().unwrap();
+        assert!(refused.contains("no translated rows can be delivered"));
+    }
+
+    /// The game would pass over the pack's own file as well, so its lines are
+    /// under a second name, which is no mod.
+    #[test]
+    fn a_mod_with_a_broken_file_is_translated_all_the_same() {
+        let temp = tempfile::tempdir().unwrap();
+        let job = installable_job(&temp, false);
+        let broken = NewMember {
+            name: "assets/alpha/lang/ko_kr.json",
+            data: r#"{"item.alpha.old": "옛것",}"#.as_bytes(),
+            deflate: false,
+        };
+        let jar = temp.path().join("pack/mods/addon.jar");
+        fs::write(jar, write_zip(&[broken]).unwrap()).unwrap();
+        let options = ManualExportOptions {
+            bilingual: false,
+            per_mod: true,
+        };
+        let out = temp.path().join("exports");
+        let exported = export_job_with_options(&job, no_fonts(), &out, options, &pack(), None);
+        let files = exported.unwrap().files;
+        let of = |name: &str| {
+            let is_it = |path: &Path| path.file_name().is_some_and(|file| file == name);
+            let (_, path) = files.iter().find(|(_, path)| is_it(path)).unwrap();
+            Archive::open(path).unwrap()
+        };
+        let (own, other) = (
+            "assets/alpha/lang/ko_kr.json",
+            "assets/moru.alpha/lang/ko_kr.json",
+        );
+        let mut alpha = of("alpha 한글패치.zip");
+        assert_eq!(alpha.names(), ["pack.mcmeta", own, other]);
+        let lines = alpha.read(own).unwrap();
+        assert!(lines.is_some());
+        assert_eq!(alpha.read(other).unwrap(), lines);
+        assert_eq!(of("beta 한글패치.zip").members().len(), 2);
+        let mods = files
+            .iter()
+            .filter(|(kind, _)| *kind == ExportKind::ModPack);
+        assert_eq!(mods.count(), 2);
+    }
+
+    /// With a comma too few in it most of what somebody has translated is whole.
+    /// The game doesn't read that, so it comes along with the new lines.
+    #[test]
+    fn what_is_whole_in_a_broken_file_comes_along() {
+        let temp = tempfile::tempdir().unwrap();
+        let job = installable_job(&temp, false);
+        let member = |name, data: &'static str| NewMember {
+            name,
+            data: data.as_bytes(),
+            deflate: false,
+        };
+        let english = member(
+            "assets/gamma/lang/en_us.json",
+            r#"{"gamma.belt": "Belt", "gamma.chain": "Chain"}"#,
+        );
+        let broken = member(
+            "assets/gamma/lang/ko_kr.json",
+            "{\n\"gamma.belt\": \"벨트\"\n\"gamma.chain\": \"사슬\"\n}",
+        );
+        let jar = write_zip(&[english, broken]).unwrap();
+        fs::write(temp.path().join("pack/mods/gamma.jar"), jar).unwrap();
+        // The run found nothing left to translate in it.
+        let result = fs::read(job.dir.join(RESULT_FILE)).unwrap();
+        let mut result: Value = serde_json::from_slice(&result).unwrap();
+        let there = [
+            ("gamma.belt", "Belt", "벨트"),
+            ("gamma.chain", "Chain", "사슬"),
+        ];
+        let there = there.map(|(key, source, text)| {
+            json!({
+                "file": "mods/gamma.jar!/assets/gamma/lang/en_us.json", "key": key,
+                "source_text": source, "translated_text": text, "errors": [], "status": "skipped"
+            })
+        });
+        result["entries"].as_array_mut().unwrap().extend(there);
+        job.write_result(&result).unwrap();
+
+        let out = temp.path().join("exports");
+        let exported = export_job(&job, no_fonts(), &out).unwrap();
+        let mut packs = exported.files.iter();
+        let pack = packs.find(|(kind, _)| *kind == ExportKind::ResourcePack);
+        let mut pack = Archive::open(&pack.unwrap().1).unwrap();
+        let lines = pack.read("assets/moru.gamma/lang/ko_kr.json").unwrap();
+        let lines: Value = serde_json::from_slice(&lines.unwrap()).unwrap();
+        assert_eq!(lines, json!({"gamma.belt": "벨트", "gamma.chain": "사슬"}));
     }
 
     /// Mods for 1.12 and earlier write their namespace as they like, and a
@@ -2789,7 +3351,7 @@ mod tests {
             Default::default(),
             &names(),
             None,
-            None,
+            no_fonts(),
         )
         .unwrap()
         .files;
@@ -2859,7 +3421,7 @@ mod tests {
             Default::default(),
             &names(),
             Some(&share),
-            None,
+            no_fonts(),
         )
         .unwrap();
         assert!(prepared.files.overrides.is_none());
@@ -2883,6 +3445,335 @@ mod tests {
         };
         assert_eq!(module.stats.total_entries, Some(2));
         covered(module.stats.coverage_percent, 50.0);
+    }
+
+    /// Whoever gets this one alone reads them in the source language, also
+    /// where nobody knows how many lines there are in all.
+    #[test]
+    fn lines_of_another_translation_in_the_game_count_as_missing() {
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path().join("pack");
+        let jar = "mods/alpha.jar";
+        let source = br#"{"item.alpha.one":"Copper hammer","item.alpha.two":"Iron hammer","item.alpha.three":"Golden hammer","item.alpha.four":"Wooden hammer"}"#;
+        let own = r#"{"item.alpha.one":"구리 망치"}"#;
+        let theirs = r#"{"item.alpha.two":"철 망치","item.alpha.three":"금 망치"}"#;
+        let member = |name, data| NewMember {
+            name,
+            data,
+            deflate: false,
+        };
+        let (english, korean) = (
+            "assets/alpha/lang/en_us.json",
+            "assets/alpha/lang/ko_kr.json",
+        );
+        let mods = [
+            member(english, source),
+            member(korean, own.as_bytes()),
+            EXCLUDED_BOOK,
+        ];
+        let resource_pack = [member(korean, theirs.as_bytes())];
+        for (path, bytes) in [
+            (jar, write_zip(&mods).unwrap()),
+            (
+                "resourcepacks/Theirs.zip",
+                write_zip(&resource_pack).unwrap(),
+            ),
+            (
+                "options.txt",
+                br#"resourcePacks:["vanilla","file/Theirs.zip"]"#.to_vec(),
+            ),
+        ] {
+            let path = pack.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        let row = |key, source, text, status| {
+            json!({
+                "file": format!("{jar}!/{english}"), "key": key, "source_text": source,
+                "translated_text": text, "errors": [], "status": status,
+            })
+        };
+        let rows = [
+            row("item.alpha.one", "Copper hammer", "구리 망치", "skipped"),
+            row("item.alpha.two", "Iron hammer", "철 망치", "skipped"),
+            row("item.alpha.three", "Golden hammer", "금 망치", "skipped"),
+            row("item.alpha.four", "Wooden hammer", "나무 망치", "passed"),
+        ];
+        let mut job = finished_job(&temp, &pack, &rows);
+        let mut result: Value =
+            serde_json::from_slice(&fs::read(job.dir.join(RESULT_FILE)).unwrap()).unwrap();
+        result["stats"]["skipped_entries"] = json!(3);
+        job.write_result(&result).unwrap();
+        let identity = ModIdentity {
+            project_id: 1,
+            file_id: 2,
+            game_versions: vec!["1.20.1".into()],
+            file_name: None,
+            source: crate::mods::IdentitySource::Fingerprint,
+        };
+        let share = ModShare {
+            identities: BTreeMap::from([(jar.to_owned(), identity)]),
+            loader: None,
+        };
+        let told = |job: &JobDir, stage: &str| {
+            let mut metadata = PackMetadata {
+                modpack_name: "Fixture".into(),
+                ..Default::default()
+            };
+            let stage = temp.path().join(stage);
+            fs::create_dir_all(&stage).unwrap();
+            let prepared = prepare(
+                job,
+                &stage,
+                Some(&mut metadata),
+                Default::default(),
+                &names(),
+                Some(&share),
+                no_fonts(),
+            );
+            let prepared = prepared.unwrap();
+            assert_eq!(prepared.excluded_source_files, 1);
+            let percent = |stats: &PackStats| stats.coverage_percent.map(f64::round);
+            let of_mod = &prepared.mod_packs[0].stats;
+            let strings = metadata.stats_v2.unwrap().strings.unwrap();
+            assert_eq!(strings.total, Some(4));
+            (
+                (percent(&metadata.stats), percent(of_mod)),
+                (metadata.stats.elsewhere_entries, of_mod.elsewhere_entries),
+                (strings.skipped, strings.pending),
+            )
+        };
+        let part = (Some(33.0), Some(33.0));
+        for (came, on_site, others) in [(Came::FromSite, 2, 0), (Came::Added, 0, 2)] {
+            let scan = Scanner::new("en_us", "ko_kr", &[]).scan(&pack).unwrap();
+            let (lanes, _) = lane_files(&scan, None, None);
+            let found = Elsewhere::find(&scan, &lanes, |_| Some(came));
+            job.record.options.elsewhere = Some(found);
+            assert_eq!(
+                told(&job, &format!("{came:?}")),
+                (
+                    part,
+                    (Some(on_site), Some(on_site)),
+                    (Some(1), Some(others))
+                )
+            );
+        }
+        // Nobody looked for them when an earlier moru made it.
+        job.record.options.elsewhere = None;
+        assert_eq!(
+            told(&job, "earlier"),
+            ((None, Some(100.0)), (None, None), (Some(3), Some(0)))
+        );
+    }
+
+    #[test]
+    fn of_a_picture_only_how_to_draw_all_of_it_goes_up() {
+        let output = |path: &str, words: &[&str]| {
+            let words = words.iter().enumerate();
+            let fresh: moru_core::parsers::Entries = words
+                .map(|(at, text)| (format!("p.{at}_text"), (*text).to_owned()))
+                .collect();
+            FileOutput {
+                source_path: path.to_owned(),
+                full: fresh.clone(),
+                fresh,
+                namespace: String::new(),
+                source: Default::default(),
+                origins: Default::default(),
+            }
+        };
+        let (own, copy) = (
+            "mods/ours.jar!/assets/ours/textures/exit.png",
+            "mods/theirs.jar!/assets/theirs/textures/exit.png",
+        );
+        let (partly, here) = ("config/menu/partly.png", "config/menu/here.png");
+        let same = "config/menu/tnt.png";
+        let text = "kubejs/assets/ours/lang/en_us.json";
+        let recipe = Recipe {
+            of: moru_recipe::hash(b"a file"),
+            coarse: true,
+            pieces: Vec::new(),
+        };
+        let painted = Painted {
+            undrawn: vec![RefusedRow {
+                source_path: partly.to_owned(),
+                key: "p.0_text".to_owned(),
+                reasons: vec!["unclear".to_owned()],
+            }],
+            recipes: vec![(recipe, vec![own.to_owned(), copy.to_owned()])],
+            ..Default::default()
+        };
+        let mut rows = vec![
+            output(own, &["나가기"]),
+            output(text, &["책 읽기"]),
+            output(partly, &["시작", "설정"]),
+            output(here, &["도움말"]),
+            FileOutput {
+                source: [("p.0_text".to_owned(), "TNT".to_owned())].into(),
+                ..output(same, &["TNT"])
+            },
+        ];
+        painted.take_undrawn(&mut rows);
+        let left = painted.unshared(&rows).into_iter();
+        let left: Vec<_> = left.map(|file| (file.source_path, file.reason)).collect();
+        let stays = |path: &str, why: &str| (path.to_owned(), why.to_owned());
+        assert_eq!(left, [stays(partly, BESIDE), stays(here, ONLY_HERE)]);
+        let paths = |rows: &[FileOutput]| -> Vec<String> {
+            rows.iter().map(|file| file.source_path.clone()).collect()
+        };
+        assert_eq!(paths(&painted.take_shared(&mut rows)), [own, same]);
+        assert_eq!(paths(&rows), [text]);
+
+        // Each mod's pack says it of what lies in that mod.
+        let namespaces = |jar: &str| -> Vec<String> {
+            let file: Value = serde_json::from_slice(&painted.shared_in(jar).json()).unwrap();
+            let of = file["pictures"].as_object().unwrap().keys();
+            of.cloned().collect()
+        };
+        assert_eq!(namespaces("mods/ours.jar"), ["ours"]);
+        assert_eq!(namespaces("mods/theirs.jar"), ["theirs"]);
+        assert!(painted.shared_in("mods/none.jar").at_top().is_empty());
+    }
+
+    /// The job is one the released 2.2.0 made of the pack beside it. That one
+    /// read the menu's line in three pieces, took the letter in the picture
+    /// for a word, and never saw the lines on the title.
+    #[test]
+    fn a_job_of_2_2_0_goes_up_with_all_that_still_fits() {
+        const ID: &str = "7679dc8b37ad";
+        let kept = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/job-2.2.0");
+        let temp = TempDir::new().unwrap();
+        let jobs = temp.path().join("jobs");
+        fs::create_dir_all(jobs.join(ID)).unwrap();
+        let pack = serde_json::to_string(&kept.join("pack")).unwrap();
+        for file in fs::read_dir(kept.join("job")).unwrap() {
+            let file = file.unwrap();
+            let text = fs::read_to_string(file.path()).unwrap();
+            let text = text.replace("\"PACK\"", &pack);
+            fs::write(jobs.join(ID).join(file.file_name()), text).unwrap();
+        }
+        let job = JobDir::open(&jobs, ID).unwrap();
+        let mut metadata = PackMetadata {
+            modpack_name: "Lantern".into(),
+            ..Default::default()
+        };
+        let prepared = prepare(
+            &job,
+            temp.path(),
+            Some(&mut metadata),
+            Default::default(),
+            &names(),
+            None,
+            no_fonts(),
+        )
+        .unwrap();
+
+        let lang = "assets/lantern/lang/ko_kr.json";
+        let mut resources = Archive::open(&prepared.files.resource_pack.unwrap()).unwrap();
+        let lines = resources.read(lang).unwrap().unwrap();
+        let lines: Value = serde_json::from_slice(&lines).unwrap();
+        assert_eq!(
+            lines,
+            json!({"item.lantern.oil": "등잔 기름", "gui.lantern.refuel": "등불에 기름 넣기"})
+        );
+        let left = prepared.withheld.rows.iter();
+        let left: Vec<_> = left
+            .map(|row| (row.id.key.as_str(), row.reasons[0].as_str()))
+            .collect();
+        let changed = "the source text changed after the translation";
+        let font = "the font Galmuri14 could not be fetched: offline mode (--offline)";
+        assert_eq!(
+            left,
+            [
+                ("element[1].source", changed),
+                ("element[1].source.part[1]", changed),
+                ("element[1].source.part[2]", changed),
+                ("231954cb171a6c79.1_text", changed),
+                ("231954cb171a6c79.0_text", font),
+            ]
+        );
+        assert_eq!(prepared.withheld.new_lines(), 2);
+        let strings = metadata.stats_v2.unwrap().strings.unwrap();
+        assert_eq!(
+            (
+                strings.total,
+                strings.translated,
+                strings.failed,
+                strings.pending
+            ),
+            (Some(9), Some(2), Some(5), Some(2))
+        );
+    }
+
+    #[test]
+    fn a_mods_own_pack_says_how_to_draw_its_pictures() {
+        let temp = TempDir::new().unwrap();
+        let job = installable_job(&temp, false);
+        let recipe = Recipe {
+            of: moru_recipe::hash(b"a file"),
+            coarse: true,
+            pieces: Vec::new(),
+        };
+        let picture = |path: &str| (recipe.clone(), vec![path.to_owned()]);
+        let painted = Painted {
+            recipes: vec![
+                picture("mods/both.jar!/assets/alpha/textures/exit.png"),
+                picture("mods/drawn.jar!/assets/drawn/textures/exit.png"),
+            ],
+            ..Default::default()
+        };
+        let identity = ModIdentity {
+            project_id: 238_222,
+            file_id: 5_101_366,
+            game_versions: vec!["1.20.1".into()],
+            file_name: None,
+            source: crate::mods::IdentitySource::Fingerprint,
+        };
+        let jars = ["mods/both.jar", "mods/drawn.jar"];
+        let share = ModShare {
+            identities: jars.map(|jar| (jar.to_owned(), identity.clone())).into(),
+            loader: None,
+        };
+        let line = |text: &str| [("item.alpha.one".to_owned(), text.to_owned())];
+        let rows = [FileOutput {
+            source_path: "mods/both.jar!/assets/alpha/lang/en_us.json".to_owned(),
+            fresh: line("책 읽기").into(),
+            full: line("책 읽기").into(),
+            namespace: "alpha".to_owned(),
+            source: line("Read the book").into(),
+            origins: Default::default(),
+        }];
+        let (packs, skipped, failed) = mod_packs(
+            &job,
+            &output_config(&job, "").unwrap(),
+            &rows,
+            &[],
+            &[],
+            &[],
+            &Review::new(&job),
+            &share,
+            temp.path(),
+            &names(),
+            &painted,
+        )
+        .unwrap();
+        assert_eq!((packs.len(), skipped, failed), (2, 0, 0));
+        let members = |path: &Option<PathBuf>| {
+            let path = path.as_deref();
+            path.map(|path| Archive::open(path).unwrap().names())
+        };
+        let description = crate::recipes::FILE_NAME.to_owned();
+        let [both, drawn] = [0, 1].map(|at| &packs[at].files);
+        let plain = members(&both.resource_pack).unwrap();
+        assert!(plain.contains(&description));
+        assert!(plain.contains(&"assets/alpha/lang/ko_kr.json".to_owned()));
+        let bilingual = members(&both.resource_pack_bilingual).unwrap();
+        assert!(!bilingual.contains(&description));
+        // One with nothing but pictures gets a pack too.
+        let mut plain = members(&drawn.resource_pack).unwrap();
+        plain.sort_unstable();
+        assert_eq!(plain, [&*description, "pack.mcmeta", "pack.png"]);
+        assert_eq!(members(&drawn.resource_pack_bilingual), None);
     }
 
     #[test]
@@ -2911,7 +3802,7 @@ mod tests {
             Default::default(),
             &names(),
             Some(&share),
-            None,
+            no_fonts(),
         )
         .unwrap();
         assert_eq!((prepared.mods_skipped, prepared.mods_failed), (0, 0));
@@ -2994,7 +3885,7 @@ mod tests {
             Default::default(),
             &names(),
             Some(&ModShare::default()),
-            None,
+            no_fonts(),
         )
         .unwrap();
         assert!(unnamed.mod_packs.is_empty());
@@ -3081,7 +3972,7 @@ mod tests {
             Default::default(),
             &names(),
             None,
-            None,
+            no_fonts(),
         )
         .unwrap();
         let v2 = serde_json::to_value(metadata.stats_v2.unwrap()).unwrap();
@@ -3126,7 +4017,7 @@ mod tests {
             Default::default(),
             &names(),
             Some(&share),
-            None,
+            no_fonts(),
         )
         .unwrap();
         let metadata = json!({"pack": &metadata, "stats_v2": &metadata.stats_v2});

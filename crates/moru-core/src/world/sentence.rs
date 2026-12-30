@@ -3,15 +3,16 @@
 //! marks where its pieces meet: `Find the <2>Golden Key<3> in %1$s!`
 
 use std::borrow::Cow;
+use std::cmp::Ordering;
 use std::ops::Range;
 use std::sync::LazyLock;
 
-use regex::Regex;
+use regex::{Captures, Regex};
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::text::{
-    Answer, Board, Class, Refusal, Unit, check, fit_sign, hangul, picture, same_lines, speaker,
-    spill_sign, unspaced, worded,
+    Accepts, Answer, Board, Class, Refusal, Unit, check, fit_sign, hangul, picture, same_lines,
+    speaker, spill_sign, unspaced, worded,
 };
 use super::typed;
 
@@ -75,7 +76,7 @@ fn is_file(id: &str) -> bool {
     id.contains(['_', '/'])
 }
 
-fn marks_of(source: &str) -> &'static Regex {
+pub(super) fn marks_of(source: &str) -> &'static Regex {
     if OTHER.is_match(source) {
         &OTHER
     } else {
@@ -86,6 +87,49 @@ fn marks_of(source: &str) -> &'static Regex {
 /// A row's text without its marks.
 pub(super) fn visible(text: &str) -> Cow<'_, str> {
     marks_of(text).replace_all(text, "")
+}
+
+/// `source` with its marks counted as `now` counts them, a row that was made
+/// of its translation `text`: the pieces are where that has them by now. A
+/// piece that is empty in `text` has no mark in `now`; then they stay as they
+/// are, or go where the pieces changed places.
+pub(super) fn remarked(source: &str, text: &str, now: &str) -> String {
+    let first = |marks: &Regex| match std::ptr::eq(marks, &*OTHER) {
+        true => "<_1>",
+        false => "<1>",
+    };
+    // The first piece has no mark while it comes first.
+    let whole = |text: &str| -> String {
+        let marks = marks_of(text);
+        let begins = marks.find(text).is_some_and(|mark| {
+            let is_value = mark.as_str().starts_with('%') || mark.as_str().contains("value");
+            mark.start() == 0 && !is_value
+        });
+        if begins {
+            text.to_owned()
+        } else {
+            first(marks).to_owned() + text
+        }
+    };
+    let (source, text, now) = (whole(source), whole(text), whole(now));
+    let marks = |text: &str| -> Vec<String> {
+        let found = marks_of(text).find_iter(text);
+        found.map(|mark| mark.as_str().to_owned()).collect()
+    };
+    let (given, said, now) = (marks(&source), marks(&text), marks(&now));
+    let own = marks_of(&source);
+    let mut rest = given.iter();
+    let in_order = said.iter().all(|mark| rest.any(|given| given == mark));
+    let remarked = match said.len() == now.len() && said.len() == given.len() {
+        true => own.replace_all(&source, |mark: &Captures<'_>| {
+            let at = said.iter().position(|said| *said == mark[0]);
+            at.map_or(&mark[0], |at| now[at].as_str()).to_owned()
+        }),
+        false if in_order => source.as_str().into(),
+        false => visible(&source),
+    };
+    let unmarked = remarked.strip_prefix(first(own));
+    unmarked.unwrap_or(&remarked).to_owned()
 }
 
 /// A text of a unit: a message, one paragraph of it, or all the lines of a
@@ -127,6 +171,8 @@ struct Typed {
 /// How a line's text is spread over its parts.
 struct Line {
     index: usize,
+    /// Its parts, with those that are blank.
+    range: Range<usize>,
     /// What stays around it: white space, a speaker.
     lead: String,
     trail: String,
@@ -266,6 +312,7 @@ impl Unit {
                 // No one speaks: brackets around a text, like a button's.
                 let line = Line {
                     index: 0,
+                    range,
                     lead: speaker.before.to_owned(),
                     trail: format!("{}{}", speaker.between, speaker.line),
                     places: vec![vec![part]],
@@ -371,6 +418,7 @@ impl Line {
     ) -> (Line, String) {
         let mut line = Line {
             index,
+            range: range.clone(),
             lead: String::new(),
             trail: String::new(),
             places: Vec::new(),
@@ -578,6 +626,74 @@ impl Line {
         let moved = places.into_iter().zip(now);
         filled.moved = moved.filter(|(place, now)| place != now).collect();
         Ok(filled)
+    }
+}
+
+impl Line {
+    /// The text of each of `parts` with `text` in them, which is what they
+    /// were before some of its pieces became empty.
+    fn restore(
+        &self,
+        parts: &[Part],
+        marks: &Regex,
+        text: &str,
+    ) -> Result<Vec<(usize, String)>, Refusal> {
+        let shown = self.places.concat();
+        if shown.is_empty() && text.is_empty() {
+            return Ok(Vec::new());
+        }
+        let (found, texts) = between(marks, text);
+        if !self.values.is_empty() || found.iter().any(|mark| is_value(mark)) {
+            return Err(Refusal::Marks);
+        }
+        // The first piece only has a mark when it does something.
+        let marks = std::iter::once("").chain(found.iter().copied());
+        let begins = texts[0].is_empty() && !found.is_empty();
+        let pieces: Vec<(&str, &str)> = marks.zip(texts).skip(usize::from(begins)).collect();
+        // The map writes texts below one of their own that says nothing.
+        let from = self.range.end.saturating_sub(pieces.len());
+        let first = shown.first().copied().unwrap_or(from);
+        let last = shown.last().copied().unwrap_or(from);
+        if !self.range.contains(&first) {
+            return Err(Refusal::NoPlace);
+        }
+        let around = |at: usize, piece: &str| {
+            let blank = parts[at].text().unwrap_or_default();
+            let lead = match at.cmp(&first) {
+                Ordering::Less => blank,
+                Ordering::Equal => &self.lead,
+                Ordering::Greater => "",
+            };
+            let trail = match at.cmp(&last) {
+                Ordering::Less => "",
+                Ordering::Equal => &self.trail,
+                Ordering::Greater => blank,
+            };
+            (at, format!("{lead}{piece}{trail}"))
+        };
+        let does = |at: usize| match &parts[at] {
+            Part::Text { event, .. } => *event,
+            Part::Value => None,
+        };
+        let told = |mark: &str| {
+            let mut events = ["click", "hover"].into_iter();
+            events.find(|event| mark.contains(event))
+        };
+        let placed = || (from..).zip(&pieces);
+        let is_there = from >= self.range.start
+            && shown.iter().all(|at| *at >= from)
+            && placed().all(|(at, (mark, _))| does(at) == told(mark));
+        if is_there {
+            return Ok(placed().map(|(at, (_, text))| around(at, text)).collect());
+        }
+        if pieces.len() > 1 && self.range.clone().any(|at| does(at).is_some()) {
+            return Err(Refusal::Event);
+        }
+        // Nothing tells its pieces apart any more: all of it is in the first.
+        let words: String = pieces.iter().map(|(_, text)| *text).collect();
+        let words = format!("{}{words}{}", self.lead, self.trail);
+        let others = shown.iter().skip(1).map(|at| (*at, String::new()));
+        Ok(others.chain([(first, words)]).collect())
     }
 }
 
@@ -817,11 +933,6 @@ impl Sentence {
         }
     }
 
-    /// Whether there is something to translate.
-    pub fn worded(&self) -> bool {
-        worded(&visible(&self.text))
-    }
-
     /// Whether a translation could want its pieces in another order, or words
     /// after its last value.
     pub fn rearranges(&self) -> bool {
@@ -901,6 +1012,17 @@ impl Sentence {
         self.said.as_ref().map(|said| said.name.as_str())
     }
 
+    /// All the lines of a sign that a translation is broken anew for, with
+    /// the white space around them.
+    pub fn face(&self, unit: &Unit) -> Option<String> {
+        let Form::Face(face) = &self.form else {
+            return None;
+        };
+        let lines = unit.lines.iter().zip(&face.places);
+        let lines = lines.map(|(parts, place)| parts[*place].text().unwrap_or_default());
+        Some(lines.collect::<Vec<_>>().join("\n"))
+    }
+
     /// The pieces of `unit` it is made of: their lines, and where in those.
     pub fn pieces(&self, unit: &Unit) -> Vec<(usize, usize)> {
         match &self.form {
@@ -921,24 +1043,32 @@ impl Sentence {
         }
     }
 
-    /// Put `target` where `source`, its row's text, was. With `loose` also one
-    /// that is too long there.
+    /// Put `target` where `source`, its row's text, was.
     pub fn fill(
         &self,
         unit: &Unit,
         source: &str,
         target: &str,
-        loose: bool,
+        accepts: Accepts,
         answer: &mut Answer,
     ) -> Result<(), Refusal> {
         let (source, target) = (&*self.own(source), &*self.own(target));
-        let refusal = refuse(unit.class, self.styled, self.fixed, source, target);
-        if let Some(refusal) = refusal.filter(|why| !(loose && why.is_length())) {
-            return Err(refusal);
+        let is_former = accepts == Accepts::Former;
+        if is_former {
+            let count = |text: &str| marks_of(text).find_iter(text).count();
+            if count(source) != count(target) {
+                return self.restore(unit, target, answer);
+            }
+        } else {
+            let refusal = refuse(unit.class, self.styled, self.fixed, source, target);
+            let is_strict = accepts == Accepts::Fitting;
+            if let Some(refusal) = refusal.filter(|why| is_strict || !why.is_length()) {
+                return Err(refusal);
+            }
         }
         let mut new = Vec::new();
         match &self.form {
-            Form::Face(face) => face.fill(unit, target, loose, &mut new)?,
+            Form::Face(face) => face.fill(unit, target, accepts, &mut new)?,
             Form::Typed(typed) => return typed.fill(unit, source, target, answer),
             Form::Lines(lines) => {
                 let split = |text| -> Vec<&str> {
@@ -976,7 +1106,7 @@ impl Sentence {
         }
         for (line, part, mut text) in new {
             let old = unit.lines[line][part].text().unwrap_or_default();
-            if unit.class == Class::Kept {
+            if unit.class == Class::Kept && !is_former {
                 text = curled("", old, text);
             }
             let answer = &mut answer[line];
@@ -984,6 +1114,54 @@ impl Sentence {
             // Among moved pieces a blank one is the space between two words.
             if old != text && !(blank && answer.order.is_empty()) {
                 answer.texts[part] = Some(text);
+            }
+        }
+        Ok(())
+    }
+
+    /// Put `target` back, which was there before a translation that left some
+    /// of its pieces empty: they are in their places all the same.
+    fn restore(&self, unit: &Unit, target: &str, answer: &mut Answer) -> Result<(), Refusal> {
+        let marks = marks_of(target);
+        let mut texts: Vec<&str> = target.split('\n').collect();
+        let faces: Vec<Line>;
+        let lines = match (&self.form, unit.class) {
+            (Form::Lines(lines), _) => {
+                if lines.len() == 1 {
+                    texts = vec![target];
+                }
+                lines
+            }
+            (Form::Face(face), Class::Sign(board)) => {
+                let slots = unit.lines.len();
+                let Some(room) = slots.checked_sub(texts.len()) else {
+                    return Err(board.too_long());
+                };
+                let first = face.first.min(room);
+                texts.splice(0..0, std::iter::repeat_n("", first));
+                texts.resize(slots, "");
+                faces = (0..slots)
+                    .map(|index| face.whole_line(unit, index))
+                    .collect();
+                &faces
+            }
+            _ => return Err(Refusal::Marks),
+        };
+        if texts.len() != lines.len() {
+            return Err(Refusal::Lines(lines.len()));
+        }
+        let mut new = Vec::new();
+        for (line, text) in lines.iter().zip(texts) {
+            let restored = line.restore(&unit.lines[line.index], marks, text)?;
+            new.extend(
+                restored
+                    .into_iter()
+                    .map(|(part, text)| (line.index, part, text)),
+            );
+        }
+        for (line, part, text) in new {
+            if unit.lines[line][part].text() != Some(&text) {
+                answer[line].texts[part] = Some(text);
             }
         }
         Ok(())
@@ -1136,6 +1314,25 @@ impl Face {
             .trim()
     }
 
+    /// The same line with the white space around it and its blank parts.
+    fn whole_line(&self, unit: &Unit, index: usize) -> Line {
+        let place = self.places[index];
+        let text = unit.lines[index][place].text().unwrap_or_default();
+        let words = text.trim();
+        let (lead, trail) = text.split_once(words).unwrap_or_default();
+        Line {
+            index,
+            range: 0..unit.lines[index].len(),
+            lead: lead.to_owned(),
+            trail: trail.to_owned(),
+            places: match words.is_empty() {
+                true => Vec::new(),
+                false => vec![vec![place]],
+            },
+            values: Vec::new(),
+        }
+    }
+
     fn text(&self, unit: &Unit) -> String {
         let lines: Vec<&str> = (self.first..=self.last)
             .map(|index| self.line(unit, index))
@@ -1147,7 +1344,7 @@ impl Face {
         &self,
         unit: &Unit,
         target: &str,
-        loose: bool,
+        accepts: Accepts,
         new: &mut Vec<(usize, usize, String)>,
     ) -> Result<(), Refusal> {
         let Class::Sign(board) = unit.class else {
@@ -1156,12 +1353,17 @@ impl Face {
         let sources: Vec<&str> = (self.first..=self.last)
             .map(|index| self.line(unit, index))
             .collect();
-        let lines = match fit_sign(board, &sources, target) {
+        let slots = unit.lines.len();
+        let former = target.split('\n').map(str::to_owned);
+        let lines = match accepts {
+            Accepts::Former if former.clone().count() <= slots => Some(former.collect()),
+            _ => fit_sign(board, &sources, target),
+        };
+        let lines = match lines {
             Some(lines) => lines,
-            None if loose => spill_sign(board, target),
+            None if accepts != Accepts::Fitting => spill_sign(board, target),
             None => return Err(board.too_long()),
         };
-        let slots = unit.lines.len();
         let first = self.first.min(slots - lines.len());
         for index in 0..slots {
             let line = index

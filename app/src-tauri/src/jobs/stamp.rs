@@ -16,6 +16,13 @@ pub(crate) fn stamp(job: &JobDir) -> Result<Option<String>, String> {
     Review::new(job).stamp().map_err(detail)
 }
 
+/// The same for a copy of its map, which has fonts besides the lines.
+pub(crate) fn map_stamp(job: &JobDir) -> Result<Option<String>, String> {
+    let kept = &job.record.options.kept_fonts;
+    let fonts: String = kept.iter().map(|font| format!("-{font}")).collect();
+    Ok(stamp(job)?.map(|stamp| stamp + &fonts))
+}
+
 /// Whether `job` delivers something else than when the receipt at `written`
 /// was saved with `stamp`. The receipts of 2.0 have none: they kept how many
 /// changes were made in review, and a later run left a newer result.

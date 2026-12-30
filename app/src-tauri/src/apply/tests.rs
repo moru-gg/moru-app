@@ -730,7 +730,7 @@ fn datapack_plan<'a>(f: &Fixture, root: &'a Dir) -> Plan<'a> {
     .unwrap();
     fs::write(&archive, zip).unwrap();
     let mut plan = Plan::new(root, "");
-    plan.overrides(&archive, &Rows(Lock::new("en_us", "ko_kr")))
+    plan.overrides(&archive, &Rows(Some(Lock::new("en_us", "ko_kr"))))
         .unwrap();
     plan
 }

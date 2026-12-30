@@ -1,0 +1,150 @@
+{
+ "screens": 32,
+ "checked": 748,
+ "fixed": 23,
+ "kept": 722,
+ "doubtful": 3,
+ "elapsed": {
+  "ko": "3분 18초",
+  "en": "3m 18s"
+ },
+ "cost": {
+  "ko": "US$0.16 (약 220원)",
+  "en": "US$0.16"
+ },
+ "findings": [
+  {
+   "label": {
+    "ko": "번역 안 됨",
+    "en": "Untranslated"
+   },
+   "count": 11,
+   "mood": "danger"
+  },
+  {
+   "label": {
+    "ko": "순서 뒤집힘",
+    "en": "Inverted order"
+   },
+   "count": 5,
+   "mood": "warn"
+  },
+  {
+   "label": {
+    "ko": "칸 넘침",
+    "en": "Overflow"
+   },
+   "count": 4,
+   "mood": "warn"
+  },
+  {
+   "label": {
+    "ko": "키 노출",
+    "en": "Raw key"
+   },
+   "count": 2,
+   "mood": "danger"
+  },
+  {
+   "label": {
+    "ko": "글리프 어긋남",
+    "en": "Glyph issue"
+   },
+   "count": 1,
+   "mood": "warn"
+  }
+ ],
+ "changes": [
+  {
+   "id": "done-1",
+   "screen": "#12 툴팁",
+   "finding": {
+    "ko": "순서 뒤집힘",
+    "en": "Inverted order"
+   },
+   "mood": "warn",
+   "before": "페이지 1 중 6",
+   "after": "6쪽 중 1쪽",
+   "key": "emi.page_indicator",
+   "mod_name": "EMI"
+  },
+  {
+   "id": "done-2",
+   "screen": "#12 툴팁",
+   "finding": {
+    "ko": "번역 안 됨",
+    "en": "Untranslated"
+   },
+   "mood": "danger",
+   "before": "회복량: 34% Health",
+   "after": "회복량: 체력 34%",
+   "key": "mmorpg.tooltip.restores_health",
+   "mod_name": "Mine and Slash"
+  },
+  {
+   "id": "done-3",
+   "screen": "#21 안내서",
+   "finding": {
+    "ko": "번역 안 됨",
+    "en": "Untranslated"
+   },
+   "mood": "danger",
+   "before": "Adventurer Handbook",
+   "after": "모험가 안내서",
+   "key": "patchouli.cte2.handbook.name",
+   "mod_name": "Patchouli"
+  },
+  {
+   "id": "done-4",
+   "screen": "#21 안내서",
+   "finding": {
+    "ko": "뜻 어색함",
+    "en": "Awkward sense"
+   },
+   "mood": "warn",
+   "before": "작성자의 에디션",
+   "after": "제작자판",
+   "key": "patchouli.cte2.handbook.subtitle",
+   "mod_name": "Patchouli"
+  },
+  {
+   "id": "done-5",
+   "screen": "#18 퀘스트",
+   "finding": {
+    "ko": "번역 안 됨",
+    "en": "Untranslated"
+   },
+   "mood": "danger",
+   "before": "Tasks / Rewards",
+   "after": "목표 / 보상",
+   "key": "ftbquests.tasks",
+   "mod_name": "FTB Quests"
+  },
+  {
+   "id": "done-6",
+   "screen": "#24 모드 창",
+   "finding": {
+    "ko": "키 노출",
+    "en": "Raw key"
+   },
+   "mood": "danger",
+   "before": "ftblibrary.select_item.gui",
+   "after": "아이템 선택",
+   "key": "ftblibrary.select_item.gui",
+   "mod_name": "FTB Library"
+  },
+  {
+   "id": "done-7",
+   "screen": "#03 메뉴",
+   "finding": {
+    "ko": "번역 안 됨",
+    "en": "Untranslated"
+   },
+   "mood": "danger",
+   "before": "Options / Mod List / Quit",
+   "after": "설정 / 모드 목록 / 게임 종료",
+   "key": "moru.fancymenu.4a18",
+   "mod_name": "FancyMenu"
+  }
+ ]
+}

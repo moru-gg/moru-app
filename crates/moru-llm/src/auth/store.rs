@@ -6,13 +6,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
+use moru_login::secret::{KeyringBackend, SecretBackend};
 use serde::{Deserialize, Serialize};
 
 use super::antigravity::{self, AgyStatus};
 use super::codex;
 use super::engine::{self, Ctx, RefreshReason};
 use super::rules::{ANTHROPIC, AuthRule, Login, auth_rule};
-use super::secret::{KeyringBackend, SecretBackend};
 use super::state::{LeaseGrant, LoginMeta, StateFile};
 use super::{
     AuthError, CLAUDE_TOKEN, CredentialFuture, CredentialSource, EnvLookup, LoginOptions,

@@ -21,8 +21,10 @@
 //! job still comes to its end with what it has.
 
 mod agreed;
+mod buttons;
 mod calls;
 mod names;
+mod pages;
 pub(crate) mod pass;
 pub(crate) mod plan;
 mod prompts;
@@ -42,6 +44,7 @@ use moru_core::glossary::miner::clean_text;
 use moru_core::glossary::{GlossaryStore, LangPair, TermOrigin, TermRule};
 use moru_core::quality::{Flaw, FlawKind, says};
 use moru_core::scene::Scene;
+use moru_core::world;
 use serde::{Deserialize, Serialize};
 
 use crate::budget::Role;
@@ -121,6 +124,9 @@ pub struct Quality {
     pub names: usize,
     /// Rows that keep their source text.
     pub kept_source: usize,
+    /// Of a map, the translated rows that are its resource pack's.
+    #[serde(default)]
+    pub in_pack: usize,
     /// What checks still find in the result.
     pub open: BTreeMap<FlawKind, usize>,
     /// What reviewers asked for and did not get.
@@ -278,7 +284,7 @@ impl Finishing<'_> {
         let glossary = self.terms.index(&pair);
         let mut agreed = Agreed::new(&record.source, glossary, ledger, labels);
         let book = Book::read(&sheet, |row| sheet.rows[row].delivered());
-        agreed.name(book.rules(&agreed.covered()));
+        agreed.name(book.rules(&sheet, &agreed.covered()));
         let options = &record.options;
         let style = style_directives(&record.target, options.speech_level, options.term_style);
         let frame = Frame::new(
@@ -302,7 +308,10 @@ impl Finishing<'_> {
                 .uneven(|row| sheet.rows[row].delivered())
                 .into_iter()
                 .collect(),
+            unlike: sheet.unlike(&agreed),
             strays: voices.strays(&pair.target, |row| sheet.rows[row].delivered()),
+            repeats: pages::repeats(self.scenes, &placed, &sheet),
+            too_full: buttons::too_full(self.scenes, &placed, &sheet),
             voices,
             shown: Mutex::default(),
         };
@@ -427,7 +436,7 @@ impl Finishing<'_> {
             ..Stats::of(
                 &entries,
                 outcome.stats.total_files,
-                self.job.record.options.left_out.lines,
+                &self.job.record.options,
                 UsageTotals::default(),
                 std::time::Instant::now(),
             )
@@ -503,7 +512,7 @@ impl Finishing<'_> {
         let redone = redone.into_iter().map(|row| sheet.rows[row].at.count());
         quality.redone = redone.sum();
         let book = Book::read(&sheet, |row| sheet.rows[row].delivered());
-        agreed.name(book.rules(&agreed.covered()));
+        agreed.name(book.rules(&sheet, &agreed.covered()));
         let delivered = |row: usize| sheet.rows[row].delivered();
         let voices = Voices::of(&sheet, self.scenes, &placed(self.scenes, &sheet));
         let apart = [
@@ -533,6 +542,9 @@ impl Finishing<'_> {
                 quality.kept_source += count;
                 continue;
             };
+            if self.job.record.options.map && !world::is_rows(row.at.file) {
+                quality.in_pack += count;
+            }
             let flaws = sheet.flaws(at, &agreed, text);
             let kinds: BTreeSet<FlawKind> = flaws.into_iter().map(|flaw| flaw.kind).collect();
             for kind in kinds {
@@ -587,9 +599,15 @@ struct Work<'w, 'a> {
     pass: Mutex<Pass>,
     /// Rows that say what others do in another way.
     uneven: HashMap<usize, Flaw>,
+    /// Rows that others like them may show how to say, and how those do.
+    unlike: HashMap<usize, String>,
     voices: Voices,
     /// Rows that talk another way than the rest of their voice, and how.
     strays: HashMap<usize, String>,
+    /// Pages that say again what the page before has said, and that they do.
+    repeats: HashMap<usize, String>,
+    /// Buttons with more words than room, and that they have.
+    too_full: HashMap<usize, String>,
     /// The new texts a person was told of, by row.
     shown: Mutex<HashMap<usize, String>>,
 }
@@ -726,8 +744,16 @@ impl Work<'_, '_> {
         };
         if row.delivered().is_some() {
             let mut said = self.sheet.judge(at, agreed, text).messages();
-            said.extend(self.uneven.get(&at).map(Flaw::to_string));
+            match (self.uneven.get(&at), self.unlike.get(&at)) {
+                (Some(flaw), _) => said.push(flaw.to_string()),
+                (None, Some(like)) => {
+                    said.push(format!("Maybe said as others like it are: \"{like}\""))
+                }
+                (None, None) => {}
+            }
             said.extend(self.strays.get(&at).cloned());
+            said.extend(self.repeats.get(&at).cloned());
+            said.extend(self.too_full.get(&at).cloned());
             said.extend(self.sheet.left_out(at, agreed, text));
             return said;
         }
@@ -1179,7 +1205,7 @@ impl Work<'_, '_> {
             }
         }
         agreed.refresh();
-        agreed.name(book.rules(&agreed.covered()));
+        agreed.name(book.rules(self.sheet, &agreed.covered()));
         Ok(())
     }
 

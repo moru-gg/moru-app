@@ -7,17 +7,17 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use moru_core::scanner::{ScanOptions, ScanResult, ScanTimings, Scanner};
+use moru_core::world;
 use serde_json::{Value, json};
 
 pub struct Args {
     pub modpack: PathBuf,
     pub source: String,
     pub target: String,
-    pub resource_pack: Option<PathBuf>,
+    pub pack: Option<PathBuf>,
     pub json: bool,
     pub cache_dir: Option<PathBuf>,
     pub timings: bool,
-    pub hardcoded: bool,
     pub pictures: bool,
 }
 
@@ -62,8 +62,9 @@ fn report(result: &ScanResult) -> Value {
         "paired": paired.iter().map(|(s, t)| json!({"source": s, "target": t})).collect::<Vec<_>>(),
         "source_only": source_only,
         "target_only": target_only,
-        "parse_errors": result.translation_files.iter().filter_map(|f| f.parse_error.as_ref().map(|error| json!({"path":f.input_path,"error":error}))).collect::<Vec<_>>(),
+        "parse_errors": result.unread().map(|(file, error, name)| json!({"path": file.input_path, "error": error, "mod": name})).collect::<Vec<_>>(),
         "manual_review": result.manual_review().map(|(path,note)| json!({"path":path,"note":note})).collect::<Vec<_>>(),
+        "long_texts_in_code": result.long_texts().map(|(key, found, text)| json!({"key":key,"mod":found.id,"class":text.class,"letters":text.text.chars().count()})).collect::<Vec<_>>(),
         "files": files.iter().map(|(path, file_type, lang_type, category)| json!({
             "path": path,
             "file_type": file_type,
@@ -148,21 +149,6 @@ fn print_report(report: &Value) {
             );
         }
     }
-    if let Some(mods) = report["hardcoded"].as_array() {
-        println!("[hardcoded] ({})", mods.len());
-        for found in mods {
-            println!(
-                "  {} {} version={} count={}",
-                text(&found["mod_id"]),
-                text(&found["jar"]),
-                text(&found["version"]),
-                text(&found["count"])
-            );
-            for string in items(&found["strings"]) {
-                println!("    [{}] {}", text(&string["kind"]), text(&string["text"]));
-            }
-        }
-    }
 }
 
 fn print_map(map: &Value) {
@@ -184,15 +170,15 @@ fn print_map(map: &Value) {
             pack["fits"]
         );
     }
-    let needs_copy = map["map_rows"].as_object().into_iter().flatten();
-    let needs_copy: Vec<(&String, u64)> = needs_copy
+    let needs_map = map["map_rows"].as_object().into_iter().flatten();
+    let needs_map: Vec<(&String, u64)> = needs_map
         .map(|(list, count)| (list, count.as_u64().unwrap_or_default()))
         .collect();
     let in_pack = map["pack_rows"].as_u64().unwrap_or_default();
-    let all = in_pack + needs_copy.iter().map(|(_, count)| count).sum::<u64>();
-    println!("[rows] pack={in_pack} copy={all}");
-    for (list, count) in needs_copy {
-        println!("  only in a copy: {list} {count}");
+    let all = in_pack + needs_map.iter().map(|(_, count)| count).sum::<u64>();
+    println!("[rows] pack={in_pack} overwrite={all}");
+    for (list, count) in needs_map {
+        println!("  only in the map: {list} {count}");
     }
     let unreadable = &map["unreadable"];
     let damaged = &unreadable["damaged_chunks"];
@@ -251,36 +237,17 @@ pub fn run(args: &Args) -> Result<ExitCode, String> {
     let options = ScanOptions {
         cache_dir: args.cache_dir.clone(),
     };
+    let pack = args.pack.as_deref().map(world::find_pack).transpose()?;
     let (result, timings) = Scanner::new(&args.source, &args.target, &[])
-        .with_hardcoded_text(args.hardcoded)
-        .with_map_pack(args.resource_pack.as_deref())
+        .with_map_pack(pack.as_deref())
         .with_pictures(args.pictures)
         .scan_with(&args.modpack, &options)
         .map_err(|error| format!("scan failed: {error}"))?;
     let mut report = report(&result);
     if let Some(map) = &result.map {
         report["map"] = json!(map);
-    } else if args.resource_pack.is_some() {
-        return Err("--resource-pack is for a map".to_owned());
-    }
-    if args.hardcoded {
-        report["hardcoded"] = result
-            .hardcoded
-            .iter()
-            .map(|found| {
-                json!({
-                    "mod_id": found.mod_id,
-                    "jar": found.jar,
-                    "version": found.version,
-                    "count": found.count,
-                    "strings": found.strings.iter().map(|string| json!({
-                        "text": string.text,
-                        "class": string.class_name,
-                        "kind": string.kind,
-                    })).collect::<Vec<_>>(),
-                })
-            })
-            .collect();
+    } else if pack.is_some() {
+        return Err("--pack is for a map".to_owned());
     }
     if args.pictures {
         report["pictures"] = result

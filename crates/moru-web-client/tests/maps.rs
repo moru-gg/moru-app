@@ -131,8 +131,8 @@ async fn a_file_the_site_does_not_take_is_named() {
     let map = upload(temp.path(), PATCH);
     let cancel = CancellationToken::new();
     let named = |reason, file: &str| {
-        let file = file.to_owned();
-        WebError::Refused(Refusal { reason, file })
+        let (kind, file) = ("map_patch".to_owned(), file.to_owned());
+        WebError::Refused(Refusal { reason, kind, file })
     };
     for (body, expected) in [
         (

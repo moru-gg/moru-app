@@ -572,7 +572,9 @@ export class WorkbenchState {
 
   /** Save a translated copy of the job's map: a world folder of its own, or a zip to share. */
   async saveMap(id: string, zip: boolean): Promise<MapCopy | null> {
-    const saved = await this.serial(id, () => this.client.call('export_map', { id, zip }));
+    const answer = await this.serial(id, () => this.client.call('save_map', { id, way: 'overwrite', to: zip ? 'zip' : 'folder' }));
+    const made = answer?.made.find(made => made.what === 'map');
+    const saved = answer && made ? { ...answer, directory: made.directory, path: made.path, zip } : null;
     if (saved) {
       this.mapCopies.set(id, saved);
       this.#keepWithheld(id, saved);
@@ -585,7 +587,10 @@ export class WorkbenchState {
 
   /** Save only a resource pack covering a map's language-key rows. */
   async saveMapPack(id: string): Promise<MapPack | null> {
-    const saved = await this.serial(id, () => this.client.call('export_map_pack', { id }));
+    const answer = await this.serial(id, () => this.client.call('save_map', { id, way: 'pack', to: 'folder' }));
+    const made = answer?.made[0];
+    const of = this.jobs.find(item => item.id === id)?.quality?.rows ?? answer?.translated ?? 0;
+    const saved = answer && made ? { ...answer, directory: made.directory, path: made.path, of } : null;
     if (saved) {
       this.mapPacks.set(id, saved);
       this.#keepWithheld(id, saved);

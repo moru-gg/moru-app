@@ -12,7 +12,7 @@ pub use server_pack::{
     ServerPackPreflight, preflight_server_pack, preflight_server_pack_controlled,
 };
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -23,22 +23,30 @@ use serde::Serialize;
 use crate::archive;
 use crate::cause::{at, cause};
 use crate::handlers::{self, Handler};
+use crate::jar::code_text;
+use crate::language_folder::is_from_jar;
 use crate::lines;
 use crate::lock::{self, Lock, LockEntry, Modpack, Origin};
+use crate::mangchi::Kind;
 pub use crate::mcmeta::{
     self, DEFAULT_PACK_FORMAT, MINOR_VERSION_ERA_FORMAT, pack_format_for_minecraft_version,
     pack_metadata,
 };
 use crate::parsers::{self, Entries, Format, json::to_pretty};
+use crate::scanner::{LanguageFilePair, ScanResult, overrides};
 pub use crate::structured::RowRule;
-use crate::structured::datapack::component::may_lead_into;
+use crate::structured::datapack::{self, component::may_lead_into};
+use crate::structured::{self, other};
 use crate::text;
-use crate::textures;
 use crate::translated::localized;
 pub use crate::translated::{FileOutput, RefusedRow, replace_locale_in_path};
 
 pub const RESOURCEPACK_DIRNAME: &str = "resourcepack";
 pub const OVERRIDES_DIRNAME: &str = "overrides";
+
+/// Before a namespace whose own language files the game passes over
+/// ([`OutputConfig::passed_over`]).
+pub const OTHER_NAME: &str = "moru.";
 
 /// The bundled anvil icon, shipped as `pack.png`.
 pub const PACK_ICON: &[u8] = include_bytes!("../assets/pack.png");
@@ -54,6 +62,10 @@ pub enum Route {
     SkipExtracted,
     /// Rows of a map, which only its translated copy takes.
     World,
+    /// Names in a file with a player's own settings, and texts in a file whose
+    /// format nobody here knows. The rows are for the game mod, and the file
+    /// stays as it is.
+    GameMod,
 }
 
 impl Route {
@@ -64,12 +76,20 @@ impl Route {
             Route::SkipJarData => "skip_jar_data",
             Route::SkipExtracted => "skip_extracted",
             Route::World => "world",
+            Route::GameMod => "game_mod",
         }
     }
 }
 
-const OVERRIDE_MARKERS: [&str; 5] = [
+/// Whether the translation of the file goes into a data pack that every world
+/// needs a copy of, for a game without a loader for those.
+pub fn goes_into_worlds(source_path: &str) -> bool {
+    server_pack::location(source_path).is_some()
+}
+
+const OVERRIDE_MARKERS: [&str; 6] = [
     "kubejs/",
+    "kubegroovy/",
     "config/",
     "scripts/",
     "/ftbquests/",
@@ -85,8 +105,12 @@ pub fn route_for(source_path: &str) -> Route {
     }
     let norm = source_path.replace('\\', "/").to_lowercase();
     let in_archive = norm.contains(archive::MEMBER_SEPARATOR);
-    if in_archive && textures::is_picture(&norm) {
+    if in_archive && handlers::is_picture(&norm) {
         return Route::ResourcePack;
+    }
+    // Nobody writes into a file whose format nobody knows.
+    if !handlers::is_picture(&norm) && handlers::handler_for(source_path).is_none() {
+        return Route::GameMod;
     }
     if in_archive
         && crate::scanner::overrides::is_config_pack_lang_member(&norm)
@@ -94,12 +118,15 @@ pub fn route_for(source_path: &str) -> Route {
     {
         return Route::ResourcePack;
     }
-    if crate::structured::menu::tips_relative(&norm).is_some() {
+    if crate::structured::menu::pack_relative(&norm).is_some() {
         return Route::ResourcePack;
     }
     // A page's folder may be named like one the override markers match.
     if in_archive && crate::structured::guide::accepts(&norm) {
         return Route::ResourcePack;
+    }
+    if crate::structured::datapack::has_settings(&norm) {
+        return Route::GameMod;
     }
     if crate::structured::datapack::accepts(&norm) {
         return if !in_archive || server_pack::location(&norm).is_some() {
@@ -113,7 +140,7 @@ pub fn route_for(source_path: &str) -> Route {
     }
     // A mod in an archive may be called what such a folder is, like
     // `assets/kubejs/lang` or `assets/fzzy_config/lang`.
-    let place = match crate::scanner::overrides::asset_language(&norm) {
+    let place = match overrides::asset_language(&norm) {
         Some((mount, ..)) if in_archive => mount,
         _ => &norm,
     };
@@ -127,6 +154,150 @@ pub fn route_for(source_path: &str) -> Route {
         return Route::SkipExtracted;
     }
     Route::ResourcePack
+}
+
+/// Whether a translation brings every line of the file along as soon as it has
+/// one of them. Of a language table in a resource pack only the new ones go.
+pub fn goes_whole(source_path: &str) -> bool {
+    match route_for(source_path) {
+        Route::Override => true,
+        Route::ResourcePack => handlers::handler_for(source_path) != Some(Handler::Language),
+        _ => false,
+    }
+}
+
+/// The files of a scan by whether their translation can get into the game.
+#[derive(Debug, Default)]
+pub struct Installable<'s> {
+    pub pairs: Vec<&'s LanguageFilePair>,
+    /// Those of the refused that the game or a mod reads all the same, and
+    /// that [Mangchi](crate::mangchi) can show.
+    pub only_mod: Vec<&'s LanguageFilePair>,
+    /// Files that cannot be read, and those the game has no place for beside
+    /// the pack's own.
+    pub refused: Vec<String>,
+}
+
+/// [`route_for`] a file with the rows `source`. A page takes its translation
+/// though nobody knows its format.
+pub(crate) fn route_of(path: &str, source: &Entries) -> Route {
+    match route_for(path) {
+        Route::GameMod if other::is_page(path, source) => Route::Override,
+        route => route,
+    }
+}
+
+/// Whether any of the rows goes into their file. Some are for the game mod
+/// alone.
+fn changes(path: &str, rows: &Entries) -> bool {
+    rows.keys().any(|key| !datapack::is_of_goal(path, key))
+}
+
+/// Which files of `scan` can be translated, of those the game reads. `None`
+/// when interrupted.
+pub fn installable<'s>(
+    scan: &'s ScanResult,
+    minecraft_version: Option<&str>,
+    interrupted: &impl Fn() -> bool,
+) -> Option<Installable<'s>> {
+    let replaced = server_pack::replaced(&scan.translation_files);
+    // Use the raw inventory: an otherwise empty member or one hidden by
+    // pairing still owns its server ID and can make an overlay ambiguous.
+    let mut interrupted_inventory = false;
+    let server = preflight_server_pack_controlled(
+        Path::new(&scan.modpack_path),
+        minecraft_version,
+        scan.translation_files
+            .iter()
+            .take_while(|_| {
+                interrupted_inventory = interrupted();
+                !interrupted_inventory
+            })
+            .filter(|file| file.handler == Handler::Datapack)
+            .filter(|file| !replaced.contains(file.input_path.as_str()))
+            .map(|file| {
+                let path = file.input_path.as_str();
+                let entries = file.entries.as_ref();
+                (path, entries.is_some_and(|entries| changes(path, entries)))
+            }),
+        interrupted,
+    )?;
+    if interrupted_inventory || interrupted() {
+        return None;
+    }
+    let unread = unread_languages(scan, minecraft_version);
+    let mut found = Installable {
+        pairs: Vec::with_capacity(scan.total_source_files),
+        only_mod: Vec::new(),
+        refused: server.blocked_paths().map(str::to_owned).collect(),
+    };
+    let is_unread =
+        |path: &str| scan.is_off(path) || replaced.contains(path) || unread.contains(path);
+    for pair in scan.all_translation_pairs() {
+        if interrupted() {
+            return None;
+        }
+        let file = scan.source_file(pair);
+        let path = file.input_path.as_str();
+        if is_unread(path) {
+            continue;
+        }
+        let is_blocked = server.blocks(path);
+        let route = match &file.entries {
+            Some(entries) => route_of(path, entries),
+            None => route_for(path),
+        };
+        // Names beside a player's settings are in a file of the pack.
+        let is_unknown = route == Route::GameMod && file.handler == Handler::Other;
+        let is_out = is_unknown
+            || matches!(route, Route::SkipJarData | Route::SkipExtracted)
+            || file
+                .entries
+                .as_ref()
+                .is_some_and(|entries| !entries.is_empty() && !changes(path, entries));
+        match &file.entries {
+            Some(_) if !is_out && !is_blocked => {
+                found.pairs.push(pair);
+                continue;
+            }
+            Some(entries) if entries.is_empty() => continue,
+            // What is extracted from a jar, and what it has for other versions
+            // of the game, is not read from there.
+            Some(_) if route != Route::SkipExtracted && Kind::of_file(path).is_some() => {
+                found.only_mod.push(pair);
+            }
+            _ => {}
+        }
+        if !is_blocked {
+            found.refused.push(path.to_owned());
+        }
+    }
+    (!interrupted()).then_some(found)
+}
+
+/// Language files in the form of before 1.13 beside those of today, or the
+/// other way round. Mods leave them in when they go on to another version, and
+/// the game reads only its own.
+fn unread_languages<'s>(scan: &'s ScanResult, minecraft_version: Option<&str>) -> HashSet<&'s str> {
+    let Some(version) = minecraft_version else {
+        return HashSet::new();
+    };
+    let (read, unread) = if mcmeta::reads_lang_files(version) {
+        (".lang", ".json")
+    } else {
+        (".json", ".lang")
+    };
+    let languages = scan
+        .all_translation_pairs()
+        .map(|pair| scan.source_file(pair))
+        .filter(|file| file.handler == Handler::Language)
+        .map(|file| file.input_path.as_str());
+    let (there, mut others): (Vec<&str>, Vec<&str>) =
+        languages.partition(|path| handlers::suffix(path) == read);
+    let name = |path: &str| path[..path.len() - read.len()].to_lowercase();
+    let there: HashSet<String> = there.into_iter().map(name).collect();
+    others.retain(|path| handlers::suffix(path) == unread && there.contains(&name(path)));
+    others.into_iter().collect()
 }
 
 /// The archive's file name for a member path (`mods/m.jar!/…` → `m.jar`),
@@ -159,6 +330,11 @@ pub struct OutputConfig {
     /// Pictures with their words translated, by their paths in a scan. Their
     /// rows only go into the lock.
     pub pictures: Vec<(String, Vec<u8>)>,
+    /// Files for the top of the resource pack, where the game passes them by.
+    pub at_top: Vec<(&'static str, Vec<u8>)>,
+    /// Namespaces the game takes no lines of the target language from
+    /// ([`ScanResult::passed_over`](crate::scanner::ScanResult::passed_over)).
+    pub passed_over: BTreeSet<String>,
 }
 
 fn join(base: &str, rel: &str) -> String {
@@ -180,6 +356,8 @@ impl OutputConfig {
             model: None,
             overlay: None,
             pictures: Vec::new(),
+            at_top: Vec::new(),
+            passed_over: BTreeSet::new(),
         }
     }
 
@@ -279,9 +457,10 @@ pub fn generate_trees(config: &OutputConfig, files: &[FileOutput]) -> io::Result
     let server = preflight_server_pack(
         Path::new(&config.modpack_root),
         config.minecraft_version.as_deref(),
-        files
-            .iter()
-            .map(|file| (file.source_path.as_str(), !file.fresh.is_empty())),
+        files.iter().map(|file| {
+            let path = file.source_path.as_str();
+            (path, changes(path, &file.fresh))
+        }),
     );
     let mut result = GenerationResult::default();
     for tree in [config.resourcepack_dir(), config.overrides_dir()] {
@@ -290,12 +469,15 @@ pub fn generate_trees(config: &OutputConfig, files: &[FileOutput]) -> io::Result
         }
     }
 
-    let mut buckets: IndexMap<String, (Vec<&FileOutput>, Entries)> = IndexMap::new();
+    let mut buckets = LangFiles::new();
     for file in files {
-        if textures::is_picture(&file.source_path) {
+        if handlers::is_picture(&file.source_path) {
             continue;
         }
-        let route = route_for(&file.source_path);
+        let route = match route_of(&file.source_path, &file.source) {
+            Route::ResourcePack if file.source.keys().any(|key| is_from_jar(key)) => Route::GameMod,
+            route => route,
+        };
         match route {
             Route::SkipJarData => {
                 if !file.fresh.is_empty() {
@@ -307,15 +489,17 @@ pub fn generate_trees(config: &OutputConfig, files: &[FileOutput]) -> io::Result
                 }
                 continue;
             }
-            Route::SkipExtracted | Route::World => continue,
+            Route::SkipExtracted | Route::World | Route::GameMod => continue,
             Route::ResourcePack | Route::Override => {}
         }
         if file.fresh.is_empty() {
             result.skipped_existing += 1;
             continue;
         }
-        let structured = handlers::handler_for(&file.source_path)
-            .filter(|&handler| handler != Handler::Language);
+        if !changes(&file.source_path, &file.fresh) {
+            continue;
+        }
+        let structured = structured::writer(&file.source_path, &file.source);
         let written = if let Some(reason) = server.reason(&file.source_path) {
             Err(reason)
         } else if let Some(handler) = structured {
@@ -345,6 +529,9 @@ pub fn generate_trees(config: &OutputConfig, files: &[FileOutput]) -> io::Result
             .and_then(|()| write_file(install, server_pack::INSTALL))
             .map_err(|error| at(server_pack::DIR, error))?;
     }
+    if !(buckets.is_empty() && result.override_files.is_empty()) {
+        buckets.extend(under_other_names(config, files));
+    }
     for (output, (sources, data)) in buckets {
         match write_lang_file(config, &output, &sources, &data) {
             Ok(()) => result.resourcepack_files.push(output),
@@ -371,6 +558,11 @@ pub fn generate_trees(config: &OutputConfig, files: &[FileOutput]) -> io::Result
             Err(reason) => result.leave_out(source_path, reason),
         }
     }
+    for (name, contents) in &config.at_top {
+        let path = join(&config.resourcepack_dir(), name);
+        write_file(&path, contents).map_err(|error| at(&path, error))?;
+        result.resourcepack_files.push(path);
+    }
     if !result.resourcepack_files.is_empty() {
         let icon = join(&config.resourcepack_dir(), "pack.png");
         result.pack_mcmeta =
@@ -379,6 +571,32 @@ pub fn generate_trees(config: &OutputConfig, files: &[FileOutput]) -> io::Result
         result.pack_icon = Some(icon);
     }
     Ok(result)
+}
+
+/// Language files by where they go, each with what it is made of.
+type LangFiles<'f> = IndexMap<String, (Vec<&'f FileOutput>, Entries)>;
+
+/// All lines of the namespaces that the game passes over, under a name of ours.
+/// It finds a line by its key, whoever's file that is in.
+fn under_other_names<'f>(config: &OutputConfig, files: &'f [FileOutput]) -> LangFiles<'f> {
+    let mut found = LangFiles::new();
+    for file in files {
+        let Some((_, namespace, _, "json")) = overrides::asset_language(&file.source_path) else {
+            continue;
+        };
+        if !config.passed_over.contains(namespace) {
+            continue;
+        }
+        let name = format!(
+            "assets/{OTHER_NAME}{namespace}/lang/{}.json",
+            config.target_locale
+        );
+        let output = join(&config.resourcepack_dir(), &name);
+        let (sources, lines): &mut (Vec<_>, Entries) = found.entry(output).or_default();
+        sources.push(file);
+        lines.extend(file.full.iter().map(|(k, v)| (k.clone(), v.clone())));
+    }
+    found
 }
 
 impl GenerationResult {
@@ -427,7 +645,7 @@ fn write_structured(
         config.overlay.as_deref(),
     )
     .map_err(|error| cause(&error))?;
-    let written = crate::structured::apply(
+    let written = structured::apply(
         handler,
         &file.source_path,
         &original,
@@ -458,11 +676,12 @@ fn write_structured(
 /// The name `moru.lock` gives a translated file: where it lands in the
 /// export, `resourcepack/<path in the pack>` or `overrides/<path in the
 /// modpack>`. A map's rows are named by their list, since they land all over
-/// its copy. `None` for files no channel delivers.
+/// its copy, and what only the game mod shows of a jar is `mod/<path in it>`.
+/// `None` for files no channel delivers.
 pub fn file_id(config: &OutputConfig, source_path: &str, namespace: &str) -> Option<String> {
     let id = match route_for(source_path) {
         Route::ResourcePack
-            if textures::is_picture(source_path)
+            if handlers::is_picture(source_path)
                 || handlers::handler_for(source_path).is_some_and(|h| h != Handler::Language) =>
         {
             format!(
@@ -474,7 +693,11 @@ pub fn file_id(config: &OutputConfig, source_path: &str, namespace: &str) -> Opt
             "{RESOURCEPACK_DIRNAME}/{}",
             lang_pack_path(config, source_path, namespace)
         ),
-        Route::Override => format!(
+        // The jar has another name with every version of the mod.
+        Route::GameMod if let Some((_, member)) = archive::split_member(source_path) => {
+            format!("mod/{member}")
+        }
+        Route::Override | Route::GameMod => format!(
             "{OVERRIDES_DIRNAME}/{}",
             override_pack_path(config, source_path)
         ),
@@ -525,8 +748,10 @@ fn build_lock(
             if refused.contains(&(file.source_path.as_str(), key.as_str())) {
                 continue;
             }
-            if let Some(text) = texts.get(key.as_str()) {
-                entries.extend(text.as_ref().map(|text| (key.clone(), text.entry(model))));
+            if let Some(line) = texts.get(key.as_str()) {
+                if let LineOf::Whole(text) = line {
+                    entries.push((key.clone(), text.entry(model)));
+                }
                 continue;
             }
             let Some(source) = file.source.get(key) else {
@@ -554,11 +779,17 @@ fn build_lock(
             *skipped += entries.len();
             continue;
         }
-        match archive::read_path_over(
+        let source = archive::read_path_over(
             Path::new(&config.modpack_root),
             &file.source_path,
             config.overlay.as_deref(),
-        ) {
+        )
+        .or_else(|error| {
+            // The texts in a mod's code make a file where the mod has none.
+            let is_code = file.full.keys().all(|key| code_text::is_key(key));
+            is_code.then(Vec::new).ok_or(error)
+        });
+        match source {
             Ok(bytes) => lock.insert_file(id, &bytes, entries),
             // The translation is in the pack; only its record is missing.
             Err(_) => *skipped += entries.len(),
@@ -567,10 +798,28 @@ fn build_lock(
     Some(lock)
 }
 
+/// The rows of `files` their writers would refuse, for whoever does not write
+/// the files.
+pub fn refused(files: &[FileOutput]) -> Vec<RefusedRow> {
+    let refused = files.iter().flat_map(|file| {
+        let handler = structured::writer(&file.source_path, &file.source);
+        let refused = handler.map(|handler| {
+            structured::refused(handler, &file.source_path, &file.full, &file.source)
+        });
+        let row = |(key, reasons)| RefusedRow {
+            source_path: file.source_path.clone(),
+            key,
+            reasons,
+        };
+        refused.unwrap_or_default().into_iter().map(row)
+    });
+    refused.collect()
+}
+
 /// A text of several lines ([`lines::texts`]) as the lock has it.
-struct WholeText<'f> {
-    source: String,
-    translation: String,
+pub(crate) struct WholeText<'f> {
+    pub(crate) source: String,
+    pub(crate) translation: String,
     /// Whoever of its lines' makers counts for most.
     origin: &'f (Origin, Option<String>),
 }
@@ -583,13 +832,21 @@ impl WholeText<'_> {
     }
 }
 
-/// The texts of `file` that are several rows, by the key of the first line;
-/// the other lines have nothing of their own to say. One that not all lines
-/// of were written is none.
-fn whole_texts<'f>(
+/// What a line of a text of several rows has to say.
+pub(crate) enum LineOf<'f> {
+    /// It is the first, and has all of it.
+    Whole(WholeText<'f>),
+    /// The first has it.
+    Rest,
+    /// Not all lines were written, so together they are none.
+    Torn,
+}
+
+/// The lines of the texts of `file` that are several rows, by their keys.
+pub(crate) fn whole_texts<'f>(
     file: &'f FileOutput,
     refused: impl Fn(&str) -> bool,
-) -> HashMap<&'f str, Option<WholeText<'f>>> {
+) -> HashMap<&'f str, LineOf<'f>> {
     const MODEL: &(Origin, Option<String>) = &(Origin::Model, None);
     let mut texts = HashMap::new();
     let rows = file
@@ -607,7 +864,12 @@ fn whole_texts<'f>(
             .filter(|(key, _)| !refused(key))
             .filter_map(|(key, _)| file.full.get(*key).map(String::as_str))
             .collect();
-        let whole = (translated.len() == rows.len()).then(|| WholeText {
+        let mut keys = rows.iter().map(|row| row.0);
+        if translated.len() < rows.len() {
+            texts.extend(keys.map(|key| (key, LineOf::Torn)));
+            continue;
+        }
+        let whole = LineOf::Whole(WholeText {
             source: lines::joined(rows.iter().map(|row| row.1)),
             translation: lines::joined(translated),
             origin: rows
@@ -616,9 +878,8 @@ fn whole_texts<'f>(
                 .max_by_key(|(origin, _)| *origin)
                 .unwrap_or(MODEL),
         });
-        let mut keys = rows.iter().map(|row| row.0);
         texts.extend(keys.next().map(|first| (first, whole)));
-        texts.extend(keys.map(|key| (key, None)));
+        texts.extend(keys.map(|key| (key, LineOf::Rest)));
     }
     texts
 }
@@ -640,36 +901,38 @@ fn suffix_as_written(path: &str) -> &str {
 /// The path below `/assets/` or `/resources/`, locale swapped. A
 /// modpack-relative path counts as rooted, so `assets/…` at the top
 /// matches too. A guide page moves into its language folder instead.
-fn asset_relative(config: &OutputConfig, source_path: &str) -> Option<String> {
-    if let Some(rel) = crate::structured::menu::tips_relative(source_path) {
+pub(crate) fn asset_relative(config: &OutputConfig, source_path: &str) -> Option<String> {
+    if let Some(rel) = crate::structured::menu::pack_relative(source_path) {
         return Some(rel.to_owned());
     }
     let guide =
         crate::structured::guide::target_path(source_path, &config.target_locale.to_lowercase());
-    let source = format!(
-        "/{}",
-        guide.as_deref().unwrap_or(source_path).replace('\\', "/")
-    );
-    for marker in ["/assets/", "/resources/"] {
-        let found = source
-            .as_bytes()
-            .windows(marker.len())
-            .position(|window| window.eq_ignore_ascii_case(marker.as_bytes()));
-        if let Some(index) = found {
-            let rel = &source[index + marker.len()..];
-            // Whatever shows a picture asks for it by its name.
-            if guide.is_some() || textures::is_picture(rel) {
-                return Some(rel.to_owned());
-            }
-            return Some(replace_locale_in_path(
-                rel,
-                &config.source_locale,
-                &config.target_locale,
-                config.pack_format < 3,
-            ));
-        }
+    let source = guide.as_deref().unwrap_or(source_path).replace('\\', "/");
+    let rel = below_assets(&source)?;
+    // Whatever shows a picture asks for it by its name.
+    if guide.is_some() || handlers::is_picture(rel) {
+        return Some(rel.to_owned());
     }
-    None
+    Some(replace_locale_in_path(
+        rel,
+        &config.source_locale,
+        &config.target_locale,
+        config.pack_format < 3,
+    ))
+}
+
+/// What of a path stands below the first folder that is one of assets, with
+/// the namespace first.
+pub(crate) fn below_assets(path: &str) -> Option<&str> {
+    ["assets/", "resources/"].iter().find_map(|folder| {
+        let mut starts = (0..path.len()).filter(|&at| at == 0 || path.as_bytes()[at - 1] == b'/');
+        let is_folder = |at: &usize| {
+            let name = path.as_bytes().get(*at..at + folder.len());
+            name.is_some_and(|name| name.eq_ignore_ascii_case(folder.as_bytes()))
+        };
+        let at = starts.find(is_folder)?;
+        Some(&path[at + folder.len()..])
+    })
 }
 
 /// The lang file's path inside the resource pack.
@@ -755,7 +1018,7 @@ fn override_pack_path(config: &OutputConfig, source_path: &str) -> String {
     }
     if crate::structured::datapack::accepts(source_path)
         || crate::structured::menu::accepts(source_path)
-        || textures::is_picture(source_path)
+        || handlers::is_picture(source_path)
     {
         return modpack_relative(config, source_path);
     }
@@ -912,4 +1175,4 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>) -> io::Result<()> {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

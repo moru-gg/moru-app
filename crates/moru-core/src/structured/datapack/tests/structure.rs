@@ -673,6 +673,140 @@ fn signs_before_1_20_and_plain_item_names_before_1_13_still_read() {
     );
 }
 
+/// A mob drops what it has on, a spawner makes more of its own, and a barrel
+/// has a name before anything is in it.
+#[test]
+fn what_entities_carry_and_spawners_make_is_read() {
+    let sword = |name: String| {
+        let display = c("display", vec![s("Name", &json(&name))]);
+        vec![
+            s("id", "minecraft:iron_sword"),
+            b("Count", 1),
+            c("tag", vec![display]),
+        ]
+    };
+    let mob = |name: String| {
+        let named = vec![s("id", "minecraft:husk"), s("CustomName", &json(&name))];
+        c("entity", named)
+    };
+    let old = |text: &dyn Fn(&str) -> String| {
+        let none = || compound(Vec::new());
+        let choice = compound(vec![
+            i("weight", 1),
+            c("data", vec![mob(text("Dust Keeper"))]),
+        ]);
+        root(vec![
+            i("DataVersion", 3700),
+            palette(&["minecraft:spawner", "minecraft:barrel"]),
+            l(
+                "blocks",
+                10,
+                vec![
+                    block(
+                        0,
+                        0,
+                        Some(vec![
+                            c("SpawnData", vec![mob(text("Gate Keeper"))]),
+                            l("SpawnPotentials", 10, vec![choice]),
+                        ]),
+                    ),
+                    block(
+                        1,
+                        1,
+                        Some(vec![
+                            s("LootTable", "harbor:chests/cellar"),
+                            s("CustomName", &json(&text("Cellar Barrel"))),
+                        ]),
+                    ),
+                ],
+            ),
+            l(
+                "entities",
+                10,
+                vec![
+                    entity(
+                        1.5,
+                        vec![
+                            s("id", "minecraft:zombie"),
+                            l(
+                                "HandItems",
+                                10,
+                                vec![compound(sword(text("Old Blade"))), none()],
+                            ),
+                            l(
+                                "ArmorItems",
+                                10,
+                                vec![none(), compound(sword(text("Cracked Helm")))],
+                            ),
+                        ],
+                    ),
+                    entity(
+                        2.5,
+                        vec![
+                            s("id", "minecraft:villager"),
+                            c(
+                                "Offers",
+                                vec![l(
+                                    "Recipes",
+                                    10,
+                                    vec![compound(vec![c("sell", sword(text("Harbor Knife")))])],
+                                )],
+                            ),
+                        ],
+                    ),
+                ],
+            ),
+        ])
+    };
+    round_trip(
+        LEGACY,
+        gzip,
+        old,
+        &[
+            ("spawner.0.0.custom_name.0001", "Gate Keeper", "문지기"),
+            ("spawner.0.1.custom_name.0001", "Dust Keeper", "먼지지기"),
+            (
+                "container.1.custom_name.0001",
+                "Cellar Barrel",
+                "지하실의 통",
+            ),
+            ("entities.0.hands.0.name.0001", "Old Blade", "낡은 칼날"),
+            ("entities.0.armor.1.name.0001", "Cracked Helm", "금 간 투구"),
+            (
+                "entities.1.offers.0.sell.name.0001",
+                "Harbor Knife",
+                "항구 칼",
+            ),
+        ],
+    );
+
+    let modern = |text: &dyn Fn(&str) -> String| {
+        let named = c(
+            "components",
+            vec![s("minecraft:custom_name", &text("Old Blade"))],
+        );
+        let blade = vec![s("id", "minecraft:iron_sword"), i("count", 1), named];
+        let guard = vec![
+            s("id", "minecraft:zombie"),
+            c("equipment", vec![c("mainhand", blade)]),
+        ];
+        root(vec![
+            i("DataVersion", 4500),
+            l("entities", 10, vec![entity(1.5, guard)]),
+        ])
+    };
+    round_trip(
+        MODERN,
+        gzip,
+        modern,
+        &[(
+            "entities.0.equipment.mainhand.name.0001",
+            "Old Blade",
+            "낡은 칼날",
+        )],
+    );
+}
+
 #[test]
 fn rules_and_unreadable_templates_fail_closed() {
     let source = gzip(&harbor(&|text: &str| text.to_owned()));
@@ -702,9 +836,18 @@ fn rules_and_unreadable_templates_fail_closed() {
 
     let nbt = harbor(&|text: &str| text.to_owned());
     assert!(extract(LEGACY, &nbt).is_err(), "uncompressed NBT");
+    // The game can't read half a file either, so nothing of it shows.
+    assert_eq!(
+        extract(LEGACY, &source[..source.len() / 2]).unwrap(),
+        Entries::new()
+    );
+    // The game reads no further than the root goes.
     let mut trailing = source.clone();
     trailing.extend_from_slice(&source);
-    assert!(extract(LEGACY, &trailing).is_err(), "two gzip members");
+    assert_eq!(
+        extract(LEGACY, &trailing).unwrap(),
+        extract(LEGACY, &source).unwrap()
+    );
     assert!(extract(LEGACY, &gzip(&nbt[..nbt.len() - 1])).is_err());
     assert!(extract(LEGACY, &gzip(b"\x08\x00\x00")).is_err());
 }

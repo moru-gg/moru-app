@@ -212,8 +212,8 @@ export type FindingCategory = 'format' | 'terminology' | 'style' | 'translation'
 export type FinishStep = 'files' | 'place' | 'share';
 export type StepView = {
   state: 'off' | 'waiting' | 'doing' | 'done' | 'failed';
-  hold: 'game' | 'game_unsure' | 'folder' | 'network' | 'site' | 'name' | null;
-  at_ms: number | null; error: string | null;
+  hold: 'game' | 'game_unsure' | 'folder' | 'network' | 'site' | 'name' | 'busy' | null;
+  at_ms: number | null; since_ms: number | null; error: string | null;
 };
 /** How a map is translated: a resource pack alone, or a translated copy of the map. */
 export type MapWay = 'pack' | 'copy';
@@ -275,7 +275,7 @@ export type LanguagePair = { source: string; target: string };
 /** Where a kept line came from: a finished job, moru.gg, or an older version's folder. */
 export type PreviousPreview = {
   reused: number; translate: number;
-  sources: { kind: 'job' | 'site' | 'folder'; version?: string | null; rows: number }[];
+  sources: { kind: 'job' | 'part' | 'site' | 'shared' | 'folder'; version?: string | null; pack?: string | null; rows: number }[];
 };
 export type Scan = LanguagePair & {
   /** What translating it comes to with each preset; none without an AI. */
@@ -288,8 +288,6 @@ export type Scan = LanguagePair & {
   pending: number;
   unsupported: string[];
   manual_review: string[];
-  /** Mods whose classes hold display text no language file reaches; the biggest first. */
-  hardcoded?: Hardcoded[];
   minecraft_version: string | null;
   /** The whole pack by mod and kind; the numbers above are without what `scope` leaves out. */
   units?: ScopeUnit[];
@@ -325,6 +323,11 @@ export type MapInfo = {
  * `withheld`: rows to fix in review; `left`: texts the map keeps whatever is translated. */
 export type MapCopy = {
   directory: string; path: string; zip: boolean; translated: number; pictures?: number; withheld: Withheld; left: MapLeft[]; open_error: string | null;
+};
+/** What `save_map` wrote: the map, the resource pack it came with, or a new one with only what that can show. */
+export type SavedMap = {
+  made: { what: 'map' | 'pack' | 'added'; path: string; directory: string; zip: boolean }[];
+  translated: number; pictures?: number; withheld: Withheld; left: MapLeft[]; open_error: string | null;
 };
 /** The lines of a map that a resource pack alone translates, as one: `translated` of `of`. `withheld`: those of them to fix in review. */
 export type MapPack = {
@@ -466,10 +469,7 @@ export type RunResult = {
   job: Job;
   stats: Stats;
   unsupported_files: string[];
-  hardcoded?: Hardcoded[];
 };
-/** A mod's display text compiled into its classes: the count and up to five short samples. */
-export type Hardcoded = { mod_id: string; jar: string; count: number; samples: string[] };
 /** A job `delete_jobs` left in place, and why. */
 export type JobRefusal = { id: string; reason: 'invalid' | 'missing' | 'running' | 'busy' | 'applied' | 'failed'; detail?: string };
 /** `remote_left`: deleted jobs whose batches still out could not be cancelled; the provider may still bill them.
@@ -568,7 +568,7 @@ export type ReviewBatch = { id: number; rows: number; undone: boolean; by?: 'per
 
 export type ReviewTerm = {source:string; target:string; key_scope:string[]};
 /** What a file's text is for. */
-export type TextKind = 'language' | 'quests' | 'books' | 'scripts' | 'menus' | 'data' | 'world' | 'pictures';
+export type TextKind = 'language' | 'quests' | 'books' | 'scripts' | 'menus' | 'data' | 'world' | 'pictures' | 'code';
 /** What a job leaves out: mods by declared id, kinds of text, and scan paths, where one ending in `/` is everything
  * below it. Everything else in the pack is translated, also what an update adds. `way: 'pack'` translates only what
  * a resource pack alone can change on a map; absent changes a copy of the map. */
@@ -688,10 +688,8 @@ type Commands = {
   /** Takes the separately chosen resource pack off the currently selected map. */
   clear_map_pack: [Empty, null];
   open_dropped: [{ token: string }, string];
-  /** Asks for a folder and saves the job's translated map in it under a name of its own. */
-  export_map: [JobArg & { zip: boolean }, MapCopy | null];
-  /** Asks for a folder and saves only the resource pack covering a map's language-key rows. */
-  export_map_pack: [JobArg, MapPack | null];
+  /** Asks for a folder and saves the job's map in it under a name of its own, or only the resource pack covering its language-key rows. */
+  save_map: [JobArg & { way: 'overwrite' | 'pack' | 'both'; to: 'in_place' | 'folder' | 'zip' }, SavedMap | null];
   /** One picture of a job (map wall or modpack texture), original and with the review's current lines drawn in. */
   picture: [JobArg & { picture: string }, MapPicture];
   /** How a map row looks in the game (sign, book, tooltip, display, chat…), before and with drafts. */

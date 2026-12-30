@@ -5,6 +5,7 @@ pub(crate) mod plan;
 mod presets;
 mod recommend;
 mod roles;
+mod trial;
 
 pub use connections::{AiConnection, AiKind, AiState, ModelPair};
 pub(crate) use connections::{Kept, in_use};
@@ -12,6 +13,7 @@ pub use presets::{PresetChoice, PresetResult, SavedPreset};
 pub(crate) use presets::{check_saved as check_saved_presets, is_fast};
 pub use roles::{Connections, Role};
 pub(crate) use roles::{compaction, fallbacks};
+pub use trial::Forgotten;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -87,17 +89,17 @@ pub(crate) fn transport() -> Result<reqwest::Client, String> {
         .map_err(detail)
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub struct CatalogEntry {
-    id: String,
-    name: String,
+    pub id: String,
+    pub name: String,
     context_tokens: Option<u64>,
     input_usd_per_m: Option<f64>,
     output_usd_per_m: Option<f64>,
     tool_calls: Option<bool>,
     /// Whether it takes pictures, where that is known.
-    sees: Option<bool>,
-    efforts: Vec<Effort>,
+    pub sees: Option<bool>,
+    pub efforts: Vec<Effort>,
     /// What moru suggests it for among its provider's models.
     recommended: &'static [Use],
 }
@@ -237,18 +239,37 @@ impl Workbench {
     /// Only changed explicit choices need validation. Unrelated saves and
     /// removing a preference work even after a server is offline or signed out.
     pub(crate) async fn validate_model_efforts(&self, settings: &Settings) -> Result<(), String> {
-        let changed: Vec<_> = {
+        let changed = {
             let prefs = lock(&self.0.preferences);
-            settings
+            let current = &prefs.settings;
+            let mut changed: Vec<_> = settings
                 .model_efforts
                 .iter()
-                .filter(|(id, effort)| prefs.settings.model_efforts.get(*id) != Some(*effort))
-                .collect()
+                .filter(|(id, effort)| current.model_efforts.get(*id) != Some(*effort))
+                .map(|(id, effort)| (id.clone(), *effort))
+                .collect();
+            if let Some(crew) = self.run_crew(settings, settings.preset) {
+                let before = self.run_crew(current, current.preset);
+                for (&role, &level) in &settings.role_efforts {
+                    let Some(level) = level else { continue };
+                    let model = crew.model(role);
+                    if current.role_efforts.get(&role) != Some(&Some(level))
+                        || before
+                            .as_ref()
+                            .is_none_or(|before| before.model(role) != model)
+                    {
+                        changed.push((model.to_owned(), level));
+                    }
+                }
+            }
+            changed.sort_unstable();
+            changed.dedup();
+            changed
         };
         let mut accounts: Vec<(String, Vec<PlanModel>)> = Vec::new();
         let local = local::LocalEfforts::default();
-        for (id, &level) in changed {
-            let mut model = self.resolve_model(id)?;
+        for (id, level) in changed {
+            let mut model = self.resolve_model(&id)?;
             if is_plan_provider(&model.provider) {
                 if !accounts.iter().any(|(plan, _)| *plan == model.provider) {
                     let listed = self.plan_models(&model.provider).await?;
@@ -336,7 +357,7 @@ impl Workbench {
             } else {
                 KeyringBackend.set(&entry, &key)
             }
-            .map_err(|_| "Could not update the OS keychain.")?;
+            .map_err(|_| "keychain: Could not update the OS keychain.")?;
             this.account_changed();
             Ok(())
         })
@@ -520,7 +541,7 @@ impl Workbench {
         let key = blocking(move || {
             KeyringBackend
                 .get(&entry)
-                .map_err(|_| "Could not read the OS keychain.".into())
+                .map_err(|_| "keychain: Could not read the OS keychain.".into())
         })
         .await?;
         Ok(key.filter(|key| valid_key(key)))
@@ -532,7 +553,11 @@ impl Workbench {
         if saved.is_empty() {
             return Err("Save the custom server's address in Settings first.".into());
         }
-        let base = custom_base(&saved)?;
+        self.reachable(custom_base(&saved)?)
+    }
+
+    /// `base`, unless nothing there may be asked from here.
+    fn reachable(&self, base: Url) -> Result<Url, String> {
         let loopback = base.host().is_some_and(|host| match host {
             url::Host::Domain(name) => name.eq_ignore_ascii_case("localhost"),
             url::Host::Ipv4(ip) => ip.is_loopback(),

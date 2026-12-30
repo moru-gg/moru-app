@@ -8,13 +8,14 @@ use moru_core::glossary::LangPair;
 use moru_core::glossary::miner::clean_text;
 use moru_core::lines;
 use moru_core::placeholder;
-use moru_core::quality::{self, Flaw, FlawKind, Line};
+use moru_core::quality::{self, Flaw, FlawKind, Line, Said};
 use moru_core::validator::{IssueType, Validator, check_protected};
 use moru_core::world;
 
 use super::agreed::Agreed;
 use super::settle::Change;
 use crate::answer;
+use crate::context::home;
 use crate::graph::is_name_entry;
 use crate::lane::EntryStatus;
 use crate::review::storage::{BaseFiles, BaseRow, Baseline, Current, Edit, State};
@@ -201,6 +202,49 @@ impl<'a> Sheet<'a> {
         uneven
     }
 
+    /// The rows that may have to say what they do as others say it, and how
+    /// those do ([`quality::unlike`]).
+    pub fn unlike(&self, agreed: &Agreed<'_>) -> HashMap<usize, String> {
+        // What a thing of a pack is called is decided with its name.
+        let is_told = |row: &Row<'_>| self.map || row.name.is_none();
+        // Two sentences that differ in a name do so in words with a capital.
+        let frame = |source: &str| -> String {
+            let first = |word: &str| word.chars().find(|c| c.is_alphanumeric());
+            let small = |word: &&str| !first(word).is_some_and(char::is_uppercase);
+            source.split_whitespace().filter(small).collect()
+        };
+        let shown = self.rows.iter().enumerate();
+        let shown: Vec<_> = shown
+            .filter(|(_, row)| is_told(row))
+            .filter_map(|(at, row)| Some((at, row.at, row.delivered()?, frame(row.at.source))))
+            .collect();
+        let mut frames: HashMap<&str, usize> = HashMap::new();
+        for (.., frame) in &shown {
+            *frames.entry(frame.as_str()).or_default() += 1;
+        }
+        let said = shown.iter().map(|(_, row, translated, frame)| {
+            let rules = match frame.is_empty() || frames[frame.as_str()] < 2 {
+                true => Vec::new(),
+                false => agreed.rules(&[(row.key, row.source)]),
+            };
+            let names = rules.iter().filter(|rule| !rule.hint).flat_map(|rule| {
+                let surfaces = rule.surfaces().into_iter();
+                surfaces.map(|surface| (surface.to_owned(), rule.target.clone()))
+            });
+            Said {
+                home: if self.map { row.file } else { home(row.file) },
+                source: row.source,
+                translated,
+                names: names.collect(),
+            }
+        });
+        let unlike = quality::unlike(&self.pair.target, self.map, said);
+        unlike
+            .into_iter()
+            .map(|(at, as_most)| (shown[at].0, as_most))
+            .collect()
+    }
+
     pub fn find(&self, file: &str, key: &str) -> Option<usize> {
         self.at.get(file)?.get(key).copied()
     }
@@ -236,7 +280,8 @@ impl<'a> Sheet<'a> {
     /// `text`, as the row's file has it, with what has only one right form
     /// put right.
     pub fn tidied(&self, row: usize, text: String) -> String {
-        quality::tidied(self.pair, self.rows[row].at.source, text)
+        let row = self.rows[row].at;
+        row.repaired(quality::tidied(self.pair, row.source, text))
     }
 
     /// `text` of the row as a model sees it: the codes it shares with its
@@ -278,7 +323,10 @@ impl<'a> Sheet<'a> {
             }
         }
         let terms = agreed.rules(&[(row.key, row.source)]);
-        let flaws = row.flaws(self.pair, text, &terms);
+        let strange = quality::strange(self.pair, row.source, text);
+        let mut flaws = row.flaws(self.pair, text, &terms);
+        flaws.retain(|flaw| Some(flaw) != strange.as_ref());
+        verdict.broken.extend(strange.map(|flaw| flaw.to_string()));
         verdict.doubts.extend(flaws.into_iter().map(|flaw| Doubt {
             message: flaw.to_string(),
             kind: Kind::Flaw(flaw),

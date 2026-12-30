@@ -77,10 +77,10 @@ export function sampleOverflowSignLook(draftText?: string): MapLook {
     width: 90,
     line_height: 10,
     lines: [
-      { spans: [{ text: 'powered', color: '#000000', x: 24, width: 42, row: 0 }], width: 42 },
+      { spans: [{ text: 'guarded', color: '#000000', x: 24, width: 42, row: 0 }], width: 42 },
       { spans: [{ text: 'by', color: '#000000', x: 39, width: 12, row: 0 }], width: 12 },
-      { spans: [{ text: 'Faxi, the greatest', color: '#000000', x: 0, width: 90, row: 0 }], width: 90 },
-      { spans: [{ text: 'Dog of Medehop', color: '#000000', x: 6, width: 79, row: 0 }], width: 79 },
+      { spans: [{ text: 'Moon, the quietest', color: '#000000', x: 0, width: 90, row: 0 }], width: 90 },
+      { spans: [{ text: 'Cat of the Bells', color: '#000000', x: 6, width: 79, row: 0 }], width: 79 },
     ],
   };
 
@@ -100,21 +100,21 @@ export function sampleOverflowSignLook(draftText?: string): MapLook {
       width: 90,
       line_height: 10,
       lines: [
-        { spans: [{ text: '여기 전기는', color: '#000000', x: 23, width: 44, row: 0 }], width: 44 },
+        { spans: [{ text: '여관 대문은', color: '#000000', x: 23, width: 44, row: 0 }], width: 44 },
         {
-          spans: [{ text: '메데호프에서 가장', color: '#000000', x: 11, width: 68, row: 0 }],
+          spans: [{ text: '우리마을에서 가장', color: '#000000', x: 11, width: 68, row: 0 }],
           width: 68,
-          cut: [{ text: ' 위대하고 가장 용감한 개', color: '#000000', x: 79, width: 96, row: 0 }],
+          cut: [{ text: ' 조용하고 가장 큰 고양이', color: '#000000', x: 79, width: 96, row: 0 }],
         },
         {
-          spans: [{ text: '팍시가 하루도 쉬지', color: '#000000', x: 9, width: 72, row: 0 }],
+          spans: [{ text: '달이가 하루도 쉬지', color: '#000000', x: 9, width: 72, row: 0 }],
           width: 72,
           cut: [{ text: ' 않고', color: '#000000', x: 81, width: 20, row: 0 }],
         },
         {
-          spans: [{ text: '직접 발전기를 돌려서', color: '#000000', x: 5, width: 80, row: 0 }],
+          spans: [{ text: '한자리에 누워서 꼬박', color: '#000000', x: 5, width: 80, row: 0 }],
           width: 80,
-          cut: [{ text: ' 보내 드려요', color: '#000000', x: 85, width: 48, row: 0 }],
+          cut: [{ text: ' 지켜 드려요', color: '#000000', x: 85, width: 48, row: 0 }],
         },
       ],
     };
@@ -230,16 +230,16 @@ export function sampleMultiPlaceSignLook(draftText?: string): MapLook {
 
 /** A book page that fits, and one that runs over. */
 export function sampleBookOverflowLook(draftText?: string): MapLook {
-  const beforeText = "Fabex' Thoughts:\n\n1. Don't take it too seriously!\n\n2. Every jump has a rhythm once you find the ice edge.";
+  const beforeText = "Runa's Notebook:\n\n1. Look at the next ledge only.\n\n2. Wait for the wind to turn, then let go and swing over.";
   const afterText = draftText ?? (
-    '파벡스의 생각과 회고록:\n\n'
-    + '1. 으으, 너무 딱딱하게 굴지 마세요! 북쪽 정상까지 오르는 길은 생각보다 길지만 차근차근 뛰다 보면 금방 익숙해져요.\n\n'
-    + '2. 얼음 모서리에서 점프할 때는 한 박자 늦게 뛰어야 미끄러지지 않고 다음 발판 끝에 정확히 닿아요.\n\n'
-    + '3. 마지막 구간에서는 바람 소리를 들으며 타이밍을 맞추고, 절대 뒤돌아보지 말고 곧장 결승선까지 달려가세요!'
+    '루나의 낡은 산행 공책:\n\n'
+    + '1. 눈은 늘 바로 다음 발판에 두세요. 북쪽 정상까지 오르는 길은 생각보다 길지만 차근차근 뛰다 보면 금방 익숙해져요.\n\n'
+    + '2. 산바람이 방향을 바꿀 때는 한 박자 늦게 뛰어야 미끄러지지 않고 다음 발판 끝에 정확히 닿아요.\n\n'
+    + '3. 마지막 구간에서는 바람 소리를 들으며 타이밍을 맞추고, 절대 뒤돌아보지 말고 곧장 성문이 닫히기까지 달려가세요!'
   );
   const beforeWrapped = wrapBookLines(beforeText, 114, 0);
   const afterWrapped = wrapBookLines(afterText, 114, 0);
-  const title: LookLine = { spans: [{ text: "Fabex' Thoughts", color: '#ffffff', x: 0, width: 82 }], width: 82 };
+  const title: LookLine = { spans: [{ text: "Runa's Notebook", color: '#ffffff', x: 0, width: 82 }], width: 82 };
   const refused = afterWrapped.over?.length
     ? [{ row: 0, why: 'text is too long for a book page (14 lines of about 19 Latin or 14 Korean characters); shorten it' }]
     : undefined;
@@ -247,7 +247,7 @@ export function sampleBookOverflowLook(draftText?: string): MapLook {
     places: [{
       dimension: 'overworld',
       at: [-88, 43, -34],
-      rows: [{ file: 'level.dat!/books', key: 'fabex_thoughts.page.1' }],
+      rows: [{ file: 'level.dat!/books', key: 'runas_notebook.page.1' }],
       before: {
         kind: 'book', signed: true, title, generation: 0, page: 1, pages: 5,
         width: 114, line_height: 9, ...beforeWrapped,
@@ -264,18 +264,18 @@ export function sampleBookOverflowLook(draftText?: string): MapLook {
 
 /** Book cover (`page: null`, title + author). */
 export function sampleBookCoverLook(texts: readonly LookDraft[] = []): MapLook {
-  const titleText = texts.find(t => t.key === 'fabex_thoughts.title')?.text ?? '파벡스의 회고록';
-  const authorText = texts.find(t => t.key === 'fabex_thoughts.author')?.text ?? '파벡스';
+  const titleText = texts.find(t => t.key === 'runas_notebook.title')?.text ?? '루나의 공책';
+  const authorText = texts.find(t => t.key === 'runas_notebook.author')?.text ?? '루나';
   return {
     places: [{
       rows: [
-        { file: 'level.dat!/books', key: 'fabex_thoughts.title' },
-        { file: 'level.dat!/books', key: 'fabex_thoughts.author' },
+        { file: 'level.dat!/books', key: 'runas_notebook.title' },
+        { file: 'level.dat!/books', key: 'runas_notebook.author' },
       ],
       before: {
         kind: 'book', signed: true, generation: 1, page: null, pages: 5, width: 114, line_height: 9, lines: [],
-        title: { spans: [{ text: "Fabex' Thoughts", color: '#ffffff', x: 0, width: approxWidth("Fabex' Thoughts"), row: 0 }], width: approxWidth("Fabex' Thoughts") },
-        author: { spans: [{ text: 'Fabex', color: '#aaaaaa', x: 0, width: approxWidth('Fabex'), row: 1 }], width: approxWidth('Fabex') },
+        title: { spans: [{ text: "Runa's Notebook", color: '#ffffff', x: 0, width: approxWidth("Runa's Notebook"), row: 0 }], width: approxWidth("Runa's Notebook") },
+        author: { spans: [{ text: 'Runa', color: '#aaaaaa', x: 0, width: approxWidth('Runa'), row: 1 }], width: approxWidth('Runa') },
       },
       after: {
         kind: 'book', signed: true, generation: 1, page: null, pages: 5, width: 114, line_height: 9, lines: [],
@@ -329,16 +329,16 @@ export const sampleAllLookKinds: { id: string; look: MapLook }[] = [
         before: {
           kind: 'display', width: 100, line_height: 10, align: 'center', background: '#00000040', opacity: 255, shadow: false, see_through: false,
           lines: [
-            { spans: [{ text: 'Are you playing on', color: '#ffff55', x: 1.5, width: 95, row: 0 }], width: 95 },
-            { spans: [{ text: '26.3? Otherwise the', color: '#ffff55', x: 0, width: 98, row: 0 }], width: 98 },
-            { spans: [{ text: 'map will not work!', color: '#ffff55', x: 6.5, width: 85, row: 0 }], width: 85 },
+            { spans: [{ text: 'Did you light every', color: '#ffff55', x: 1.5, width: 95, row: 0 }], width: 95 },
+            { spans: [{ text: 'lamp? Without them', color: '#ffff55', x: 0, width: 98, row: 0 }], width: 98 },
+            { spans: [{ text: 'nobody finds you!', color: '#ffff55', x: 6.5, width: 85, row: 0 }], width: 85 },
           ],
         },
         after: {
           kind: 'display', width: 100, line_height: 10, align: 'center', background: '#00000040', opacity: 255, shadow: false, see_through: false,
           lines: [
-            { spans: [{ text: '26.3 버전으로 플레이 중인가요?', color: '#ffff55', x: 0, width: 118, row: 0 }], width: 118 },
-            { spans: [{ text: '아니면 맵이 작동하지 않아요!', color: '#ffff55', x: 5, width: 108, row: 0 }], width: 108 },
+            { spans: [{ text: '등불을 하나도 빠짐없이 켰나요?', color: '#ffff55', x: 0, width: 118, row: 0 }], width: 118 },
+            { spans: [{ text: '아니면 아무도 찾지 못해요!', color: '#ffff55', x: 5, width: 108, row: 0 }], width: 108 },
           ],
         },
       }],
@@ -433,27 +433,27 @@ export const sampleAllLookKinds: { id: string; look: MapLook }[] = [
     id: 'title-subtitle',
     look: {
       places: [{
-        file: 'datapacks/level3/function/eisbahn_cutscene.mcfunction',
+        file: 'datapacks/level3/function/bridge_cutscene.mcfunction',
         line: 50,
-        rows: [{ file: 'level.dat!/functions/level3', key: 'eisbahn_cutscene#50.subtitle.styled' }],
+        rows: [{ file: 'level.dat!/functions/level3', key: 'bridge_cutscene#50.subtitle.styled' }],
         before: {
           kind: 'title',
-          title: { spans: [{ text: 'ICE TRACK', color: '#55ffff', bold: true, x: 0, width: 56 }], width: 56 },
+          title: { spans: [{ text: 'ICE BRIDGE', color: '#55ffff', bold: true, x: 0, width: 56 }], width: 56 },
           subtitle: {
             spans: [
               { text: 'You have ', color: '#ffffff', x: 0, width: 50, row: 0 },
               { text: '45 SECONDS', color: '#aa0000', bold: true, underlined: true, x: 50, width: 68, row: 0 },
-              { text: ' to reach the finish line.', color: '#ffffff', x: 118, width: 122, row: 0 },
+              { text: ' before the gate closes.', color: '#ffffff', x: 118, width: 122, row: 0 },
             ],
             width: 240,
           },
         },
         after: {
           kind: 'title',
-          title: { spans: [{ text: '얼음 트랙', color: '#55ffff', bold: true, x: 0, width: 42 }], width: 42 },
+          title: { spans: [{ text: '얼음 다리', color: '#55ffff', bold: true, x: 0, width: 42 }], width: 42 },
           subtitle: {
             spans: [
-              { text: '결승선까지 ', color: '#ffffff', x: 0, width: 44, row: 0 },
+              { text: '성문이 닫히기까지 ', color: '#ffffff', x: 0, width: 44, row: 0 },
               { text: '45초', color: '#aa0000', bold: true, underlined: true, x: 44, width: 24, row: 0 },
               { text: ' 남았습니다.', color: '#ffffff', x: 68, width: 48, row: 0 },
             ],
@@ -631,8 +631,8 @@ export const sampleAllLookKinds: { id: string; look: MapLook }[] = [
 export const sampleMapSceneRows: ReviewRow[] = [
   {
     id: { file: 'level.dat!/signs/overworld', key: '-91_42_-37.front', source_digest: 'ms0' },
-    source_text: 'powered\nby\nFaxi, the greatest\nDog of Medehop',
-    translated_text: '여기 전기는\n메데호프에서 가장 위대하고 가장 용감한 개\n팍시가 하루도 쉬지 않고\n직접 발전기를 돌려서 보내 드려요',
+    source_text: 'guarded\nby\nMoon, the quietest\nCat of the Bells',
+    translated_text: '여관 대문은\n우리마을에서 가장 조용하고 가장 큰 고양이\n달이가 하루도 쉬지 않고\n한자리에 누워서 꼬박 지켜 드려요',
     status: 'failed',
     errors: ['text is too long for a sign (4 line(s) of about 15 Latin, 11 Korean or 10 full-width characters); shorten it'],
     revision: 1, reviewed: false, changed: false,
@@ -650,9 +650,9 @@ export const sampleMapSceneRows: ReviewRow[] = [
     status: 'warning', errors: ['text is too long for a hanging sign (4 lines of about 10 Latin or 7 Korean characters); shorten it'], revision: 1, reviewed: false, changed: false,
   },
   {
-    id: { file: 'level.dat!/books', key: 'fabex_thoughts.page.1', source_digest: 'ms3' },
-    source_text: "Fabex' Thoughts:\n\n1. Don't take it too seriously!\n\n2. Every jump has a rhythm once you find the ice edge.",
-    translated_text: '파벡스의 생각과 회고록:\n\n1. 으으, 너무 딱딱하게 굴지 마세요! 북쪽 정상까지 오르는 길은 생각보다 길지만 차근차근 뛰다 보면 금방 익숙해져요.\n\n2. 얼음 모서리에서 점프할 때는 한 박자 늦게 뛰어야 미끄러지지 않고 다음 발판 끝에 정확히 닿아요.\n\n3. 마지막 구간에서는 바람 소리를 들으며 타이밍을 맞추고, 절대 뒤돌아보지 말고 곧장 결승선까지 달려가세요!',
+    id: { file: 'level.dat!/books', key: 'runas_notebook.page.1', source_digest: 'ms3' },
+    source_text: "Runa's Notebook:\n\n1. Look at the next ledge only.\n\n2. Wait for the wind to turn, then let go and swing over.",
+    translated_text: '루나의 낡은 산행 공책:\n\n1. 눈은 늘 바로 다음 발판에 두세요. 북쪽 정상까지 오르는 길은 생각보다 길지만 차근차근 뛰다 보면 금방 익숙해져요.\n\n2. 산바람이 방향을 바꿀 때는 한 박자 늦게 뛰어야 미끄러지지 않고 다음 발판 끝에 정확히 닿아요.\n\n3. 마지막 구간에서는 바람 소리를 들으며 타이밍을 맞추고, 절대 뒤돌아보지 말고 곧장 성문이 닫히기까지 달려가세요!',
     status: 'warning', errors: ['text is too long for a book page (14 lines of about 19 Latin or 14 Korean characters); shorten it'], revision: 1, reviewed: false, changed: false,
   },
   {
@@ -706,7 +706,7 @@ export const sampleMapScenes: MapScene[] = [
   {
     id: 'scene-book',
     kind: 'book',
-    rows: [{ file: 'level.dat!/books', key: 'fabex_thoughts.page.1' }],
+    rows: [{ file: 'level.dat!/books', key: 'runas_notebook.page.1' }],
     shown: [{ row: 0, holder: 'book_pages', dimension: 'overworld', at: [-88, 43, -34] }],
   },
   {
@@ -750,7 +750,7 @@ export function resolveSampleLook(
     ];
     return Promise.resolve(sampleHangingSignLook(merged));
   }
-  if (key === 'fabex_thoughts.page.1') {
+  if (key === 'runas_notebook.page.1') {
     return Promise.resolve(sampleBookOverflowLook(textFor(key)));
   }
   if (key === 'checkpoint.sign') {

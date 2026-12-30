@@ -10,12 +10,13 @@ use moru_core::handlers::{Handler, handler_for};
 use moru_core::lines;
 use moru_core::output::RowRule;
 use moru_core::scene::Scene;
+use moru_core::world::is_drawn;
 use moru_llm::{AssistantMessage, StopReason};
 
 use crate::answer::{self, Subject};
 use crate::brief::Brief;
-use crate::context::{self, QuestOrder};
-use crate::job::{JobControl, JobRecord, PauseReason};
+use crate::context::{self, QuestOrder, Values};
+use crate::job::{JobControl, JobDir, JobRecord, PauseReason};
 use crate::lane::{LaneFile, TransportPolicy, cut, note_of};
 use crate::limiter::AdaptiveLimiter;
 use crate::model::{BoxFuture, TranslationModel};
@@ -25,7 +26,7 @@ use crate::terms::Ledger;
 use crate::terms::ledger::LedgerView;
 use crate::texts::{self, Lines};
 use crate::throttle;
-use crate::translator::{CallError, Pace, Translator, Verdict};
+use crate::translator::{CallError, Pace, Throttle, Translator, Verdict};
 
 use super::storage::{BaseFiles, BaseRow, Snapshot};
 use super::{
@@ -97,7 +98,7 @@ fn joined_file(file: &str, rows: &IndexMap<String, BaseRow>) -> Joined {
         };
         source.insert(key.clone(), text);
     }
-    let handler = handler_for(file).unwrap_or(Handler::Language);
+    let handler = handler_for(file).unwrap_or(Handler::Other);
     let file = LaneFile {
         path: file.to_owned(),
         handler: handler.name().to_owned(),
@@ -133,7 +134,11 @@ fn selection<'a>(
         let (file, lines) = &files[id.file.as_str()];
         let key = line.text.as_deref().map_or(&id.key, |text| &text.lines[0]);
         let source = &file.source[key];
-        if classify_entry(target, key, source, None) != EntryAction::Translate {
+        // Whoever asks for one that may be pictures has seen that it is not.
+        let is_words = || classify_entry(target, "", source, None) == EntryAction::Translate;
+        if classify_entry(target, key, source, None) != EntryAction::Translate
+            && !(is_drawn(key) && is_words())
+        {
             found.literal.push(id);
             continue;
         }
@@ -240,13 +245,13 @@ struct InTurn {
 }
 
 impl Pace for InTurn {
-    fn readmit(&self, retry_after_ms: Option<u64>) -> BoxFuture<'_, bool> {
+    fn readmit(&self, throttle: Throttle) -> BoxFuture<'_, bool> {
         Box::pin(async move {
             let permit = self.limiter.acquire().await;
             throttle::readmit(
                 &self.limiter,
                 permit,
-                retry_after_ms,
+                throttle,
                 &self.policy,
                 &self.control,
                 &|_| {},
@@ -260,7 +265,9 @@ impl Pace for InTurn {
 /// Retranslate the selected rows as the lane would: the job's brief,
 /// glossary, label rules and term decisions in every prompt, the scenes the
 /// rows stand in, and the label heads put back after.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn preview(
+    job: &JobDir,
     snapshot: Snapshot,
     glossary: &RunGlossary,
     labels: &LabelRules,
@@ -280,6 +287,7 @@ pub(super) async fn preview(
     let joined = joined(&files, selected)?;
     let sources = joined.values().map(|(sources, _)| sources);
     let order = QuestOrder::read(Path::new(&record.modpack), sources);
+    let values = Values::load(job);
     let Selection { rows, literal } = selection(&record.target, &files, &joined, selected);
     let literal = literal.into_iter().map(|id| RetranslateFailure {
         id: id.clone(),
@@ -312,7 +320,9 @@ pub(super) async fn preview(
     for (file, rows) in rows {
         let base = &files[file];
         let (sources, lines) = &joined[file];
-        let scenes = context::scenes(std::slice::from_ref(sources), &[], &order);
+        let known = context::kept(job, file);
+        let mut scenes = context::scenes(std::slice::from_ref(sources), &known, &order);
+        values.tell(&mut scenes, std::slice::from_ref(sources));
         let current = |key: &str| {
             let source = sources.source.get(key)?;
             let row = texts::Row {
@@ -357,9 +367,19 @@ pub(super) async fn preview(
                 on_kept: &|_| {},
                 pace: Some(&pace),
             };
+            // What has no room where it goes only has to be shorter.
+            let too_long = asked.iter().filter_map(|(id, subject)| {
+                let now = |key: &str, _: &str| state.current(file, key, &base[key]).translated;
+                let now = subject.row.whole(now)?;
+                let now = subject.text.told(&lines::unframed(&subject.text, &now));
+                let verdict = answer::judge(pair, labels, &terms, subject, &now);
+                let is_long = verdict.over.is_some();
+                is_long.then(|| (id.clone(), (now, verdict)))
+            });
+            let known = too_long.collect();
             let mut answer = match &stopped {
                 Some(error) => Err(error.clone()),
-                None => translator.run(&ask).await.map_err(|error| {
+                None => translator.run(&ask, known).await.map_err(|error| {
                     let hard_stop = !matches!(&error, CallError::Output(_));
                     let text = call_error(error);
                     if hard_stop {

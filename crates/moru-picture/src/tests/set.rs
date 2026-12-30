@@ -6,7 +6,7 @@ use super::{fonts, plain, set, taken_out};
 use crate::find::find;
 use crate::frame::Frame;
 use crate::set::with_signs;
-use crate::{Align, Canvas, Colour, Face, Fonts, Image, Outcome, redraw};
+use crate::{Align, Canvas, Colour, Face, Fonts, Image, Outcome, redacted, redraw};
 
 const SIZE: (u32, u32) = (170, 70);
 
@@ -119,6 +119,28 @@ fn characters_without_a_shape_change_nothing() {
             let (out, its) = set(text);
             assert_eq!(its, outcome, "{text:?}");
             assert!(out == truth, "{text:?}");
+        }
+    }
+}
+
+/// Whoever draws may not know what was written there.
+#[test]
+fn letters_nobody_tells_of_are_set_all_the_same() {
+    for (ground, plate) in grounds() {
+        for (look, one) in looks("HOTEL\nMOON", (20.0, 12.0)) {
+            let image = plate.clone().with(&[&one]);
+            let read = reading(&image, &[&one]);
+            let mut hidden = read.clone();
+            hidden.pieces[0].text = redacted(&read.pieces[0].text);
+            assert_eq!(hidden.pieces[0].text, "xxxxx\nxxxx");
+            for coarse in [false, true] {
+                let canvas = Canvas {
+                    coarse,
+                    ..plain(&image)
+                };
+                let set = |read| redraw(&canvas, read, &[Some("나무 다리")], &mut fonts());
+                assert!(set(&read) == set(&hidden), "{look} on {ground}");
+            }
         }
     }
 }
@@ -275,9 +297,9 @@ fn new_words_stay_off_a_drawing_beside_them() {
             };
             for text in ["나무", "마을 다리", "나무 다리 마을 나무"] {
                 let (out, outcomes) = redraw(&canvas, &read, &[Some(text)], &mut fonts());
-                if outcomes[0] == Outcome::Faint {
-                    // A line around letters as small as these is all of them.
-                    assert!(text.len() > 20 && out == image, "{look} {text:?}");
+                if let Outcome::Small | Outcome::Faint = outcomes[0] {
+                    // On the button there is hardly room for more than one word.
+                    assert!(text != "나무" && out == image, "{look} {text:?}");
                     continue;
                 }
                 height(outcomes[0]);
@@ -341,9 +363,12 @@ fn a_line_under_the_letters_is_no_part_of_their_height() {
 fn squares_are_as_many_as_letters_need() {
     // Beside those of eight.
     let with = |size: f32| {
-        let mut fonts = fonts();
-        let font = super::font::font(8);
-        fonts.add(font, Face::Pixel, Some(size)).unwrap();
+        let mut fonts = Fonts::new(false);
+        fonts.add(super::font::font(10), Face::Sans, None).unwrap();
+        for size in [8.0, size] {
+            let font = super::font::font(8);
+            fonts.add(font, Face::Pixel, Some(size)).unwrap();
+        }
         fonts
     };
     let plate = Image::flat(SIZE.0, SIZE.1, BLUE);
@@ -423,7 +448,8 @@ fn a_text_may_have_more_or_fewer_lines_than_before() {
         empty.filter(|y| !rows.contains(y)).count()
     };
     for (old, text, count) in [
-        (&one, "나무 다리\n마을", 2),
+        // Two lines in the place of one would be smaller.
+        (&one, "나무 다리\n마을", 1),
         (&one, long, 2),
         (&two, "나무", 1),
         (&two, "나무 다리\n마을", 2),
@@ -480,6 +506,35 @@ fn a_title_fills_the_place_it_had() {
     assert!(height(outcomes[0]) < 14.0 * 1.3 / 0.7);
 }
 
+/// Strokes of squares get as wide as the old ones were, unless many of the
+/// gaps in the letters would close.
+#[test]
+fn strokes_get_wider_where_letters_stay_open() {
+    // Squares of two pixels for strokes of three, and of one for two.
+    for (square, width, stroke) in [(3.0, 112, 3), (2.0, 76, 1)] {
+        let plate = Image::flat(width, 40, BLUE);
+        let one = words("HOTEL", 4.0, 8.0, square, WHITE);
+        let image = plate.clone().with(&[&one]);
+        let mut read = reading(&image, &[&one]);
+        read.pieces[0].face = Face::Pixel;
+        let canvas = Canvas {
+            coarse: true,
+            ..plain(&image)
+        };
+        // A third of its gaps are one square wide.
+        let texts = [Some("마을 나무 마을")];
+        let (out, outcomes) = redraw(&canvas, &read, &texts, &mut fonts());
+        assert_eq!(height(outcomes[0]), 10.0 * (square - 1.0));
+        let rows = (0..40).map(|y| (0..width).map(move |x| (x, y)).collect::<Vec<_>>());
+        let strokes = rows.flat_map(|row| {
+            let runs = row.chunk_by(|a, b| out.at(a.0, a.1) == out.at(b.0, b.1));
+            let white = runs.filter(|run| out.at(run[0].0, run[0].1) == [255; 4]);
+            white.map(<[_]>::len).collect::<Vec<_>>()
+        });
+        assert_eq!(strokes.min(), Some(stroke));
+    }
+}
+
 /// Letters of thin squares fall apart for whoever is far from a map, so a
 /// list gets wide ones, though there is only just room for them.
 #[test]
@@ -512,7 +567,7 @@ fn a_bold_list_on_a_map_stays_bold() {
             (out, heights)
         };
         let (out, heights) = set(true);
-        assert_eq!(heights, [32.0; 3], "{ground}");
+        assert_eq!(heights, [30.0; 3], "{ground}");
         let rows: Vec<u32> = out.unlike(&plate).map(|(_, y)| y).collect();
         let tops: Vec<u32> = (1..100)
             .filter(|y| rows.contains(y) && !rows.contains(&(y - 1)))
@@ -602,13 +657,12 @@ fn lines_of_a_list_stay_alike() {
         }
     }
 
-    // A text too long for its place makes no other small.
-    let long = "나무 다리 마을 ".repeat(3);
+    // They are read as one: a longer text makes all of them smaller.
+    let long = "나무 다리 마을 나무 다리 마을 나무";
     let alone = set(&image, &read, &["나무"; 4]).1;
-    let beside = set(&image, &read, &["나무", &long, "나무", "나무"]).1;
-    assert!(height(beside[1]) < height(alone[1]) * 0.6);
-    assert_eq!(beside[0], alone[0]);
-    assert_eq!(beside[2], alone[2]);
+    let beside = set(&image, &read, &["나무", long, "나무", "나무"]).1;
+    assert!(height(beside[1]) < height(alone[1]) * 0.9);
+    assert_eq!(beside, [beside[0]; 4]);
 }
 
 #[test]

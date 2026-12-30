@@ -17,9 +17,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use moru_login::device::{PollOutcome, poll_device_code};
 use serde_json::{Map, Value, json};
 
-use super::device::{PollOutcome, poll_device_code};
 use super::engine::{self, Ctx, Exchange, Phase, Vars, jwt_claims};
 use super::rules::{AuthRule, Login, OAuthCodeLogin};
 use super::state::private_file;
@@ -35,8 +35,9 @@ const DEVICE_REDIRECT_PATH: &str = "/deviceauth/callback";
 const DEVICE_VERIFICATION_PATH: &str = "/codex/device";
 const DEVICE_SAFETY_MARGIN_SECONDS: f64 = 3.0;
 const DEVICE_FIRST_POLL_MAX_SECONDS: f64 = 5.0;
-/// How long OpenAI keeps a user code.
+/// How long OpenAI keeps a user code, and what it says from then on.
 const DEVICE_CODE_SECONDS: f64 = 15.0 * 60.0;
+const DEVICE_CODE_EXPIRED: &str = "deviceauth_user_code_expired";
 const REVOKE_PATH: &str = "/oauth/revoke";
 /// The person watches a sign-out; it is asked for twice at most.
 const REVOKE_TIMEOUT: Duration = Duration::from_secs(5);
@@ -249,7 +250,7 @@ async fn poll_device(
     origin: &str,
     device_auth_id: &str,
     user_code: &str,
-) -> PollOutcome<Value> {
+) -> PollOutcome<Value, AuthError> {
     let sent = ctx
         .http
         .post(format!("{origin}{DEVICE_TOKEN_PATH}"))
@@ -266,19 +267,23 @@ async fn poll_device(
             Ok(body) => PollOutcome::Complete(body),
             Err(_) => PollOutcome::Pending,
         },
-        // OpenAI answers 403/404 while the user has not approved yet.
-        403 | 404 | 408 | 425 | 500..=599 => PollOutcome::Pending,
+        // Not approved yet. An account that takes no codes looks the same
+        // from here: OpenAI says so on its own page only.
+        403 | 404 => match engine::json_body(response).await {
+            Ok(body) if body["error"]["code"] == DEVICE_CODE_EXPIRED => PollOutcome::Failed(
+                AuthError::Timeout("the device code expired before the sign-in finished".into()),
+            ),
+            _ => PollOutcome::Pending,
+        },
+        408 | 425 | 500..=599 => PollOutcome::Pending,
         429 => PollOutcome::SlowDown {
             retry_after: crate::retry::retry_after_ms_from_headers(response.headers())
                 .map(|ms| ms as f64 / 1_000.0),
         },
         status => {
             let body = engine::json_body(response).await.unwrap_or(Value::Null);
-            PollOutcome::Failed(http(
-                "Codex device token polling",
-                Some(status),
-                body.to_string(),
-            ))
+            let refusal = http("Codex device token polling", Some(status), body.to_string());
+            PollOutcome::Failed(AuthError::Denied(refusal.to_string()))
         }
     }
 }

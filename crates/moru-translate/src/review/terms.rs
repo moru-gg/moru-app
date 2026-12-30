@@ -21,6 +21,15 @@ impl Review<'_> {
     /// Readings the job's batches were prompted with, never the game's
     /// interface strings its glossary keeps only for the record.
     pub fn terms(&self, query: &str) -> Result<Vec<ReviewTerm>, ReviewError> {
+        self.readings(query, 100)
+    }
+
+    /// All of them, for a window that looks through them itself.
+    pub fn all_terms(&self) -> Result<Vec<ReviewTerm>, ReviewError> {
+        self.readings("", usize::MAX)
+    }
+
+    fn readings(&self, query: &str, most: usize) -> Result<Vec<ReviewTerm>, ReviewError> {
         let _lock = storage::read_job(self.job)?;
         let glossary = self.glossary(&storage::load_record(self.job)?)?;
         let query = query.trim().to_lowercase();
@@ -35,7 +44,7 @@ impl Review<'_> {
                     || r.target.to_lowercase().contains(&query))
                     && seen.insert((&r.source, &r.target, &r.key_scope))
             })
-            .take(100)
+            .take(most)
             .map(|r| ReviewTerm {
                 source: r.source.clone(),
                 target: r.target.clone(),

@@ -2,15 +2,19 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    # 릴리스 준비 브랜치 포함
+    branches: [main, "release/**"]
   pull_request:
+
+permissions:
+  contents: read
 
 jobs:
   rust:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Install toolchain (rust-toolchain.toml)
+      - name: Install Rust toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
       - name: Format
@@ -19,32 +23,62 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
       - name: Test
         run: cargo test
-      - name: Browser build
+      - name: Check WASM build
         run: |
           rustup target add wasm32-unknown-unknown
           cargo clippy -p moru-wasm --target wasm32-unknown-unknown -- -D warnings
-      - name: Golden check
+      - name: Compare with golden results
         run: cargo run -p moru-cli -- golden check
 
-  # Files and folders behave differently there, and most people run moru on it.
+  # Windows의 파일 시스템, 자격 증명 저장소, 앱 테스트
   windows:
     runs-on: windows-latest
     steps:
-      - name: Keep line endings as they are
+      - name: Disable line ending conversion
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - name: Install toolchain (rust-toolchain.toml)
+      - name: Install Rust toolchain
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: |
             .
             app/src-tauri
-      - name: Test the engine
-        run: cargo test
-      - name: Test the desktop app
+      # 실패한 테스트를 모두 확인하기 위해 --no-fail-fast 사용
+      - name: Test engine
+        run: cargo test --no-fail-fast
+      - name: Test credential store
+        if: ${{ !cancelled() }}
+        run: cargo test -p moru-login -- --ignored
+      - name: Test app
+        if: ${{ !cancelled() }}
         working-directory: app/src-tauri
-        run: cargo test
+        run: cargo test --no-fail-fast
+
+  # 모루 3 빌드, 창 표시 테스트
+  desktop:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: desktop
+      - name: Build
+        run: cargo build --locked -p moru-window
+      - name: Check window
+        run: target/debug/moru --check
+      # 배포용 파일을 만들 수 있는지 미리 확인
+      - name: Build Windows installer
+        run: |
+          choco install nsis --yes --no-progress
+          PATH="/c/Program Files (x86)/NSIS:$PATH" installer/build.sh target/debug/moru.exe 0.0.0 "$RUNNER_TEMP/setup.exe"
 
   app:
     runs-on: ubuntu-latest

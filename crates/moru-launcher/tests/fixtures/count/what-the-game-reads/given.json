@@ -1,0 +1,37 @@
+{
+ "format": 1,
+ "mods": {
+  "one": {
+   "lang": {
+    "gui.one.site": [
+     [
+      "GitHub",
+      "f60ace4815f5afc2"
+     ]
+    ],
+    "gui.one.tablet": [
+     [
+      "iPad",
+      "b3c8b079eb2e7f64"
+     ]
+    ]
+   },
+   "pages": {
+    "ae2guide/_ko_kr/index.md": "# 작업실\n\n모든 것이 여기에서 시작해요.\n",
+    "patchouli_books/notes/ko_kr/entries/site.json": "{\"name\": \"GitHub\", \"category\": \"one:a\", \"icon\": \"minecraft:stone\", \"pages\": [{\"type\": \"patchouli:text\", \"text\": \"여기에서 만들어요.\"}]}"
+   }
+  },
+  "oracle_index": {
+   "pages": {
+    "books/one/.translated/ko_kr/.content/start.mdx": "# 시작하기\n\n이 쪽을 먼저 읽어요.\n"
+   }
+  }
+ },
+ "quests": {},
+ "shown": {
+  "d85d56f2cb2c413c": "여기에는 지을 수 없어요",
+  "aa7bfd9a89c199ab": "팩의 한 걸음",
+  "b3b82ffc44352264": "JourneyMap",
+  "ac1774e11054cbb0": "One의 안내서"
+ }
+}

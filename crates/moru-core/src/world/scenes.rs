@@ -11,12 +11,14 @@ use super::flow::Beside;
 use super::graph::{Edge, Graph, Node, Place, Way, line};
 use super::place::{Cuboid, Step, Thing, brief};
 use super::plan::{FoundIn, Plan, RowId, Settings, SiteRef, source_kind, spatial};
+use super::resources::{Line, Resources};
 use super::scan::Kind;
 use super::scores::Sidebar;
 use super::slots::Slots;
 use super::text::{Class, Named};
 use super::typed::Typing;
-use super::visit::{Lane, Role, Site};
+use super::visit::{Lane, Lined, Role, Site};
+use crate::lines;
 use crate::scene::{Area, BlockKind, CommandBlock, RowRef, Scene, SceneKind, Shown, Unknown};
 
 /// Signs no farther apart than this, in blocks, are read together.
@@ -32,6 +34,8 @@ const MAX_DEPTH: usize = 48;
 /// Places told of one row, and conditions of one place.
 const MAX_SHOWN: usize = 12;
 const MAX_WHEN: usize = 6;
+/// Of the line a row is a piece of.
+const AROUND_CHARS: usize = 160;
 
 /// A text in a group: where it is, and how many ticks after the first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,12 +69,39 @@ pub(super) struct Group {
     pub texts: Vec<Met>,
 }
 
-/// Which texts are read together, before any of them is a row.
+/// The text at a place of a document: one it has itself or, behind those, one
+/// that shows lines of the map's language files.
+fn site_in(part: &FoundIn, index: usize) -> &Site {
+    match index.checked_sub(part.found.sites.len()) {
+        None => &part.found.sites[index],
+        Some(line) => &part.found.lines[line].site,
+    }
+}
+
+fn site_of(found: &[FoundIn], (document, index): SiteRef) -> &Site {
+    site_in(&found[document], index)
+}
+
+/// The keys of the lines of language files a text shows, by its pieces.
+fn keys_of(found: &[FoundIn], (document, index): SiteRef) -> &[Vec<Option<String>>] {
+    let part = &found[document].found;
+    let line = index.checked_sub(part.sites.len());
+    line.map_or(&[], |line| part.lines[line].keys.as_slice())
+}
+
+/// Whether someone reads it where it stands.
+fn is_shown(site: &Site) -> bool {
+    matches!(site.role, Role::Shown | Role::Loose)
+}
+
+/// Which texts are read together, before any of them is a row: the map's own,
+/// and with `lines` those that show lines of its language files.
 pub(super) fn groups(
     found: &[FoundIn],
     graph: &Graph<'_>,
     slots: &Slots<'_>,
     sidebar: &Sidebar,
+    lines: bool,
 ) -> Vec<Group> {
     let mut sorted = Sorted::default();
     for (document, part) in found.iter().enumerate() {
@@ -88,6 +119,11 @@ pub(super) fn groups(
             if read {
                 sorted.add(part, (document, index), site);
             }
+        }
+        let own = part.found.sites.len();
+        let lined = part.found.lines.iter().enumerate().filter(|_| lines);
+        for (index, Lined { site, .. }) in lined.filter(|(_, lined)| is_shown(&lined.site)) {
+            sorted.add(part, (document, own + index), site);
         }
     }
     sorted.groups(found, graph)
@@ -183,7 +219,7 @@ impl Sorted {
             }
             _ if site.beside == Some(Beside::Author) => {
                 let texts = self.books.entry(book).or_default();
-                let title = |at: &SiteRef| part.found.sites[at.1].unit.class == Class::Title;
+                let title = |at: &SiteRef| site_in(part, at.1).unit.class == Class::Title;
                 let below = usize::from(texts.first().is_some_and(title));
                 return texts.insert(below, at);
             }
@@ -233,7 +269,7 @@ impl Sorted {
     }
 
     fn groups(self, found: &[FoundIn], graph: &Graph<'_>) -> Vec<Group> {
-        let site = |(document, index): SiteRef| &found[document].found.sites[index];
+        let site = |at: SiteRef| site_of(found, at);
         let all = |together: Together, texts: Vec<SiteRef>| Group {
             together,
             texts: texts.into_iter().map(|at| Met { at, ticks: 0 }).collect(),
@@ -547,7 +583,7 @@ impl Reading<'_, '_> {
             return;
         }
         let texts = self.texts.get(id).into_iter().flatten().map(|&at| {
-            let site = &self.found[at.0].found.sites[at.1];
+            let site = site_of(self.found, at);
             (line(&site.trail).unwrap_or(0), Event::Text(at))
         });
         let mut events: Vec<(u32, Event<'_>)> = texts.collect();
@@ -573,6 +609,38 @@ impl Reading<'_, '_> {
 
 // --- from groups to scenes ----------------------------------------------------
 
+/// A row of a scene.
+#[derive(Clone, Copy)]
+pub(super) enum Row<'f> {
+    /// One of the map's own.
+    Own(RowId),
+    /// A line of its language files.
+    Line { key: &'f str, line: &'f Line },
+}
+
+impl Row<'_> {
+    fn chars(self, plan: &Plan) -> usize {
+        match self {
+            Row::Own(row) => plan.source(row).2.chars().count(),
+            Row::Line { line, .. } => line.text.chars().count(),
+        }
+    }
+
+    fn refer(self, plan: &Plan) -> RowRef {
+        let (file, key) = match self {
+            Row::Own(row) => {
+                let (file, key, _) = plan.source(row);
+                (file, key)
+            }
+            Row::Line { key, line } => (&*line.path, key),
+        };
+        RowRef {
+            file: file.to_owned(),
+            key: key.to_owned(),
+        }
+    }
+}
+
 /// How the place of a text comes to be read, for people and for the model.
 pub(super) struct Told<'g> {
     pub shown: Shown,
@@ -591,18 +659,22 @@ pub(super) struct Teller<'a, 'f> {
     pub called: HashMap<ItemAt, String>,
     /// What each item is called.
     pub items: HashMap<ItemAt, String>,
-    /// Texts that commands type out.
+    /// Texts that commands type out, and those they let run.
     pub typed: HashSet<SiteRef>,
+    pub running: HashSet<SiteRef>,
+    /// Where the lines of the map's language files are shown.
+    asked: HashMap<&'f str, Vec<SiteRef>>,
 }
 
-/// The scenes of a map: every row in exactly one, in reading order.
+/// The scenes of a map: every row in exactly one, in reading order. A line of
+/// its language files is where it is first shown, if `resources` have it.
 pub(super) fn scenes<'f>(
     found: &'f [FoundIn],
     graph: &mut Graph<'f>,
     sidebar: &Sidebar,
     plan: &Plan,
     groups: &[Group],
-    typings: &[Typing],
+    (typings, resources): (&[Typing], &'f Resources),
 ) -> Vec<Scene> {
     let mut rows: HashMap<SiteRef, Vec<RowId>> = HashMap::new();
     for (row, places) in plan.places.iter().enumerate() {
@@ -610,14 +682,40 @@ pub(super) fn scenes<'f>(
             rows.entry(*place).or_default().push(row);
         }
     }
+    let mut asked: HashMap<&str, Vec<SiteRef>> = HashMap::new();
+    let mut names_of_lines: Vec<SiteRef> = Vec::new();
+    for (document, part) in found.iter().enumerate() {
+        let own = part.found.sites.len();
+        for (index, Lined { site, keys }) in part.found.lines.iter().enumerate() {
+            if !is_shown(site) {
+                continue;
+            }
+            let at = (document, own + index);
+            for key in keys.iter().flatten().flatten() {
+                asked.entry(key).or_default().push(at);
+            }
+            names_of_lines.extend(matches!(site.unit.class, Class::Name(_)).then_some(at));
+        }
+    }
     let mut runners = HashMap::new();
-    for &at in rows.keys() {
-        let part = &found[at.0];
-        let trail = &part.found.sites[at.1].trail;
-        if let Some(node) = graph.runner(at.0, part, trail) {
+    for &at in rows.keys().chain(asked.values().flatten()) {
+        let trail = &site_of(found, at).trail;
+        if let Some(node) = graph.runner(at.0, &found[at.0], trail) {
             runners.insert(at, node);
         }
     }
+    let (running, typed): (Vec<_>, Vec<_>) = typings.iter().partition(|typing| typing.runs);
+    let (running, typed) = (running.into_iter(), typed.into_iter());
+    let mut told: HashSet<&str> = HashSet::new();
+    // The lines a text shows that no text before it did.
+    let mut lines_at = |at: SiteRef| -> Vec<Row<'f>> {
+        let keys = keys_of(found, at).iter().flatten().flatten();
+        let line = |key: &'f String| {
+            let line = resources.line(key).filter(|_| told.insert(key))?;
+            Some(Row::Line { key, line })
+        };
+        keys.filter_map(line).collect()
+    };
     let teller = Teller {
         found,
         graph,
@@ -625,14 +723,16 @@ pub(super) fn scenes<'f>(
         runners,
         called: HashMap::new(),
         items: HashMap::new(),
-        typed: typings.iter().map(|typing| typing.whole).collect(),
+        typed: typed.map(|typing| typing.whole).collect(),
+        running: running.map(|typing| typing.whole).collect(),
+        asked,
     }
     .with_names();
 
     let mut taken = vec![false; plan.places.len()];
     let mut scenes = Vec::new();
     for group in groups {
-        let mut own: Vec<(RowId, Met)> = Vec::new();
+        let mut own: Vec<(Row<'f>, Met)> = Vec::new();
         for met in &group.texts {
             for &row in rows.get(&met.at).into_iter().flatten() {
                 // A speaker's name is a name, wherever it is said.
@@ -641,22 +741,27 @@ pub(super) fn scenes<'f>(
                 let speaks =
                     path == super::plan::NAMES && !matches!(class, Class::Name(_) | Class::Holder);
                 if !speaks && !std::mem::replace(&mut taken[row], true) {
-                    own.push((row, *met));
+                    own.push((Row::Own(row), *met));
                 }
             }
+            own.extend(lines_at(met.at).into_iter().map(|line| (line, *met)));
         }
         for part in parted(own, plan) {
             scenes.push(teller.scene(group, &part, plan));
         }
     }
     // Names nothing else says anything about, in the order of their list.
-    let mut names: Vec<(RowId, Met)> = Vec::new();
+    let mut names: Vec<(Row<'f>, Met)> = Vec::new();
     for (row, places) in plan.places.iter().enumerate() {
         if !taken[row]
             && let Some(&at) = places.first()
         {
-            names.push((row, Met { at, ticks: 0 }));
+            names.push((Row::Own(row), Met { at, ticks: 0 }));
         }
+    }
+    for at in names_of_lines {
+        let lines = lines_at(at).into_iter();
+        names.extend(lines.map(|line| (line, Met { at, ticks: 0 })));
     }
     let names: Vec<Scene> = parted(names, plan)
         .iter()
@@ -666,12 +771,12 @@ pub(super) fn scenes<'f>(
 }
 
 /// Rows in lots a model can take at once, cut where something else begins.
-fn parted(rows: Vec<(RowId, Met)>, plan: &Plan) -> Vec<Vec<(RowId, Met)>> {
+fn parted<'f>(rows: Vec<(Row<'f>, Met)>, plan: &Plan) -> Vec<Vec<(Row<'f>, Met)>> {
     let mut parts = Vec::new();
-    let mut part: Vec<(RowId, Met)> = Vec::new();
+    let mut part: Vec<(Row<'f>, Met)> = Vec::new();
     let mut chars = 0;
     for (row, met) in rows {
-        let own = plan.source(row).2.chars().count();
+        let own = row.chars(plan);
         if part.len() == MAX_ROWS || (!part.is_empty() && chars + own > MAX_CHARS) {
             // A pause, or another function, in the second half is a better
             // place to stop than the last line that fits.
@@ -680,12 +785,13 @@ fn parted(rows: Vec<(RowId, Met)>, plan: &Plan) -> Vec<Vec<(RowId, Met)>> {
                 let (before, after) = (&part[at - 1].1, &part[at].1);
                 before.ticks != after.ticks || before.at.0 != after.at.0
             });
+            // The lines of a text stay together.
+            let ends =
+                |at: &usize| part[*at - 1].1.at != part.get(*at).map_or(met.at, |(_, met)| met.at);
+            let cut = cut.or_else(|| (half + 1..=part.len()).rev().find(ends));
             let rest = part.split_off(cut.unwrap_or(part.len()));
             parts.push(std::mem::replace(&mut part, rest));
-            chars = part
-                .iter()
-                .map(|(row, _)| plan.source(*row).2.chars().count())
-                .sum();
+            chars = part.iter().map(|(row, _)| row.chars(plan)).sum();
         }
         chars += own;
         part.push((row, met));
@@ -698,12 +804,21 @@ fn parted(rows: Vec<(RowId, Met)>, plan: &Plan) -> Vec<Vec<(RowId, Met)>> {
 
 impl<'f> Teller<'_, 'f> {
     pub fn site(&self, at: SiteRef) -> &'f Site {
-        &self.found[at.0].found.sites[at.1]
+        site_of(self.found, at)
+    }
+
+    /// Everywhere a row is read.
+    fn places<'p>(&'p self, row: Row<'_>, plan: &'p Plan) -> &'p [SiteRef] {
+        match row {
+            Row::Own(row) => &plan.places[row],
+            Row::Line { key, .. } => self.asked.get(key).map_or(&[], Vec::as_slice),
+        }
     }
 
     fn with_names(mut self) -> Self {
         for (document, part) in self.found.iter().enumerate() {
-            for site in &part.found.sites {
+            let lined = part.found.lines.iter().map(|lined| &lined.site);
+            for site in part.found.sites.iter().chain(lined) {
                 if !matches!(site.unit.class, Class::Name(_)) {
                     continue;
                 }
@@ -882,17 +997,21 @@ impl<'f> Teller<'_, 'f> {
         })
     }
 
-    fn scene(&self, group: &Group, part: &[(RowId, Met)], plan: &Plan) -> Scene {
+    fn scene(&self, group: &Group, part: &[(Row<'_>, Met)], plan: &Plan) -> Scene {
         let mut shown = Vec::new();
         let mut facts = Vec::with_capacity(part.len());
         for (index, (row, met)) in part.iter().enumerate() {
-            let places = &plan.places[*row];
+            let places = self.places(*row, plan);
             let others = places.iter().filter(|place| **place != met.at);
             let mut told = 0;
             for &at in std::iter::once(&met.at).chain(others) {
                 for one in self.told(at) {
                     if at == met.at && facts.len() == index {
-                        facts.push(self.facts(group.together, at, &one));
+                        let mut own = self.facts(group.together, at, &one);
+                        if let Row::Line { key, .. } = row {
+                            own.stands(self.around(at, key));
+                        }
+                        facts.push(own);
                     }
                     if told < MAX_SHOWN {
                         told += 1;
@@ -915,10 +1034,72 @@ impl<'f> Teller<'_, 'f> {
             about,
             notes,
             shown,
+            texts: self.texts(part),
         }
     }
 
-    fn kind(&self, together: Together, part: &[(RowId, Met)]) -> SceneKind {
+    /// The line on the screen that the line `key` of a language file is a
+    /// piece of, with `…` for what the game fills in; `None` when it has
+    /// nothing else in it.
+    fn around(&self, at: SiteRef, key: &str) -> Option<String> {
+        let own =
+            |keys: &Vec<Option<String>>| keys.iter().position(|own| own.as_deref() == Some(key));
+        let mut lines = keys_of(self.found, at).iter().enumerate();
+        let (line, own) = lines.find_map(|(line, keys)| Some((line, own(keys)?)))?;
+        let mut shown = String::new();
+        let mut from = 0;
+        let mut to = 0;
+        for (index, part) in self.site(at).unit.lines[line].iter().enumerate() {
+            let text = part.text().unwrap_or("…");
+            if index == own {
+                from = shown.len() + text.len() - text.trim_start_matches('\n').len();
+                to = from.max(shown.len() + text.trim_end_matches('\n').len());
+            }
+            shown.push_str(text);
+        }
+        let start = shown[..from].rfind('\n').map_or(0, |at| at + 1);
+        let end = shown[to..].find('\n').map_or(shown.len(), |at| to + at);
+        let line = shown[start..end].trim();
+        (line != shown[from..to].trim()).then(|| brief(line, AROUND_CHARS))
+    }
+
+    /// The rows that are the lines of one text, each a line of a language
+    /// file by itself.
+    fn texts(&self, part: &[(Row<'_>, Met)]) -> Vec<Vec<usize>> {
+        let mut texts = Vec::new();
+        let mut from = 0;
+        for own in part.chunk_by(|one, next| one.1.at == next.1.at) {
+            let at = own[0].1.at;
+            let sign = matches!(self.site(at).unit.class, Class::Sign(_));
+            let lines = alone(self.site(at), keys_of(self.found, at));
+            // Each of the rows that has a line for itself, and which line.
+            let rows = own
+                .iter()
+                .enumerate()
+                .filter_map(|(index, (row, _))| match row {
+                    Row::Line { key, line } => {
+                        let place = lines.iter().position(|own| *own == Some(*key))?;
+                        Some((from + index, place, line.text.as_str()))
+                    }
+                    Row::Own(_) => None,
+                });
+            let rows: Vec<(usize, usize, &str)> = rows.collect();
+            for rows in rows.chunk_by(|one, next| one.0 + 1 == next.0 && one.1 + 1 == next.1) {
+                let said: Vec<&str> = rows.iter().map(|row| row.2).collect();
+                let found = match sign {
+                    true => lines::whole(&said).into_iter().collect(),
+                    false => lines::runs(&said),
+                };
+                let rows =
+                    |lines: std::ops::Range<usize>| rows[lines].iter().map(|row| row.0).collect();
+                texts.extend(found.into_iter().map(rows));
+            }
+            from += own.len();
+        }
+        texts
+    }
+
+    fn kind(&self, together: Together, part: &[(Row<'_>, Met)]) -> SceneKind {
         let said = || part.iter().any(|(_, met)| speaks(self.site(met.at)));
         match together {
             Together::Book => SceneKind::Book,
@@ -930,10 +1111,10 @@ impl<'f> Teller<'_, 'f> {
         }
     }
 
-    fn names(&self, part: &[(RowId, Met)], plan: &Plan) -> Scene {
+    fn names(&self, part: &[(Row<'_>, Met)], plan: &Plan) -> Scene {
         let mut shown = Vec::new();
         for (index, (row, _)) in part.iter().enumerate() {
-            let told = plan.places[*row].iter().flat_map(|at| self.told(*at));
+            let told = self.places(*row, plan).iter().flat_map(|at| self.told(*at));
             shown.extend(told.take(MAX_SHOWN).map(|one| Shown {
                 row: index,
                 ..one.shown
@@ -946,25 +1127,43 @@ impl<'f> Teller<'_, 'f> {
             about: "Names of items, mobs and places on the map.".to_owned(),
             notes: part.iter().map(|(_, met)| self.owner(met.at)).collect(),
             shown,
+            texts: Vec::new(),
         }
     }
 }
 
-fn id(part: &[(RowId, Met)], plan: &Plan) -> String {
-    let (path, key, _) = plan.source(part[0].0);
-    format!("{path}#{key}")
+/// The key of each line on the screen that is one line of a language file
+/// and nothing else.
+fn alone<'f>(site: &Site, keys: &'f [Vec<Option<String>>]) -> Vec<Option<&'f str>> {
+    let mut lines = Vec::new();
+    for (parts, keys) in site.unit.lines.iter().zip(keys) {
+        // What is in the line so far: nothing, a key, or more than that.
+        let mut line: Option<Option<&str>> = None;
+        for (at, part) in parts.iter().enumerate() {
+            let key = keys.get(at).and_then(Option::as_deref);
+            let text = part.text().unwrap_or("…");
+            for (index, text) in text.split('\n').enumerate() {
+                if index > 0 {
+                    lines.push(line.take().flatten());
+                }
+                if !text.trim().is_empty() {
+                    let whole = !part.text().is_some_and(|text| text.contains('\n'));
+                    line = Some(key.filter(|_| line.is_none() && whole));
+                }
+            }
+        }
+        lines.push(line.flatten());
+    }
+    lines
 }
 
-fn refs(part: &[(RowId, Met)], plan: &Plan) -> Vec<RowRef> {
-    part.iter()
-        .map(|(row, _)| {
-            let (file, key, _) = plan.source(*row);
-            RowRef {
-                file: file.to_owned(),
-                key: key.to_owned(),
-            }
-        })
-        .collect()
+fn id(part: &[(Row<'_>, Met)], plan: &Plan) -> String {
+    let RowRef { file, key } = part[0].0.refer(plan);
+    format!("{file}#{key}")
+}
+
+fn refs(part: &[(Row<'_>, Met)], plan: &Plan) -> Vec<RowRef> {
+    part.iter().map(|(row, _)| row.refer(plan)).collect()
 }
 
 pub(super) fn visible_name(site: &Site) -> String {
@@ -981,34 +1180,72 @@ pub(super) fn visible_name(site: &Site) -> String {
     name
 }
 
-/// Who says a text: the name in angle brackets before it.
+/// What stands in front of a line like a name and is nobody who talks.
+const LABELS: [&str; 24] = [
+    "announcement",
+    "attention",
+    "credits",
+    "danger",
+    "debug",
+    "error",
+    "goal",
+    "hint",
+    "info",
+    "level",
+    "loading",
+    "note",
+    "objective",
+    "progress",
+    "quest",
+    "reward",
+    "score",
+    "server",
+    "stage",
+    "task",
+    "time",
+    "tip",
+    "tutorial",
+    "warning",
+];
+
+/// Who says a text, as it tells itself: `<Guide> Hello`, `[Guide] Hello
+/// there` or `Guide: Hello there, friend`.
 pub(super) fn speaker(site: &Site) -> Option<String> {
     if !matches!(site.unit.class, Class::Text | Class::Chat) {
         return None;
     }
     let sentences = site.unit.sentences();
-    let name = sentences.iter().find_map(|sentence| sentence.speaker())?;
-    Some(name.to_owned())
+    let name = sentences.iter().find_map(|sentence| sentence.speaker());
+    name.map(str::to_owned)
+        .or_else(|| said_by(&visible_name(site)).map(str::to_owned))
 }
 
-/// Whether someone says it: `<Guide> Hello`, `[Guide] Hello there`, or
-/// `Guide: Hello there, friend`.
-fn speaks(site: &Site) -> bool {
-    if speaker(site).is_some() {
-        return true;
-    }
-    let shown = visible_name(site);
-    let named = |name: &str| {
-        let words = name.split_whitespace().count();
-        (1..=3).contains(&words) && name.chars().any(char::is_alphabetic)
-    };
+fn said_by(shown: &str) -> Option<&str> {
     let words = |text: &str| text.split_whitespace().count();
-    match shown.trim_start().strip_prefix('[') {
-        Some(rest) => rest
-            .split_once(']')
-            .is_some_and(|(name, said)| named(name) && words(said) > 1),
-        None => shown
-            .split_once(": ")
-            .is_some_and(|(name, said)| named(name) && words(said) > 2),
-    }
+    let shown = shown.trim_start();
+    let (name, said, least) = match shown.strip_prefix('[') {
+        Some(rest) => {
+            let (name, said) = rest.split_once(']')?;
+            match said.strip_prefix(':') {
+                Some(said) => (name, said, 1),
+                None => (name, said, 2),
+            }
+        }
+        None => {
+            // `Resource: Coal Ore` is a label.
+            let (name, said) = shown.split_once(": ")?;
+            let said = said.lines().next().unwrap_or_default().trim_end();
+            let sentence = said.ends_with(['.', '!', '?', '…', '"', '。', '！', '？']);
+            (name, if sentence { said } else { "" }, 3)
+        }
+    };
+    let name = name.trim();
+    let named = name.chars().any(char::is_alphabetic) || name.chars().all(|c| c == '?');
+    let named = named && !LABELS.contains(&name.to_lowercase().as_str());
+    (named && (1..=3).contains(&words(name)) && words(said) >= least).then_some(name)
+}
+
+/// Whether someone says it.
+fn speaks(site: &Site) -> bool {
+    speaker(site).is_some() || said_by(&visible_name(site)).is_some()
 }

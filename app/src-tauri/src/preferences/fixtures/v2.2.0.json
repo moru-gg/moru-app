@@ -1,0 +1,61 @@
+{
+  "settings": {
+    "lead_model": "openai-codex/gpt-6.1-terra",
+    "translate_model": "openai-codex/gpt-6-luna",
+    "review_model": "anthropic/claude-sonnet-5-5",
+    "terms_model": "google/gemini-3.8-flash",
+    "summarize_model": "openai-codex/gpt-6-luna",
+    "review_merge_model": "openai/gpt-6.1-terra",
+    "fallbacks": {
+      "terms_model": ["openai/gpt-6-luna", "anthropic/claude-haiku-5-5"]
+    },
+    "presets": {
+      "나의 배정": {
+        "roles": {"translate_model": "openai-codex/gpt-6-luna", "terms_model": "google/gemini-3.8-flash"},
+        "fallbacks": {"terms_model": ["openai/gpt-6-luna"]}
+      }
+    },
+    "compaction": {"lead_model": 64000},
+    "model_efforts": {"openai-codex/gpt-6-luna": "low", "google/gemini-3.8-flash": "high"},
+    "approved_chat_models": [],
+    "custom_server": "",
+    "compact_short_batches": false,
+    "translation": {
+      "max_concurrent": 6,
+      "batch_size": 18,
+      "max_batch_chars": 5000,
+      "max_refine": 1,
+      "use_graph": false,
+      "no_tm": true,
+      "speech_level": "polite",
+      "term_style": "translate",
+      "curate_terms": false,
+      "term_questions": true,
+      "reuse_previous": false,
+      "budget_usd": 7,
+      "slow": false
+    },
+    "check_existing": false,
+    "auto_upload": false,
+    "share_mods": false,
+    "report_errors": false,
+    "report_untranslatable": true,
+    "propose_terms": false,
+    "ui_locale": "ko"
+  },
+  "later": {
+    "theme": "light",
+    "target": "ja_jp",
+    "notify": false,
+    "ai": "openai-codex",
+    "claude_path": "",
+    "pictures_model": "openai-codex/gpt-6.2-sol",
+    "preset": "balanced",
+    "review": null,
+    "auto_apply": false,
+    "translation.skip_mods": ["jade"],
+    "translation.auto_resume": false,
+    "seen": ["intro", "first_setup"]
+  },
+  "installation_id": "00000000-0000-4000-8000-000000000022"
+}

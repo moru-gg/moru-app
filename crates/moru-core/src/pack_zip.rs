@@ -37,13 +37,19 @@ pub struct PackZip {
     files: Vec<(usize, String)>,
     /// Mods it only names: a launcher downloads them when it installs the pack.
     pub missing_mods: usize,
+    /// What its export calls it, and the game version it is for.
+    pub name: Option<String>,
+    pub minecraft: Option<String>,
 }
 
 /// Where the game folder's files begin, a later folder's going over an
 /// earlier one's, and how many mods are not among them.
+#[derive(Default)]
 struct Layout {
     folders: Vec<String>,
     missing_mods: usize,
+    name: Option<String>,
+    minecraft: Option<String>,
 }
 
 impl PackZip {
@@ -71,6 +77,8 @@ impl PackZip {
         Ok(Some(Self {
             files: files(&names, &layout.folders),
             missing_mods: layout.missing_mods,
+            name: layout.name,
+            minecraft: layout.minecraft,
             zip,
         }))
     }
@@ -165,7 +173,7 @@ impl Layout {
     fn whole(folder: String) -> Self {
         Self {
             folders: vec![folder],
-            missing_mods: 0,
+            ..Self::default()
         }
     }
 }
@@ -178,6 +186,8 @@ fn curseforge(above: &str, index: &Value) -> Option<Layout> {
     Some(Layout {
         folders: vec![format!("{above}{}/", folder.trim_matches('/'))],
         missing_mods: index["files"].as_array().map_or(0, Vec::len),
+        name: said(&index["name"]),
+        minecraft: said(&index["minecraft"]["version"]),
     })
 }
 
@@ -192,7 +202,14 @@ fn modrinth(above: &str, index: &Value) -> Layout {
             .map(|folder| format!("{above}{folder}"))
             .into(),
         missing_mods: mods.count(),
+        name: said(&index["name"]),
+        minecraft: said(&index["dependencies"]["minecraft"]),
     }
+}
+
+fn said(value: &Value) -> Option<String> {
+    let text = value.as_str()?.trim();
+    (!text.is_empty()).then(|| text.to_owned())
 }
 
 /// The folder that has the mods, the outermost if there are several, and

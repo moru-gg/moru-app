@@ -8,7 +8,10 @@
 //! read in parallel; the result keeps a fixed order.
 
 pub mod cache;
+mod code_rows;
+mod global_packs;
 pub mod minecraft_version;
+mod other_files;
 pub mod overrides;
 pub mod walk;
 
@@ -27,16 +30,19 @@ use xxhash_rust::xxh3::xxh3_64;
 
 use crate::archive::{self, Archive};
 use crate::glossary::vanilla;
-use crate::handlers::{self, Handler};
-use crate::jar::{self, HardcodedMod, HardcodedVerdict};
-use crate::parsers::{Entries, SUPPORTED_EXTENSIONS};
+use crate::handlers::{self, Handler, locale_at, locale_chunks, should_read_from_jar};
+use crate::jar::{CodeMod, CodeText, TextUse, code_text};
+use crate::language_folder::{self, Way};
+use crate::mangchi;
+use crate::parsers::{Entries, json};
 pub(crate) use crate::progress::{Inventory, Observer};
 use crate::scene::Scene;
-use crate::structured::RowRule;
+use crate::script::has_letter_of;
+use crate::structured::{RowRule, other};
 use crate::text;
-use crate::textures::{self, Texture};
+use crate::textures::{self, Named, Texture};
 use crate::world::{self, MapInfo, MapSource};
-use cache::{ArchiveRecord, MemberRecord, ScanCache, Stamp};
+use cache::{ArchiveRecord, CodeRecord, MemberRecord, ScanCache, Stamp};
 use walk::NamePattern;
 
 pub use crate::handlers::PACK_ROOTS;
@@ -128,48 +134,20 @@ impl<C: Fn() -> bool + Sync, P: Fn(ScanProgress) + Sync> Observer for Controlled
     }
 }
 
-/// Directory fragments a jar member must contain to be read.
-const DIR_FILTER_WHITELIST: [&str; 6] = [
-    "lang/",
-    "assets/",
-    "data/",
-    "kubejs/",
-    "config/",
-    "patchouli_books/",
-];
-
-/// Jar directories that never hold text, except in the advancements, loot
-/// tables and structures the datapack handler claims before this filter.
-const EXCLUDED_JAR_DIRS: [&str; 16] = [
-    "/recipes/",
-    "/tags/",
-    "/loot_tables/",
-    "/advancements/",
-    "/structures/",
-    "/worldgen/",
-    "/dimension/",
-    "/dimension_type/",
-    "\\recipes\\",
-    "\\tags\\",
-    "\\loot_tables\\",
-    "\\advancements\\",
-    "\\structures\\",
-    "\\worldgen\\",
-    "\\dimension\\",
-    "\\dimension_type\\",
-];
-
 /// The folders of a modpack a scan looks in.
-pub const FOLDERS: [&str; 12] = [
+pub const FOLDERS: [&str; 15] = [
     "mods",
     "config",
     "configureddefaults",
     "kubejs",
+    "kubegroovy",
+    "scripts",
     "patchouli_books",
     "resourcepacks",
     "datapacks",
     "openloader",
     "paxi",
+    "global_packs",
     "resources",
     "assets",
     "data",
@@ -223,6 +201,8 @@ pub struct TranslationFile {
     pub hash: u64,
     /// Data-only text slots; an empty map means the file had no eligible text.
     pub entries: Option<Entries>,
+    /// Why the file can't be read. With `entries` it is only the game that
+    /// can't.
     pub parse_error: Option<String>,
     pub manual_review: Vec<String>,
 }
@@ -277,20 +257,56 @@ pub struct ScanResult {
     pub total_source_files: usize,
     pub total_target_files: usize,
     pub total_paired: usize,
-    /// Mod jars whose classes hold display text no language file reaches,
-    /// in scan order. Empty unless the scanner looked at classes.
-    pub hardcoded: Vec<HardcodedMod>,
+    /// Mods with text in their code, in scan order. What players see of it is
+    /// among the rows of `translation_files` too.
+    pub code: Vec<CodeMod>,
     /// Pictures the game shows that may have words in them. Empty unless the
     /// scanner looked for them.
     pub textures: Vec<Texture>,
     /// What was scanned, when it is a map and not a modpack.
     pub map: Option<MapInfo>,
-    /// What a map knows of where its rows show; empty for a modpack.
+    /// What a map, or the code of a mod, knows of where its rows show.
     pub scenes: Vec<Scene>,
+    /// Namespaces with a file in the target language that the game can't read.
+    /// It passes over all that come after it in that name, up to our own pack.
+    pub passed_over: BTreeSet<String>,
     language_resolution: HashMap<usize, overrides::Resolution>,
+    /// The pages behind [`ScanResult::translated_pages`], by their places among
+    /// the files.
+    translated_pages: Vec<(usize, usize)>,
+    /// The resource packs that are there and not on.
+    packs_off: HashSet<String>,
 }
 
 impl ScanResult {
+    /// Whether the file at `path` is in a resource pack that is not on, so
+    /// that nobody reads what it says.
+    pub fn is_off(&self, path: &str) -> bool {
+        overrides::resource_pack(path).is_some_and(|pack| self.packs_off.contains(pack))
+    }
+
+    /// The files that could not be read, each with why and with the name of its
+    /// mod: their texts stay in the source language.
+    pub fn unread(&self) -> impl Iterator<Item = (&TranslationFile, &str, Option<&str>)> {
+        let unread = self.translation_files.iter();
+        let unread = unread.filter(|file| file.entries.is_none());
+        unread.filter_map(|file| {
+            let error = file.parse_error.as_deref()?;
+            let jar = file.input_path.split_once(archive::MEMBER_SEPARATOR);
+            let of = jar.and_then(|(jar, _)| self.mods.iter().find(|of| of.path == jar));
+            Some((file, error, of.and_then(|of| of.name.as_deref())))
+        })
+    }
+
+    /// The pages of guides that somebody has translated as a whole, each with
+    /// the one the game shows in its place. They are in no pair, because they
+    /// stay as he wrote them.
+    pub fn translated_pages(&self) -> impl Iterator<Item = (&TranslationFile, &TranslationFile)> {
+        let file = |at: usize| &self.translation_files[at];
+        let pages = self.translated_pages.iter();
+        pages.map(move |&(page, theirs)| (file(page), file(theirs)))
+    }
+
     /// Paired first, then source-only.
     pub fn all_translation_pairs(&self) -> impl Iterator<Item = &LanguageFilePair> {
         self.paired_files.iter().chain(&self.source_only_files)
@@ -342,17 +358,29 @@ impl ScanResult {
     pub fn target_paths<'a>(
         &'a self,
         pair: &'a LanguageFilePair,
-    ) -> Box<dyn Iterator<Item = Option<&'a str>> + 'a> {
+    ) -> impl Iterator<Item = Option<&'a str>> + 'a {
+        self.target_lines(pair).map(|line| line.path)
+    }
+
+    /// Where the target line of each source line is from that the pair owns,
+    /// in [`ScanResult::lane_entries`]' order.
+    pub fn target_lines<'a>(
+        &'a self,
+        pair: &'a LanguageFilePair,
+    ) -> Box<dyn Iterator<Item = TargetLine<'a>> + 'a> {
         let path = |index: usize| self.translation_files[index].input_path.as_str();
         let Some(entries) = self.source_file(pair).entries.as_ref() else {
             return Box::new(std::iter::empty());
         };
         let paired = self.paired_target(pair);
-        let beside = move |key: &String| {
-            paired
-                .is_some_and(|rows| rows.contains_key(key))
-                .then(|| pair.target_index.map(path))
-                .flatten()
+        let beside = move |key: &'a String| {
+            let own = paired.and_then(|rows| rows.get(key)).map(String::as_str);
+            let own = own.zip(pair.target_index.map(path));
+            TargetLine {
+                key,
+                path: own.map(|(_, path)| path),
+                beside: own,
+            }
         };
         let Some(resolution) = self.language_resolution.get(&pair.source_index) else {
             return Box::new(entries.keys().map(beside));
@@ -362,11 +390,29 @@ impl ScanResult {
             owned_rows(entries, resolution)
                 .enumerate()
                 .filter_map(move |(i, row)| {
-                    let (key, _) = row?;
+                    let line = beside(row?.0);
                     let over = overlay.next_if(|(source, _)| *source == i);
-                    Some(over.map_or_else(|| beside(key), |(_, at)| Some(path(at.file))))
+                    Some(match over {
+                        Some((_, at)) => TargetLine {
+                            path: Some(path(at.file)),
+                            ..line
+                        },
+                        None => line,
+                    })
                 }),
         )
+    }
+
+    /// The files in the target language that lines of the pair may come from
+    /// though the game can't read them. Nobody sees those lines before our pack
+    /// brings them along, or a mod reads the files line by line.
+    pub fn unreadable_targets(&self, pair: &LanguageFilePair) -> Vec<&str> {
+        if !self.passed_over.contains(&pair.namespace) {
+            return Vec::new();
+        }
+        let files = self.translation_files.iter();
+        let files = files.filter(|file| file.parse_error.is_some() && file.entries.is_some());
+        files.map(|file| file.input_path.as_str()).collect()
     }
 
     fn paired_target(&self, pair: &LanguageFilePair) -> Option<&Entries> {
@@ -449,6 +495,16 @@ impl ScanResult {
             })
     }
 
+    /// The texts in the code of mods that are too long for any screen, with
+    /// the mod and the key to choose each by ([`Scanner::with_long_texts`]).
+    /// They are no rows of their own accord.
+    pub fn long_texts(&self) -> impl Iterator<Item = (String, &CodeMod, &CodeText)> {
+        self.code.iter().flat_map(|found| {
+            let long = found.texts.iter().filter(|text| text.used == TextUse::Long);
+            long.map(move |text| (code_text::key(&found.id, &text.text), found, text))
+        })
+    }
+
     /// Display-only clues for runtime expressions, never model input.
     pub fn manual_review(&self) -> impl Iterator<Item = (&str, &str)> {
         self.translation_files.iter().flat_map(|file| {
@@ -457,6 +513,16 @@ impl ScanResult {
                 .map(move |note| (file.input_path.as_str(), note.as_str()))
         })
     }
+}
+
+/// Where the game reads a line in the target language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TargetLine<'a> {
+    pub key: &'a str,
+    /// The file it is from; none when no file has it.
+    pub path: Option<&'a str>,
+    /// What the file beside the source says, whichever one wins, and its path.
+    pub beside: Option<(&'a str, &'a str)>,
 }
 
 type TableRow<'a> = (&'a String, &'a String);
@@ -511,9 +577,10 @@ pub fn normalize_mod_id(text: &str) -> String {
         .collect()
 }
 
+/// Loaders forgive these files as much as the game does its own: many have a
+/// line break inside a string.
 fn parse_json(bytes: &[u8]) -> Option<serde_json::Value> {
-    let text = text::decode(bytes);
-    serde_json::from_str(&text).ok()
+    json::read(&text::decode(bytes)).ok()
 }
 
 /// The ids a jar declares in fabric.mod.json, quilt.mod.json,
@@ -582,8 +649,9 @@ fn declared_mods_with<R: Read + Seek>(
         }
     }
     observer.check()?;
-    if let Some(serde_json::Value::Array(mods)) = read("mcmod.info").and_then(|b| parse_json(&b)) {
-        for item in &mods {
+    if let Some(info) = read("mcmod.info").and_then(|b| parse_json(&b)) {
+        let mods = info.as_array().or_else(|| info["modList"].as_array());
+        for item in mods.into_iter().flatten() {
             observer.check()?;
             if let Some(id) = item["modid"].as_str() {
                 declare(id, item["name"].as_str());
@@ -617,17 +685,6 @@ fn stem(name: &str) -> &str {
     }
 }
 
-/// The id a jar's findings go by: its first declared id, else its first
-/// asset namespace, else its file name without the extension.
-fn primary_mod_id(record: &ArchiveRecord, jar_name: &str) -> String {
-    record
-        .mod_ids
-        .first()
-        .or(record.namespaces.first())
-        .cloned()
-        .unwrap_or_else(|| stem(jar_name).to_owned())
-}
-
 /// Loader and version tags trimmed off a jar name.
 static CLEAN_MOD_NAME_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)[-_](?:forge|fabric|quilt|neoforge|mc|v?\d).*")
@@ -645,13 +702,6 @@ pub fn clean_mod_name(jar_name: &str) -> String {
 pub fn mod_category(jar_name: &str) -> String {
     let head = stem(jar_name).split('-').next().unwrap_or("");
     format!("Mod: {}", text::title(&head.replace('_', " ")))
-}
-
-fn locale_at(bytes: &[u8], at: usize) -> bool {
-    bytes.get(at..at + 5).is_some_and(|chunk| match chunk {
-        [a, b, b'_', c, d] => [a, b, c, d].iter().all(|x| x.is_ascii_lowercase()),
-        _ => false,
-    })
 }
 
 /// What to look at in the loose file `rel`, one of the pack's own files or
@@ -706,6 +756,83 @@ fn pictures_in<R: Read + Seek>(
     Ok(found)
 }
 
+/// Where the pictures are that the game shows.
+struct Shown<'a> {
+    loose: Vec<String>,
+    /// Archives, and whose assets each has.
+    archives: Vec<(&'a str, Vec<String>)>,
+    enabled: &'a overrides::EnabledPacks,
+}
+
+impl Shown<'_> {
+    /// The pictures that are `named`, besides those in `found`. A player looks
+    /// at them whatever their folder is called and however their letters are
+    /// drawn, so only their size counts.
+    fn named(
+        &self,
+        root: &Path,
+        named: &Named,
+        found: &[Texture],
+        observer: &impl Observer,
+        overlay: Option<&archive::Overlay>,
+    ) -> Result<Vec<Texture>, ControlledScanError> {
+        let found: HashSet<&str> = found.iter().map(|picture| picture.path.as_str()).collect();
+        let loose = self.loose.iter().filter(|rel| {
+            let shown = overrides::shown(rel, self.enabled);
+            shown.is_some_and(|(_, asset)| named.assets.contains(asset))
+        });
+        let files = named.files.iter().filter(|rel| archive::is_safe_name(rel));
+        let files = loose.chain(files).map(String::as_str);
+        let files: BTreeSet<&str> = files.filter(|rel| !found.contains(rel)).collect();
+        let loose = files.into_par_iter().map(|rel| {
+            observer.check()?;
+            let png = archive::read_path_over(root, rel, overlay).unwrap_or_default();
+            let picture = textures::look(rel, &png, true);
+            Ok::<_, ControlledScanError>(Vec::from_iter(picture))
+        });
+
+        let mut assets: HashMap<&str, Vec<String>> = HashMap::new();
+        for asset in &named.assets {
+            let of = asset.split('/').next().unwrap_or_default();
+            assets
+                .entry(of)
+                .or_default()
+                .push(format!("assets/{asset}"));
+        }
+        let archived = self.archives.par_iter().map(|(rel, namespaces)| {
+            let of_it = namespaces.iter().filter_map(|of| assets.get(of.as_str()));
+            let mut names = of_it.flatten().peekable();
+            if names.peek().is_none() {
+                return Ok(Vec::new());
+            }
+            let path = archive::confined_path(root, &root.join(rel));
+            let Ok(mut zip) = path.and_then(|path| Archive::open(&path)) else {
+                return Ok(Vec::new());
+            };
+            let mut pngs = Vec::new();
+            for name in names {
+                observer.check()?;
+                let path = archive::member_path(rel, name);
+                if found.contains(path.as_str()) || zip.has(&format!("{name}.mcmeta")) {
+                    continue;
+                }
+                if let Ok(Some(png)) = zip.read_capped(name, textures::MAX_BYTES) {
+                    pngs.push((path, png));
+                }
+            }
+            // One mod may have all of a pack's, and large ones.
+            let pngs = pngs.into_par_iter();
+            Ok(pngs
+                .filter_map(|(path, png)| textures::look(&path, &png, true))
+                .collect())
+        });
+        let pictures: Result<Vec<Vec<Texture>>, _> = loose.chain(archived).collect();
+        let mut pictures = pictures?.concat();
+        pictures.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(pictures)
+    }
+}
+
 /// Queue the loose files a handler claims.
 fn push_loose(
     sources: &mut Vec<Source>,
@@ -716,45 +843,20 @@ fn push_loose(
 ) -> Result<(), ControlledScanError> {
     for rel in paths {
         observer.check()?;
-        if let Some(handler) = handlers::handler_for(&rel) {
-            if file_type == "resourcepacks" && handler == Handler::Datapack {
-                continue;
-            }
-            sources.push(Source::Loose {
-                rel,
-                handler,
-                file_type,
-                category,
-            });
-        }
+        let handler = match handlers::handler_for(&rel) {
+            Some(Handler::Datapack) if file_type == "resourcepacks" => continue,
+            Some(handler) => handler,
+            None if other::accepts(&rel) => Handler::Other,
+            None => continue,
+        };
+        sources.push(Source::Loose {
+            rel,
+            handler,
+            file_type,
+            category,
+        });
     }
     Ok(())
-}
-
-/// Byte ranges of locale-shaped chunks: `xx_yy` not preceded by a letter
-/// or digit and followed by `/`, `\`, `.` or the end.
-fn locale_chunks(text: &str) -> Vec<(usize, usize)> {
-    if let Some(range) = handlers::path_locale(text) {
-        return vec![(range.start, range.end)];
-    }
-    let bytes = text.as_bytes();
-    let mut found = Vec::new();
-    let mut at = 0;
-    while at + 5 <= bytes.len() {
-        let boundary =
-            at == 0 || !(bytes[at - 1].is_ascii_lowercase() || bytes[at - 1].is_ascii_digit());
-        let end = at + 5;
-        if boundary
-            && locale_at(bytes, at)
-            && matches!(bytes.get(end), None | Some(b'/' | b'\\' | b'.'))
-        {
-            found.push((at, end));
-            at = end;
-        } else {
-            at += 1;
-        }
-    }
-    found
 }
 
 /// Whether the lowercased path holds `locale` as a standalone chunk.
@@ -812,27 +914,37 @@ fn detected_locales(path_lower: &str) -> Vec<&str> {
     found
 }
 
-/// Whether a jar member is worth reading: a supported extension, inside a
-/// folder that can hold text, outside the data folders that never do.
-fn should_read_from_jar(entry: &str) -> bool {
-    if crate::structured::datapack::accepts(entry) || crate::structured::guide::accepts(entry) {
-        return true;
+/// Whether a file called like a language has the rows of keys that are on a
+/// keyboard of that language, `backspace` and all.
+fn is_keyboard(name: &str, read: &Entries) -> bool {
+    !name.contains("lang/") && read.keys().any(|key| key.contains("]["))
+}
+
+/// Leaves out what a mod has in a folder for each language and never opens, and
+/// marks the texts it reads out of the jar itself.
+fn keep_opened<R: Read + Seek>(zip: &mut Archive<R>, claimed: &mut Vec<MemberRecord>) {
+    let ways = language_folder::ways(zip, claimed.iter().map(|member| member.name.as_str()));
+    if ways.is_empty() {
+        return;
     }
-    let Some((stem, extension)) = handlers::file_name(entry).rsplit_once('.') else {
-        return false;
-    };
-    if stem.is_empty()
-        || !SUPPORTED_EXTENSIONS
-            .iter()
-            .any(|ext| extension.eq_ignore_ascii_case(&ext[1..]))
-    {
-        return false;
-    }
-    let lowered = entry.to_lowercase();
-    if EXCLUDED_JAR_DIRS.iter().any(|dir| lowered.contains(dir)) {
-        return false;
-    }
-    DIR_FILTER_WHITELIST.iter().any(|dir| lowered.contains(dir))
+    claimed.retain_mut(|member| {
+        let Some((namespace, folder)) = language_folder::unproven(&member.name) else {
+            return true;
+        };
+        let way = ways[&(namespace.to_owned(), folder.to_owned())];
+        if way == Some(Way::Jar) {
+            let entries = member.entries.take().into_iter().flatten();
+            let marked = entries.map(|(key, text)| (language_folder::from_jar(&key), text));
+            member.entries = Some(marked.collect());
+        }
+        way.is_some()
+    });
+}
+
+fn is_read_from_jar(file: &TranslationFile) -> bool {
+    let mut keys = file.entries.iter().flat_map(Entries::keys);
+    keys.next()
+        .is_some_and(|key| language_folder::is_from_jar(key))
 }
 
 /// Whether a resource-pack zip member counts, as a file in an unpacked
@@ -880,6 +992,13 @@ enum Source {
     Font { rel: String },
 }
 
+/// Everything a scan reads.
+struct Sources {
+    all: Vec<Source>,
+    /// The loose pictures in whatever the game shows, chosen or not.
+    pictures: Vec<String>,
+}
+
 /// What reading one source produced.
 #[derive(Default)]
 struct Outcome {
@@ -890,9 +1009,13 @@ struct Outcome {
     cache_key: Option<String>,
     cached: bool,
     members_read: usize,
-    hardcoded: Option<HardcodedMod>,
+    code: Vec<CodeMod>,
     textures: Vec<Texture>,
     glyphs: Vec<String>,
+    /// The pictures this file of the pack names.
+    named: Named,
+    /// Whose assets the archive has, if the game shows its pictures.
+    namespaces: Vec<String>,
 }
 
 pub(crate) fn entries_for(
@@ -900,6 +1023,10 @@ pub(crate) fn entries_for(
     name: &str,
     bytes: &[u8],
 ) -> (Option<Entries>, Option<String>, Vec<String>) {
+    let refusal = || handlers::refusal(handler, name, bytes).map(str::to_owned);
+    if bytes.trim_ascii().is_empty() {
+        return (Some(Entries::new()), refusal(), Vec::new());
+    }
     if handler == Handler::KubeJsDisplayName {
         return match crate::structured::scan_script(name, bytes) {
             Ok((entries, notes)) => (Some(entries), None, notes),
@@ -912,7 +1039,7 @@ pub(crate) fn entries_for(
         crate::structured::extract(handler, name, bytes)
     };
     match parsed {
-        Ok(entries) => (Some(entries), None, Vec::new()),
+        Ok(entries) => (Some(entries), refusal(), Vec::new()),
         Err(error) => (None, Some(error), Vec::new()),
     }
 }
@@ -922,9 +1049,11 @@ pub struct Scanner {
     source_locale: String,
     target_locale: String,
     mod_blacklist: BTreeSet<String>,
-    hardcoded: bool,
     map_pack: Option<PathBuf>,
+    map_job: Option<PathBuf>,
     pictures: bool,
+    long_texts: HashSet<String>,
+    by_age: bool,
 }
 
 impl Scanner {
@@ -937,9 +1066,11 @@ impl Scanner {
                 .filter(|entry| !entry.trim().is_empty())
                 .map(|entry| normalize_mod_id(entry))
                 .collect(),
-            hardcoded: false,
             map_pack: None,
+            map_job: None,
             pictures: false,
+            long_texts: HashSet::new(),
+            by_age: false,
         }
     }
 
@@ -950,11 +1081,10 @@ impl Scanner {
         self
     }
 
-    /// Also read mod jars' classes for display text no language file
-    /// reaches ([`ScanResult::hardcoded`]). The verdict is kept with each
-    /// archive's cache record, so an unchanged jar is read once.
-    pub fn with_hardcoded_text(mut self, on: bool) -> Self {
-        self.hardcoded = on;
+    /// Read a map as it was before the translation of the job in the folder
+    /// `job` went into it.
+    pub fn with_map_job(mut self, job: Option<&Path>) -> Self {
+        self.map_job = job.map(Path::to_owned);
         self
     }
 
@@ -963,6 +1093,21 @@ impl Scanner {
     /// cache record.
     pub fn with_pictures(mut self, on: bool) -> Self {
         self.pictures = on;
+        self
+    }
+
+    /// Also take these of the [`ScanResult::long_texts`], by their keys.
+    /// Without this none of them is a row of a job.
+    pub fn with_long_texts(mut self, keys: impl IntoIterator<Item = String>) -> Self {
+        self.long_texts.extend(keys);
+        self
+    }
+
+    /// Take an archive as long and as old as it was in the last scan for the
+    /// same one, without reading it again. Good enough to count with, not for
+    /// work somebody pays for.
+    pub fn by_age(mut self) -> Self {
+        self.by_age = true;
         self
     }
 
@@ -1053,7 +1198,7 @@ impl Scanner {
         observer.check()?;
         let started = Instant::now();
         // Only a map comes as a file, the zip it is shared as.
-        if modpack.is_file() || world::holds_save(modpack).map_err(ScanError)? {
+        if modpack.is_file() || world::is_map(modpack).map_err(ScanError)? {
             return self.scan_map(modpack, observer);
         }
         if !modpack.is_dir() {
@@ -1073,12 +1218,16 @@ impl Scanner {
             Some(dir) => ScanCache::open(dir, modpack)
                 .map_err(|error| ScanError(format!("opening the scan cache: {error}")))?,
             None => ScanCache::disabled(),
-        };
+        }
+        .by_age(self.by_age);
         timings.cache_load = mark.elapsed();
 
         let mark = Instant::now();
         let enabled_packs = overrides::enabled_packs(modpack, overlay, observer)?;
-        let sources = self.sources(modpack, &enabled_packs, observer)?;
+        let Sources {
+            all: sources,
+            pictures,
+        } = self.sources(modpack, &enabled_packs, overlay, observer)?;
         timings.walk = mark.elapsed();
 
         let mark = Instant::now();
@@ -1098,11 +1247,16 @@ impl Scanner {
 
         let mut keep = HashSet::new();
         let mut glyphs = HashSet::new();
+        let mut named = Named::default();
+        let mut archives = Vec::new();
         for (source, read) in sources.iter().zip(reads) {
             observer.check()?;
             match source {
                 Source::Loose { .. } => timings.loose_files += read.files.len(),
-                Source::Archive { .. } => timings.archives += 1,
+                Source::Archive { rel, .. } => {
+                    timings.archives += 1;
+                    archives.push((rel.as_str(), read.namespaces));
+                }
                 Source::Texture { .. } | Source::Font { .. } => {}
             }
             timings.archives_cached += usize::from(read.cached);
@@ -1110,16 +1264,107 @@ impl Scanner {
             result.translation_files.extend(read.files);
             result.mods.extend(read.jar);
             result.excluded_mods.extend(read.excluded);
-            result.hardcoded.extend(read.hardcoded);
+            result.code.extend(read.code);
             result.textures.extend(read.textures);
             glyphs.extend(read.glyphs);
+            named.add(read.named);
             keep.extend(read.cache_key);
         }
+        // Over the pages of its mods a pack can have its own, but no mod asks
+        // for one elsewhere, or for one that it reads out of its own jar.
+        let opened: HashSet<(String, String)> = result
+            .translation_files
+            .iter()
+            .filter(|file| file.file_type == "mod" && !is_read_from_jar(file))
+            .filter_map(|file| language_folder::unproven(&file.input_path))
+            .map(|(namespace, folder)| (namespace.to_owned(), folder.to_owned()))
+            .collect();
+        result.translation_files.retain(|file| {
+            file.file_type == "mod"
+                || language_folder::unproven(&file.input_path).is_none_or(|(namespace, folder)| {
+                    opened.contains(&(namespace.to_owned(), folder.to_owned()))
+                })
+        });
+        if self.pictures {
+            let shown = Shown {
+                loose: pictures,
+                archives,
+                enabled: &enabled_packs,
+            };
+            let more = shown.named(modpack, &named, &result.textures, observer, overlay)?;
+            result.textures.extend(more);
+        }
         result.textures = overrides::on_top(result.textures, &glyphs, &enabled_packs);
+        // Only who plays in another language sees the pictures for it.
+        result.textures.retain(|picture| {
+            let language = textures::language(&picture.path);
+            language.is_none_or(|language| language == self.source_locale)
+        });
+
+        let packs = result.translation_files.iter();
+        let packs = packs.filter_map(|file| overrides::resource_pack(&file.input_path));
+        let off = packs.filter(|pack| enabled_packs.is_off(pack));
+        result.packs_off = off.map(str::to_owned).collect();
+
+        // A resource pack that changes a few of the game's names often has all
+        // of its lines, and the game says those in the player's language.
+        for file in &mut result.translation_files {
+            if file.handler == Handler::Language
+                && let Some(lines) = &mut file.entries
+            {
+                let path = &file.input_path;
+                world::drop_games_lines(path, &self.source_locale, lines, &vanilla::lang_file);
+            }
+        }
+        code_rows::add(&mut result, &self.long_texts);
+        let excluded = result.excluded_mods.iter().map(|of| of.jar_name.as_str());
+        let excluded: Vec<&str> = excluded.collect();
+        let settings = excluded.iter().copied().chain([&*self.source_locale]);
+        let key = ScanCache::key_of_all(&keep, settings);
+        let others = other_files::find(
+            modpack,
+            &sources,
+            &result.code,
+            &excluded,
+            overlay,
+            &other_files::Kept {
+                cache: &cache,
+                key: &key,
+                is_right: timings.archives_cached == timings.archives,
+            },
+            observer,
+        )?;
+        result.translation_files.extend(others);
+        keep.insert(key);
 
         let mark = Instant::now();
         observer.begin(ScanPhase::Pair, Some(result.translation_files.len()));
         self.build_file_pairs(&mut result, &enabled_packs, observer)?;
+        // Nobody misses a broken file in another language. What one in the target
+        // language says nobody sees until our pack brings along its lines, as far
+        // as they are whole; the source of the others is still to translate.
+        for file in &mut result.translation_files {
+            if file.parse_error.is_some() && self.is_in_another_language(file) {
+                let path = file.input_path.as_str();
+                let is_on = !path.starts_with("resourcepacks/")
+                    || overrides::mounted(path, &enabled_packs).is_some();
+                let mut lines = Entries::new();
+                if let Some((_, namespace, locale, "json")) = overrides::asset_language(path)
+                    && is_on
+                    && locale.eq_ignore_ascii_case(&self.target_locale)
+                {
+                    result.passed_over.insert(namespace.to_owned());
+                    let text = archive::read_path_over(modpack, path, overlay);
+                    let text = text.map_err(|error| ScanError(format!("{path}: {error}")))?;
+                    lines = json::whole_lines(&text::decode(&text));
+                    lines.retain(|_, line| has_letter_of(&self.target_locale, line));
+                }
+                file.entries = (!lines.is_empty()).then_some(lines);
+                if file.entries.is_none() {
+                    file.parse_error = None;
+                }
+            }
+        }
         timings.pairing = mark.elapsed();
 
         let mark = Instant::now();
@@ -1161,11 +1406,14 @@ impl Scanner {
             total_source_files: 0,
             total_target_files: 0,
             total_paired: 0,
-            hardcoded: Vec::new(),
+            code: Vec::new(),
             textures: Vec::new(),
             map: None,
             scenes: Vec::new(),
+            passed_over: BTreeSet::new(),
             language_resolution: HashMap::new(),
+            translated_pages: Vec::new(),
+            packs_off: HashSet::new(),
         }
     }
 
@@ -1179,8 +1427,9 @@ impl Scanner {
         let source = MapSource {
             save: root,
             pack: self.map_pack.as_deref(),
+            job: self.map_job.as_deref(),
         };
-        let scan = world::scan(source, observer)?;
+        let scan = world::scan(source, &self.source_locale, observer)?;
         let mut timings = ScanTimings {
             read: started.elapsed(),
             loose_files: scan.documents,
@@ -1218,16 +1467,29 @@ impl Scanner {
             observer.check()?;
             let mut read = self.parse_member::<O>(Handler::Language, &path, &bytes);
             if let Some(lines) = &mut read.0 {
-                world::drop_games_lines(&path, &self.source_locale, lines, &vanilla::lang_file);
+                world::drop_idle_lines(&path, &self.source_locale, lines, &vanilla::lang_file);
             }
             result
                 .translation_files
                 .push(file(path, Handler::Language, xxh3_64(&bytes), read));
         }
-        result.scenes = scan.scenes;
+        let files = result.translation_files.iter();
+        let languages: HashMap<&str, &Entries> = files
+            .filter(|file| file.handler == Handler::Language)
+            .filter_map(|file| Some((file.input_path.as_str(), file.entries.as_ref()?)))
+            .collect();
+        let mut scenes = scan.scenes;
+        for scene in &mut scenes {
+            scene.retain(|row| {
+                let lines = languages.get(row.file.as_str());
+                lines.is_none_or(|lines| lines.contains_key(&row.key))
+            });
+        }
+        scenes.retain(|scene| !scene.rows.is_empty());
+        result.scenes = scenes;
         let mark = Instant::now();
         observer.begin(ScanPhase::Pair, Some(result.translation_files.len()));
-        self.build_file_pairs(&mut result, &overrides::EnabledPacks::new(), observer)?;
+        self.build_file_pairs(&mut result, &overrides::EnabledPacks::default(), observer)?;
         let mut info = scan.info;
         let chosen = info.pack.as_ref().is_some_and(|pack| pack.chosen);
         for pair in result.all_translation_pairs() {
@@ -1256,12 +1518,13 @@ impl Scanner {
         &self,
         root: &Path,
         enabled_packs: &overrides::EnabledPacks,
+        overlay: Option<&archive::Overlay>,
         observer: &impl Observer,
-    ) -> Result<Vec<Source>, ControlledScanError> {
+    ) -> Result<Sources, ControlledScanError> {
         let below = |rel: &str, pattern| walk::files_below_with(root, rel, pattern, observer);
         let immediate = |rel: &str, pattern| walk::files_in_with(root, rel, pattern, observer);
         let mut sources = Vec::new();
-        let mut pictures = Vec::new();
+        let (mut chosen, mut pictures) = (Vec::new(), Vec::new());
         let mut look = |files: &[String], own: bool| {
             if self.pictures {
                 let with_more: HashSet<&str> = files
@@ -1269,7 +1532,8 @@ impl Scanner {
                     .filter_map(|rel| rel.strip_suffix(".mcmeta"))
                     .collect();
                 let alone = files.iter().filter(|rel| !with_more.contains(rel.as_str()));
-                pictures.extend(alone.filter_map(|rel| shown(rel, own)));
+                chosen.extend(alone.clone().filter_map(|rel| shown(rel, own)));
+                pictures.extend(alone.filter(|rel| handlers::is_picture(rel)).cloned());
             }
         };
         let loader_pack = |rel: &str| overrides::always_mounted(rel);
@@ -1302,9 +1566,21 @@ impl Scanner {
                 });
             }
         }
-        let kubejs = below("kubejs", NamePattern::AnyDotted)?;
-        look(&kubejs, true);
-        push_loose(&mut sources, kubejs, "kubejs", "KubeJS", observer)?;
+        push_loose(
+            &mut sources,
+            below("scripts", NamePattern::AnyDotted)?,
+            "scripts",
+            "Scripts",
+            observer,
+        )?;
+        for (folder, category) in handlers::SCRIPT_FOLDERS
+            .into_iter()
+            .zip(["KubeJS", "KubeGroovy"])
+        {
+            let files = below(folder, NamePattern::AnyDotted)?;
+            look(&files, true);
+            push_loose(&mut sources, files, folder, category, observer)?;
+        }
         let books = below("patchouli_books", NamePattern::AnyDotted)?;
         push_loose(
             &mut sources,
@@ -1343,13 +1619,35 @@ impl Scanner {
                 observer,
             )?;
         }
+        let named = global_packs::roots(root, overlay);
+        for (rel_root, file_type) in &named {
+            // The others are walked as a whole.
+            let is_walked = rel_root
+                .split_once('/')
+                .is_some_and(|(top, _)| FOLDERS.contains(&top) && top != "global_packs");
+            if !is_walked {
+                let files = below(rel_root, NamePattern::AnyDotted)?;
+                push_loose(
+                    &mut sources,
+                    files,
+                    file_type,
+                    "Resource/Data Packs",
+                    observer,
+                )?;
+            }
+        }
         // Unpacked config-mounted files were already visited by the config walk.
-        for (rel_root, file_type) in PACK_ROOTS.into_iter().chain([
-            ("config/openloader/resources", "resourcepacks"),
-            ("config/paxi/resourcepacks", "resourcepacks"),
-            ("config/openloader/data", "datapacks"),
-            ("config/paxi/datapacks", "datapacks"),
-        ]) {
+        let named = named.iter().map(|(folder, kind)| (folder.as_str(), *kind));
+        for (rel_root, file_type) in PACK_ROOTS
+            .into_iter()
+            .chain([
+                ("config/openloader/resources", "resourcepacks"),
+                ("config/paxi/resourcepacks", "resourcepacks"),
+                ("config/openloader/data", "datapacks"),
+                ("config/paxi/datapacks", "datapacks"),
+            ])
+            .chain(named)
+        {
             for rel in immediate(rel_root, NamePattern::EndsWith(".zip"))? {
                 observer.check()?;
                 let pack = file_type == "resourcepacks";
@@ -1366,7 +1664,7 @@ impl Scanner {
         }
         // A wrapper can store its options and selected packs under the
         // launcher directory. Do not walk its unselected folders.
-        for (pack, &folder) in enabled_packs {
+        for (pack, &folder) in enabled_packs.iter() {
             observer.check()?;
             let already_scanned = pack
                 .rsplit_once('/')
@@ -1406,8 +1704,11 @@ impl Scanner {
                 shown: true,
             });
         }
-        sources.extend(pictures);
-        Ok(sources)
+        sources.extend(chosen);
+        Ok(Sources {
+            all: sources,
+            pictures,
+        })
     }
 
     fn read_source<O: Observer>(
@@ -1419,6 +1720,11 @@ impl Scanner {
         overlay: Option<&archive::Overlay>,
     ) -> Result<Outcome, ControlledScanError> {
         match source {
+            // Whether there is something in it only the code of all mods tells.
+            Source::Loose {
+                handler: Handler::Other,
+                ..
+            } => Ok(Outcome::default()),
             Source::Loose {
                 rel,
                 handler,
@@ -1435,7 +1741,12 @@ impl Scanner {
                 observer.check()?;
                 let (entries, parse_error, manual_review) =
                     self.parse_member::<O>(*handler, rel, &bytes);
+                let named = match self.pictures {
+                    true => Named::by(&bytes),
+                    false => Named::default(),
+                };
                 Ok(Outcome {
+                    named,
                     files: vec![TranslationFile {
                         input_path: rel.clone(),
                         file_type,
@@ -1504,16 +1815,13 @@ impl Scanner {
     }
 
     /// The blacklisted id a jar answers to: its declared ids, or its asset
-    /// namespaces when it declares none.
+    /// namespaces when it declares none. The mod that shows the translations
+    /// is always left out: it brings its own words along in every language.
     fn blacklisted_id(&self, record: &ArchiveRecord) -> Option<String> {
-        if self.mod_blacklist.is_empty() {
-            return None;
-        }
-        record
-            .ids()
-            .iter()
-            .find(|candidate| self.mod_blacklist.contains(&normalize_mod_id(candidate)))
-            .cloned()
+        let is_left_out = |id: &&String| {
+            id.as_str() == mangchi::ID || self.mod_blacklist.contains(&normalize_mod_id(id))
+        };
+        record.ids().iter().find(is_left_out).cloned()
     }
 
     fn read_archive<O: Observer>(
@@ -1538,10 +1846,25 @@ impl Scanner {
             ArchiveKind::ResourcePack | ArchiveKind::DataPack => None,
         };
 
+        let is_whole =
+            |record: &ArchiveRecord| record.members.is_some() || blacklisted(record).is_some();
+        let wants_classes =
+            |record: &ArchiveRecord| kind == ArchiveKind::ModJar && blacklisted(record).is_none();
+        let lacks_code = |record: &ArchiveRecord| {
+            let code = record.code.as_ref();
+            wants_classes(record) && code.is_none_or(|code| code.locale != self.source_locale)
+        };
+        let lacks_pictures = |record: &ArchiveRecord| {
+            self.pictures && shown && record.textures.is_none() && blacklisted(record).is_none()
+        };
+        let by_age = cache.get_by_age(rel, stamp, observer)?;
+        let by_age = by_age
+            .filter(|record| is_whole(record) && !lacks_code(record) && !lacks_pictures(record));
+
         // Launchers can replace an archive while preserving its size and
         // timestamp. Validate all bytes before approving paid work. On a
         // miss parse the same open file, not a subsequently replaced path.
-        let checked = if O::PAIR_ONLY && cache.enabled() {
+        let checked = if by_age.is_none() && O::PAIR_ONLY && cache.enabled() {
             let Ok(mut file) = std::fs::File::open(&path) else {
                 return Ok(read);
             };
@@ -1566,34 +1889,25 @@ impl Scanner {
             None
         };
         let fingerprint = checked.as_ref().map(|(digest, _)| *digest);
-        let cached = cache
-            .get_with(rel, stamp, fingerprint, observer)?
-            .filter(|record| record.members.is_some() || blacklisted(record).is_some());
-        let wants_classes = |record: &ArchiveRecord| {
-            self.hardcoded && kind == ArchiveKind::ModJar && blacklisted(record).is_none()
-        };
-        let lacks_verdict = |record: &ArchiveRecord| {
-            let verdict = record.hardcoded.as_ref();
-            wants_classes(record)
-                && verdict.is_none_or(|verdict| verdict.locale != self.source_locale)
-        };
-        let lacks_pictures = |record: &ArchiveRecord| {
-            self.pictures && shown && record.textures.is_none() && blacklisted(record).is_none()
+        let cached = match by_age {
+            Some(record) => Some(record),
+            None => cache
+                .get_with(rel, stamp, fingerprint, observer)?
+                .filter(is_whole),
         };
         let mut record = match cached {
             // A record from a scan that did not read classes, or read them
-            // for another source language, gains a verdict now; one from a
-            // scan that did not look at pictures gains those.
-            Some(mut record) if lacks_verdict(&record) || lacks_pictures(&record) => {
+            // for another source language, gains what is in them now; one from
+            // a scan that did not look at pictures gains those.
+            Some(mut record) if lacks_code(&record) || lacks_pictures(&record) => {
                 read.cached = true;
                 let opened = match checked {
                     Some((_, file)) => Archive::new(std::io::BufReader::new(file)),
                     None => Archive::open(&path),
                 };
                 if let Ok(mut zip) = opened {
-                    if lacks_verdict(&record) {
-                        record.hardcoded =
-                            Some(self.hardcoded_verdict(&mut zip, &record, &jar_name, observer)?);
+                    if lacks_code(&record) {
+                        record.code = Some(self.read_code(&mut zip, observer)?);
                     }
                     if lacks_pictures(&record) {
                         record.textures = Some(pictures_in(&mut zip, observer)?);
@@ -1622,7 +1936,7 @@ impl Scanner {
                     mod_name: None,
                     namespaces: Vec::new(),
                     members: None,
-                    hardcoded: None,
+                    code: None,
                     textures: None,
                 };
                 if kind == ArchiveKind::ModJar {
@@ -1632,20 +1946,18 @@ impl Scanner {
                         names.extend(name);
                     }
                     record.mod_name = names.into_iter().next();
-                    if !O::PAIR_ONLY || record.mod_ids.is_empty() {
-                        let mut namespaces = BTreeSet::new();
-                        for index in 0..zip.member_count() {
-                            observer.check()?;
-                            if let Some(name) = zip.member_name(index)
-                                && let Some(ns) = asset_namespace(&name)
-                                && !namespaces.contains(ns)
-                            {
-                                namespaces.insert(ns.to_owned());
-                            }
-                        }
-                        record.namespaces = namespaces.into_iter().collect();
+                }
+                let mut namespaces = BTreeSet::new();
+                for index in 0..zip.member_count() {
+                    observer.check()?;
+                    if let Some(name) = zip.member_name(index)
+                        && let Some(ns) = asset_namespace(&name)
+                        && !namespaces.contains(ns)
+                    {
+                        namespaces.insert(ns.to_owned());
                     }
                 }
+                record.namespaces = namespaces.into_iter().collect();
                 if blacklisted(&record).is_none() {
                     let mut claimed = Vec::new();
                     for index in 0..zip.member_count() {
@@ -1661,7 +1973,7 @@ impl Scanner {
                             ArchiveKind::ResourcePack => should_read_from_pack(&name),
                             ArchiveKind::DataPack => {
                                 should_read_from_pack(&name)
-                                    && crate::structured::datapack::accepts(&name)
+                                    && name.split('/').any(|folder| folder == "data")
                             }
                         };
                         if !wanted {
@@ -1671,7 +1983,12 @@ impl Scanner {
                         let Some(handler) = handlers::handler_for(&full) else {
                             continue;
                         };
-                        if kind == ArchiveKind::ResourcePack && handler == Handler::Datapack {
+                        let is_of_another_kind = match kind {
+                            ArchiveKind::ModJar => overrides::is_of_pack_in_assets(&name),
+                            ArchiveKind::ResourcePack => handler == Handler::Datapack,
+                            ArchiveKind::DataPack => handler == Handler::Language,
+                        };
+                        if is_of_another_kind {
                             continue;
                         }
                         let name = name.into_owned();
@@ -1682,6 +1999,13 @@ impl Scanner {
                         read.members_read += 1;
                         let (entries, parse_error, manual_review) =
                             self.parse_member::<O>(handler, &name, &bytes);
+                        if handler == Handler::Language
+                            && entries
+                                .as_ref()
+                                .is_some_and(|read| is_keyboard(&name, read))
+                        {
+                            continue;
+                        }
                         claimed.push(MemberRecord {
                             name,
                             hash: xxh3_64(&bytes),
@@ -1690,10 +2014,15 @@ impl Scanner {
                             manual_review,
                         });
                     }
+                    if kind == ArchiveKind::ModJar {
+                        keep_opened(&mut zip, &mut claimed);
+                        let nested = self.nested_languages(&mut zip, observer)?;
+                        read.members_read += nested.len();
+                        claimed.extend(nested);
+                    }
                     record.members = Some(claimed);
                     if wants_classes(&record) {
-                        record.hardcoded =
-                            Some(self.hardcoded_verdict(&mut zip, &record, &jar_name, observer)?);
+                        record.code = Some(self.read_code(&mut zip, observer)?);
                     }
                     if lacks_pictures(&record) {
                         record.textures = Some(pictures_in(&mut zip, observer)?);
@@ -1720,20 +2049,19 @@ impl Scanner {
                     ..texture
                 })
                 .collect();
+            read.namespaces = record.namespaces.clone();
         }
-        if let Some(verdict) = record.hardcoded.take().filter(|verdict| {
-            self.hardcoded
-                && kind == ArchiveKind::ModJar
-                && verdict.count > 0
-                && verdict.locale == self.source_locale
-        }) {
-            read.hardcoded = Some(HardcodedMod {
-                mod_id: primary_mod_id(&record, &jar_name),
-                jar: rel.to_owned(),
-                version: verdict.version,
-                strings: verdict.strings,
-                count: verdict.count,
-            });
+        if kind == ArchiveKind::ModJar
+            && let Some(code) = record.code.take()
+            && code.locale == self.source_locale
+        {
+            read.code = code.mods;
+            for found in &mut read.code {
+                found.jar = match found.jar.as_str() {
+                    "" => rel.to_owned(),
+                    inside => archive::member_path(rel, inside),
+                };
+            }
         }
         let has_files = record.members.as_ref().is_some_and(|m| !m.is_empty());
         if kind == ArchiveKind::ModJar && (has_files || !read.textures.is_empty()) {
@@ -1754,12 +2082,16 @@ impl Scanner {
             let Some(handler) = handlers::handler_for(&input_path) else {
                 continue;
             };
+            let nested = archive::split_member(&member.name).map(|(jar, _)| jar);
+            let nested = nested.map(|jar| handlers::file_name(jar).to_owned());
             read.files.push(TranslationFile {
                 input_path,
                 file_type,
                 lang_type: LangType::Source,
-                jar_name: jar.clone(),
-                category: category.clone(),
+                category: nested
+                    .as_deref()
+                    .map_or_else(|| category.clone(), mod_category),
+                jar_name: nested.or_else(|| jar.clone()),
                 handler,
                 hash: member.hash,
                 entries: member.entries,
@@ -1770,28 +2102,60 @@ impl Scanner {
         Ok(read)
     }
 
-    /// What `zip`'s classes hold; the version is read only for a jar that
-    /// hardcodes something, since reports are made per mod version.
-    fn hardcoded_verdict<R: Read + Seek, O: Observer>(
+    /// The language files of the mods in the jar's own jars, by where they are
+    /// in it.
+    fn nested_languages<R: Read + Seek, O: Observer>(
         &self,
         zip: &mut Archive<R>,
-        record: &ArchiveRecord,
-        jar_name: &str,
         observer: &O,
-    ) -> Result<HardcodedVerdict, ControlledScanError> {
+    ) -> Result<Vec<MemberRecord>, ControlledScanError> {
+        let mut found = Vec::new();
+        let names = code_text::member_names(zip);
         let interrupted = || observer.check().is_err();
-        let (strings, count) = jar::find_hardcoded(zip, &self.source_locale, &interrupted)
+        code_text::each_nested(zip, &names, "", &interrupted, |nested, inside| {
+            for (index, name) in code_text::member_names(nested) {
+                let server = || overrides::server_language(&name).map(|(_, locale, _)| locale);
+                let locale = match overrides::asset_language(&name) {
+                    Some((mount, _, locale, _)) => mount.is_empty().then_some(locale),
+                    None => server(),
+                };
+                let Some(locale) = locale else { continue };
+                if ![&self.source_locale, &self.target_locale]
+                    .iter()
+                    .any(|wanted| locale.eq_ignore_ascii_case(wanted))
+                {
+                    continue;
+                }
+                let Ok(bytes) = nested.read_index(index) else {
+                    continue;
+                };
+                let (entries, parse_error, manual_review) =
+                    self.parse_member::<O>(Handler::Language, &name, &bytes);
+                found.push(MemberRecord {
+                    name: archive::member_path(&inside, &name),
+                    hash: xxh3_64(&bytes),
+                    entries,
+                    parse_error,
+                    manual_review,
+                });
+            }
+            Some(())
+        })
+        .ok_or(ControlledScanError::Interrupted)?;
+        Ok(found)
+    }
+
+    fn read_code<R: Read + Seek, O: Observer>(
+        &self,
+        zip: &mut Archive<R>,
+        observer: &O,
+    ) -> Result<CodeRecord, ControlledScanError> {
+        let interrupted = || observer.check().is_err();
+        let mods = code_text::find(zip, &self.source_locale, &interrupted)
             .ok_or(ControlledScanError::Interrupted)?;
-        let version = if count > 0 {
-            jar::hardcoded::declared_version(zip, &primary_mod_id(record, jar_name))
-        } else {
-            None
-        };
-        Ok(HardcodedVerdict {
-            strings,
-            count,
-            version,
+        Ok(CodeRecord {
             locale: self.source_locale.clone(),
+            mods,
         })
     }
 
@@ -1832,6 +2196,22 @@ impl Scanner {
         Ok(ignored)
     }
 
+    fn is_in_another_language(&self, file: &TranslationFile) -> bool {
+        let locale = match file.handler {
+            Handler::Datapack | Handler::Menu | Handler::World => None,
+            Handler::Guide => {
+                crate::structured::guide::locale_slot(&file.input_path).map(|(_, locale)| locale)
+            }
+            _ => {
+                let path = file.input_path.replace('\\', "/").to_lowercase();
+                detected_locales(&path)
+                    .last()
+                    .map(|&locale| locale.to_owned())
+            }
+        };
+        locale.is_some_and(|locale| locale != self.source_locale)
+    }
+
     /// Mark each file source or target and pair them by base path. Files
     /// in a third locale are neither.
     fn build_file_pairs(
@@ -1860,22 +2240,28 @@ impl Scanner {
         // A page the guide already has in the target language stays as its
         // translator wrote it, so the source page is not work. A pack that is
         // not selected shows no page in the game.
-        let translated_pages: HashSet<String> = result
-            .translation_files
-            .iter()
-            .filter(|file| {
-                file.handler == Handler::Guide
-                    && overrides::mounted(&file.input_path, enabled_packs).is_some()
-            })
-            .filter_map(|file| crate::structured::guide::locale_slot(&file.input_path))
-            .filter(|(_, locale)| *locale == self.target_locale)
-            .map(|(base, _)| base)
-            .collect();
+        let mut translated: HashMap<String, (usize, usize)> = HashMap::new();
+        for (index, file) in result.translation_files.iter().enumerate() {
+            if file.handler == Handler::Guide
+                && let Some((layer, _)) = overrides::mounted(&file.input_path, enabled_packs)
+                && let Some((base, locale)) =
+                    crate::structured::guide::locale_slot(&file.input_path)
+                && locale == self.target_locale
+            {
+                let top = translated.entry(base).or_insert((layer, index));
+                if top.0 <= layer {
+                    *top = (layer, index);
+                }
+            }
+        }
+        let mut pages_there: IndexMap<String, usize> = IndexMap::new();
         let mut source_files: IndexMap<String, usize> = IndexMap::new();
         let mut target_files: IndexMap<String, usize> = IndexMap::new();
         // Whole-file assets in the target language, by layer: a book page a
         // selected pack translates is the one the game opens.
         let mut translated_assets: HashMap<String, (usize, usize)> = HashMap::new();
+        // The layer of each guide page, of those in several.
+        let mut pages: HashMap<String, Option<usize>> = HashMap::new();
         let ignored = Self::choose_ftb_siblings(&result.translation_files, observer)?;
         for (index, file) in result.translation_files.iter_mut().enumerate() {
             observer.check()?;
@@ -1889,8 +2275,22 @@ impl Scanner {
                 {
                     if locale == self.target_locale {
                         file.lang_type = LangType::Target;
-                    } else if locale == self.source_locale && !translated_pages.contains(&base) {
-                        source_files.insert(base, index);
+                    } else if locale == self.source_locale
+                        // Pictures alone, or Markdown that is no page.
+                        && !file.entries.as_ref().is_some_and(Entries::is_empty)
+                    {
+                        let layer = overrides::mounted(&file.input_path, enabled_packs)
+                            .map(|(layer, _)| layer);
+                        let top = pages.entry(base.clone()).or_insert(layer);
+                        if *top <= layer {
+                            *top = layer;
+                            let files = if translated.contains_key(&base) {
+                                &mut pages_there
+                            } else {
+                                &mut source_files
+                            };
+                            files.insert(base, index);
+                        }
                     }
                 }
                 continue;
@@ -1973,6 +2373,10 @@ impl Scanner {
                 source_files.insert(base, index);
             }
         }
+        let there = pages_there.into_iter();
+        result.translated_pages = there
+            .map(|(base, page)| (page, translated[&base].1))
+            .collect();
         result.total_source_files = source_files.len();
         result.total_target_files = target_files.len();
 
@@ -2016,32 +2420,33 @@ impl Scanner {
     }
 }
 
+/// The namespace whose assets the file at `path` is among.
+pub(crate) fn namespace_of(path: &str, handler: Handler) -> Option<&str> {
+    let of_language = || overrides::asset_language(path).map(|(_, namespace, _, _)| namespace);
+    let of_language = (handler == Handler::Language).then(of_language).flatten();
+    of_language.or_else(|| below(path, "assets"))
+}
+
+/// The folder in the first `folder` of `path`.
+fn below<'p>(path: &'p str, folder: &str) -> Option<&'p str> {
+    path.split('/').skip_while(|&part| part != folder).nth(1)
+}
+
 /// `(namespace, mod_id)` from the path's `assets/` (or overlay
 /// `resources/`) segment, the jar name, or the file type.
 fn extract_namespace(file: &TranslationFile) -> (String, String) {
-    let namespace_in = |component: &str| {
-        file.input_path
-            .split('/')
-            .skip_while(|&part| part != component)
-            .nth(1)
-    };
     let mod_name = match (&file.jar_name, file.file_type) {
         (Some(jar), "mod") => Some(clean_mod_name(jar)).filter(|name| !name.is_empty()),
         _ => None,
     };
-    let language_namespace = if file.handler == Handler::Language {
-        overrides::asset_language(&file.input_path).map(|(_, namespace, _, _)| namespace)
-    } else {
-        None
-    };
-    if let Some(namespace) = language_namespace.or_else(|| namespace_in("assets")) {
+    if let Some(namespace) = namespace_of(&file.input_path, file.handler) {
         return (
             namespace.to_owned(),
             mod_name.unwrap_or_else(|| namespace.to_owned()),
         );
     }
     if file.file_type == "resources"
-        && let Some(namespace) = namespace_in("resources")
+        && let Some(namespace) = below(&file.input_path, "resources")
     {
         return (namespace.to_owned(), namespace.to_owned());
     }

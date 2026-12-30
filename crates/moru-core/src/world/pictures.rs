@@ -10,8 +10,6 @@ mod walls;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-#[cfg(feature = "native")]
-use std::path::Path;
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -19,7 +17,9 @@ use sha2::{Digest, Sha256};
 use xxhash_rust::xxh3::xxh3_128;
 
 use super::nbt::{BYTES, Tag};
-use super::save::{Save, Storage};
+#[cfg(feature = "native")]
+use super::save::disk::MapSource;
+use super::save::{Save, Storage, unread};
 use super::scan::{self, Met};
 use crate::parallel::*;
 use crate::structured::datapack::structure;
@@ -88,14 +88,16 @@ pub struct MapTile {
     pub colors: Vec<u8>,
 }
 
-/// The pictures a player comes by in the map at `path`, a world folder or a
+/// The pictures a player comes by in the map at `source`, a world folder or a
 /// zip, by the numbers of their map items: those in frames, and those that
 /// lie somewhere or that a command or a data pack gives out. One without more
 /// than a colour on any of these has nothing to read and is left out, and so
 /// is a view of the world that hangs nowhere.
 #[cfg(feature = "native")]
-pub fn pictures(path: &Path) -> Result<Vec<(MapPicture, MapPixels)>, String> {
-    of(&Save::open(path)?)
+pub fn pictures<'m>(
+    source: impl Into<MapSource<'m>>,
+) -> Result<Vec<(MapPicture, MapPixels)>, String> {
+    of(&Save::of(source.into())?)
 }
 
 /// [`pictures`] of the map in a zip, wherever that is.
@@ -356,7 +358,7 @@ pub(super) fn read<T: Send>(
             |reader, (map, file)| {
                 let bytes = reader.read(*file);
                 let path = &save.files[*file].path;
-                let bytes = bytes.map_err(|error| format!("world-changed: {path}: {error}"))?;
+                let bytes = bytes.map_err(unread(path))?;
                 let seen = scan::unpack(&bytes).ok().and_then(|(_, nbt)| {
                     let (data, cells) = painted(&nbt)?;
                     Some((*map, look(*map, data, &nbt[cells])?))

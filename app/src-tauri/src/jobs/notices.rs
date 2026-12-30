@@ -4,6 +4,7 @@
 use super::after::{AfterView, Hold, StepView};
 use super::keeper::Need;
 use super::*;
+use crate::maps::goes_into_world;
 use crate::prompts::Lang;
 
 impl Workbench {
@@ -58,21 +59,21 @@ impl Workbench {
         let lang = Lang::of(&self.settings().ui_locale);
         let title = lang.pick([
             "창을 닫아도 번역은 계속돼요",
-            "Still translating",
+            "Translation continues with the window closed",
             "ウィンドウを閉じても翻訳は続きます",
             "关闭窗口后翻译仍在继续",
         ]);
         let place = if cfg!(target_os = "macos") {
             [
-                "메뉴 막대의 moru · 열기 · 끝내기",
-                "moru in the menu bar · Open · Quit",
+                "메뉴 막대에서 모루를 다시 열거나 끝낼 수 있어요",
+                "You can reopen or quit moru from the menu bar",
                 "メニューバーの moru · 開く · 終了",
                 "菜单栏中的 moru · 打开 · 退出",
             ]
         } else {
             [
-                "알림 영역의 moru · 열기 · 끝내기",
-                "moru in the notification area · Open · Quit",
+                "작업 표시줄 오른쪽 아래에서 모루를 다시 열거나 끝낼 수 있어요",
+                "You can reopen or quit moru from the system tray",
                 "通知領域の moru · 開く · 終了",
                 "通知区域中的 moru · 打开 · 退出",
             ]
@@ -83,13 +84,14 @@ impl Workbench {
     pub(super) fn notify_finished(&self, job: &JobDir, after: &AfterView) {
         let lang = Lang::of(&self.settings().ui_locale);
         let map = job.record.options.map;
+        let map = map.then(|| goes_into_world(&job.record.options));
         let title = lang.pick([
             "번역이 끝났어요",
-            "Translation finished",
+            "Translation complete",
             "翻訳が終わりました",
             "翻译完成",
         ]);
-        let facts = [placed(lang, &after.place, map), shared(lang, &after.share)];
+        let facts = [placed(lang, &after.place, map), shared(lang, after)];
         let body = facts.into_iter().flatten().collect::<Vec<_>>().join(" · ");
         self.notify(job, title, body);
     }
@@ -98,7 +100,7 @@ impl Workbench {
         let lang = Lang::of(&self.settings().ui_locale);
         let title = lang.pick([
             "번역이 멈췄어요",
-            "Translation stopped",
+            "Translation paused",
             "翻訳が止まりました",
             "翻译已停止",
         ]);
@@ -106,38 +108,56 @@ impl Workbench {
     }
 }
 
-/// What became of the game or the map's copy, when it was asked for.
-fn placed(lang: Lang, step: &StepView, map: bool) -> Option<&'static str> {
+/// What became of the game or of the map, when it was asked for: of a map
+/// `Some(true)` when it is changed itself.
+fn placed(lang: Lang, step: &StepView, map: Option<bool>) -> Option<&'static str> {
     let words = match (step.state, step.hold) {
         ("off", _) => return None,
-        ("done", _) if map => ["번역본 저장됨", "Copy saved", "翻訳版を保存", "已保存译本"],
+        ("done", _) if map == Some(true) => [
+            "맵에 넣었어요",
+            "We added the translation to your map",
+            "マップに適用済み",
+            "已放入地图",
+        ],
+        ("done", _) if map == Some(false) => [
+            "맵 번역을 저장했어요",
+            "We saved the map translation",
+            "翻訳版を保存",
+            "已保存译本",
+        ],
         ("done", _) => [
             "게임에 넣었어요",
-            "In the game",
+            "We added the translation to your game",
             "ゲームに適用済み",
             "已放入游戏",
         ],
         ("waiting", Some(Hold::Game)) => [
-            "게임을 끄면 넣어요",
-            "Goes in when the game closes",
+            "게임을 끄면 번역을 넣을게요",
+            "We’ll add the translation when you close the game",
             "ゲームを閉じると適用",
             "关闭游戏后放入",
         ],
+        ("waiting", Some(Hold::World)) => [
+            "월드를 닫으면 번역을 넣을게요",
+            "We’ll add the translation when you close the world",
+            "ワールドを閉じると適用",
+            "关闭世界后放入",
+        ],
         ("waiting", Some(Hold::GameUnsure)) => [
-            "게임을 껐는지 확인해 주세요",
-            "Is the game closed?",
+            "게임이 꺼져 있는지 확인해 주세요",
+            "Check if Minecraft is closed",
             "ゲームを閉じたか確認",
             "请确认已关闭游戏",
         ],
         ("waiting", Some(Hold::Folder)) => [
-            "게임 폴더를 찾지 못했어요",
-            "Game folder not found",
+            "모드팩 폴더를 찾지 못했어요",
+            "We couldn’t find the modpack folder",
             "ゲームフォルダーなし",
             "找不到游戏文件夹",
         ],
         _ => [
-            "게임에 넣지 못했어요",
-            "Not in the game",
+            "번역을 게임에 넣지 못했어요",
+            "We couldn’t add the translation to your game",
             "ゲームに適用できず",
             "未能放入游戏",
         ],
@@ -145,23 +165,40 @@ fn placed(lang: Lang, step: &StepView, map: bool) -> Option<&'static str> {
     Some(lang.pick(words))
 }
 
-fn shared(lang: Lang, step: &StepView) -> Option<&'static str> {
-    let words = match (step.state, step.hold) {
+fn shared(lang: Lang, after: &AfterView) -> Option<&'static str> {
+    let words = match (after.share.state, after.share.hold) {
+        // Whoever has them go up by themselves would think that it did.
+        ("off", _) if after.asks_first => [
+            "moru.gg에는 아직 올리지 않았어요",
+            "The translation isn’t on moru.gg yet",
+            "まだ共有していません",
+            "尚未分享",
+        ],
         ("off", _) => return None,
-        ("done", _) => ["공유했어요", "Shared", "共有済み", "已分享"],
+        ("done", _) => [
+            "moru.gg에 올렸어요",
+            "We uploaded the translation to moru.gg",
+            "共有済み",
+            "已分享",
+        ],
         ("waiting", Some(Hold::Name)) => [
-            "공유할 이름을 정해 주세요",
-            "Needs a name to share",
+            "moru.gg에 올릴 때 쓸 이름을 정해 주세요",
+            "Choose a name for your upload to moru.gg",
             "共有には名前が必要",
             "分享需要名称",
         ],
         ("waiting", _) => [
-            "연결되면 공유해요",
-            "Shares when back online",
+            "moru.gg에 다시 올려 볼게요",
+            "We’ll try uploading to moru.gg again",
             "接続後に共有",
             "联网后分享",
         ],
-        _ => ["공유하지 못했어요", "Not shared", "共有できず", "未能分享"],
+        _ => [
+            "moru.gg에 못 올렸어요",
+            "We couldn’t upload to moru.gg",
+            "共有できず",
+            "未能分享",
+        ],
     };
     Some(lang.pick(words))
 }
@@ -169,74 +206,74 @@ fn shared(lang: Lang, step: &StepView) -> Option<&'static str> {
 fn need(what: Need) -> [&'static str; 4] {
     match what {
         Need::Approval => [
-            "이어서 하려면 금액을 확인해 주세요",
-            "Check the price to go on",
+            "이어서 번역하려면 예상 비용을 확인해 주세요",
+            "Check the estimated cost to resume translation",
             "続けるには金額を確認",
             "继续前请确认费用",
         ],
         Need::Budget => [
-            "쓰기로 한 금액에 닿았어요",
-            "Spending limit reached",
+            "정한 금액을 다 썼어요",
+            "You’ve reached your spending limit",
             "上限額に到達",
             "已达花费上限",
         ],
         Need::Credit => [
-            "AI 계정의 크레딧이 떨어졌어요",
-            "The AI account is out of credit",
+            "AI에 충전한 돈을 다 썼어요",
+            "Your AI balance has run out",
             "AI アカウントの残高不足",
             "AI 账户余额不足",
         ],
         Need::SignIn => [
-            "AI에 다시 로그인해 주세요",
-            "Sign in to the AI again",
+            "AI 로그인이나 API 키를 확인해 주세요",
+            "Check your AI sign-in or API key",
             "AI に再ログインしてください",
             "请重新登录 AI",
         ],
         Need::Model => [
-            "AI 모델을 다시 골라 주세요",
-            "Choose another AI model",
+            "다른 AI를 고르면 이어서 번역해요",
+            "Choose another AI to resume translation",
             "AI モデルを選び直してください",
             "请重新选择 AI 模型",
         ],
         Need::Folder => [
             "모드팩 폴더를 찾지 못했어요",
-            "Pack folder not found",
+            "We couldn’t find the modpack folder",
             "Modpack フォルダーなし",
             "找不到整合包文件夹",
         ],
         Need::MapPack => [
-            "맵의 리소스팩을 찾지 못했어요",
-            "The map's resource pack was not found",
+            "맵에 쓸 리소스팩을 다시 골라 주세요",
+            "Choose the map’s resource pack again",
             "マップのリソースパックなし",
             "找不到地图的资源包",
         ],
         Need::Version => [
             "모드팩 버전이 바뀌었어요",
-            "The pack's version changed",
+            "The modpack version changed",
             "Modpack のバージョンが変わりました",
             "整合包版本已变",
         ],
         Need::Nothing => [
-            "번역할 문장이 없어요",
-            "Nothing to translate",
+            "더 번역할 줄이 없어요",
+            "There’s nothing left to translate",
             "翻訳する文がありません",
             "没有可翻译的内容",
         ],
         Need::Batch => [
-            "AI가 묶음 요청을 거절했어요",
-            "The AI refused the batch",
+            "AI가 이번엔 반값 번역을 거절했어요",
+            "The AI declined this half-price request",
             "AI がバッチを拒否",
             "AI 拒绝了批量请求",
         ],
         Need::Disk => [
-            "디스크에 저장하지 못했어요",
-            "Could not write to the disk",
+            "저장 공간이 모자라요",
+            "Your disk is full",
             "ディスクに保存できず",
             "无法写入磁盘",
         ],
         Need::Trouble => [
-            "여러 번 실패했어요",
-            "Failed several times",
+            "같은 오류가 계속 나요",
+            "The same error keeps coming up",
             "何度も失敗しました",
             "多次失败",
         ],

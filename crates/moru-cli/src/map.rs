@@ -1,5 +1,5 @@
-//! `moru map`: what a map shows and where, and translations of maps to share
-//! without them.
+//! `moru map`: what a map shows and where, what comes out of its translation,
+//! and translations to share without the map.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,12 +9,14 @@ use clap::Subcommand;
 use moru_core::cause::at;
 use moru_core::scanner::Scanner;
 use moru_core::world::look::Looks;
-use moru_core::world::{MapSource, patch, pictures};
+use moru_core::world::{self, IfChanged, MapSource, MapUndo, MapWay, Originals, patch, pictures};
 use moru_runtime::pictures::FontShelf;
+use moru_runtime::{MapPlaces, PackName, SavedMap};
 use moru_translate::job::JobDir;
 use serde_json::json;
 
 use crate::glossary::data_dir;
+use crate::translate::map_way;
 
 #[derive(Subcommand)]
 pub enum MapCommand {
@@ -26,10 +28,10 @@ pub enum MapCommand {
         /// Source locale (xx_yy).
         #[arg(long, default_value = "en_us")]
         source: String,
-        /// The resource pack the map is played with, a zip or a folder,
-        /// instead of the one it has itself.
+        /// The resource pack the map is played with, instead of the one it
+        /// has itself: a zip, a folder, or a `.mrpack` with one in it.
         #[arg(long)]
-        resource_pack: Option<PathBuf>,
+        pack: Option<PathBuf>,
         /// Machine-readable output.
         #[arg(long)]
         json: bool,
@@ -63,24 +65,43 @@ pub enum MapCommand {
         /// translation.
         #[arg(long, default_value = "ko_kr")]
         target: String,
-        /// The resource pack the map is played with, a zip or a folder,
-        /// instead of the one it has itself.
+        /// The resource pack the map is played with, instead of the one it
+        /// has itself: a zip, a folder, or a `.mrpack` with one in it.
         #[arg(long)]
-        resource_pack: Option<PathBuf>,
+        pack: Option<PathBuf>,
         /// Machine-readable output.
         #[arg(long)]
         json: bool,
     },
-    /// Write the translated lines that need no copy of the map as a resource
-    /// pack: those of its resource pack's language files.
-    Pack {
+    /// Write a finished job's map once more, as its review has it now, in the
+    /// way it was made or in another.
+    Save {
         /// ID reported by `translate`.
         job: String,
         #[arg(long)]
         data_dir: Option<PathBuf>,
-        /// The new zip, or a folder for it.
+        /// What comes out, as with `translate` (default: what came out of the
+        /// job). A way that needs more lines is one to `--resume` the job in.
+        #[arg(long, value_parser = map_way)]
+        output: Option<MapWay>,
+        /// A folder for it, or the new map, a zip when it ends in `.zip`, or
+        /// the new pack. Without it a world folder is changed where it is,
+        /// which `undo` takes back.
         #[arg(short, long)]
-        out: PathBuf,
+        out: Option<PathBuf>,
+    },
+    /// Take a job's translation out of the world folder it is in, and out of
+    /// its resource packs: every file is what it was, byte for byte.
+    Undo {
+        /// ID reported by `translate`.
+        job: String,
+        #[arg(long)]
+        data_dir: Option<PathBuf>,
+        /// What becomes of files that somebody changed since, mostly by
+        /// playing: `ask` only says which they are, `keep` takes nothing but
+        /// the translation out of them, and `lose` brings their originals back.
+        #[arg(long, value_parser = if_changed, default_value = "ask")]
+        changed: IfChanged,
     },
     /// Write a job's translation without the map, for others who have it.
     Patch {
@@ -97,10 +118,10 @@ pub enum MapCommand {
         /// A world folder, or the zip a map is shared as. It is only read.
         map: PathBuf,
         patch: PathBuf,
-        /// The resource pack the map is played with, a zip or a folder,
-        /// instead of the one it has itself.
+        /// The resource pack the map is played with, instead of the one it
+        /// has itself: a zip, a folder, or a `.mrpack` with one in it.
         #[arg(long)]
-        resource_pack: Option<PathBuf>,
+        pack: Option<PathBuf>,
         /// The copy, a zip when it ends in `.zip`, or a folder for it.
         #[arg(short, long)]
         out: PathBuf,
@@ -115,12 +136,13 @@ pub fn run(command: MapCommand) -> Result<ExitCode, String> {
         MapCommand::Scenes {
             map,
             source,
-            resource_pack,
+            pack,
             json,
         } => {
+            let pack = pack.as_deref().map(world::find_pack).transpose()?;
             let map = MapSource {
-                save: &map,
-                pack: resource_pack.as_deref(),
+                pack: pack.as_deref(),
+                ..(&map).into()
             };
             scenes(map, &source, json)
         }
@@ -132,28 +154,41 @@ pub fn run(command: MapCommand) -> Result<ExitCode, String> {
             text,
             source,
             target,
-            resource_pack,
+            pack,
             json,
         } => {
+            let pack = pack.as_deref().map(world::find_pack).transpose()?;
             let map = MapSource {
-                save: &map,
-                pack: resource_pack.as_deref(),
+                pack: pack.as_deref(),
+                ..(&map).into()
             };
             let mut looks = Looks::open(map, &source, &target)?;
             let row = (file.as_deref(), key.as_deref());
             crate::look::run(&mut looks, row, text.as_deref(), json)
         }
-        MapCommand::Pack {
+        MapCommand::Save {
             job,
             data_dir: data,
+            output,
             out,
+        } => {
+            let data = data_dir(data.as_deref())?;
+            let job = JobDir::open(&data.join("jobs"), &job).map_err(|error| error.to_string())?;
+            save(&job, &data, output, out.as_deref())
+        }
+        MapCommand::Undo {
+            job,
+            data_dir: data,
+            changed,
         } => {
             let jobs = data_dir(data.as_deref())?.join("jobs");
             let job = JobDir::open(&jobs, &job).map_err(|error| error.to_string())?;
-            let written = moru_runtime::export_map_pack(&job, &out)?;
-            crate::print_withheld(&written.withheld);
-            crate::print_json(&json!(written));
-            Ok(ExitCode::SUCCESS)
+            let undone = Originals::of(&job.dir).undo(changed)?;
+            crate::print_json(&json!(undone));
+            Ok(match undone {
+                MapUndo::Undone { .. } => ExitCode::SUCCESS,
+                MapUndo::Open | MapUndo::Changed { .. } => ExitCode::FAILURE,
+            })
         }
         MapCommand::Patch {
             job,
@@ -170,12 +205,13 @@ pub fn run(command: MapCommand) -> Result<ExitCode, String> {
         MapCommand::Apply {
             map,
             patch,
-            resource_pack,
+            pack,
             out,
         } => {
+            let pack = pack.as_deref().map(world::find_pack).transpose()?;
             let map = MapSource {
-                save: &map,
-                pack: resource_pack.as_deref(),
+                pack: pack.as_deref(),
+                ..(&map).into()
             };
             let applied = moru_runtime::apply_map_patch(map, &patch, &out)?;
             for row in &applied.refused {
@@ -190,6 +226,68 @@ pub fn run(command: MapCommand) -> Result<ExitCode, String> {
             Ok(ExitCode::SUCCESS)
         }
     }
+}
+
+fn if_changed(changed: &str) -> Result<IfChanged, String> {
+    match changed {
+        "ask" => Ok(IfChanged::Ask),
+        "keep" => Ok(IfChanged::Keep),
+        "lose" => Ok(IfChanged::Lose),
+        _ => Err("choose ask, keep or lose".to_owned()),
+    }
+}
+
+/// Write the job's map to `out` in the way it was made, or in another `way`
+/// that needs no more of its lines.
+pub(crate) fn save(
+    job: &JobDir,
+    data: &Path,
+    way: Option<MapWay>,
+    out: Option<&Path>,
+) -> Result<ExitCode, String> {
+    let own = job.record.options.map_way();
+    let way = way.unwrap_or(own);
+    let left = match way == own {
+        true => 0,
+        false => moru_runtime::map_lines_left(job, way)?,
+    };
+    if left > 0 {
+        return Err(format!(
+            "scope-needs-run: {left} lines have no translation yet: \
+             moru translate --resume {} --output {}",
+            job.record.id,
+            json!(way).as_str().unwrap_or_default(),
+        ));
+    }
+    let saved = save_as(job, FontShelf::of(data), way, out)?;
+    crate::print_withheld(&saved.withheld);
+    crate::print_json(&json!(saved));
+    Ok(ExitCode::SUCCESS)
+}
+
+/// Write what comes out of the job's map in this `way` into the folder `out`,
+/// or to that new path; without one where it is played, and for a map that is
+/// a zip into the job's own folder.
+pub(crate) fn save_as(
+    job: &JobDir,
+    fonts: FontShelf<'_>,
+    way: MapWay,
+    out: Option<&Path>,
+) -> Result<SavedMap, String> {
+    let name = PackName::folder(job);
+    let zip = Path::new(&job.record.modpack).is_file();
+    let places = match out {
+        Some(out) => MapPlaces::new(job, way, &name, out, zip),
+        None => match MapPlaces::in_place(job, way, &name)? {
+            Some(places) => places,
+            None => {
+                let out = job.dir.join("export");
+                fs::create_dir_all(&out).map_err(|error| at(out.display(), error).to_string())?;
+                MapPlaces::new(job, way, &name, &out, zip)
+            }
+        },
+    };
+    moru_runtime::save_map(job, fonts, &places, &|_| ())
 }
 
 fn write_pictures(map: &Path, out: &Path) -> Result<ExitCode, String> {

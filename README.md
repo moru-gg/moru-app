@@ -1,222 +1,197 @@
-<div align="center">
+<p align="center">
+  <img src="docs/images/icon.png" alt="모루 로고" width="128" />
+</p>
 
-<img src="docs/images/icon.png" width="128" alt="">
+<h1 align="center">모루 (moru)</h1>
 
-# moru
+<p align="center">
+  <strong>모드팩과 맵을 원하는 언어로</strong><br/>
+  <em>Minecraft modpacks and maps in your language</em>
+</p>
 
-Translate Minecraft modpacks and maps into any language.
+<p align="center">
+  <a href="https://github.com/moru-gg/moru-app/actions/workflows/ci.yml"><img src="https://github.com/moru-gg/moru-app/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/moru-gg/moru-app/releases/tag/v2.2.0"><img src="https://img.shields.io/github/v/release/moru-gg/moru-app?sort=semver&label=stable" alt="Stable" /></a>
+  <a href="https://github.com/moru-gg/moru-app/releases/tag/v3.0.0-beta.1"><img src="https://img.shields.io/github/v/release/moru-gg/moru-app?include_prereleases&sort=semver&label=beta&color=orange" alt="Beta" /></a>
+  <a href="https://github.com/moru-gg/moru-app/releases"><img src="https://img.shields.io/github/downloads/moru-gg/moru-app/total" alt="Downloads" /></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="License: MIT" /></a>
+  <a href="https://discord.gg/UBkvjNgvYX"><img src="https://img.shields.io/badge/Discord-5865F2?logo=discord&logoColor=white" alt="Discord" /></a>
+</p>
 
-[![Release](https://img.shields.io/github/v/release/kunho-park/moru-app?sort=semver)](https://github.com/kunho-park/moru-app/releases)
-[![Downloads](https://img.shields.io/github/downloads/kunho-park/moru-app/total)](https://github.com/kunho-park/moru-app/releases)
-[![License](https://img.shields.io/github/license/kunho-park/moru-app)](LICENSE)
-[![Discord](https://img.shields.io/badge/Discord-moru-5865F2?logo=discord&logoColor=white)](https://discord.gg/UBkvjNgvYX)
+<p align="center">
+  <strong>한국어</strong> | <a href="README_EN.md">English</a>
+</p>
 
-**[Download](https://moru.gg/ko/download-app)** · [moru.gg](https://moru.gg) · [Discord](https://discord.gg/UBkvjNgvYX) · [한국어](README.ko.md)
+---
 
-</div>
+모루는 마인크래프트 모드팩과 맵을 번역하는 데스크톱 앱입니다. 모드팩이나 맵에서 텍스트를 찾아 AI로 번역하고 게임에 적용합니다. [moru.gg](https://moru.gg)에 등록된 번역은 무료로 받아 적용합니다. 3.0 베타에는 모드팩을 받고 실행하는 런처가 추가되었습니다.
 
-<br>
+> **[다운로드](https://moru.gg/ko/download-app)** | **[moru.gg](https://moru.gg)** | **[망치 모드](https://github.com/moru-gg/mangchi)** | **[Discord](https://discord.gg/UBkvjNgvYX)**
 
-![A modpack being translated: how far it is, and lines as they are corrected](docs/images/work-en.webp)
+<p align="center">
+  <img src="docs/images/home-ko.webp" alt="내 모드팩 화면 (3.0 베타)" width="800" />
+</p>
 
-Pick a modpack, press *Start translation*, play it in your language. moru finds the text in the pack (mod language files,
-quest books, guide books, scripts, loot and structures), settles how its names are written, translates it, has a second model
-read all of it against the original, and puts the result into the game. It can also go up on [moru.gg](https://moru.gg), where
-anyone can download it. Java Edition maps go the same way and come out as a translated copy of the world.
+## 버전
 
-From any language into any other. The app itself speaks English, Korean, Japanese and Chinese.
+| | [2.2.0](https://github.com/moru-gg/moru-app/releases/tag/v2.2.0) | [3.0.0-beta.1](https://github.com/moru-gg/moru-app/releases/tag/v3.0.0-beta.1) |
+|---|---|---|
+| 상태 | 안정 버전 | 베타 |
+| 운영체제 | Windows, macOS | Windows |
+| 앱 언어 | 한국어, 영어, 일본어, 중국어 | 한국어, 영어 |
+| 모드팩, 맵, 이미지 번역 | 지원 | 지원 |
+| 하드코딩된 텍스트 번역 | - | 지원 ([망치 모드](https://github.com/moru-gg/mangchi) 필요) |
+| 모드팩 다운로드, 실행, 관리 | - | 지원 |
 
-## How it goes
+## Features
 
-1. **Pick.** The modpacks you have in CurseForge, Modrinth, Prism and MultiMC are there when the app opens. A folder, a modpack
-   ZIP or a map can be dropped anywhere on the window.
-2. **Check.** If moru.gg already has this version in your language, take that one: free, in seconds. If an older version of the
-   pack was translated, only its new and changed lines are left to do.
-3. **Start.** One screen says how many lines, how long and how much: a sum the job never goes beyond, a part of your plan's
-   limit, or nothing with a local model. *Balanced* has every line reviewed, *Quick* only the doubtful ones, and *Best quality*
-   gives all of it to the strongest model.
-4. **Close the window, if you like.** The job goes on behind the tray icon. When a limit is used up or the connection drops it
-   waits and carries on by itself, also after a restart.
-5. **Done.** The resource pack is in `resourcepacks/` and switched on, and the game's language is set. *Remove from game* puts
-   every file back the way it was.
+### Translation (번역)
+- 모드팩: 언어 파일, 퀘스트, 안내서, 메뉴, 스크립트, 데이터팩
+- 맵: 표지판, 책, 아이템, 몹 이름, 명령 블록, 함수, 데이터팩, 리소스팩
+- 이미지: 벽에 걸린 지도, 메뉴 버튼, 안내서 그림의 글자
+- 원문 언어, 번역 언어 선택: 한국어, 영어, 일본어, 중국어, 독일어, 스페인어, 프랑스어, 포르투갈어, 러시아어
+- 전체 목록: [지원 형식](docs/formats.md)
 
-| | |
+### Quality (번역 품질)
+- 모드팩의 세계관과 말투를 먼저 확인하고, 함께 표시되는 줄을 묶어서 번역
+- 아이템, 퀘스트, 안내서의 이름 통일. 사용자 용어집을 가장 먼저 적용
+- 다른 모델이 번역을 원문과 비교하여 수정. 검수 범위 선택 가능
+- `%s`, `§a`, `$(item)` 등의 코드 유지. 코드가 맞지 않는 줄은 원문으로 표시
+- 모드에 포함된 번역 유지. 모드팩이 업데이트되면 추가, 변경된 줄만 번역
+- 줄 단위 수정, 다시 번역, 용어 일괄 변경. 표지판, 책, 채팅은 게임에 표시되는 모습으로 확인
+
+<p align="center">
+  <img src="docs/images/review-ko.webp" alt="맵 번역 검수 화면 (3.0 베타)" width="800" />
+</p>
+
+### Launcher (런처, 3.0 베타)
+- Modrinth 모드팩 검색, 다운로드
+- CurseForge, Modrinth App, Prism Launcher, FTB App, ATLauncher, GDLauncher의 모드팩을 자동으로 찾아 원래 폴더에서 실행. MultiMC는 폴더를 한 번 지정
+- Microsoft 계정으로 로그인하여 바로 실행. 로그인하지 않으면 공식 런처로 실행
+- Forge, NeoForge, Fabric, Quilt, Java 자동 설치
+- 모드 추가, 업데이트, 끄기
+- 모루에서 받은 모드팩의 버전 변경, 되돌리기. 변경 전 월드 백업
+- 모드팩 만들기, 가져오기, 내보내기 (`.mrpack`, Prism Launcher와 MultiMC의 ZIP)
+
+## 설치
+
+| 운영체제 | 파일 |
 |---|---|
-| ![Lines, time and price before the start](docs/images/start-en.webp) | ![A finished modpack with a few of its lines](docs/images/done-en.webp) |
-| ![Modpacks from every launcher](docs/images/pick-en.webp) | ![One line in review, with the reason it was picked](docs/images/review-en.webp) |
+| Windows | `moru_2.2.0_x64-setup.exe` |
+| macOS (Apple Silicon) | `moru_2.2.0_aarch64.dmg` |
+| macOS (Intel) | `moru_2.2.0_x64.dmg` |
+| Windows (베타) | `moru_3.0.0-beta.1_x64-setup.exe` |
 
-## Install
+[다운로드 페이지](https://moru.gg/ko/download-app)나 [Releases](https://github.com/moru-gg/moru-app/releases)에서 받습니다. Linux는 소스에서 빌드합니다.
 
-- **Windows:** `moru_<version>_x64-setup.exe`. The installer isn't code-signed yet, so SmartScreen may stop it: choose
-  *More info → Run anyway*.
-- **macOS:** `moru_<version>_aarch64.dmg` for Apple Silicon, `moru_<version>_x64.dmg` for Intel. It isn't signed with an
-  Apple developer ID, so macOS blocks the first launch: open System Settings → Privacy & Security and choose *Open Anyway*.
-- **Linux:** build it from source (below).
+- 설치 파일에 코드 서명이 없습니다. Windows의 PC 보호 창에서는 "추가 정보" → "실행"을 선택합니다. macOS에서는 시스템 설정의 개인정보 보호 및 보안에서 "그래도 열기"를 선택합니다.
+- 업데이트는 자동으로 다운로드되고 앱을 다시 시작할 때 설치됩니다. 2.2.0은 베타를 알리지 않습니다.
+- 베타는 2.2.0이 설치된 위치에 설치되며 번역 작업, 설정, 로그인을 유지합니다. 2.2.0으로 되돌리는 방법은 [릴리스 노트](https://github.com/moru-gg/moru-app/releases/tag/v3.0.0-beta.1)에 있습니다.
 
-Get them from the [download page](https://moru.gg/ko/download-app) or [Releases](https://github.com/kunho-park/moru-app/releases).
-The app installs as *moru 2* and keeps itself current: signed updates are downloaded in the background and installed when you
-restart it, never in the middle of a translation.
+### 모루 1.x
 
-You need one AI. moru looks for what your computer already has and asks which to use:
+1.6.0이 마지막 버전입니다. 2.x는 별도의 앱으로 설치되며 1.x의 작업, 설정, API 키를 가져오지 않습니다. 1.x로 번역한 모드팩의 번역은 유지됩니다.
 
-- **a ChatGPT plan**, the free one included, through OpenAI's own sign-in
-- **an API key:** OpenAI, Anthropic, Google Gemini, DeepSeek, xAI, Mistral, Groq, OpenRouter, Qwen, Kimi, GLM, MiniMax and more
-- **a model on your computer:** Ollama, LM Studio, vLLM, llama.cpp or LiteLLM, or any OpenAI-compatible server
+번역 메모리는 2.2.0의 설정 → 도구 모음 → "이전 모루의 번역 가져오기"에서 `tm.sqlite3`를 선택하여 가져옵니다. 파일은 Windows의 `%LOCALAPPDATA%\moru\moru`, macOS의 `~/Library/Application Support/moru`에 있습니다.
 
-A moru.gg account isn't needed for any of it. Signing in with Discord puts your name on what you share.
+## 사용법
 
-### Coming from moru 1.x
+1. 모드팩이나 맵을 선택합니다. 다른 런처의 모드팩은 자동으로 표시되며, 폴더와 ZIP은 창에 끌어다 놓습니다.
+2. moru.gg에 같은 버전의 번역이 있으면 무료로 적용합니다.
+3. 등록된 번역이 없으면 줄 수, 예상 시간, 비용을 확인하고 번역을 시작합니다.
+4. 번역이 끝나면 게임에 적용됩니다. 되돌리면 변경된 파일이 복원됩니다.
 
-moru 1.x, the Electron app, is retired; 1.6.0 was its last update. moru 2 is a separate app and installs beside it.
+사용 한도 초과, 인터넷 연결 끊김, 앱 종료로 중단된 번역은 이어서 진행됩니다. 화면 없이 사용하는 `moru` 명령은 [명령줄](docs/cli.md)에 있습니다.
 
-- Jobs, settings and API keys stay with 1.x. Connect your AI again in moru 2.
-- Translation memory comes over with *Settings → Toolbox → Import memory from moru v1*: pick 1.x's `tm.sqlite3`, under
-  `%LOCALAPPDATA%\moru\moru` on Windows or `~/Library/Application Support/moru` on macOS. The old file isn't changed.
-- A pack you patched with 1.x keeps its translation: what is installed in your language counts as translated.
-- 1.x's source is at the [`v1.4.0`](https://github.com/kunho-park/moru-app/tree/v1.4.0) tag.
+## AI 연결
 
-## What makes the translation good
+직접 번역하려면 다음 중 하나가 필요합니다.
 
-- **It knows what it translates.** Before the first line, moru reads the pack: its theme, who speaks in it and how. Lines are
-  sent with the ones a player reads around them, a quest with its chapter, a tooltip with its item, a sign with its other three
-  lines.
-- **One name, one spelling.** Names are settled first and hold in every file: the item, the quest that asks for it, the book
-  that explains it. Minecraft's own names and the ones mods already ship come first, then moru.gg's shared glossary; your own
-  glossary beats them all.
-- **Everything is read twice.** Reviewers read whole scenes against the original and correct meaning, names and tone. What they
-  find is fixed in the job without asking you, and each correction can be seen and undone.
-- **Codes stay whole.** `%s`, `§a`, `$(item)` and the like are taken out before translation and put back exactly. A translation
-  its file can't take is never put into the game: that line keeps its original text and is listed.
-- **What exists is kept.** Text a mod or a resource pack already has in your language isn't translated again. When a pack
-  updates, unchanged lines keep their translation, also if someone else published it on moru.gg.
+| 연결 | 지원 | 비용 |
+|---|---|---|
+| 구독 | ChatGPT (무료 요금제 포함) | 추가 비용 없음 |
+| API 키 | OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter | 사용량에 따라 AI 회사에 지불 |
+| 컴퓨터에서 실행하는 모델 | Ollama, LM Studio, vLLM, llama.cpp, LiteLLM | 무료 |
+| 직접 지정한 서버 | OpenAI 호환 서버 | 서버에 따라 다름 |
 
-*Review lines* opens the ones worth a look, one at a time or as a table: edit, keep, translate again, change a term everywhere.
-*Apply edited lines* brings what you changed into the game and onto moru.gg.
+2.2.0은 xAI, Mistral, Groq, Qwen, Kimi, GLM, MiniMax 등의 API 키도 지원합니다. API 키는 운영체제의 암호 저장소에 저장됩니다.
 
-## What it costs
+## 비용
 
-- The price on the start screen is a ceiling. moru reserves the most a call can cost before it sends it and settles at what was
-  used, failed calls included. If the next one wouldn't fit, the job pauses and asks.
-- A plan's limit is never turned into a bill. When it is used up, moru waits for it to open again, or goes on with another AI if
-  you say so.
-- An unknown price is called unknown, not free: a model without a price can't be started under a ceiling it couldn't keep.
-- *Slow mode* sends the work through Anthropic's or OpenAI's batch API at about half the price. It can take up to a day.
-- If the app is killed in the middle of a call, that call can be missing from the record. Your provider's bill is the last word.
+- 번역을 시작하기 전에 최대 비용을 표시합니다. 최대 비용을 넘는 요청은 보내지 않고 중단합니다.
+- 실패한 요청에 청구된 비용도 포함하여 계산합니다. 요청 중에 앱이 강제로 종료되면 기록되지 않을 수 있습니다.
+- 구독 한도를 모두 사용하면 초기화될 때까지 기다리거나 다른 AI로 이어서 번역합니다.
+- 단가를 알 수 없는 모델은 "단가 미확인"으로 표시되며 최대 비용을 적용할 수 없습니다.
+- "느긋하게"를 선택하면 Anthropic, OpenAI의 배치 API를 사용합니다. 비용은 약 절반이며 최대 하루가 걸립니다.
 
-## Sharing
+## 공유
 
-With *Share on moru.gg* on, a finished translation goes up by itself: the resource pack, what belongs into the pack's folders, and
-a [`moru.lock`](docs/moru-lock.md) that says which line came from which original. The pack's name, version, Minecraft version and
-loader go along as the launcher records them. Each mod's own translation is shared too, for packs that use the mod elsewhere. A
-folder without a pack name stays private until you name it, and a job you switched it off for sends nothing.
+번역을 moru.gg에 등록하면 누구나 무료로 받을 수 있습니다. 계정은 필요하지 않습니다. Discord로 로그인하면 등록한 번역에 이름이 표시되고 나중에 삭제할 수 있습니다.
 
-Of a map only the translated lines and the pictures with new lettering go up, never the map and never its original text.
-Whoever has the same map gets a translated copy at once, in the app or on the map's page; with another version, moru says how
-many lines fit and translates the rest.
+| 대상 | 등록하는 내용 |
+|---|---|
+| 모드팩 | 리소스팩, 덮어쓸 파일, 모드별 번역, [`moru.lock`](docs/moru-lock.md), 모드팩의 이름과 버전, 사용한 AI 이름 |
+| 맵 | 번역한 줄과 이미지, 맵의 이름과 버전, 사용한 AI 이름 |
 
-## Text in a modpack
+- 모드팩의 이미지, 맵 파일, 맵의 원문은 등록하지 않습니다.
+- 2.2.0은 번역이 끝나면 자동으로 등록하며 설정에서 끌 수 있습니다. 3.0 베타는 등록하기 전에 확인합니다.
 
-Mod language files, FTB Quests (legacy SNBT/NBT, 1.20 chapters, 1.21.1 locale tables), BetterQuesting, Heracles and Vault
-Hunters quests, Patchouli and Tinkers' Construct books, GuideME guides (AE2 and its addons) and Oracle Index books (Oritech),
-KubeJS display text, Origins, Puffish Skills, FancyMenu layouts, Darkhax Tips, advancements, `tellraw`/titles/bossbars, and
-the text in loot tables and structure templates (item names and lore, books, signs, lecterns, named mobs) under both the 1.21
-and the older folder names.
+## 알려진 문제
 
-IDs, commands and actions stay as they are; script text put together at run time is listed for you to look at. Server text from a
-jar or ZIP goes into a translation datapack, into a global loader's folder (OpenLoader, Paxi, Global Packs) when the pack has one,
-else into each world's `datapacks/`. Structures that already stand in a world keep their text. Text a mod builds in its own code
-can't be changed by any resource pack; moru finds it and says which mods have it.
+- 3.0 베타는 CurseForge에서 모드팩을 직접 받을 수 없습니다. CurseForge 앱에서 받은 모드팩은 실행할 수 있습니다.
+- 스크립트가 실행 중에 조합하는 텍스트는 번역하지 않고 목록에 표시합니다.
+- 이미 생성된 구조물의 텍스트는 번역되지 않습니다.
+- 베드락 에디션 월드와 마인크래프트 1.2보다 이전 버전에서 저장한 월드는 지원하지 않습니다.
 
-The scan reads jars in memory and writes nothing into the modpack. Everything a finished translation replaces in the instance is
-copied first, and nothing is written while the game runs.
+## 빌드
 
-## Text in a map
+### Requirements
+- Rust (`rust-toolchain.toml`의 버전), C 컴파일러
+- 모루 2: [Bun](https://bun.sh)
 
-- signs, written books with their authors and book-and-quills, item names and lore wherever an item can be (chests, nested
-  shulker boxes and bundles, item frames, mobs, villager trades, players' inventories), names of mobs and containers, text
-  displays
-- what commands show or name (`tellraw`, `title`, `bossbar`, `scoreboard`, `team`, `say`, `give`, `summon`, `setblock`, `data`,
-  `dialog` …) in command blocks, command block minecarts and functions
-- the map's data packs, its name, scoreboard and the names on the sidebar, boss bars and command storage
-- its `resources.zip`: the language files, the text after the End, the credits, splashes and the description. A font of the map's
-  own that lacks the letters of the translation gets the game's plain ones behind its own
-
-moru follows which command block calls which function, so a dialogue is translated as one, in the order it is heard, and review
-shows where in the map a line belongs. A sentence in several colours is one line, with a mark where each piece begins
-(`Find the <2>Golden Key`). A line the map types out letter by letter is one line too, and the translation is typed out with the
-map's own pauses and sounds. A translation too long for its sign or page is shortened by the model, and whoever edits a line in
-review sees the sign, book page or chat line as the game will show it, with what would be cut off.
-
-A name that commands look for, as in `@e[name="Guide"]`, is changed in the commands as well; when one of them can't follow, it
-stays in the original language and is listed with the reason. Selectors, scores, coordinates and IDs never change.
-
-For a map that keeps its text in language files, *Resource pack only* is enough: it goes over the untouched map, on a server too.
-
-The copy is named after the map, and every chunk without translated text is byte for byte the original. The map itself is only
-read. It has to be closed in Minecraft and last saved by 1.2 or later; Bedrock worlds can't be read.
-
-## Pictures
-
-Words painted into pictures are translated too: what hangs on a map's walls, a modpack's menu buttons, the drawings in guide
-books. A model that sees reads them, they are translated and proofread with the other lines, and the new words are set where the
-old ones were taken out, in a similar font, colour and slant. Logos, numbers and every other pixel stay. The fonts for a language
-are fetched when they are first needed.
-
-For a map they are in the copy, for a modpack in the resource pack and the files for its folders. Pictures of a modpack are mostly
-somebody else's work, so they never go to moru.gg. The start screen can leave pictures out.
-
-## Command line
-
-- `moru translate path/to/modpack --target ko_kr --model …` translates a modpack, a map folder or a map ZIP. For a map the copy
-  goes into `--out`, as a ZIP when that ends in `.zip`. A second model reads the whole translation and corrects it: name one with
-  `--review-model`, or read only the lines a check doubts (`--review flagged`) or none (`--review off`). A stopped job goes on
-  with `moru translate --resume JOB`.
-- `moru review JOB list --filter failed` shows the lines that need work; `replace` and `edit` preview, `apply` saves and
-  `undo` reverts a batch; `moru review JOB --all` has a model read a finished translation from start to end;
-  `moru review JOB export OUTPUT` writes installable archives.
-- `moru publish JOB --name "Pack name"` uploads the reviewed files.
-- `moru tm import-v1 [tm.sqlite3]` brings in 1.x's translation memory.
-
-*Settings → Toolbox* has the same in the app.
-
-## Building
-
-Rust (the version is pinned in `rust-toolchain.toml`) for the core and the `moru` command, [bun](https://bun.sh) for the UI.
-
-```sh
-cargo test
-cargo run -p moru-cli -- golden check                           # compare with 1.4.0's recorded behaviour
-cargo run --release -p moru-cli -- scan path/to/modpack --timings
-cargo run -p moru-cli -- translate path/to/modpack --target ko_kr --model anthropic/claude-sonnet-4-5
-(cd app && bun install && bun x tauri dev)                       # native workbench (bun run dev starts only the web UI)
+```bash
+cargo test                                    # 번역 엔진 테스트
+cargo build --release -p moru-cli             # target/release/moru 생성
+(cd desktop && cargo run)                     # 모루 3 실행
+(cd app && bun install && bun x tauri dev)    # 모루 2 실행
 ```
 
+직접 빌드한 앱은 번역을 moru.gg에 등록하지 않습니다.
+
+## Project Structure
+
 ```
-crates/moru-core/   scanning, parsers, maps, placeholders, batching, validation, export, moru.lock
-crates/moru-translate/  the translation lane: prompts, retries, pause and resume
-crates/moru-cli/    the moru command
-crates/moru-wasm/   shared map translations applied in the browser, on moru.gg
-app/                native Tauri workbench with a Svelte UI
-design/             colour and type tokens shared with moru.gg
-golden/             what 1.4.0 produced for hundreds of inputs; the Rust tests compare against it
-contracts/          web-api.yaml, the API between the app and moru.gg
+moru-app/
+├── crates/      # 번역 엔진, 런처, AI 연결, 명령줄 (Rust)
+├── desktop/     # 모루 3 화면 (GPUI)
+├── app/         # 모루 2 (Tauri, Svelte)
+├── design/      # 색상, 글꼴 토큰
+├── golden/      # 1.4.0의 처리 결과 (테스트 기준)
+├── contracts/   # moru.gg API 명세
+├── scripts/     # 빌드, 릴리스 스크립트
+└── docs/        # 문서
 ```
 
-## Bugs and pull requests
+망치 모드와 공유하는 추출, 렌더링 엔진은 [`mangchi`](https://github.com/moru-gg/moru-app/tree/mangchi) 브랜치에 있습니다. 모루 1.x의 소스는 [`v1.4.0`](https://github.com/moru-gg/moru-app/tree/v1.4.0) 태그에 있습니다.
 
-Open an [issue](https://github.com/kunho-park/moru-app/issues) or ask on [Discord](https://discord.gg/UBkvjNgvYX). The raw
-error message and the modpack's name and version make a bug much quicker to find.
+## Contributing
 
-Before a pull request, run `cargo fmt --all --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test`, and in `app/`
-`bun run check` and `bun run test`.
+기여 환영합니다. 버그 신고에는 오류 메시지 원문과 모드팩의 이름, 버전을 적습니다. 개발 환경과 코드 구조는 [CONTRIBUTING.md](CONTRIBUTING.md)에 있습니다. 번역은 이 저장소가 아닌 moru.gg에서 받습니다.
 
-## Special thanks
+## Special Thanks
 
-They shared their ideas while moru was being made and helped lay the foundations.
+- [TheOnlyMann](https://github.com/TheOnlyMann) (맵 번역)
+- [StrawberrySushi_](https://github.com/Strawberry-Sushi) (모드팩 번역)
+- moru.gg에 번역을 등록한 기여자분들
 
-- [TheOnlyMann](https://github.com/TheOnlyMann), for map translation
-- [StrawberrySushi_](https://github.com/Strawberry-Sushi), for modpack translation
+## Third Party
+
+모루에 포함된 다른 프로젝트의 코드와 데이터는 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)에 있습니다.
+
+## Notice
+
+NOT AN OFFICIAL MINECRAFT PRODUCT. NOT APPROVED BY OR ASSOCIATED WITH MOJANG OR MICROSOFT.
 
 ## License
 
-[MIT](LICENSE)
+[MIT License](LICENSE) — Copyright (c) 2026 Moru contributors

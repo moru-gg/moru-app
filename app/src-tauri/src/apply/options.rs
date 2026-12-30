@@ -106,12 +106,13 @@ pub(super) fn language(text: &str) -> Option<String> {
 /// The file with `pack` last in `resourcePacks` and, given `lang`, the game in
 /// that language; also the edit, none when nothing changes. None when the
 /// pack list does not read as a list of names: the game ignores such a line,
-/// and so does applying.
+/// and so does applying. `any_version`: the pack may be marked for another one.
 pub(super) fn edit(
     text: &str,
     pack: Option<&str>,
     lang: Option<&str>,
     legacy: bool,
+    any_version: bool,
 ) -> Option<(String, Option<Edit>)> {
     let lines = lines(text);
     let mut replaced = Vec::new();
@@ -129,6 +130,18 @@ pub(super) fn edit(
         match packs {
             Some((index, _)) => replaced.push((index, line)),
             None => added.push(line),
+        }
+        // The game takes one that says it is for another version off its list,
+        // unless this one has it too.
+        let odd = last(&lines, INCOMPATIBLE);
+        let known = odd.and_then(|(_, value)| names(value)).unwrap_or_default();
+        if any_version && !legacy && !known.iter().any(|name| same_pack(name, pack)) {
+            let list: Vec<_> = known.into_iter().chain([pack.to_owned()]).collect();
+            let line = format!("{INCOMPATIBLE}:{}", serde_json::to_string(&list).ok()?);
+            match odd {
+                Some((index, _)) => replaced.push((index, line)),
+                None => added.push(line),
+            }
         }
     }
     let current = last(&lines, LANG);
@@ -224,7 +237,7 @@ mod tests {
     const PACK: &str = "file/All the Mods 한글패치 1.2.zip";
 
     fn enable(text: &str, lang: Option<&str>) -> (String, Edit) {
-        let (out, edit) = edit(text, Some(PACK), lang, false).unwrap();
+        let (out, edit) = edit(text, Some(PACK), lang, false, false).unwrap();
         (out, edit.unwrap())
     }
 
@@ -277,22 +290,42 @@ mod tests {
         // Before 1.13 the list holds bare file names and no vanilla entry.
         let id = pack_id("Pack.zip", true);
         let language = game_language("ko_kr", true);
-        let (out, _) = edit("lang:en_US\n", Some(&id), Some(&language), true).unwrap();
+        let (out, _) = edit("lang:en_US\n", Some(&id), Some(&language), true, false).unwrap();
         assert_eq!(out, "lang:ko_KR\nresourcePacks:[\"Pack.zip\"]\n");
         // Overrides alone only switch the language, and nothing to change is no edit.
-        let (out, only) = edit("lang:en_us\n", None, Some("ko_kr"), false).unwrap();
+        let (out, only) = edit("lang:en_us\n", None, Some("ko_kr"), false, false).unwrap();
         assert_eq!(out, "lang:ko_kr\n");
         assert_eq!(only.unwrap().pack, None);
         assert_eq!(
-            edit("lang:ko_kr\n", None, Some("ko_kr"), false),
+            edit("lang:ko_kr\n", None, Some("ko_kr"), false, false),
             Some(("lang:ko_kr\n".into(), None))
         );
     }
 
     #[test]
+    fn a_pack_for_another_version_is_on_the_second_list_too() {
+        let text = "resourcePacks:[\"vanilla\"]\nincompatibleResourcePacks:[\"file/Old.zip\"]\n";
+        let (out, changed) = edit(text, Some("file/A.zip"), None, false, true).unwrap();
+        assert_eq!(
+            out,
+            "resourcePacks:[\"vanilla\",\"file/A.zip\"]\nincompatibleResourcePacks:[\"file/Old.zip\",\"file/A.zip\"]\n"
+        );
+        assert_eq!(revert(&out, &changed.unwrap()), text);
+    }
+
+    #[test]
     fn a_pack_list_the_game_cannot_read_is_left_alone() {
-        assert!(edit("resourcePacks:[\"vanilla\",\n", Some(PACK), None, false).is_none());
-        assert!(edit("resourcePacks:5\n", Some(PACK), None, false).is_none());
+        assert!(
+            edit(
+                "resourcePacks:[\"vanilla\",\n",
+                Some(PACK),
+                None,
+                false,
+                false
+            )
+            .is_none()
+        );
+        assert!(edit("resourcePacks:5\n", Some(PACK), None, false, false).is_none());
     }
 
     #[test]

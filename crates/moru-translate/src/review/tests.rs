@@ -14,6 +14,7 @@ use crate::job::{JobOptions, JobState, RESULT_FILE, source_digest};
 use crate::lane::EntryResult;
 use crate::model::{Reply, ScriptedModel};
 use crate::prompt::{answer, asked, target_of};
+use crate::scope::TextKind;
 
 use super::*;
 
@@ -549,6 +550,7 @@ fn corrected(row: &EntryResult, text: &str) -> Edit {
         status: row.status,
         errors: row.errors.clone(),
         rule: moru_core::output::RowRule::of(&row.file),
+        pair: std::sync::Arc::new(LangPair::new("de_de", "es_mx")),
         text: None,
     };
     Edit {
@@ -777,28 +779,8 @@ fn publication_withholds_unfinished_rows_exactly_like_an_export() {
     assert_eq!(fixed[0].fresh.len(), 3);
     assert_eq!(fixed[0].origins["menu.pending"], (Origin::Review, None));
     assert_eq!(fixed[0].fresh["menu.pending"], "Primera opción");
-    let mut updated = files.clone();
-    updated[0]
-        .source
-        .insert("menu.new".into(), "Neue Option".into());
-    assert!(matches!(
-        review.publication_outputs(&updated),
-        Err(ReviewError::NotPublishable(
-            "source files or keys changed; translate the updated pack before publishing"
-        ))
-    ));
     review.undo(batch.id).unwrap();
     assert_eq!(review.publication_outputs(&files).unwrap().1.count(), 3);
-
-    // A withheld row still belongs to the approved source. An export never
-    // checks the rows it leaves out.
-    let mut changed = files.clone();
-    changed[0].source["menu.failed"] = "Andere Option".into();
-    assert!(matches!(
-        review.publication_outputs(&changed),
-        Err(ReviewError::Conflict { id: stale, .. }) if stale == id(&rows[1])
-    ));
-    assert_eq!(review.file_outputs(&changed).unwrap(), delivery);
 
     let skipped = [row(
         "menu.skip",
@@ -817,32 +799,49 @@ fn publication_withholds_unfinished_rows_exactly_like_an_export() {
 }
 
 #[test]
-fn publication_validates_even_skipped_rows_that_produce_no_text() {
-    let translated = row("menu.ok", "Fertig", Some("Listo"), EntryStatus::Passed);
-    let mut skipped = row("menu.skip", "{0}", None, EntryStatus::Skipped);
-    skipped.file = OVERRIDE.to_owned();
-    let rows = [translated, skipped];
+fn of_a_pack_that_is_another_one_since_goes_up_what_still_fits() {
+    let rows = [
+        row("menu.same", "Fertig", Some("Listo"), EntryStatus::Passed),
+        row(
+            "menu.changed",
+            "Weiter",
+            Some("Siguiente"),
+            EntryStatus::Passed,
+        ),
+        row("menu.gone", "Zurück", Some("Atrás"), EntryStatus::Passed),
+        row("menu.skip", "{0}", None, EntryStatus::Skipped),
+    ];
     let fixture = Fixture::new(&rows);
     let mut job = fixture.reopen();
     job.record.state = JobState::Completed;
     job.save().unwrap();
     let review = Review::new(&job);
-    let files = fixture.write_sources(&rows);
-    assert!(review.publication_outputs(&files).is_ok());
+    let mut files = fixture.write_sources(&rows);
+    let source = &mut files[0].source;
+    source["menu.changed"] = "Weiter geht es".into();
+    source["menu.skip"] = "{1}".into();
+    source.shift_remove("menu.gone");
+    // Of these three only the first is there to be translated.
+    source.insert("menu.new".into(), "Neue Option".into());
+    source.insert("menu.sign".into(), "->".into());
+    source.insert("menu.theirs".into(), "Von ihnen".into());
+    let existing = &mut files[0].existing;
+    existing.insert("menu.theirs".into(), "De ellos".into());
 
-    let missing = &files[..1];
-    let mut changed = files.clone();
-    changed[1].source["menu.skip"] = "{1}".into();
-    let mut renamed = files.clone();
-    renamed[1].source.clear();
-    renamed[1].source.insert("menu.other".into(), "{0}".into());
-    for scan in [missing, &changed, &renamed] {
-        assert!(matches!(
-            review.publication_outputs(scan),
-            Err(ReviewError::Conflict { id: stale, .. }) if stale == id(&rows[1])
-        ));
-        assert!(review.file_outputs(scan).is_ok());
-    }
+    let delivery = review.publication_outputs(&files).unwrap();
+    let (outputs, withheld) = &delivery;
+    let same = ("menu.same".to_owned(), "Listo".to_owned());
+    assert_eq!(outputs[0].fresh, IndexMap::from([same]));
+    let left = withheld.rows.iter().map(|row| row.id.clone());
+    assert_eq!(left.collect::<Vec<_>>(), [id(&rows[1]), id(&rows[2])]);
+    assert_eq!(
+        withheld.new,
+        [NewLines {
+            file: rows[0].file.clone(),
+            rows: 1,
+        }]
+    );
+    assert_eq!(review.file_outputs(&files).unwrap(), delivery);
 }
 
 #[test]
@@ -1170,7 +1169,7 @@ fn a_saved_edit_the_writer_refuses_fails_again() {
 }
 
 /// A mod that is gone, or a file that can't be opened, takes only its own
-/// rows with it. An updated pack is another matter: its rows no longer match.
+/// rows with it.
 #[test]
 fn a_source_file_that_cannot_be_read_is_left_out_of_every_delivery() {
     let mut gone = row("item.gone", "Zange", Some("Alicates"), EntryStatus::Passed);
@@ -1186,12 +1185,12 @@ fn a_source_file_that_cannot_be_read_is_left_out_of_every_delivery() {
     job.save().unwrap();
     let review = Review::new(&job);
     let left_out = |reason: &str| Withheld {
-        rows: Vec::new(),
         files: vec![WithheldFile {
             file: gone.file.clone(),
             reason: reason.to_owned(),
             rows: 1,
         }],
+        ..Withheld::default()
     };
     for (outputs, withheld) in [
         review.file_outputs(&files).unwrap(),
@@ -1210,12 +1209,9 @@ fn a_source_file_that_cannot_be_read_is_left_out_of_every_delivery() {
 
     // The jar opens but no longer holds the file: the mod was updated.
     fs::write(&jar, moru_core::archive::write_zip(&[]).unwrap()).unwrap();
-    assert!(matches!(
-        review.publication_outputs(&files),
-        Err(ReviewError::Conflict { .. })
-    ));
-    let (_, withheld) = review.file_outputs(&files).unwrap();
-    assert_eq!(withheld.failed(), 1);
+    let (_, withheld) = review.publication_outputs(&files).unwrap();
+    assert_eq!((withheld.failed(), withheld.pending()), (1, 1));
+    assert_eq!(review.file_outputs(&files).unwrap().1, withheld);
 }
 
 #[test]
@@ -1401,6 +1397,90 @@ fn approving_existing_text_is_not_a_changed_translation() {
     assert!(row.reviewed && !row.changed);
 }
 
+#[test]
+fn a_job_says_how_many_rows_want_a_look_and_how_many_a_person_wrote() {
+    let rows = [
+        row("menu.a", "Licht", Some("Ligero"), EntryStatus::Passed),
+        row("menu.b", "Truhe", None, EntryStatus::Failed),
+        row("menu.c", "Weiter", Some("Siguiente"), EntryStatus::Warning),
+        row("menu.d.drawn?", "\u{e001}", None, EntryStatus::Skipped),
+        row("menu.e", "Ende", None, EntryStatus::Pending),
+    ];
+    let fixture = Fixture::new(&rows);
+    let review = Review::new(&fixture.job);
+    let headway = || {
+        let Headway { open, by_hand, .. } = review.headway().unwrap();
+        (open, by_hand)
+    };
+    assert_eq!(headway(), (3, 0));
+    let settle = |row, text| {
+        let preview = review.propose_manual(&[edit(row, text)]).unwrap();
+        review.commit(&preview, &select(&preview)).unwrap()
+    };
+    let written = settle(&rows[1], "Cofre");
+    assert_eq!(headway(), (2, 1));
+    // Whoever is content with it has read it, and written nothing.
+    settle(&rows[2], "Siguiente");
+    assert_eq!(headway(), (1, 1));
+    review.undo(written.id).unwrap();
+    assert_eq!(headway(), (2, 0));
+
+    // What the reviewers wrote is no person's, also once one agrees with it.
+    let mut journal = Journal::load(&fixture.job, &fixture.job.record).unwrap();
+    let by = storage::Reviewers {
+        model: "test/reviewer".to_owned(),
+        pass: "one".to_owned(),
+    };
+    let fixed = vec![corrected(&rows[1], "Cofre")];
+    journal.commit(fixed, Some(by)).unwrap();
+    assert_eq!(headway(), (1, 0));
+    settle(&rows[1], "Cofre");
+    assert_eq!(headway(), (1, 0));
+    settle(&rows[1], "Arcón");
+    assert_eq!(headway(), (1, 1));
+
+    // Another run changes them behind its back.
+    fixture.write_result(&rows[..2]);
+    assert_eq!(headway(), (0, 1));
+}
+
+#[test]
+fn a_picture_counts_once_however_many_of_its_rows_a_person_wrote() {
+    let on = |key: &str, text| EntryResult {
+        file: "assets/demo/textures/gui/title.png".to_owned(),
+        ..row(key, "Licht", Some(text), EntryStatus::Passed)
+    };
+    let rows = [
+        on("demo:gui/title.png.0_text", "Ligero"),
+        on("demo:gui/title.png.1_text", "Ligero"),
+        on("demo:gui/title.png.2_text", "Claro"),
+        row("menu.a", "Licht", Some("Ligero"), EntryStatus::Passed),
+    ];
+    let fixture = Fixture::new(&rows);
+    let review = Review::new(&fixture.job);
+    let edits = rows.each_ref().map(|row| edit(row, "Luz"));
+    let preview = review.propose_manual(&edits).unwrap();
+    review.commit(&preview, &select(&preview)).unwrap();
+    let headway = review.headway().unwrap();
+    assert_eq!((headway.by_hand, headway.pictures), (4, 1));
+    let kinds = [TextKind::Language, TextKind::Pictures];
+    assert_eq!(headway.kinds, kinds.into());
+}
+
+#[test]
+fn rows_are_only_counted_again_once_they_change() {
+    let rows = [row("menu.b", "Truhe", None, EntryStatus::Failed)];
+    let fixture = Fixture::new(&rows);
+    let review = Review::new(&fixture.job);
+    assert_eq!(review.headway().unwrap().open, 1);
+    // A run has the job for itself, and what is known of it can still be said.
+    let run = lock_job(&fixture.job).unwrap();
+    assert_eq!(review.headway().unwrap().open, 1);
+    drop(run);
+    fs::write(fixture.job.dir.join("headway.json"), "{").unwrap();
+    assert_eq!(review.headway().unwrap().open, 1);
+}
+
 #[tokio::test]
 async fn a_busy_provider_only_slows_a_retranslation_down() {
     let entry = row("menu.a", "Tür öffnen", Some("Abre"), EntryStatus::Failed);
@@ -1417,6 +1497,51 @@ async fn a_busy_provider_only_slows_a_retranslation_down() {
     let preview = review.retranslate(&[id(&entry)], &model).await.unwrap();
     assert_eq!(preview.stopped, None);
     assert_eq!(preview.changes[0].after, "Abrir la puerta");
+}
+
+/// What has no room on its sign goes back with how much is too much, and what
+/// only a person can say of pictures isn't asked of them twice.
+#[tokio::test]
+async fn a_line_without_room_is_made_shorter_and_not_translated_anew() {
+    let sign = |key: &str, source: &str, text: &str, status| EntryResult {
+        file: "level.dat!/signs/overworld".to_owned(),
+        ..row(key, source, Some(text), status)
+    };
+    let long = "Lee este cartel antes de entrar en la mina abandonada ".repeat(3);
+    let rows = [
+        sign("1_1_1.front", "Lies mich", &long, EntryStatus::Failed),
+        sign("2_1_1.front.drawn?", "Gruss", "Gruss", EntryStatus::Skipped),
+        sign("3_1_1.front", "Eingang", "Entrada", EntryStatus::Passed),
+    ];
+    let mut fixture = Fixture::new(&rows);
+    fixture.job.record.options.map = true;
+    fixture.job.save().unwrap();
+    let review = Review::new(&fixture.job);
+    let model = ScriptedModel::new(MODEL, |messages| {
+        let rows = asked(&messages.user).into_iter();
+        let answers = rows.map(|row| match (row.text.as_str(), &row.now) {
+            ("Lies mich", Some(now)) => {
+                assert!(now.starts_with("Lee este cartel"), "{now}");
+                let [error, over] = &row.wrong[..] else {
+                    panic!("{:?}", row.wrong)
+                };
+                assert!(error.starts_with("text is too long for a sign"), "{error}");
+                assert!(over.starts_with("a line holds 90 pixels"), "{over}");
+                assert!(over.ends_with("characters have to go"), "{over}");
+                (row.id, "Léeme")
+            }
+            ("Gruss", None) => (row.id, "Saludo"),
+            ("Eingang", None) => (row.id, "La entrada"),
+            _ => panic!("{row:?}"),
+        });
+        Reply::text(answer(answers))
+    });
+    for (row, expected) in rows.iter().zip(["Léeme", "Saludo", "La entrada"]) {
+        let preview = review.retranslate(&[id(row)], &model).await.unwrap();
+        assert_eq!(preview.failures, []);
+        assert_eq!(preview.changes[0].after, expected);
+    }
+    assert_eq!(model.requests().len(), 3);
 }
 
 #[test]

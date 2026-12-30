@@ -37,7 +37,7 @@ fn fixture() -> PathBuf {
 
 fn files(target: &str) -> Vec<LaneFile> {
     let scan = Scanner::new("en_us", target, &[]).scan(&fixture()).unwrap();
-    let (files, unsupported) = lane_files(&scan, None);
+    let (files, unsupported) = lane_files(&scan, None, None);
     assert!(unsupported.is_empty(), "{unsupported:?}");
     files
 }
@@ -315,6 +315,70 @@ async fn worker_replies_follow_the_actual_request_not_the_last_active_file() {
             .unwrap()
             .starts_with("{{ARG}} is there 0 times")
     );
+}
+
+/// A run binds what it called a thing. By one word that is the thing's name in
+/// its own mod only: other mods have buttons.
+#[tokio::test]
+async fn a_word_the_run_translated_for_one_mod_stays_with_that_mod() {
+    let file = |namespace: &str, rows: &[(&str, &str)]| LaneFile {
+        path: format!("mods/{namespace}.jar!/assets/{namespace}/lang/en_us.json"),
+        handler: "language".into(),
+        namespace: namespace.into(),
+        source: rows
+            .iter()
+            .map(|(key, text)| (key.to_string(), text.to_string()))
+            .collect(),
+        existing: IndexMap::new(),
+    };
+    let files = [
+        file(
+            "deer",
+            &[
+                ("item.deer.hide", "Hide"),
+                ("item.deer.hide.tooltip", "The Hide of a deer keeps warm"),
+            ],
+        ),
+        file("map", &[("gui.map.a", "Click to hide all of the map")]),
+        file("jade", &[("gui.jade.a", "Whether to hide the overlay")]),
+        file("emi", &[("gui.emi.a", "Search or hide the item list")]),
+        file("menu", &[("gui.menu.hide", "Hide")]),
+    ];
+    let model = ScriptedModel::new("test/one-word", |messages: &Messages| {
+        answer(messages, |text| {
+            let said = if text.contains("Hide") {
+                "가죽"
+            } else {
+                "번역"
+            };
+            Some(said.to_owned())
+        })
+    });
+    let config = LaneConfig {
+        pair: LangPair::new("en_us", "ko_kr"),
+        options: JobOptions {
+            use_graph: true,
+            batch_size: 1,
+            ..plain_options()
+        },
+        transport: quick_transport(),
+        session: "one-word".into(),
+    };
+    let control = JobControl::new();
+    let terms = StaticTerms::default();
+    let lane = Lane::new(&config, &model, &terms, None, &control, &|_| {}, None, None);
+    lane.run(&files).await;
+    let named = |row: &str| {
+        let users = user_messages(&model);
+        let about = users.iter().filter(|user| requested(user) == [row]);
+        about
+            .map(|user| user.contains("Hide → 가죽"))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(named("The Hide of a deer keeps warm"), [true]);
+    assert_eq!(named("Click to hide all of the map"), [false]);
+    // Its own name, and the button of the menu.
+    assert!(named("Hide").iter().all(|told| !told));
 }
 
 #[tokio::test]
@@ -828,42 +892,48 @@ async fn a_sign_in_refused_mid_run_pauses_instead_of_failing_the_rest() {
 
 #[tokio::test]
 async fn throttling_that_never_lifts_pauses_resumably() {
-    let model = ScriptedModel::new("test/throttled", |_: &Messages| {
-        Reply::error(Some(429), "Too Many Requests")
-    });
-    let config = LaneConfig {
-        pair: LangPair::new("en_us", "ja_jp"),
-        options: JobOptions {
-            max_concurrent: 1,
-            ..plain_options()
-        },
-        // Backoff 5 ms then 10 ms: the third refusal comes after the window.
-        transport: TransportPolicy {
-            throttle_give_up: Duration::from_millis(8),
-            ..quick_transport()
-        },
-        session: "s".to_owned(),
-    };
-    let control = JobControl::new();
-    let events = |_: &LaneEvent| {};
-    let terms = StaticTerms::default();
-    let lane = Lane::new(&config, &model, &terms, None, &control, &events, None, None);
-    // One file, one batch: the slot freed during backoff has no taker.
-    let jar: Vec<LaneFile> = files("ja_jp")
-        .into_iter()
-        .filter(|f| f.path.contains(".jar!"))
-        .collect();
-    let outcome = lane.run(&jar).await;
-    let Stop::Paused(pause) = &outcome.stop else {
-        panic!("not paused: {:?}", outcome.stop);
-    };
-    assert_eq!(pause.reason, PauseReason::RateLimit);
-    // No wait it named came true, so there is no time to promise.
-    assert_eq!(pause.resume_at_ms, None);
-    // Retried the same batch with backoff, never split, nothing failed.
-    let users = user_messages(&model);
-    assert!(users.len() >= 2 && users.iter().all(|u| *u == users[0]));
-    assert_eq!(outcome.stats.failed_entries, 0);
+    for (status, says, reason) in [
+        (429, "Too Many Requests", PauseReason::RateLimit),
+        // Too much for the server, and not from this account.
+        (529, "Overloaded", PauseReason::Unreachable),
+    ] {
+        let model = ScriptedModel::new("test/throttled", move |_: &Messages| {
+            Reply::error(Some(status), says)
+        });
+        let config = LaneConfig {
+            pair: LangPair::new("en_us", "ja_jp"),
+            options: JobOptions {
+                max_concurrent: 1,
+                ..plain_options()
+            },
+            // Backoff 5 ms then 10 ms: the third refusal comes after the window.
+            transport: TransportPolicy {
+                throttle_give_up: Duration::from_millis(8),
+                ..quick_transport()
+            },
+            session: "s".to_owned(),
+        };
+        let control = JobControl::new();
+        let events = |_: &LaneEvent| {};
+        let terms = StaticTerms::default();
+        let lane = Lane::new(&config, &model, &terms, None, &control, &events, None, None);
+        // One file, one batch: the slot freed during backoff has no taker.
+        let jar: Vec<LaneFile> = files("ja_jp")
+            .into_iter()
+            .filter(|f| f.path.contains(".jar!"))
+            .collect();
+        let outcome = lane.run(&jar).await;
+        let Stop::Paused(pause) = &outcome.stop else {
+            panic!("not paused: {:?}", outcome.stop);
+        };
+        assert_eq!(pause.reason, reason);
+        // No wait it named came true, so there is no time to promise.
+        assert_eq!(pause.resume_at_ms, None);
+        // Retried the same batch with backoff, never split, nothing failed.
+        let users = user_messages(&model);
+        assert!(users.len() >= 2 && users.iter().all(|u| *u == users[0]));
+        assert_eq!(outcome.stats.failed_entries, 0);
+    }
 }
 
 #[tokio::test]
@@ -1120,10 +1190,148 @@ fn write_lang(dir: &Path, source: &Value, target: &Value) {
 
 fn scanned_korean_files(pack: &Path) -> Vec<LaneFile> {
     let scan = Scanner::new("en_us", "ko_kr", &[]).scan(pack).unwrap();
-    let (files, unsupported) = lane_files(&scan, None);
+    let (files, unsupported) = lane_files(&scan, None, None);
     assert!(unsupported.is_empty(), "{unsupported:?}");
     assert_eq!(files.len(), 1);
     files
+}
+
+#[test]
+fn what_only_the_mod_can_show_is_translated_where_there_is_one() {
+    let temp = tempfile::tempdir().unwrap();
+    let pack = temp.path().join("pack");
+    let input = temp.path().join("jar");
+    let write = |path: PathBuf, text: Value| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text.to_string()).unwrap();
+    };
+    let page = "data/tales/patchouli_books/tales/en_us/entries/first.json";
+    let text = json!({"name": "First page", "pages": ["Once upon a time"]});
+    write(input.join(page), text);
+    output::create_zip_from_directory(&input, &pack.join("mods/tales.jar")).unwrap();
+    // A player's own file, which nobody replaces.
+    let tabs = "config/chatplus/chatplus-v2.7.0.json";
+    let text = json!({"chatWindows": [{"tabSettings": {"tabs": [{"name": "All messages"}]}}]});
+    write(pack.join(tabs), text);
+    write(
+        pack.join("kubejs/assets/tales/lang/en_us.json"),
+        json!({"item.tales.lamp": "Old Lamp"}),
+    );
+    let scan = Scanner::new("en_us", "ko_kr", &[]).scan(&pack).unwrap();
+    let page = format!("mods/tales.jar!/{page}");
+    let found = |version, loader| {
+        let (files, mut unsupported) = lane_files(&scan, version, loader);
+        let mut files: Vec<_> = files
+            .into_iter()
+            .map(|file| (file.path, file.source.len()))
+            .collect();
+        files.sort_unstable();
+        unsupported.sort_unstable();
+        (files, unsupported)
+    };
+    let lang = ("kubejs/assets/tales/lang/en_us.json".to_owned(), 1);
+    let all = vec![(tabs.to_owned(), 1), lang.clone(), (page.clone(), 2)];
+    for (version, loader) in [
+        ("1.20.1", None),
+        ("1.20.1", Some("fabric")),
+        ("1.16.5", None),
+        ("1.16.5", Some("forge")),
+    ] {
+        assert_eq!(found(Some(version), loader), (all.clone(), vec![]));
+    }
+    for (version, loader) in [
+        ("1.15.2", None),
+        ("1.16.5", Some("fabric")),
+        ("1.20.1", Some("vanilla")),
+    ] {
+        let refused = vec![tabs.to_owned(), page.clone()];
+        assert_eq!(found(Some(version), loader), (vec![lang.clone()], refused));
+    }
+    // Which game it is nobody knows.
+    let without_page = all[..2].to_vec();
+    assert_eq!(found(None, None), (without_page, vec![page]));
+}
+
+#[test]
+fn of_what_only_the_mod_shows_the_game_has_to_read_it_and_the_mod_to_know_it() {
+    let temp = tempfile::tempdir().unwrap();
+    let pack = temp.path().join("pack");
+    let archive = |name: &str, files: &[(&str, Value)]| {
+        let input = temp.path().join(name.replace('/', "_"));
+        for (path, text) in files {
+            let path = input.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text.to_string()).unwrap();
+        }
+        output::create_zip_from_directory(&input, &pack.join(name)).unwrap();
+    };
+    let step = |title: &str| {
+        let shown = json!({"title": title, "description": "Go on", "icon": {"item": "a:b"}});
+        json!({"display": shown, "criteria": {}})
+    };
+    let first = "data/a/advancements/first.json";
+    archive(
+        "mods/a.jar",
+        &[
+            ("assets/a/lang/en_us.json", json!({"both": "The same line"})),
+            // What a server says, and what the player has as well.
+            (
+                "data/a/lang/en_us.json",
+                json!({"both": "The same line", "no": "You may not build here", "ok": "Fine"}),
+            ),
+            // The pack has another one of this.
+            (first, step("Of the mod")),
+            // Another version of the game reads this.
+            ("1-21-overlay/data/a/advancements/later.json", step("Later")),
+        ],
+    );
+    archive("datapacks/Ours.zip", &[(first, step("Of the pack"))]);
+    let scan = Scanner::new("en_us", "ko_kr", &[]).scan(&pack).unwrap();
+    let (files, _) = lane_files(&scan, Some("1.20.1"), None);
+    let mut lines: Vec<(&str, &str)> = files
+        .iter()
+        .flat_map(|file| file.source.values().map(|text| (&*file.path, &**text)))
+        .collect();
+    lines.sort_unstable();
+    let ours = format!("datapacks/Ours.zip!/{first}");
+    assert_eq!(
+        lines,
+        [
+            (&*ours, "Go on"),
+            (&*ours, "Of the pack"),
+            ("mods/a.jar!/assets/a/lang/en_us.json", "The same line"),
+            // A word by itself may be anybody's.
+            (
+                "mods/a.jar!/data/a/lang/en_us.json",
+                "You may not build here"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn nobody_reads_what_a_pack_says_that_is_off() {
+    let temp = tempfile::tempdir().unwrap();
+    let pack = temp.path();
+    for (name, line) in [("On", "Seen by all"), ("Off", "Seen by nobody")] {
+        let folder = pack.join(format!("resourcepacks/{name}/assets/{name}/lang"));
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("en_us.json"), json!({name: line}).to_string()).unwrap();
+    }
+    let lines = || {
+        let scan = Scanner::new("en_us", "ko_kr", &[]).scan(pack).unwrap();
+        let (files, unsupported) = lane_files(&scan, Some("1.20.1"), None);
+        assert!(unsupported.is_empty(), "{unsupported:?}");
+        let texts = files.iter().flat_map(|file| file.source.values().cloned());
+        texts.collect::<std::collections::BTreeSet<_>>()
+    };
+    // As long as nobody knows which are on, all may be.
+    assert_eq!(lines().len(), 2);
+    let options = pack.join("options.txt");
+    fs::write(&options, "lang:ko_kr\n").unwrap();
+    assert_eq!(lines().len(), 2);
+    fs::write(&options, "resourcePacks:[\"vanilla\",\"file/On\"]\n").unwrap();
+    assert_eq!(lines(), ["Seen by all".to_owned()].into());
 }
 
 #[tokio::test]
@@ -1602,6 +1810,62 @@ async fn an_answer_the_writer_still_refuses_is_failed_and_never_remembered() {
         written["pages"][1]["text"],
         "$(item)해치/$를 열고 나가세요."
     );
+}
+
+/// A model that slips into a third language says the word again, and what it
+/// or an earlier run never got right is not shown.
+#[tokio::test]
+async fn letters_nobody_reads_are_asked_for_again_and_never_used() {
+    let temp = tempfile::tempdir().unwrap();
+    let files = guide_pack(
+        temp.path(),
+        &["Silent Gear", "Frosted Gear", "Ancient Gear"],
+    );
+    let pair = LangPair::new("en_us", "ko_kr");
+    let tm = moru_core::tm::Tm::open_in_memory().unwrap();
+    let memory = TmMemory::new(tm, StaticTerms::default(), "");
+    let (key, ancient) = ("pages[2].text", "Ancient Gear");
+    memory
+        .tm()
+        .store::<&str>(
+            &pair,
+            ancient,
+            "고대 장비ები",
+            &memory.version(key, ancient),
+            moru_core::tm::LOCAL_ORIGIN,
+            &[],
+        )
+        .unwrap();
+    let model = ScriptedModel::new("test/korean", |messages: &Messages| {
+        let repair = is_repair(&messages.user);
+        answer(messages, |text| {
+            let said = match text {
+                "Silent Gear" if repair => "조용한 장비",
+                "Silent Gear" => "사일ენტ 장비",
+                "Frosted Gear" => "프로스ტ 장비",
+                _ => "고대 장비",
+            };
+            Some(said.to_owned())
+        })
+    });
+    let outcome = run_guide(&files, &model, Some(&memory)).await;
+    let rows: Vec<_> = outcome
+        .entries
+        .iter()
+        .map(|row| (row.source_text.as_str(), row.status, row.errors.join("; ")))
+        .collect();
+    let strange = "Written in another language: 'ტ'".to_owned();
+    assert_eq!(
+        rows,
+        [
+            ("Silent Gear", EntryStatus::Passed, String::new()),
+            ("Frosted Gear", EntryStatus::Failed, strange),
+            ("Ancient Gear", EntryStatus::Passed, String::new()),
+        ]
+    );
+    let remembered = |source| memory.answer(&pair, "", source).unwrap();
+    assert_eq!(remembered("Frosted Gear"), None);
+    assert_eq!(remembered("Ancient Gear").as_deref(), Some("고대 장비"));
 }
 
 /// A text another file kept fine can be one this file's writer refuses.
@@ -3104,11 +3368,11 @@ async fn a_maps_text_is_shortened_to_fit_and_its_names_are_judged_together() {
         .flat_map(|user| prompt::asked(user))
         .flat_map(|row| row.wrong)
         .collect();
-    assert_eq!(repairs.len(), 1, "{repairs:?}");
-    assert!(
-        repairs[0].starts_with("text is too long for a sign"),
-        "{repairs:?}"
-    );
+    let [error, over] = &repairs[..] else {
+        panic!("{repairs:?}")
+    };
+    assert!(error.starts_with("text is too long for a sign"), "{error}");
+    assert!(over.starts_with("a line holds 90 pixels"), "{over}");
     // Two breads are fine. Two keys that a command tells apart aren't.
     let rows: Vec<_> = outcome
         .entries

@@ -10,6 +10,7 @@ use std::time::Duration;
 use crate::job::{JobControl, Pause, PauseReason, now_ms};
 use crate::lane::{EventSink, LaneEvent, TransportPolicy};
 use crate::limiter::{AdaptiveLimiter, Permit};
+use crate::translator::Throttle;
 
 /// What a throttled run shows: when calls go again and how many at once.
 pub(crate) fn shown(limiter: &AdaptiveLimiter) -> LaneEvent {
@@ -27,16 +28,17 @@ pub(crate) fn shown(limiter: &AdaptiveLimiter) -> LaneEvent {
 pub(crate) async fn readmit<'l>(
     limiter: &'l AdaptiveLimiter,
     permit: Permit<'l>,
-    retry_after_ms: Option<u64>,
+    throttle: Throttle,
     policy: &TransportPolicy,
     control: &JobControl,
     events: EventSink<'_>,
 ) -> Result<Permit<'l>, Option<Pause>> {
-    limiter.record_throttled(permit, retry_after_ms.map(Duration::from_millis));
+    let wait = throttle.retry_after_ms.map(Duration::from_millis);
+    limiter.record_throttled(permit, wait);
     if limiter.failing_for() >= policy.throttle_give_up {
         // Whatever wait it named has not been true so far.
         return Err(Some(Pause {
-            reason: PauseReason::RateLimit,
+            reason: throttle.pause_reason(),
             resume_at_ms: None,
             detail: String::new(),
         }));

@@ -1,0 +1,813 @@
+{
+ "versions": [
+  {
+   "name": "v4.3.1-beta.1",
+   "date": "2026-12-25",
+   "minecraft": "1.20.1",
+   "loader": "Fabric 0.16.10",
+   "channel": "beta",
+   "size_mb": 461,
+   "translated": null,
+   "difference": {
+    "added": 2,
+    "removed": 0,
+    "updated": 6
+   },
+   "notes": [
+    {
+     "title": "밸런스 · 수정",
+     "lines": [
+      "하스투리안 3장 보스 체력 12% 하향",
+      "특정 퀘스트 보상 수령 시 크래시 수정",
+      "Effect Limiter 1.0.3 베타 적용"
+     ]
+    },
+    {
+     "title": "알려진 문제",
+     "lines": [
+      "베타 버전이라 moru.gg 공식 번역 수치가 아직 집계되지 않았어요"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "v4.3.0",
+   "date": "2026-12-23",
+   "minecraft": "1.20.1",
+   "loader": "Fabric 0.16.10",
+   "channel": "release",
+   "size_mb": 460.2,
+   "translated": 91,
+   "difference": {
+    "added": 14,
+    "removed": 21,
+    "updated": 15
+   },
+   "notes": [
+    {
+     "title": "",
+     "lines": [
+      "Dreadtide Restored 던전과 새 아이템이 생겼어요. 전투 기술도 늘었어요."
+     ]
+    }
+   ]
+  },
+  {
+   "name": "v4.2.0",
+   "date": "2026-12-18",
+   "minecraft": "1.20.1",
+   "loader": "Fabric 0.16.9",
+   "channel": "release",
+   "size_mb": 457.9,
+   "translated": 97,
+   "difference": null,
+   "notes": [
+    {
+     "title": "주요 변경",
+     "lines": [
+      "하스투리안 에라 메인 퀘스트 2장 확장",
+      "무기 재련 테이블과 마법 부여 상한 개편",
+      "전투 UI 피해 숫자 표시 옵션 추가"
+     ]
+    },
+    {
+     "title": "안정화",
+     "lines": [
+      "멀티플레이 덩어리 로딩 스파이크 완화",
+      "보스전 BGM 페이드 오류 수정"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "v4.1.12",
+   "date": "2026-12-11",
+   "minecraft": "1.20.1",
+   "loader": "Fabric 0.16.9",
+   "channel": "release",
+   "size_mb": 446.2,
+   "translated": 98,
+   "difference": {
+    "added": 30,
+    "removed": 9,
+    "updated": 22
+   },
+   "notes": [
+    {
+     "title": "안정화",
+     "lines": [
+      "전투 메모리 누수 수정",
+      "리소스팩 겹치는 텍스처 14개 정리",
+      "네더 요새 전리품 상자 확률 조정"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "v4.1.11",
+   "date": "2026-12-04",
+   "minecraft": "1.20.1",
+   "loader": "Fabric 0.16.9",
+   "channel": "release",
+   "size_mb": 445.6,
+   "translated": 98,
+   "difference": {
+    "added": 28,
+    "removed": 11,
+    "updated": 27
+   },
+   "notes": [
+    {
+     "title": "밸런스",
+     "lines": [
+      "보스 보상표 조정 및 희귀 유물 드롭률 상향",
+      "마법사 계열 마나 재생 공식 수정"
+     ]
+    }
+   ]
+  },
+  {
+   "name": "v4.1.10",
+   "date": "2026-11-27",
+   "minecraft": "1.20.1",
+   "loader": "Fabric 0.16.7",
+   "channel": "release",
+   "size_mb": 447.3,
+   "translated": null,
+   "difference": {
+    "added": 25,
+    "removed": 14,
+    "updated": 31
+   },
+   "notes": [
+    {
+     "title": "초기 안정화",
+     "lines": [
+      "하스투리안 에라 첫 정식 패치",
+      "초반 퀘스트 보상 아이템 지급 오류 수정"
+     ]
+    }
+   ]
+  }
+ ],
+ "up": {
+  "from": "v4.2.0",
+  "to": "v4.3.0",
+  "mods": [
+   641,
+   634
+  ],
+  "added": [
+   "Dreadtide Restored 1.0.0",
+   "MobHealthBar Tweaks 1.0.0",
+   "Fzzy Config 1.0.0",
+   "Structure Gel API 1.0.0",
+   "SuperMartijn642's Core Lib 1.0.0",
+   "Konkrete 1.0.0",
+   "Supplementaries 1.0.0",
+   "EMI Loot 1.0.0",
+   "Jade 1.0.0",
+   "CookingForBlockheads 1.0.0",
+   "Just Enough Items 1.0.0",
+   "Apothic Attributes 1.0.0",
+   "Obscure API 1.0.0",
+   "CraftTweaker 1.0.0"
+  ],
+  "removed": [
+   "Structure Essentials",
+   "Inventory Profiles Next",
+   "Supplementaries Squared",
+   "Mythic Mounts",
+   "Chipped",
+   "Friends&Foes",
+   "Melody",
+   "Necronomicon",
+   "OctoLib",
+   "Oh The Trees You'll Grow",
+   "Prism",
+   "Resourcefulconfig",
+   "Rhino",
+   "Shoulder Surfing Reloaded",
+   "UniLib",
+   "Lightman's Currency",
+   "Vivecraft",
+   "ChatPlus",
+   "CraftPresence",
+   "The Undergarden",
+   "Mowzie's Mobs"
+  ],
+  "updated": [
+   {
+    "name": "Prominent-GLOBAL",
+    "from": "4.2.0",
+    "to": "4.3.0"
+   },
+   {
+    "name": "Cupboard",
+    "from": "4.2",
+    "to": "4.4.1"
+   },
+   {
+    "name": "Effect Limiter",
+    "from": "1.0.1",
+    "to": "1.0.2"
+   },
+   {
+    "name": "Repurposed Structures",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Macaw's Bridges",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "ModernFix",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Bosses of Mass Destruction",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Macaw's Lights and Lamps",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Friends&Foes",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Crabber's Delight",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Farmer's Respite",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Paraglider",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "[NoCube's] Undergarden Delight",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "MIMI Mod",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "No Chat Reports",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   }
+  ],
+  "mine": [
+   {
+    "name": "Iris Shaders",
+    "version": "1.7.2",
+    "fate": "kept"
+   },
+   {
+    "name": "Xaero's World Map",
+    "version": "1.38.8",
+    "fate": "kept"
+   },
+   {
+    "name": "Mouse Tweaks",
+    "version": "2.26",
+    "fate": "kept"
+   },
+   {
+    "name": "Inventory HUD+",
+    "version": "3.4.22",
+    "fate": "kept"
+   },
+   {
+    "name": "LambDynamicLights",
+    "version": "4.4.0",
+    "fate": "shared"
+   }
+  ],
+  "off": [
+   "Better Clouds",
+   "AmbientSounds 6"
+  ],
+  "settings": [
+   {
+    "file": "options.txt",
+    "settled": "kept"
+   },
+   {
+    "file": "config/prominent-combat.json5",
+    "settled": {
+     "merged": {
+      "mine": 2,
+      "new": 4
+     }
+    }
+   },
+   {
+    "file": "config/fancymenu/custom_title.txt",
+    "settled": {
+     "replaced": {
+      "kept_as": "custom_title.txt.mine"
+     }
+    }
+   }
+  ],
+  "translated": [
+   97,
+   91
+  ],
+  "new_lines": 312,
+  "my_lines": 18,
+  "estimate": {
+   "cost": {
+    "ko": "약 140원",
+    "en": "about $0.10"
+   },
+   "time": {
+    "ko": "약 1분",
+    "en": "about 1 min"
+   },
+   "by": "ChatGPT"
+  },
+  "minecraft": [
+   "1.20.1",
+   "1.20.1"
+  ],
+  "loader": "Fabric 0.16.10",
+  "download_mb": 68.4,
+  "seconds": 4,
+  "played": null
+ },
+ "minecraft": {
+  "from": "14.2.0",
+  "to": "15.0.0",
+  "mods": [
+   51,
+   51
+  ],
+  "added": [],
+  "removed": [],
+  "updated": [
+   {
+    "name": "Sodium",
+    "from": "26.2",
+    "to": "26.3"
+   },
+   {
+    "name": "Lithium",
+    "from": "26.2",
+    "to": "26.3"
+   },
+   {
+    "name": "FerriteCore",
+    "from": "26.2",
+    "to": "26.3"
+   },
+   {
+    "name": "Oculus",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Kiwi Library",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Explorer's Compass",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Bountiful",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Cuisine Delight",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Kobolds",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "YUNG's Better Mineshafts",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Construction Wand",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Creeper Overhaul",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Supplementaries Squared",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Corn Delight",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Extreme Sound Muffler",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "FTB Ultimine",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Lootr",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Farming for Blockheads",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Forge Config Screens",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Chimes",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Footprint Particle",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Nether's Delight",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Drippy Loading Screen",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Ender's Delight",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Joy of Painting",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Nature's Compass",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Spice of Life Onion",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "3d-Skin-Layers",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "YDM's Weapon Master",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Item Filters",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "More Overlays Updated",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Better Combat",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Simple Magnets",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "CraftingTweaks",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Aquaculture Delight",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Inventory Essentials",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   },
+   {
+    "name": "Jade Addons",
+    "from": "1.4.0",
+    "to": "1.4.2"
+   }
+  ],
+  "mine": [
+   {
+    "name": "Essential Mod",
+    "version": null,
+    "fate": "turned_off"
+   },
+   {
+    "name": "Replay Mod",
+    "version": null,
+    "fate": "turned_off"
+   },
+   {
+    "name": "AppleSkin",
+    "version": null,
+    "fate": "fitted"
+   },
+   {
+    "name": "Xaero's Minimap",
+    "version": null,
+    "fate": "fitted"
+   },
+   {
+    "name": "Mouse Tweaks",
+    "version": null,
+    "fate": "fitted"
+   }
+  ],
+  "off": [
+   "BetterGrassify",
+   "Zoomify"
+  ],
+  "settings": [
+   {
+    "file": "options.txt",
+    "settled": "kept"
+   },
+   {
+    "file": "sodium-options.json",
+    "settled": "kept"
+   },
+   {
+    "file": "zoomify.json",
+    "settled": "kept"
+   }
+  ],
+  "translated": [
+   100,
+   96
+  ],
+  "new_lines": 48,
+  "my_lines": 0,
+  "estimate": {
+   "cost": {
+    "ko": "약 20원",
+    "en": "about $0.02"
+   },
+   "time": {
+    "ko": "약 1분",
+    "en": "about 1 min"
+   },
+   "by": "ChatGPT"
+  },
+  "minecraft": [
+   "26.2",
+   "26.3"
+  ],
+  "loader": "Fabric",
+  "download_mb": 18.6,
+  "seconds": 2,
+  "played": null
+ },
+ "down": {
+  "from": "v4.3.0",
+  "to": "v4.2.0",
+  "mods": [
+   634,
+   641
+  ],
+  "added": [
+   "Structure Essentials",
+   "Inventory Profiles Next",
+   "Supplementaries Squared",
+   "Mythic Mounts",
+   "Chipped",
+   "Friends&Foes",
+   "Melody",
+   "Necronomicon",
+   "OctoLib",
+   "Oh The Trees You'll Grow",
+   "Prism",
+   "Resourcefulconfig",
+   "Rhino",
+   "Shoulder Surfing Reloaded",
+   "UniLib",
+   "Lightman's Currency",
+   "Vivecraft",
+   "ChatPlus",
+   "CraftPresence",
+   "The Undergarden",
+   "Mowzie's Mobs"
+  ],
+  "removed": [
+   "Dreadtide Restored 1.0.0",
+   "MobHealthBar Tweaks 1.0.0",
+   "Fzzy Config 1.0.0",
+   "Structure Gel API 1.0.0",
+   "SuperMartijn642's Core Lib 1.0.0",
+   "Konkrete 1.0.0",
+   "Supplementaries 1.0.0",
+   "EMI Loot 1.0.0",
+   "Jade 1.0.0",
+   "CookingForBlockheads 1.0.0",
+   "Just Enough Items 1.0.0",
+   "Apothic Attributes 1.0.0",
+   "Obscure API 1.0.0",
+   "CraftTweaker 1.0.0"
+  ],
+  "updated": [
+   {
+    "name": "Prominent-GLOBAL",
+    "from": "4.3.0",
+    "to": "4.2.0"
+   },
+   {
+    "name": "Cupboard",
+    "from": "4.4.1",
+    "to": "4.2"
+   },
+   {
+    "name": "Effect Limiter",
+    "from": "1.0.2",
+    "to": "1.0.1"
+   },
+   {
+    "name": "Repurposed Structures",
+    "from": "1.4.2",
+    "to": "1.4.0"
+   },
+   {
+    "name": "Macaw's Bridges",
+    "from": "1.4.2",
+    "to": "1.4.0"
+   },
+   {
+    "name": "ModernFix",
+    "from": "1.4.2",
+    "to": "1.4.0"
+   },
+   {
+    "name": "Bosses of Mass Destruction",
+    "from": "1.4.2",
+    "to": "1.4.0"
+   },
+   {
+    "name": "Macaw's Lights and Lamps",
+    "from": "1.4.2",
+    "to": "1.4.0"
+   },
+   {
+    "name": "Friends&Foes",
+    "from": "1.4.2",
+    "to": "1.4.0"
+   },
+   {
+    "name": "Crabber's Delight",
+    "from": "1.4.2",
+    "to": "1.4.0"
+   },
+   {
+    "name": "Farmer's Respite",
+    "from": "1.4.2",
+    "to": "1.4.0"
+   },
+   {
+    "name": "Paraglider",
+    "from": "1.4.2",
+    "to": "1.4.0"
+   },
+   {
+    "name": "[NoCube's] Undergarden Delight",
+    "from": "1.4.2",
+    "to": "1.4.0"
+   },
+   {
+    "name": "MIMI Mod",
+    "from": "1.4.2",
+    "to": "1.4.0"
+   },
+   {
+    "name": "No Chat Reports",
+    "from": "1.4.2",
+    "to": "1.4.0"
+   }
+  ],
+  "mine": [
+   {
+    "name": "Iris Shaders",
+    "version": "1.7.2",
+    "fate": "kept"
+   },
+   {
+    "name": "Xaero's World Map",
+    "version": "1.38.8",
+    "fate": "kept"
+   },
+   {
+    "name": "Mouse Tweaks",
+    "version": "2.26",
+    "fate": "kept"
+   },
+   {
+    "name": "Inventory HUD+",
+    "version": "3.4.22",
+    "fate": "kept"
+   },
+   {
+    "name": "LambDynamicLights",
+    "version": "4.4.0",
+    "fate": "kept"
+   }
+  ],
+  "off": [
+   "Better Clouds",
+   "AmbientSounds 6"
+  ],
+  "settings": [],
+  "translated": [
+   91,
+   97
+  ],
+  "new_lines": 0,
+  "my_lines": 18,
+  "estimate": null,
+  "minecraft": [
+   "1.20.1",
+   "1.20.1"
+  ],
+  "loader": "Fabric 0.16.9",
+  "download_mb": 0,
+  "seconds": 0,
+  "played": {
+   "name": "하스투리안 생존",
+   "last_played": {
+    "ago": 120
+   },
+   "backup": "2026-12-23 14:20"
+  },
+  "down": true
+ },
+ "other": {
+  "file": "All the Mods 10 - 2.41.mrpack",
+  "name": "All the Mods 10 - ATM10",
+  "icon": "art/all-the-mods-10-icon.webp",
+  "version": "v2.41",
+  "loader": "NeoForge 21.1.94",
+  "minecraft": "1.21.1",
+  "mods": 412,
+  "translated": 94,
+  "size_mb": 392,
+  "java": 21
+ }
+}

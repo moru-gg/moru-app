@@ -135,6 +135,9 @@ pub(super) enum Value {
     Unknown,
     Registry(ItemRegistry),
     Builder(ItemRegistry),
+    /// A builder behind a method that isn't in [`builder_method`]. What it
+    /// says is counted by itself, so that the others keep their keys.
+    LaterBuilder(ItemRegistry),
     Tooltip,
     ModifyTooltips,
     DynamicTooltips,
@@ -157,6 +160,12 @@ pub(super) enum Value {
     Notification,
     Minecraft,
     Gui,
+    Ponder,
+    PonderItem,
+    PonderScene,
+    PonderTags,
+    Machines,
+    Machine,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -483,6 +492,8 @@ impl<'tree, 'a> Context<'tree, 'a> {
                 | "PlayerEvents"
                 | "JEIEvents"
                 | "RecipeViewerEvents"
+                | "Ponder"
+                | "MMREvents"
         ) || self.find(name, node).is_some()
         {
             return None;
@@ -541,7 +552,20 @@ impl<'tree, 'a> Context<'tree, 'a> {
                     {
                         Value::Builder(kind)
                     }
-                    (Value::Builder(kind), method) if builder_method(kind, method) => receiver,
+                    (Value::Builder(kind) | Value::LaterBuilder(kind), method)
+                        if builder_method(kind, method) =>
+                    {
+                        receiver
+                    }
+                    (Value::Builder(kind) | Value::LaterBuilder(kind), method)
+                        if kind != ItemRegistry::Menu && !ends_builder(method) =>
+                    {
+                        Value::LaterBuilder(kind)
+                    }
+                    (Value::Ponder, "create") => Value::PonderItem,
+                    (Value::PonderItem, "scene" | "tag") => Value::PonderItem,
+                    (Value::Machines, "create") => Value::Machine,
+                    (Value::Machine, "color" | "name" | "structure") => Value::Machine,
                     (
                         Value::Stack,
                         "copy" | "withCount" | "withNBT" | "withName" | "withCustomName"
@@ -590,15 +614,20 @@ impl<'tree, 'a> Context<'tree, 'a> {
         let Some(call) = args.parent().and_then(Call::new) else {
             return Value::Unknown;
         };
-        let [one, two, three] = if call.args::<1>() == Some([callback]) {
-            [true, false, false]
+        let [one, two, three, four] = if call.args::<1>() == Some([callback]) {
+            [true, false, false, false]
         } else if call.args::<2>().is_some_and(|[_, last]| last == callback) {
-            [false, true, false]
+            [false, true, false, false]
         } else if call
             .args::<3>()
             .is_some_and(|[_, _, last]| last == callback)
         {
-            [false, false, true]
+            [false, false, true, false]
+        } else if call
+            .args::<4>()
+            .is_some_and(|[_, _, _, last]| last == callback)
+        {
+            [false, false, false, true]
         } else {
             return Value::Unknown;
         };
@@ -624,6 +653,8 @@ impl<'tree, 'a> Context<'tree, 'a> {
                     | "block.left_click",
                 ) => Value::Interaction,
                 Some("server.load" | "server.tick" | "server.unload") => Value::ServerEvent,
+                Some("ponder.registry") => Value::Ponder,
+                Some("ponder.tag") => Value::PonderTags,
                 _ => Value::Unknown,
             };
         }
@@ -678,6 +709,10 @@ impl<'tree, 'a> Context<'tree, 'a> {
                     Value::PlayerEvent
                 }
                 (Some("ServerEvents"), "loaded" | "unloaded" | "tick") if one => Value::ServerEvent,
+                // https://kubejs.com/wiki/addons/ponder
+                (Some("Ponder"), "registry") if one => Value::Ponder,
+                (Some("Ponder"), "tags") if one => Value::PonderTags,
+                (Some("MMREvents"), "machines") if one => Value::Machines,
                 _ => Value::Unknown,
             };
             if event != Value::Unknown {
@@ -712,6 +747,7 @@ impl<'tree, 'a> Context<'tree, 'a> {
             }
             (Value::Builder(ItemRegistry::Item), "use", 1) if one => Value::Player,
             (Value::Player, "notify", 0) if one => Value::Notification,
+            (Value::PonderItem, "scene", 0) if three || four => Value::PonderScene,
             // The server is used as callback data in the official chat example.
             (Value::Server, "scheduleInTicks", 0)
                 if three
@@ -744,6 +780,11 @@ fn property(receiver: Value, name: &str) -> Value {
         (Value::Minecraft, "gui") => Value::Gui,
         _ => Value::Unknown,
     }
+}
+
+/// What a builder is made into. All its other methods give it back.
+fn ends_builder(method: &str) -> bool {
+    matches!(method, "build" | "get" | "createObject")
 }
 
 fn builder_method(kind: ItemRegistry, method: &str) -> bool {

@@ -29,6 +29,29 @@ const EITHER: [(&str, usize); 9] = [
     ("(으)로", 4),
 ];
 
+/// Particles that stand behind a word whatever it ends in, and what things
+/// are counted in.
+const LEANING: [&str; 20] = [
+    "의", "에", "에게", "에서", "께", "께서", "님", "까지", "부터", "마다", "처럼", "보다", "분",
+    "초", "시간", "번", "회", "개", "명", "마리",
+];
+const BEHIND_UNITS: [&str; 14] = [
+    "이", "가", "은", "는", "을", "를", "의", "에", "마다", "째", "간", "동안", "만", "씩",
+];
+
+/// Whether `text`, a piece of a line, begins with what has no blank before it.
+pub(super) fn leans(text: &str) -> bool {
+    if EITHER.iter().any(|(either, _)| text.starts_with(either)) {
+        return true;
+    }
+    let end = text.find(|c: char| !matches!(c, '가'..='힣'));
+    let word = &text[..end.unwrap_or(text.len())];
+    LEANING.iter().any(|own| {
+        let rest = word.strip_prefix(own);
+        rest.is_some_and(|rest| rest.is_empty() || BEHIND_UNITS.contains(&rest))
+    })
+}
+
 /// Words that end like a vowel with a wrong particle and are none: `마을`,
 /// `수은`, and what a verb such as 짓다, 잇다 or 모으다 becomes, `지을` and
 /// `모은`.
@@ -39,8 +62,9 @@ const NOT_PARTICLES: [&str; 21] = [
 
 /// Forms no Korean word has, which models write all the same, and the ones
 /// they stand for.
-const SLIPS: [(&str, &str); 3] = [
+const SLIPS: [(&str, &str); 4] = [
     ("내 몰래 ", "나 몰래 "),
+    (" 너가 ", " 네가 "),
     ("부습니다", "부숩니다"),
     ("부습니까", "부숩니까"),
 ];
@@ -51,6 +75,9 @@ pub(super) fn mended(mut text: String) -> String {
         if text.contains(slip) {
             text = text.replace(slip, right);
         }
+    }
+    if text.starts_with("너가 ") {
+        text.replace_range(.."너".len(), "네");
     }
     text
 }
@@ -69,6 +96,9 @@ enum End {
 enum Before<'t> {
     Nothing,
     Value,
+    /// A value that is only the colour of the words behind it. No particle can
+    /// follow that, so what looks like one is a word: `%s이 문`, `%s은 주괴`.
+    Colour,
     /// The word so far.
     Word(&'t str),
 }
@@ -83,23 +113,95 @@ pub(super) fn lost_stop(source: &str, text: &str) -> Option<usize> {
     (stops && ENDS.iter().any(|end| said.ends_with(end))).then_some(said.len())
 }
 
+/// What tells the values of a text apart.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Which<'t> {
+    /// `%s` and `%2$s`, by the places of what is put in.
+    Place(usize),
+    /// `{0}`, `%player%`.
+    Name(&'t str),
+}
+
+/// Which of the values given to a text `literal` stands for.
+fn which<'t>(literal: &'t str, next: &mut usize) -> Which<'t> {
+    let form = literal.strip_prefix('%');
+    let Some(form) = form.filter(|form| !form.ends_with('%')) else {
+        return Which::Name(literal);
+    };
+    let place = form.split_once('$').map(|(place, _)| place.parse().ok());
+    Which::Place(place.flatten().unwrap_or_else(|| {
+        *next += 1;
+        *next
+    }))
+}
+
+/// The values that `source` has right in front of a word, `%sThis door`. Code
+/// puts a colour there.
+fn colours(source: &str) -> Vec<Which<'_>> {
+    let (mut found, mut next, mut last) = (Vec::new(), 0, None);
+    for piece in pieces(source) {
+        match piece {
+            Piece::Value(literal) => last = Some(which(literal, &mut next)),
+            Piece::Code(_) => {}
+            Piece::Break(_) => last = None,
+            Piece::Text(text) => found.extend(last.take().filter(|_| is_coloured(text))),
+        }
+    }
+    found
+}
+
+/// Whether the value right in front of `text` is only its colour.
+fn is_coloured(text: &str) -> bool {
+    /// Words somebody forgot the blank before: `%swas burned`.
+    const FORGOTTEN: [&str; 22] = [
+        "is", "are", "was", "were", "has", "have", "had", "will", "can", "at", "in", "on", "to",
+        "of", "by", "for", "from", "with", "and", "or", "into", "per",
+    ];
+    let end = text.find(|c: char| !c.is_alphabetic());
+    let word = &text[..end.unwrap_or(text.len())];
+    if word.is_empty() {
+        // Whoever puts `%s` before it with a blank has a sign there.
+        return ["This ", "These "]
+            .iter()
+            .any(|this| text.trim_start().starts_with(this));
+    }
+    // `%ss` are seconds, and `mB`, `RF` or `km` are units too.
+    let is_unit = word.len() <= 3
+        && (word.chars().all(char::is_uppercase)
+            || !word.contains(['a', 'e', 'i', 'o', 'u', 'y', 'A', 'E', 'I', 'O', 'U', 'Y']));
+    !is_unit && word.chars().count() > 1 && !FORGOTTEN.contains(&word)
+}
+
 /// The text of each particle that is not the one its word takes, and the one
 /// it does take.
-pub(super) fn particles(text: &str) -> Vec<(Range<usize>, &'static str)> {
+pub(super) fn particles(source: &str, text: &str) -> Vec<(Range<usize>, &'static str)> {
+    let colours = colours(source);
+    let mut next = 0;
     let pieces = pieces(text);
     let mut edits = Vec::new();
     let mut before = Before::Nothing;
+    // What stands before the last blank, and where that is.
+    let (mut held, mut blank) = (Before::Nothing, 0..0);
     let mut at = 0;
     for (index, piece) in pieces.iter().enumerate() {
         match piece {
-            Piece::Code(code) => at += code.len(),
+            Piece::Code(code) => {
+                at += code.len();
+                // `<powah:wrench>` shows the name of the item.
+                if !code.starts_with(['§', '&']) {
+                    held = Before::Nothing;
+                }
+            }
             Piece::Break(literal) => {
                 at += literal.len();
-                before = Before::Nothing;
+                (before, held) = (Before::Nothing, Before::Nothing);
             }
             Piece::Value(literal) => {
                 at += literal.len();
-                before = Before::Value;
+                before = match colours.contains(&which(literal, &mut next)) {
+                    true => Before::Colour,
+                    false => Before::Value,
+                };
             }
             Piece::Text(words) => {
                 // Whether a word goes on after this piece.
@@ -114,20 +216,33 @@ pub(super) fn particles(text: &str) -> Vec<(Range<usize>, &'static str)> {
                     if from < start {
                         continue;
                     }
-                    if let Some((length, right)) = wrong(before, &words[from..], joined) {
+                    let found = match before {
+                        Before::Nothing => {
+                            let found = astray(held, &words[from..]);
+                            edits.extend(found.map(|_| (blank.clone(), "")));
+                            found
+                        }
+                        _ => wrong(before, &words[from..], joined),
+                    };
+                    if let Some((length, right)) = found {
                         edits.push((at + from..at + from + length, right));
                         start = from + length;
-                        before = Before::Nothing;
+                        (before, held) = (Before::Nothing, Before::Nothing);
                         continue;
                     }
                     before = if c.is_whitespace() {
+                        if !matches!(before, Before::Nothing) {
+                            (held, blank) = (before, at + from..at + from);
+                        }
+                        if c == '\n' {
+                            held = Before::Nothing;
+                        }
+                        blank.end = at + from + c.len_utf8();
                         Before::Nothing
                     } else {
                         let end = from + c.len_utf8();
-                        let begin = words[..end]
-                            .rfind(char::is_whitespace)
-                            .map_or(0, |space| space + 1);
-                        Before::Word(&words[begin..end])
+                        let word = words[..end].rsplit(char::is_whitespace).next();
+                        Before::Word(word.unwrap_or_default())
                     };
                 }
                 at += words.len();
@@ -158,11 +273,38 @@ pub(super) fn either(text: &str, mark: char) -> String {
     out
 }
 
+/// The length of the particle for either `rest` begins with and what it should
+/// be, when only a blank keeps it from what stands `before` it: `경비원 은(는)`.
+fn astray(before: Before<'_>, rest: &str) -> Option<(usize, &'static str)> {
+    let end = match before {
+        Before::Nothing | Before::Colour => return None,
+        Before::Value => None,
+        // Behind `나무는` or a comma it stands for something that isn't there.
+        Before::Word(word) if word.ends_with(['는', '를', ',', '.', ':', ';', '!', '?']) => {
+            return None;
+        }
+        Before::Word(word) => sound(word),
+    };
+    let (form, pair) = EITHER.iter().find(|(form, _)| rest.starts_with(form))?;
+    let right = end.map_or(PAIRS[*pair].2, |end| choose(*pair, end));
+    Some((form.len(), right))
+}
+
 /// The length of the particle `rest` begins with and what it should be, when
 /// it should be something else.
 fn wrong(before: Before<'_>, rest: &str, joined: bool) -> Option<(usize, &'static str)> {
     let word = match before {
         Before::Nothing => return None,
+        Before::Colour => {
+            // What moru 2.1 and 2.2 made of these words.
+            const WORDS: [(&str, &str); 3] =
+                [("이(가) ", "이"), ("은(는) ", "은"), ("과(와)", "와")];
+            const GO: [&str; 6] = ["볼까", "볼게", "봐요", "보자", "보세요", "봅시다"];
+            let &(form, word) = WORDS.iter().find(|(form, _)| rest.starts_with(form))?;
+            let after = &rest[form.len()..];
+            let goes = word == "이" && GO.iter().any(|see| after.starts_with(see));
+            return Some((form.trim_end().len(), if goes { "가" } else { word }));
+        }
         Before::Value => {
             // The game cannot choose for us, so both forms have to stand.
             if EITHER.iter().any(|(form, _)| rest.starts_with(form)) {

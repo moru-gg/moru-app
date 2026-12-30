@@ -1,0 +1,1188 @@
+//! What is in a pack: its mods, shaders, resource packs and data packs, what there is to add, and changing them.
+
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+
+use gpui::{Context, SharedString};
+use moru_frame::{Both, words::QUIT_TO_BACK_UP};
+use moru_launcher::{
+    self as launcher, CancellationToken, Error, Instance, Item, Launcher, Lot, Origin, Project,
+    Put, Query, Removed, Site, Sort, Speech as Counted, Step, Tell,
+};
+use moru_pack::data::{self, Added, Kind, Offer, Offers, Speech, State, Work};
+use tokio::time::sleep;
+
+use super::{MB, Page, Part, places::Places, words};
+use crate::{Changed, Engine, Job, JobId, showing::Settling};
+
+/// How long nobody has typed for the words to be whole.
+const TYPED: Duration = Duration::from_millis(250);
+/// How many there are to choose from; whoever looks for another one types its name.
+const OFFERED: usize = 40;
+/// How long the sites' word on what is newest is good for.
+const FRESH: Duration = Duration::from_secs(10 * 60);
+
+/// Everything of one kind.
+#[derive(Default)]
+pub(super) struct Contents {
+    pub state: State,
+    pub all: Vec<launcher::Content>,
+    /// The same as the screen has it.
+    pub shown: Arc<Vec<data::Content>>,
+    /// Files with their pictures, by their paths.
+    icons: HashMap<String, SharedString>,
+    /// Those that came, or were switched on, after the words of the pack were counted last.
+    fresh: HashSet<String>,
+    /// Counts how often it was read: an answer to an earlier question is an old one.
+    turn: u32,
+    /// When the sites were asked for what is newer.
+    asked: Option<Instant>,
+    /// Whether they have ever answered.
+    pub knows_newer: bool,
+}
+
+/// What somebody looks for to add.
+#[derive(Default)]
+pub(super) struct Search {
+    state: State,
+    words: String,
+    found: Vec<Project>,
+    cancel: CancellationToken,
+    /// Those on their way into the pack.
+    coming: HashSet<String>,
+}
+
+/// What was done to the mods last.
+#[derive(Default)]
+pub(super) struct Bench {
+    updating: Option<Updating>,
+    leaving: Option<Leaving>,
+    /// What the last update has put there.
+    updated: Vec<Put>,
+    failed: Option<Failed>,
+    pub added: Option<Added>,
+    /// The file of what was added, once it is one mod.
+    added_path: Option<String>,
+}
+
+struct Updating {
+    job: JobId,
+    mods: Vec<Named>,
+}
+
+/// Mods that go as soon as the worlds are backed up.
+struct Leaving {
+    job: JobId,
+    going: Going,
+}
+
+/// Files that are switched off or thrown away.
+#[derive(Clone)]
+struct Going {
+    kind: Kind,
+    paths: Vec<String>,
+    /// Thrown away, and not only switched off.
+    is_removed: bool,
+    /// The one a resource pack lies over.
+    over: Option<String>,
+}
+
+/// Files that went, and what brings them back.
+#[derive(Clone)]
+struct Gone {
+    going: Going,
+    removed: Vec<Removed>,
+}
+
+impl Going {
+    /// The same in a list that was read before.
+    fn leave(&self, all: &mut Vec<launcher::Content>) {
+        if self.is_removed {
+            return all.retain(|content| !self.paths.contains(&content.path));
+        }
+        for content in all {
+            content.is_on &= !self.paths.contains(&content.path);
+        }
+    }
+
+    async fn go(
+        self,
+        launcher: &Launcher,
+        record: &Instance,
+        settling: &Settling,
+        tell: Tell<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<Gone, Error> {
+        let mut removed = Vec::new();
+        if self.is_removed {
+            let remove = launcher.remove_contents(record, &self.paths, tell, cancel);
+            removed = remove.await?;
+        } else {
+            let kind = kind_of(self.kind);
+            let switch = launcher.switch(record, kind, &self.paths, false, tell, cancel);
+            switch.await?;
+        }
+        settling.settle_after(&record.id, &self.paths).await;
+        Ok(Gone {
+            going: self,
+            removed,
+        })
+    }
+}
+
+impl Gone {
+    async fn come_back(
+        self,
+        launcher: &Launcher,
+        record: &Instance,
+        settling: &Settling,
+    ) -> Result<(), Error> {
+        let Going {
+            kind, paths, over, ..
+        } = &self.going;
+        for one in &self.removed {
+            launcher.bring_back(one).await?;
+        }
+        match (self.going.is_removed, kind, paths.as_slice()) {
+            (true, ..) => {}
+            (false, Kind::ResourcePacks, [path]) => {
+                launcher.lay_over(record, path, over.as_deref()).await?;
+            }
+            (false, ..) => {
+                let never = CancellationToken::new();
+                let switch = launcher.switch(record, kind_of(*kind), paths, true, &|_| {}, &never);
+                switch.await?;
+            }
+        }
+        settling.settle_after(&record.id, paths).await;
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct Named {
+    name: SharedString,
+    from: SharedString,
+    to: SharedString,
+}
+
+struct Failed {
+    of: Named,
+    details: SharedString,
+}
+
+fn kind_of(kind: Kind) -> launcher::Kind {
+    match kind {
+        Kind::Mods => launcher::Kind::Mod,
+        Kind::Shaders => launcher::Kind::Shader,
+        Kind::ResourcePacks => launcher::Kind::ResourcePack,
+        Kind::DataPacks => launcher::Kind::DataPack,
+    }
+}
+
+fn both(text: &str) -> Both {
+    let text = SharedString::from(text.to_owned());
+    Both {
+        ko: text.clone(),
+        en: text,
+    }
+}
+
+/// How one of the mods speaks, where that was counted.
+fn speech(
+    content: &launcher::Content,
+    counted: Option<&Counted>,
+    fresh: &HashSet<String>,
+) -> Option<Speech> {
+    let lines = counted?.of_mod(&content.path);
+    // One that is off isn't among those that were looked through.
+    if lines.is_none() && (!content.is_on || fresh.contains(&content.path)) {
+        return None;
+    }
+    Some(match lines.and_then(|lines| lines.percent()) {
+        None => Speech::Wordless,
+        Some(_) if lines.is_some_and(|lines| lines.there() == 0) => Speech::Untranslated,
+        Some(percent) => Speech::Translated(percent),
+    })
+}
+
+fn show(
+    content: &launcher::Content,
+    icon: Option<&SharedString>,
+    speech: Option<Speech>,
+    places: &Places,
+) -> data::Content {
+    let pack_version = match &content.origin {
+        Origin::Changed { pack } => Some(pack.clone().into()),
+        _ => None,
+    };
+    data::Content {
+        id: content.path.clone().into(),
+        name: content.name.clone().into(),
+        version: content.version.clone().into(),
+        author: both(&content.authors.join(", ")),
+        size_kb: u32::try_from(content.bytes.div_ceil(1024)).unwrap_or(u32::MAX),
+        enabled: content.is_on,
+        speech,
+        icon: icon.cloned(),
+        needed_by: content
+            .needed_by
+            .iter()
+            .map(|name| name.clone().into())
+            .collect(),
+        update: content
+            .update
+            .as_ref()
+            .map(|release| release.name.clone().into()),
+        comes_with: None,
+        mine: content.origin == Origin::Mine,
+        by_moru: content.origin == Origin::Moru,
+        pack_version,
+        problem: content.problem.as_ref().map(words::problem),
+        note: match content.kind {
+            launcher::Kind::Mod => None,
+            launcher::Kind::DataPack => Some(applies_in(&content.path, places)),
+            _ if content.about.is_empty() => None,
+            _ => Some(both(&content.about)),
+        },
+        has_things: content.has_things,
+    }
+}
+
+/// The world a data pack belongs to. One that lies in none is there for all of them.
+fn applies_in(path: &str, places: &Places) -> Both {
+    let folder = path
+        .strip_prefix("saves/")
+        .and_then(|path| path.split('/').next());
+    match folder {
+        Some(folder) => both(places.name_of(folder).unwrap_or(folder)),
+        None => words::all_worlds(),
+    }
+}
+
+impl Page {
+    /// Whether worlds may lose something when they go.
+    fn would_miss(&self, going: &Going) -> bool {
+        let mut all = self.contents[going.kind as usize].all.iter();
+        let has_things = |content: &launcher::Content| {
+            content.has_things && content.is_on && going.paths.contains(&content.path)
+        };
+        all.any(has_things) && self.places.may_have_worlds()
+    }
+
+    fn names_of(&self, going: &Going) -> Vec<SharedString> {
+        let all = self.contents[going.kind as usize].all.iter();
+        let asked = all.filter(|content| going.paths.contains(&content.path));
+        asked.map(|content| content.name.clone().into()).collect()
+    }
+
+    /// Makes anew what the screen has of them, after something about them has become known.
+    pub(super) fn show_contents(&mut self, kind: Kind) {
+        let counted = self.speech.as_deref().filter(|_| kind == Kind::Mods);
+        let contents = &mut self.contents[kind as usize];
+        // Where nobody knows what came with the pack, nobody can say what the person put there.
+        let of_pack = |origin: &Origin| matches!(origin, Origin::Pack | Origin::Changed { .. });
+        let is_known = contents.all.iter().any(|content| of_pack(&content.origin));
+        let shown = contents.all.iter().map(|content| {
+            let speech = speech(content, counted, &contents.fresh);
+            let icon = contents.icons.get(&content.path);
+            let mut shown = show(content, icon, speech, &self.places);
+            shown.mine &= is_known;
+            shown
+        });
+        let mut shown: Vec<_> = shown.collect();
+        shown.sort_by_key(|content| !content.by_moru);
+        contents.shown = Arc::new(shown);
+    }
+
+    /// Every mod that is here now has been listened to.
+    pub(super) fn has_heard_all(&mut self) {
+        self.contents_mut(Kind::Mods).fresh.clear();
+    }
+
+    fn contents_mut(&mut self, kind: Kind) -> &mut Contents {
+        &mut self.contents[kind as usize]
+    }
+
+    /// What somebody looked for to add when no answer came.
+    pub(super) fn failed_searches(&self) -> impl Iterator<Item = (Kind, String)> {
+        let searches = Kind::ALL.into_iter().zip(&self.searches);
+        let failed = searches.filter(|(_, search)| search.state == State::Failed);
+        failed.map(|(kind, search)| (kind, search.words.clone()))
+    }
+}
+
+impl Contents {
+    /// Takes what was read just now. What the sites said about files that are still the same stays.
+    fn take(&mut self, mut all: Vec<launcher::Content>) -> bool {
+        let mut is_known = true;
+        let before = self.all.iter().map(|before| (before.path.as_str(), before));
+        let before: HashMap<&str, &launcher::Content> = before.collect();
+        for content in &mut all {
+            let same = before.get(content.path.as_str()).filter(|before| {
+                (before.bytes, &before.version) == (content.bytes, &content.version)
+            });
+            match same {
+                Some(before) => {
+                    content.item = content.item.take().or_else(|| before.item.clone());
+                    content.update.clone_from(&before.update);
+                }
+                None => {
+                    is_known = false;
+                    if !before.is_empty() {
+                        self.fresh.insert(content.path.clone());
+                    }
+                }
+            }
+        }
+        self.all = all;
+        self.state = State::Here;
+        is_known
+    }
+
+    fn has(&self, project: &Project) -> bool {
+        let mut items = self.all.iter().filter_map(|content| content.item.as_ref());
+        items.any(|item| item.site == project.site && item.project == project.id)
+    }
+
+    /// Which one lies right under this one, of those that are on.
+    fn under(&self, path: &str) -> Option<String> {
+        let mut on = self.all.iter().filter(|content| content.is_on);
+        on.find(|content| content.path == path)?;
+        on.next().map(|content| content.path.clone())
+    }
+}
+
+impl Bench {
+    pub fn is_leaving(&self) -> bool {
+        self.leaving.is_some()
+    }
+
+    /// What the last update has replaced is gone for good, so it can't be undone any more.
+    pub fn forget_updated(&mut self) {
+        self.updated.clear();
+    }
+
+    pub fn shown(&self, engine: &Engine) -> Work {
+        let leaving = self.leaving.as_ref();
+        if let Some((job, paths)) =
+            leaving.and_then(|leaving| Some((engine.job(leaving.job)?, &leaving.going.paths)))
+        {
+            let step = job.far.course.steps().last();
+            let (done, of) = step.map_or((0, 0), |step| (step.have.bytes, step.of.bytes));
+            // Worlds that are backed up already take no time.
+            if of > 0 {
+                return Work::BackingUp {
+                    mods: paths.iter().map(|path| path.clone().into()).collect(),
+                    done_mb: (done / MB) as u32,
+                    total_mb: of.div_ceil(MB) as u32,
+                };
+            }
+        }
+        let job = self.updating.as_ref();
+        let job = job.and_then(|updating| Some((engine.job(updating.job)?, &updating.mods)));
+        if let Some((job, mods)) = job {
+            let course = &job.far.course;
+            let done = match course.step(Step::Place) {
+                Some(_) => mods.len(),
+                None => {
+                    let files = course.step(Step::Get(Lot::Mods));
+                    files.map_or(0, |files| files.have.count as usize)
+                }
+            };
+            let done = done.min(mods.len());
+            let of = &mods[done.min(mods.len() - 1)];
+            return Work::Updating {
+                done,
+                total: mods.len(),
+                name: of.name.clone(),
+                from: of.from.clone(),
+                to: of.to.clone(),
+                percent: job.far.percent,
+            };
+        }
+        if let Some(Failed { of, details }) = &self.failed {
+            return Work::Failed {
+                name: of.name.clone(),
+                version: of.to.clone(),
+                details: details.clone(),
+            };
+        }
+        if self.updated.is_empty() {
+            return Work::None;
+        }
+        let main = self.updated.iter().filter(|put| !put.is_needed);
+        let said = main.map(|put| match &put.instead {
+            Some(old) => format!("{} {} → {}", put.name, old.version, put.version).into(),
+            None => format!("{} {}", put.name, put.version).into(),
+        });
+        Work::Updated(said.collect())
+    }
+
+    /// Says of what was just added how much of it speaks the player's language.
+    pub fn hear(&mut self, speech: &Counted) {
+        let path = self.added_path.as_ref();
+        let lines = path.and_then(|path| speech.of_mod(path));
+        if let (Some(added), Some(lines)) = (&mut self.added, lines) {
+            added.translated = lines.percent().filter(|percent| *percent > 0);
+        }
+    }
+}
+
+/// Puts the pictures of those that have one where the screen can find them.
+async fn icons(
+    launcher: &Launcher,
+    record: &Instance,
+    all: Vec<launcher::Content>,
+) -> HashMap<String, SharedString> {
+    let folder = launcher.root().join("pictures");
+    let mut icons = HashMap::with_capacity(all.len());
+    for content in all {
+        let mut name = DefaultHasher::new();
+        (&content.name, &content.version, content.bytes).hash(&mut name);
+        let file = folder.join(format!("mod-{:016x}", name.finish()));
+        if !file.is_file() {
+            let Some(picture) = launcher.picture(record, &content).await else {
+                continue;
+            };
+            let kept =
+                std::fs::create_dir_all(&folder).and_then(|()| std::fs::write(&file, picture));
+            if kept.is_err() {
+                continue;
+            }
+        }
+        icons.insert(content.path, file.to_string_lossy().into_owned().into());
+    }
+    icons
+}
+
+impl Engine {
+    pub(super) fn read_contents(&mut self, id: &str, kind: Kind, cx: &mut Context<Self>) {
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
+        let contents = page.contents_mut(kind);
+        contents.turn += 1;
+        let turn = contents.turn;
+        if contents.shown.is_empty() {
+            contents.state = State::Looking;
+        }
+        self.ask_about(
+            id,
+            async move |launcher: Launcher, record: Instance| {
+                launcher.contents(&record, kind_of(kind)).await
+            },
+            cx,
+            move |engine, id, all, cx| {
+                let Some(page) = engine.page_mut(id) else {
+                    return;
+                };
+                let contents = page.contents_mut(kind);
+                if contents.turn != turn {
+                    return;
+                }
+                let is_known = match all {
+                    Ok(all) => contents.take(all),
+                    Err(error) => {
+                        log::warn!("what is in {id} can't be read: {error}");
+                        contents.state = State::Failed;
+                        return;
+                    }
+                };
+                let asked = contents.asked;
+                page.show_contents(kind);
+                if !is_known {
+                    engine.get_icons(id, kind, cx);
+                }
+                if !is_known || asked.is_none_or(|asked| asked.elapsed() > FRESH) {
+                    engine.look_for_newer(id, kind, cx);
+                }
+            },
+        );
+    }
+
+    fn get_icons(&mut self, id: &str, kind: Kind, cx: &mut Context<Self>) {
+        let Some(contents) = self.page(id).map(|page| &page.contents[kind as usize]) else {
+            return;
+        };
+        let all = contents.all.clone();
+        self.ask_about(
+            id,
+            async move |launcher: Launcher, record: Instance| icons(&launcher, &record, all).await,
+            cx,
+            move |engine, id, icons, _| {
+                if let Some(page) = engine.page_mut(id) {
+                    page.contents_mut(kind).icons = icons;
+                    page.show_contents(kind);
+                }
+            },
+        );
+    }
+
+    /// Asks the sites what these are, and whether there is something newer.
+    fn look_for_newer(&mut self, id: &str, kind: Kind, cx: &mut Context<Self>) {
+        let Some(contents) = self.page_mut(id).map(|page| page.contents_mut(kind)) else {
+            return;
+        };
+        contents.asked = Some(Instant::now());
+        let (mut all, turn) = (contents.all.clone(), contents.turn);
+        self.ask_about(
+            id,
+            async move |launcher: Launcher, record: Instance| {
+                let cancel = CancellationToken::new();
+                launcher.look_up(&record, &mut all, &cancel).await?;
+                Ok::<_, Error>(all)
+            },
+            cx,
+            move |engine, id, all, cx| {
+                if let Err(error) = &all {
+                    engine.met(error, cx);
+                }
+                let Some(page) = engine.page_mut(id) else {
+                    return;
+                };
+                let contents = page.contents_mut(kind);
+                match all {
+                    Ok(all) => {
+                        contents.knows_newer = true;
+                        let now = std::mem::replace(&mut contents.all, all);
+                        if contents.turn != turn {
+                            // It was read again meanwhile; what was said about the files is still true.
+                            contents.take(now);
+                        }
+                        page.show_contents(kind);
+                    }
+                    Err(error) => {
+                        log::info!("nobody says what is newer in {id}: {error}");
+                        contents.asked = None;
+                    }
+                }
+            },
+        );
+    }
+
+    /// Does something to what is in a pack. The screen has it at once; what the disk says about it comes after.
+    fn change_contents(
+        &mut self,
+        id: &str,
+        kind: Kind,
+        now: impl FnOnce(&mut Vec<launcher::Content>),
+        change: impl AsyncFnOnce(Launcher, Instance) -> Result<(), Error> + Send + 'static,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(page) = self.page_mut(id) {
+            now(&mut page.contents_mut(kind).all);
+            // What was being read is older than this.
+            page.contents_mut(kind).turn += 1;
+            page.show_contents(kind);
+            cx.emit(Changed::Page);
+        }
+        self.change(id, Part::Contents(kind), change, cx);
+    }
+
+    pub(super) fn switch(
+        &mut self,
+        id: &str,
+        kind: Kind,
+        paths: &[SharedString],
+        on: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let paths: Vec<String> = paths.iter().map(ToString::to_string).collect();
+        // It would come back by itself with the next start.
+        let is_ours = self.page(id).is_some_and(|page| {
+            let all = &page.contents[kind as usize].all;
+            let ours = |path: &String| {
+                all.iter()
+                    .any(|content| content.path == *path && content.origin == Origin::Moru)
+            };
+            paths.len() == 1 && paths.iter().all(ours)
+        });
+        if is_ours {
+            return self.show_in_game(id, on, cx);
+        }
+        if !on {
+            return self.let_go(id, kind, paths, false, cx);
+        }
+        let (asked, settling) = (paths.clone(), self.settling(cx));
+        if let Some(page) = self.page_mut(id) {
+            page.contents_mut(kind).fresh.extend(paths.iter().cloned());
+        }
+        self.change_contents(
+            id,
+            kind,
+            |all| {
+                for content in all {
+                    if asked.contains(&content.path) {
+                        content.is_on = true;
+                    } else if kind == Kind::Shaders {
+                        // There is only ever one.
+                        content.is_on = false;
+                    }
+                }
+            },
+            async move |launcher: Launcher, record: Instance| {
+                let never = CancellationToken::new();
+                let switch = launcher.switch(&record, kind_of(kind), &paths, true, &|_| {}, &never);
+                switch.await?;
+                settling.settle_after(&record.id, &paths).await;
+                Ok(())
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn move_pack(&mut self, id: &str, path: &str, up: bool, cx: &mut Context<Self>) {
+        let path = path.to_owned();
+        let moved = path.clone();
+        self.change_contents(
+            id,
+            Kind::ResourcePacks,
+            |all| {
+                let Some(at) = all.iter().position(|content| content.path == moved) else {
+                    return;
+                };
+                let other = if up { at.wrapping_sub(1) } else { at + 1 };
+                if all.get(other).is_some_and(|other| other.is_on) {
+                    all.swap(at, other);
+                }
+            },
+            async move |launcher: Launcher, record: Instance| {
+                launcher.move_pack(&record, &path, up).await
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn remove_contents(
+        &mut self,
+        id: &str,
+        kind: Kind,
+        paths: &[SharedString],
+        cx: &mut Context<Self>,
+    ) {
+        let paths = paths.iter().map(ToString::to_string).collect();
+        self.let_go(id, kind, paths, true, cx);
+    }
+
+    /// Files are switched off or thrown away. Mods that worlds would miss go only once these are backed up.
+    fn let_go(
+        &mut self,
+        id: &str,
+        kind: Kind,
+        paths: Vec<String>,
+        is_removed: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.page(id) else { return };
+        let over = match (kind, paths.as_slice()) {
+            (Kind::ResourcePacks, [path]) => page.contents[kind as usize].under(path),
+            _ => None,
+        };
+        let going = Going {
+            kind,
+            paths,
+            is_removed,
+            over,
+        };
+        let names = page.names_of(&going);
+        if names.is_empty() {
+            return;
+        }
+        if page.is_with_worlds() {
+            return self.say(words::AFTER_THE_BACKUP.say(cx), cx);
+        }
+        match page.would_miss(&going) {
+            true => self.let_go_after_backup(id, going, names, cx),
+            false => self.let_go_now(id, going, names, cx),
+        }
+    }
+
+    fn let_go_now(
+        &mut self,
+        id: &str,
+        going: Going,
+        names: Vec<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        self.leave(id, &going, cx);
+        let (kind, settling) = (going.kind, self.settling(cx));
+        self.ask_about(
+            id,
+            async move |launcher: Launcher, record: Instance| {
+                let never = CancellationToken::new();
+                let go = going.go(&launcher, &record, &settling, &|_| {}, &never);
+                go.await
+            },
+            cx,
+            move |engine, id, gone, cx| {
+                match gone {
+                    Ok(gone) => engine.say_gone(id, &names, gone, false, cx),
+                    Err(error) => engine.say(crate::words::error(&error, cx), cx),
+                }
+                engine.are_others(id, kind, cx);
+            },
+        );
+    }
+
+    /// That may take a while, and can be stopped.
+    fn let_go_after_backup(
+        &mut self,
+        id: &str,
+        going: Going,
+        names: Vec<SharedString>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(record) = self.pack(id).map(|pack| pack.record.clone()) else {
+            return;
+        };
+        let (kind, settling, label) = (going.kind, self.settling(cx), names[0].clone());
+        let gone = Arc::new(Mutex::new(None));
+        let (made, asked) = (gone.clone(), going.clone());
+        let job = Job::new(id.to_owned(), label, async move |worker| {
+            let (launcher, tell, cancel) = (&worker.launcher, worker.tell(), &worker.cancel);
+            let go = asked.clone().go(launcher, &record, &settling, tell, cancel);
+            let done = go.await?;
+            *made.lock().expect("nobody panics with it") = Some(done);
+            Ok(())
+        });
+        let job = job
+            .then(move |engine, id, cx| {
+                engine.has_let_go(id, cx);
+                let gone = gone.lock().expect("nobody panics with it").take();
+                if let Some(gone) = gone {
+                    engine.leave(id, &gone.going, cx);
+                    let page = engine.page(id);
+                    let are_kept = page.is_some_and(|page| page.places.last_world().is_some());
+                    engine.say_gone(id, &names, gone, are_kept, cx);
+                }
+                engine.are_others(id, kind, cx);
+                engine.read_places(id, cx);
+            })
+            .failed({
+                let id = id.to_owned();
+                move |engine, error, cx| {
+                    engine.has_let_go(&id, cx);
+                    let words = match error {
+                        Error::Cancelled => words::STOPPED_MODS_STAY.say(cx),
+                        Error::DiskFull { .. } => words::NO_ROOM_MODS_STAY.say(cx),
+                        Error::Running { .. } => QUIT_TO_BACK_UP.say(cx),
+                        error => crate::words::error(error, cx),
+                    };
+                    engine.say(words, cx);
+                    engine.are_others(&id, kind, cx);
+                    // Some of the worlds may have got their backup by then.
+                    engine.read_places(&id, cx);
+                }
+            });
+        let job = self.begin(job, cx);
+        if let Some(page) = self.page_mut(id) {
+            page.bench.leaving = Some(Leaving { job, going });
+            cx.emit(Changed::Page);
+        }
+    }
+
+    /// That one is through, however it went.
+    fn has_let_go(&mut self, id: &str, cx: &mut Context<Self>) {
+        let page = self.page_mut(id);
+        if let Some(leaving) = page.and_then(|page| page.bench.leaving.take()) {
+            self.forget(leaving.job, cx);
+            cx.emit(Changed::Page);
+        }
+    }
+
+    /// The screen has it at once; what the disk says about it comes after.
+    fn leave(&mut self, id: &str, going: &Going, cx: &mut Context<Self>) {
+        if let Some(page) = self.page_mut(id) {
+            let contents = page.contents_mut(going.kind);
+            going.leave(&mut contents.all);
+            // What was being read is older than this.
+            contents.turn += 1;
+            page.show_contents(going.kind);
+            cx.emit(Changed::Page);
+        }
+    }
+
+    /// Something of this kind may be another now.
+    pub(super) fn are_others(&mut self, id: &str, kind: Kind, cx: &mut Context<Self>) {
+        self.read_contents(id, kind, cx);
+        if kind == Kind::Mods {
+            // How much memory a game gets goes by its mods.
+            self.read(id, Part::Settings, cx);
+        }
+        self.count_soon(id, cx);
+    }
+
+    /// They are away, and for a moment they can be had back.
+    fn say_gone(
+        &mut self,
+        id: &str,
+        names: &[SharedString],
+        gone: Gone,
+        are_kept: bool,
+        cx: &mut Context<Self>,
+    ) {
+        let going = &gone.going;
+        let words = words::have_gone(going.kind, names, going.is_removed, are_kept);
+        let id = id.to_owned();
+        let back = move |engine: &mut Self, cx: &mut Context<Self>| {
+            engine.have_come_back(&id, gone.clone(), cx)
+        };
+        self.say_with_undo(words.say(cx), back, cx);
+    }
+
+    /// What a world has lost in the meantime is in its backup.
+    fn have_come_back(&mut self, id: &str, gone: Gone, cx: &mut Context<Self>) {
+        let (kind, settling) = (gone.going.kind, self.settling(cx));
+        self.ask_about(
+            id,
+            async move |launcher: Launcher, record: Instance| {
+                gone.come_back(&launcher, &record, &settling).await
+            },
+            cx,
+            move |engine, id, back, cx| {
+                if let Err(error) = back {
+                    engine.say(crate::words::error(&error, cx), cx);
+                }
+                engine.are_others(id, kind, cx);
+            },
+        );
+    }
+
+    /// Whoever stops the backup keeps the mods.
+    pub(super) fn keep_mods(&self, id: &str) {
+        let leaving = self.page(id).and_then(|page| page.bench.leaving.as_ref());
+        if let Some(job) = leaving.and_then(|leaving| self.job(leaving.job)) {
+            job.stop();
+        }
+    }
+
+    /// The world one plays in, for data packs, which belong to one.
+    fn world_for(&self, id: &str, kind: Kind) -> Option<String> {
+        let page = self.page(id).filter(|_| kind == Kind::DataPacks)?;
+        page.places.last_world()
+    }
+
+    pub(super) fn add_files(
+        &mut self,
+        id: &str,
+        kind: Kind,
+        files: Vec<PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
+        let world = self.world_for(id, kind);
+        self.ask_about(
+            id,
+            async move |launcher: Launcher, record: Instance| {
+                let world = world.as_deref();
+                let add = launcher.add_files(&record, kind_of(kind), &files, world);
+                add.await
+            },
+            cx,
+            move |engine, id, puts, cx| engine.has_added(id, kind, puts, cx),
+        );
+    }
+
+    pub(super) fn add(
+        &mut self,
+        id: &str,
+        kind: Kind,
+        project: SharedString,
+        cx: &mut Context<Self>,
+    ) {
+        let world = self.world_for(id, kind);
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
+        let search = &mut page.searches[kind as usize];
+        if !search.coming.insert(project.to_string()) {
+            return;
+        }
+        cx.emit(Changed::Page);
+        let item = Item {
+            site: Site::Modrinth,
+            project: project.to_string(),
+            version: None,
+        };
+        self.ask_about(
+            id,
+            async move |launcher: Launcher, record: Instance| {
+                let (cancel, kind) = (CancellationToken::new(), kind_of(kind));
+                let offer = launcher.offer(&record, kind, &item, &cancel).await?;
+                let offer = offer.ok_or(Error::NoVersion { what: item.project })?;
+                let world = world.as_deref();
+                let add = launcher.add(&record, &offer, world, &|_| {}, &cancel);
+                add.await
+            },
+            cx,
+            move |engine, id, puts, cx| {
+                if let Some(page) = engine.page_mut(id) {
+                    page.searches[kind as usize].coming.remove(&*project);
+                }
+                engine.has_added(id, kind, puts, cx);
+            },
+        );
+    }
+
+    fn has_added(
+        &mut self,
+        id: &str,
+        kind: Kind,
+        puts: Result<Vec<Put>, Error>,
+        cx: &mut Context<Self>,
+    ) {
+        let puts = match puts {
+            Ok(puts) => puts,
+            Err(error) => {
+                self.met(&error, cx);
+                return self.say(crate::words::error(&error, cx), cx);
+            }
+        };
+        let (needed, main): (Vec<_>, Vec<_>) = puts.into_iter().partition(|put| put.is_needed);
+        if let (Some(page), Some(first)) = (self.page_mut(id), main.first()) {
+            page.bench.added_path = (main.len() == 1).then(|| first.path.clone());
+            page.bench.added = Some(Added {
+                name: match main.len() {
+                    1 => first.name.clone().into(),
+                    count => format!("{} +{}", first.name, count - 1).into(),
+                },
+                with: needed.into_iter().map(|put| put.name.into()).collect(),
+                translated: None,
+                untranslated: None,
+            });
+        }
+        self.are_others(id, kind, cx);
+    }
+
+    pub(super) fn dismiss_added(&mut self, id: &str, cx: &mut Context<Self>) {
+        if let Some(page) = self.page_mut(id) {
+            page.bench.added = None;
+            cx.emit(Changed::Page);
+        }
+    }
+
+    pub(super) fn find_offers(
+        &mut self,
+        id: &str,
+        kind: Kind,
+        words: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
+        let search = &mut page.searches[kind as usize];
+        let words = words.trim().to_owned();
+        let is_typing = search.words != words && !words.is_empty();
+        if search.words == words && search.state != State::Failed && !search.found.is_empty() {
+            return;
+        }
+        search.cancel.cancel();
+        search.cancel = CancellationToken::new();
+        search.words.clone_from(&words);
+        search.state = State::Looking;
+        let (cancel, asked) = (search.cancel.clone(), search.cancel.clone());
+        cx.emit(Changed::Page);
+        self.ask_about(
+            id,
+            async move |launcher: Launcher, record: Instance| {
+                if is_typing {
+                    sleep(TYPED).await;
+                }
+                let loader = record.loader.as_ref().map(|loader| loader.kind);
+                let query = Query {
+                    sort: if words.is_empty() {
+                        Sort::Downloads
+                    } else {
+                        Sort::Fit
+                    },
+                    words,
+                    kind: kind_of(kind),
+                    game: Some(record.game),
+                    loader: loader.filter(|_| kind == Kind::Mods),
+                    offset: 0,
+                    limit: OFFERED,
+                };
+                launcher.search(Site::Modrinth, &query, &cancel).await
+            },
+            cx,
+            move |engine, id, found, cx| {
+                if let Err(error) = &found {
+                    engine.met(error, cx);
+                }
+                let page = engine.page_mut(id).filter(|_| !asked.is_cancelled());
+                let Some(search) = page.map(|page| &mut page.searches[kind as usize]) else {
+                    return;
+                };
+                match found {
+                    Ok(found) => {
+                        search.state = State::Here;
+                        search.found = found.projects;
+                    }
+                    Err(error) => {
+                        log::info!("nothing to add to {id}: {error}");
+                        search.state = State::Failed;
+                        search.found.clear();
+                    }
+                }
+            },
+        );
+    }
+
+    /// What of a kind there is to add to a pack.
+    pub(super) fn offers(&self, page: &Page, kind: Kind) -> Offers {
+        let (contents, search) = (&page.contents[kind as usize], &page.searches[kind as usize]);
+        let offer = |project: &Project| Offer {
+            id: project.id.clone().into(),
+            name: project.name.clone().into(),
+            author: project.author.clone().into(),
+            about: both(&project.about),
+            downloads: project.downloads,
+            version: SharedString::default(),
+            size_kb: 0,
+            speech: None,
+            icon: project.icon.as_ref().and_then(|url| self.picture(url)),
+            needs: Vec::new(),
+            installed: contents.has(project),
+            coming: search.coming.contains(&project.id),
+        };
+        Offers {
+            list: search.found.iter().map(offer).collect(),
+            state: search.state,
+        }
+    }
+
+    /// Brings one of the mods, or all that nobody else has settled on, to their newest versions.
+    pub(super) fn update(&mut self, id: &str, path: Option<&str>, cx: &mut Context<Self>) {
+        let Some(pack) = self.pack(id) else { return };
+        let record = pack.record.clone();
+        let is_own = record.source.is_none();
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
+        let mods = page.contents_mut(Kind::Mods);
+        let chosen: Vec<launcher::Content> = mods
+            .all
+            .iter()
+            .filter(|content| content.update.is_some())
+            .filter(|content| match path {
+                Some(path) => content.path == path,
+                None => is_own || content.origin == Origin::Mine,
+            })
+            .cloned()
+            .collect();
+        if chosen.is_empty() || page.bench.updating.is_some() {
+            return;
+        }
+        let named: Vec<Named> = chosen
+            .iter()
+            .filter_map(|content| {
+                Some(Named {
+                    name: content.name.clone().into(),
+                    from: content.version.clone().into(),
+                    to: content.update.as_ref()?.name.clone().into(),
+                })
+            })
+            .collect();
+        page.bench.failed = None;
+        page.bench.updated.clear();
+        page.bench.added = None;
+
+        let puts = Arc::new(Mutex::new(Vec::new()));
+        let (made, first) = (puts.clone(), named[0].clone());
+        let label = first.name.clone();
+        let job = Job::new(id.to_owned(), label, async move |worker| {
+            let (tell, cancel) = (worker.tell(), &worker.cancel);
+            let update = worker.launcher.update(&record, &chosen, tell, cancel);
+            let done = update.await?;
+            *made.lock().expect("nobody panics with it") = done;
+            Ok(())
+        });
+        let job = job
+            .then(move |engine, id, cx| {
+                let done = std::mem::take(&mut *puts.lock().expect("nobody panics with it"));
+                if let Some(page) = engine.page_mut(id) {
+                    page.bench.updated = done;
+                    if let Some(updating) = page.bench.updating.take() {
+                        engine.forget(updating.job, cx);
+                    }
+                }
+                engine.are_others(id, Kind::Mods, cx);
+            })
+            // By then they may be in already.
+            .given_up(|engine, id, cx| engine.are_others(id, Kind::Mods, cx))
+            .failed({
+                let id = id.to_owned();
+                move |engine, error, cx| {
+                    if let Some(page) = engine.page_mut(&id) {
+                        page.bench.updating = None;
+                        page.bench.failed = Some(Failed {
+                            of: first.clone(),
+                            details: error.to_string().into(),
+                        });
+                        cx.emit(Changed::Page);
+                    }
+                }
+            });
+        let job = self.begin(job, cx);
+        if let Some(page) = self.page_mut(id) {
+            page.bench.updating = Some(Updating { job, mods: named });
+            cx.emit(Changed::Page);
+        }
+    }
+
+    /// Ends an update, or puts away what is said of the last one.
+    pub(super) fn cancel_update(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
+        page.bench.failed = None;
+        page.bench.updated.clear();
+        if let Some(updating) = page.bench.updating.take() {
+            self.give_up(updating.job, cx);
+        }
+        cx.emit(Changed::Page);
+        self.read_contents(id, Kind::Mods, cx);
+    }
+
+    pub(super) fn undo_update(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(page) = self.page_mut(id) else {
+            return;
+        };
+        let puts = std::mem::take(&mut page.bench.updated);
+        cx.emit(Changed::Page);
+        self.change(
+            id,
+            Part::Contents(Kind::Mods),
+            async move |launcher: Launcher, record: Instance| {
+                launcher.take_out(&record, &puts).await
+            },
+            cx,
+        );
+    }
+
+    pub(super) fn back_to_pack(&mut self, id: &str, path: &str, cx: &mut Context<Self>) {
+        let mods = self
+            .page(id)
+            .map(|page| &page.contents[Kind::Mods as usize]);
+        let content = mods.and_then(|mods| mods.all.iter().find(|content| content.path == path));
+        let Some(content) = content.cloned() else {
+            return;
+        };
+        self.change(
+            id,
+            Part::Contents(Kind::Mods),
+            async move |launcher: Launcher, record: Instance| {
+                let cancel = CancellationToken::new();
+                let back = launcher.back_to_pack(&record, &content, &|_| {}, &cancel);
+                back.await.map(|_| ())
+            },
+            cx,
+        );
+    }
+}

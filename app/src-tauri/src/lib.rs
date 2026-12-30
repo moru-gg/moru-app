@@ -22,6 +22,7 @@ mod signin;
 mod slow;
 mod storage;
 mod taken;
+mod terms;
 mod toolbox;
 mod translation_defaults;
 mod updater;
@@ -35,55 +36,76 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-use moru_core::world::MapSource;
+use moru_core::world::{self, MapSource, MapWay};
 use moru_llm::Effort;
 use moru_translate::{
     JobBudget, JobControl, JobDir, JobRecord, JobState, Pause, Preset, Quality, ReviewDepth, Scope,
     UsageTotals,
 };
-use moru_web_client::DesktopToken;
+use moru_web_client::{DesktopToken, Site};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use url::Url;
 use uuid::Uuid;
 
-pub use apply::{Applied, ApplyOutcome, ApplyState, GameState, UndoOutcome};
+pub use apply::{
+    Applied, ApplyOutcome, ApplyState, Archives, Datapack, GameState, NotPut, Put, PutIn,
+    SharedFiles, UndoOutcome,
+};
 pub use chat::{ChatEvent, ChatResult, ToolReply};
 pub use chatgpt::{ChatGptAccount, ChatGptProfile};
 pub use claude_code::{ClaudeAccount, ClaudePays, ClaudeState, ClaudeStep};
 pub use codex::{CodexAccount, CodexStep};
 pub use existing::ExistingTranslation;
 pub use jobs::{
-    ExportResult, FinishStep, JobAi, JobDeletion, JobEvent, JobFacts, JobResult, JobScope,
-    JobsEvent, Order, PreviousPreview, Quote, ReviewPlaces, Sample, ScanEvent, ScanSummary,
-    ScopePreview, SeenPrice,
+    AfterView, AiOffers, ExportResult, FilePlace, FinishStep, Hold, JobAi, JobDeletion, JobEvent,
+    JobFacts, JobResult, JobScope, JobsEvent, Keep, LeftView, Makes, Need, Now, Offer, Order, Pays,
+    PlanUse, PreviousPreview, Quote, Refusal, Refused, Rest, RetranslateEvent, ReviewPlaces, Room,
+    RunCrew, RunSays, Sample, ScanEvent, ScanSummary, ScopePreview, SeenPrice, StepView, Thrown,
+    Tone, Unread, WaitsFor, WayLeft, WayView,
 };
 pub use launchers::{LauncherId, LauncherInstance, LauncherList, LauncherRoot};
 pub use locations::InstanceMetadata;
-pub use maps::{MapCopy, MapPack, SharedMap};
+pub use locations::identity::number_elsewhere;
+pub use maps::{
+    Backup, INTO_WORLD, IntoWorld, Made, PackFrom, PackInUse, PackOffer, Place, SaveTo, SavedMap,
+    SharedMap,
+};
 pub use models::{
-    AiConnection, AiKind, AiState, CatalogEntry, Connections, ModelPair, PresetChoice,
+    AiConnection, AiKind, AiState, CatalogEntry, Connections, Forgotten, ModelPair, PresetChoice,
     PresetResult, Role,
 };
 pub use moru_core::world::look::RowLook;
+pub use moru_core::world::{ChangedSince, IfChanged, MadeKind, MapUndo};
 pub use moru_runtime::looks::Draft;
-pub use opening::{DropEvent, FromZip};
+pub use moru_translate::elsewhere::Came;
+pub use moru_translate::previous::Shown;
+pub use moru_translate::review::Headway;
+pub use opening::{DropEvent, FromZip, Given, PackAt, What};
 pub use pictures::Picture;
 pub use play::Play;
+pub use preferences::ASKS_TO_SHARE;
 use preferences::Preferences;
 pub use storage::Storage;
 pub use taken::{SharedPack, TakeEvent, Taken};
+pub use terms::OwnTerm;
 pub use toolbox::{ToolEvent, ToolPick, ToolResult, ToolStream};
-pub use translation_defaults::TranslationDefaults;
+pub use translation_defaults::{MAX_BUDGET_USD, TranslationDefaults};
 #[cfg(feature = "native")]
 pub use updater::Updates;
-pub use updater::{UpdateView, updates_configured};
-pub use web::{Account, Candidate, ProposalSummary, ProposalUpdate, Publication, TermCandidates};
+pub use updater::{Blocker, NotNow, Restart, UpdateView, updates_configured};
+pub use web::{
+    Account, Basis, Candidate, ProposalSummary, ProposalUpdate, Publication, TermCandidates,
+};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// 1.4.0 (Electron) owns `gg.moru.desktop`; an id of our own keeps both installed.
 pub const APP_ID: &str = "gg.moru.workbench";
 pub const PREVIEW_APP_ID: &str = "gg.moru.desktop.preview";
+/// Where the scans of packs keep what they read of each mod, in the app's data.
+pub const SCANS: &str = "scan-cache";
+/// And where the fonts are that pictures are drawn with.
+pub use moru_runtime::FONTS;
 
 /// The installed app reads its tutorial pack and golden files beside the
 /// executable, `tauri dev` from the source tree. Ask Tauri: `tauri build`
@@ -109,9 +131,9 @@ pub enum FolderPurpose {
     /// A Minecraft world folder to translate.
     Map,
     Export,
-    /// Where the translated copy of a map goes.
+    /// Where a translated map goes, and the resource pack with it.
     MapCopy,
-    /// Where the resource pack of its lines goes.
+    /// Where the resource pack alone goes.
     MapPack,
     /// The resource pack a map is played with.
     ResourcePack,
@@ -186,6 +208,10 @@ impl ProviderPage {
     }
 }
 
+/// Who has put something into a game, asked by its path in there. `None` for
+/// what nobody knows of.
+pub type WhoPut = Box<dyn Fn(&str) -> Option<Came>>;
+
 /// Trusted shell operations, never supplied by command input.
 pub trait Shell: Send + Sync + 'static {
     fn pick_folder(&self, purpose: FolderPurpose, title: &str) -> Result<Option<PathBuf>, String>;
@@ -198,11 +224,58 @@ pub trait Shell: Send + Sync + 'static {
     /// Tell a person who looks elsewhere about job `id`; one who has the
     /// window in front of them sees it there.
     fn notify(&self, _title: &str, _body: &str, _id: &str) {}
+    /// Gives a game that never ran the options its first start would give it,
+    /// so that a translation can be turned on in them before.
+    fn lay_options(&self, _game: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    /// What is known of the game in this folder.
+    fn who_put(&self, _game: &Path) -> WhoPut {
+        Box::new(|_| None)
+    }
+    /// The lines that the game of this folder shows in `target` though none of
+    /// its files has them, as a mod knows the translations of moru.gg. `None`
+    /// where nobody can tell.
+    fn shown(&self, _game: &Path, _source: &str, _target: &str) -> Option<Vec<Shown>> {
+        None
+    }
+    /// Whether a mod shows translations in the game of this folder, so that
+    /// no file of it has to change for one.
+    fn shows(&self, _game: &Path) -> bool {
+        false
+    }
+    /// Has it show this one before all others from now on, also in a game
+    /// that runs. `language` is what the game is set to with it; whether it
+    /// was in another one until now.
+    fn show(
+        &self,
+        _game: &Path,
+        _translation: &Path,
+        _language: Option<&str>,
+    ) -> Result<bool, String> {
+        Err("No mod shows translations in this host.".into())
+    }
+    /// And nowhere any more.
+    fn hide(&self, _translation: &Path) -> Result<(), String> {
+        Ok(())
+    }
+    /// The game goes back into the language it was in `before`
+    /// [`Shell::show`] set it to `after`.
+    fn language_back(
+        &self,
+        _game: &Path,
+        _before: Option<&str>,
+        _after: &str,
+    ) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 pub enum Environment {
     Native {
         example: PathBuf,
+        /// Where translations are looked up and shared.
+        site: Site,
     },
     /// The portable host owns a disposable copy of the fixture and app data.
     Portable {
@@ -217,15 +290,21 @@ impl Environment {
         matches!(self, Self::Portable { .. })
     }
 
+    /// Whether an account stays signed in. One of another site than moru.gg
+    /// is forgotten with the program, and never takes the person's place.
+    fn keeps_account(&self) -> bool {
+        matches!(self, Self::Native { site, .. } if site.is_moru())
+    }
+
     fn example(&self) -> &Path {
         match self {
-            Self::Native { example } => example,
+            Self::Native { example, .. } => example,
             Self::Portable { fixture, .. } => fixture,
         }
     }
 
     fn golden_dir(&self) -> PathBuf {
-        if let Self::Native { example } = self
+        if let Self::Native { example, .. } = self
             && bundled()
         {
             example.with_file_name("golden")
@@ -264,6 +343,8 @@ pub struct Settings {
     pub compaction: BTreeMap<models::Role, u64>,
     /// Explicit choices only, keyed by the full provider/model identifier.
     pub model_efforts: BTreeMap<String, Effort>,
+    /// Missing inherits the older model preference; null uses the model's default.
+    pub role_efforts: BTreeMap<moru_translate::budget::Role, Option<Effort>>,
     /// Paid chat models the person allowed once, by provider/model. Only the
     /// native prompt adds one; settings can only remove them.
     pub approved_chat_models: BTreeSet<String>,
@@ -323,6 +404,7 @@ impl Default for Settings {
             presets: BTreeMap::new(),
             compaction: BTreeMap::new(),
             model_efforts: BTreeMap::new(),
+            role_efforts: BTreeMap::new(),
             approved_chat_models: BTreeSet::new(),
             custom_server: String::new(),
             claude_path: String::new(),
@@ -350,100 +432,114 @@ impl Default for Settings {
 #[derive(Clone)]
 struct Selection {
     path: PathBuf,
-    /// The resource pack the person chose for the map.
+    /// The resource pack the map is read with instead of its own.
     map_pack: Option<PathBuf>,
+    /// The person said which that is, or that there is none.
+    pack_said: bool,
+    /// The file of a modpack they gave for it that has several.
+    pack_among: Option<PathBuf>,
+    /// They want moru.gg asked about it by what it is called here.
+    asks_by_name: bool,
     is_example: bool,
     grant: locations::DirectoryGrant,
     metadata: InstanceMetadata,
 }
 
 impl Selection {
+    /// Whether what comes out of it in this `way` goes over it, as `asked` or
+    /// else usual: a map that is a folder is where it is played.
+    fn in_place(&self, way: MapWay, asked: Option<bool>) -> bool {
+        self.metadata.map && world::folder(&self.path).is_some() && INTO_WORLD.goes_in(way, asked)
+    }
+
     fn source(&self) -> MapSource<'_> {
         MapSource {
-            save: &self.path,
             pack: self.map_pack.as_deref(),
+            ..(&self.path).into()
         }
     }
 }
 
 #[derive(Serialize)]
 pub struct WorkspaceState {
-    version: &'static str,
-    preview: bool,
-    web_origin: Option<String>,
-    jobs: Vec<Job>,
-    selected_folder: Option<String>,
-    selected_instance: Option<InstanceMetadata>,
-    selected_is_example: bool,
-    settings: Settings,
-    account: Option<Account>,
+    pub version: &'static str,
+    pub preview: bool,
+    pub web_origin: Option<String>,
+    pub jobs: Vec<Job>,
+    pub selected_folder: Option<String>,
+    pub selected_instance: Option<InstanceMetadata>,
+    pub selected_is_example: bool,
+    pub settings: Settings,
+    pub account: Option<Account>,
     /// Whether jobs go on with the window closed.
-    runs_without_window: bool,
+    pub runs_without_window: bool,
     /// Whether the window hears of what is dropped on it.
-    takes_drops: bool,
+    pub takes_drops: bool,
 }
 
 #[derive(Clone, Serialize)]
 pub struct Job {
-    id: String,
-    modpack: String,
-    display_name: Option<String>,
-    instance: Option<InstanceMetadata>,
-    export_directory: Option<String>,
-    export_automatic: bool,
-    can_open_instance: bool,
-    source: String,
-    target: String,
-    model: String,
-    reasoning_effort: Option<Effort>,
+    pub id: String,
+    pub modpack: String,
+    pub display_name: Option<String>,
+    pub instance: Option<InstanceMetadata>,
+    pub export_directory: Option<String>,
+    pub export_automatic: bool,
+    pub can_open_instance: bool,
+    pub source: String,
+    pub target: String,
+    pub model: String,
+    pub reasoning_effort: Option<Effort>,
     /// The job's ceiling on provider calls at once.
-    max_concurrent: usize,
-    api_price_known: bool,
-    state: JobState,
-    pause: Option<Pause>,
-    usage: UsageTotals,
+    pub max_concurrent: usize,
+    pub api_price_known: bool,
+    pub state: JobState,
+    pub pause: Option<Pause>,
+    pub usage: UsageTotals,
     /// The cap of a paid job that has not finished, and what is left once it
     /// stopped there.
-    budget: Option<JobBudget>,
-    created_ms: u64,
-    updated_ms: u64,
-    is_example: bool,
-    is_mock: bool,
-    /// Translates a Minecraft map: its result is a copy of it.
-    is_map: bool,
+    pub budget: Option<JobBudget>,
+    pub created_ms: u64,
+    pub updated_ms: u64,
+    pub is_example: bool,
+    pub is_mock: bool,
+    /// Translates a Minecraft map.
+    pub is_map: bool,
+    /// The map's own folder is changed, not a copy of it.
+    pub in_place: bool,
     /// Started slow (느긋하게): its lane calls go to the batch endpoint.
-    slow: bool,
-    auto_publish: bool,
-    publication: Option<Publication>,
+    pub slow: bool,
+    pub auto_publish: bool,
+    pub publication: Option<Publication>,
     /// Its translation is in its instance: it is deleted only after undo.
-    applied: bool,
+    pub applied: bool,
     /// Terms offered to moru.gg's shared glossary and what it took.
-    term_proposals: Option<ProposalSummary>,
+    pub term_proposals: Option<ProposalSummary>,
     /// What the job leaves out; none in jobs from before there was a choice.
-    scope: Option<Scope>,
-    left_out: jobs::LeftView,
+    pub scope: Option<Scope>,
+    pub left_out: jobs::LeftView,
     /// Where it stands, and whether it goes on by itself.
-    now: jobs::Now,
-    goes_on: bool,
+    pub now: jobs::Now,
+    pub goes_on: bool,
     /// Who translates, settles terms, reviews and merges.
-    crew: jobs::RunCrew,
+    pub crew: jobs::RunCrew,
     /// What its run may cost, when that is more than was agreed to. It keeps
     /// to the cap.
-    over_usd: Option<f64>,
+    pub over_usd: Option<f64>,
     /// What became of its rows.
-    quality: Option<Quality>,
+    pub quality: Option<Quality>,
     /// Its files, the game and moru.gg, once it is finished.
-    after: Option<jobs::AfterView>,
+    pub after: Option<jobs::AfterView>,
     /// Where the translation came from, when it was not made here.
-    taken: Option<Taken>,
+    pub taken: Option<Taken>,
     /// It goes into the game it came from by itself.
-    apply: bool,
+    pub apply: bool,
     /// It was finished, and its reviewers read all of it once more.
-    again: bool,
+    pub again: bool,
     /// What it took of the limits of the plans that translated it.
-    plan_use: Vec<jobs::PlanUse>,
+    pub plan_use: Vec<jobs::PlanUse>,
     /// Pictures that stay as they are because no model could read them.
-    pictures_unread: usize,
+    pub pictures_unread: usize,
 }
 
 /// Each lease's key, with the control of one that is a run.
@@ -500,6 +596,25 @@ struct Inner {
     chats: chat::Chats,
 }
 
+/// Whether this version understands what another one has written in `data`,
+/// before that one is replaced. Nothing is changed. One job may be damaged;
+/// when none can be read, it is this version that can't.
+pub fn can_read(data: &Path) -> Result<(), String> {
+    Preferences::read(&data.join("workbench.json"))?;
+    let Ok(entries) = fs::read_dir(data.join("jobs")) else {
+        return Ok(());
+    };
+    let jobs = entries.flatten().map(|entry| entry.path());
+    let mut unread = None;
+    for job in jobs.filter(|job| job.join(moru_translate::job::JOB_FILE).is_file()) {
+        match locations::read_job_record(&job) {
+            Ok(_) => return Ok(()),
+            Err(error) => unread = Some(error),
+        }
+    }
+    unread.map_or(Ok(()), Err)
+}
+
 impl Workbench {
     pub fn new(
         data: PathBuf,
@@ -521,6 +636,7 @@ impl Workbench {
         fs::create_dir_all(data.join("jobs")).map_err(detail)?;
         let data = data.canonicalize().map_err(detail)?;
         jobs::sweep_deleted(&data.join("jobs"));
+        jobs::sweep_thrown(&data, moru_translate::job::now_ms());
         let preferences_path = data.join("workbench.json");
         let preferences = match Preferences::read(&preferences_path)? {
             Some(preferences) => preferences,
@@ -602,16 +718,21 @@ impl Workbench {
                 else {
                     continue;
                 };
-                if entry.file_type().map_err(detail)?.is_dir()
+                if entry.file_type().is_ok_and(|kind| kind.is_dir())
                     && entry.path().join("job.json").is_file()
                 {
-                    match this.open_job(&id) {
-                        Ok(job) => jobs.push(this.view(&job, true)?),
+                    match this.open_job(&id).and_then(|job| this.view(&job, true)) {
+                        Ok(job) => jobs.push(job),
                         // Deleted while the list was read.
                         Err(_)
                             if fs::symlink_metadata(entry.path())
                                 .is_err_and(|error| error.kind() == io::ErrorKind::NotFound) => {}
-                        Err(error) => return Err(error),
+                        // A damaged one hides none of the others, and its folder stays.
+                        Err(error) => {
+                            moru_core::warn!(
+                                "job {id} is not listed, as it cannot be read: {error}"
+                            )
+                        }
                     }
                 }
             }
@@ -833,6 +954,9 @@ impl Workbench {
         *lock(&self.0.selected) = Some(Selection {
             path,
             map_pack: None,
+            pack_said: false,
+            pack_among: None,
+            asks_by_name: false,
             is_example,
             grant,
             metadata,
@@ -880,27 +1004,28 @@ impl Workbench {
     }
 
     async fn check_settings(&self, settings: &Settings) -> Result<(), String> {
-        for model in [
-            &settings.lead_model,
-            &settings.translate_model,
-            &settings.review_model,
-            &settings.terms_model,
-            &settings.summarize_model,
-            &settings.review_merge_model,
+        let current = self.settings();
+        for (model, before) in [
+            (&settings.lead_model, &current.lead_model),
+            (&settings.translate_model, &current.translate_model),
+            (&settings.review_model, &current.review_model),
+            (&settings.terms_model, &current.terms_model),
+            (&settings.summarize_model, &current.summarize_model),
+            (&settings.review_merge_model, &current.review_merge_model),
         ] {
-            if !model.is_empty() {
+            if !model.is_empty() && model != before {
                 self.resolve_model(model)?;
             }
         }
         let reads = &settings.pictures_model;
         if !reads.is_empty()
-            && *reads != self.settings().pictures_model
+            && *reads != current.pictures_model
             && !self.resolve_model(reads)?.accepts_images()
         {
             return Err("pictures-blind: This model reads only text.".into());
         }
         self.validate_model_efforts(settings).await?;
-        self.validate_roles(settings, &self.settings())?;
+        self.validate_roles(settings, &current)?;
         models::check_saved_presets(&settings.presets)?;
         if !matches!(settings.ui_locale.as_str(), "ko" | "en" | "ja" | "zh-CN") {
             return Err("Unsupported app language.".into());
@@ -957,17 +1082,14 @@ impl Workbench {
         change: impl FnOnce(&mut Preferences) -> Result<(), String>,
     ) -> Result<Settings, String> {
         let mut current = lock(&self.0.preferences);
-        let mut next = Preferences {
-            settings: current.settings.clone(),
-            ..*current
-        };
+        let mut next = current.clone();
         change(&mut next)?;
         next.write(&self.0.data.join("workbench.json"))?;
         *current = next;
         Ok(current.settings.clone())
     }
 
-    fn settings(&self) -> Settings {
+    pub fn settings(&self) -> Settings {
         lock(&self.0.preferences).settings.clone()
     }
 
@@ -1069,6 +1191,7 @@ impl Workbench {
             is_example: self.is_example(job),
             is_mock: self.is_mock(job),
             is_map: job.record.options.map,
+            in_place: maps::goes_into_world(&job.record.options),
             // A route without a batch endpoint streams whatever the option.
             slow: job.record.options.slow && models::batch_route(model),
             auto_publish: self.shares(job),
@@ -1098,7 +1221,7 @@ impl Workbench {
 
     fn is_example(&self, job: &JobDir) -> bool {
         job.dir.join("example").is_file()
-            || matches!(&self.0.environment, Environment::Native { example }
+            || matches!(&self.0.environment, Environment::Native { example, .. }
             if example.canonicalize().is_ok_and(|root| Path::new(&job.record.modpack).starts_with(root)))
     }
 
@@ -1469,12 +1592,19 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Result<Option<T>, String> {
 
 fn write_json<T: Serialize>(path: &Path, data: &T) -> Result<(), String> {
     let parent = path.parent().ok_or("Missing app data directory.")?;
-    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(detail)?;
-    serde_json::to_writer(file.as_file_mut(), data).map_err(detail)?;
-    file.write_all(b"\n").map_err(detail)?;
-    file.as_file().sync_all().map_err(detail)?;
-    file.persist(path).map_err(detail)?;
-    Ok(())
+    let write = || -> io::Result<()> {
+        let mut bytes = serde_json::to_vec(data)?;
+        bytes.push(b'\n');
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        file.write_all(&bytes)?;
+        file.as_file().sync_all()?;
+        file.persist(path)?;
+        Ok(())
+    };
+    write().map_err(|error| match error.kind() {
+        io::ErrorKind::StorageFull | io::ErrorKind::QuotaExceeded => format!("disk-full: {error}"),
+        _ => detail(error),
+    })
 }
 
 /// Accept only a literal loopback IPv4 origin, never proxy/DNS aliases or paths.

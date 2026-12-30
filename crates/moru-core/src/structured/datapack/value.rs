@@ -18,7 +18,15 @@ enum Syntax {
     Json,
     /// JSON as people write it by hand.
     Lenient,
+    /// The same as far as the game takes it.
+    Game,
     Command,
+}
+
+impl Syntax {
+    fn is_by_hand(self) -> bool {
+        matches!(self, Syntax::Lenient | Syntax::Game)
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -50,6 +58,42 @@ pub(crate) fn parse_command(source: &str, base: usize) -> Parse<Value<'_>> {
     Ok(value)
 }
 
+/// A file of the game's own, all of it: only notes may follow. The game takes
+/// none there, but every other hand-written file has them.
+pub(crate) fn parse_document(source: &str) -> Parse<Value<'_>> {
+    let mut reader = Reader {
+        rest: source,
+        at: 0,
+        syntax: Syntax::Lenient,
+    };
+    let root = reader.value(0)?;
+    reader.space();
+    if !reader.rest.is_empty() {
+        return Err("expected the end of the file");
+    }
+    Ok(root)
+}
+
+/// A file as the game reads it, which takes nothing behind it, not even a note.
+pub(crate) fn parse_as_game(source: &str) -> Parse<Value<'_>> {
+    let mut reader = Reader {
+        rest: source,
+        at: 0,
+        syntax: Syntax::Game,
+    };
+    let root = reader.value(0)?;
+    let is_blank = |c: char| matches!(c, ' ' | '\t' | '\r' | '\n');
+    if !reader.rest.chars().all(is_blank) {
+        return Err("expected the end of the file");
+    }
+    Ok(root)
+}
+
+/// A JSON file as [`parse_json`] reads it, or else as the game does.
+pub(crate) fn parse_file(source: &str, base: usize) -> Result<Value<'_>, serde_json::Error> {
+    parse_json(source, base).or_else(|error| parse_lenient(source, base).map_err(|_| error))
+}
+
 /// JSON with all that the game's old reader took: comments, words and names
 /// without quotes or in single ones, line breaks in strings, and anything at
 /// all after the value.
@@ -60,6 +104,36 @@ pub(crate) fn parse_lenient(source: &str, base: usize) -> Parse<Value<'_>> {
         syntax: Syntax::Lenient,
     }
     .value(0)
+}
+
+/// Read the components of an item in a command: `[name=value,!name]`.
+pub(crate) fn components<'a>(
+    list: &'a str,
+    base: usize,
+    mut visit: impl FnMut(&'a str, Value<'a>) -> Parse<()>,
+) -> Parse<()> {
+    let mut reader = Reader {
+        rest: list,
+        at: base,
+        syntax: Syntax::Command,
+    };
+    if !reader.eat(b'[') {
+        return Ok(());
+    }
+    reader.series(b']', |reader| {
+        let is_taken_away = reader.eat(b'!');
+        reader.space();
+        let name = reader.rest.as_bytes().iter();
+        let name = name.take_while(|byte| word_byte(**byte) || matches!(byte, b':' | b'/'));
+        let name = reader.take(name.count());
+        if is_taken_away {
+            return Ok(());
+        }
+        if !reader.eat(b'=') {
+            return Err("expected the value of an item component");
+        }
+        visit(name, reader.value(0)?)
+    })
 }
 
 /// Any JSON value, spanned from its first byte in `source` (after `base`).
@@ -82,7 +156,7 @@ pub(crate) fn parse_json(source: &str, base: usize) -> Result<Value<'_>, serde_j
 pub(crate) fn parse_advancement(source: &str, base: usize) -> Result<Value<'_>, String> {
     // Advancement components remain inline JSON, even in Java 1.21.5+.
     let value =
-        parse_json(source, base).map_err(|error| format!("invalid advancement JSON: {error}"))?;
+        parse_file(source, base).map_err(|error| format!("invalid advancement JSON: {error}"))?;
     if value.kind != Kind::Object {
         return Err("advancement JSON is not an object".into());
     }
@@ -134,20 +208,19 @@ pub(crate) struct Layer<'a> {
 }
 
 impl<'a> Layer<'a> {
-    /// The file range and text that replace `range` of this layer's text
-    /// with `text`, escaped for every enclosing token.
-    pub(crate) fn lift(&self, range: Range<usize>, text: String) -> Option<(Range<usize>, String)> {
-        let (mut range, mut text, mut map) = self.up(range, &text);
-        loop {
-            match map {
-                SourceMap::Direct(base) => {
-                    return Some((base + range.start..base + range.end, text));
-                }
-                SourceMap::Nested(parent) => (range, text, map) = parent.up(range, &text),
-                // Only command lines continue, and they hold no layers.
-                SourceMap::Continued(_) => return None,
-            }
+    /// The range and text that replace `range` of this layer's text with
+    /// `text`, escaped for every enclosing token, and where the outermost
+    /// token's document lies.
+    pub(crate) fn lift(
+        &self,
+        range: Range<usize>,
+        text: &str,
+    ) -> (Range<usize>, String, SourceMap<'a>) {
+        let (mut range, mut text, mut map) = self.up(range, text);
+        while let SourceMap::Nested(parent) = map {
+            (range, text, map) = parent.up(range, &text);
         }
+        (range, text, map)
     }
 
     /// The same replacement in the enclosing text: its range, the text
@@ -217,6 +290,32 @@ impl<'a> Value<'a> {
 
     pub(crate) fn raw(self) -> &'a str {
         self.raw
+    }
+
+    /// The same as a JSON value of its own.
+    pub(crate) fn to_json(self) -> Parse<serde_json::Value> {
+        Ok(match self.kind {
+            Kind::Object => {
+                let mut object = serde_json::Map::new();
+                self.members(|name, value| {
+                    object.insert(name.into_owned(), value.to_json()?);
+                    Ok(())
+                })?;
+                object.into()
+            }
+            Kind::List => {
+                let mut list = Vec::new();
+                self.items(|item| {
+                    list.push(item.to_json()?);
+                    Ok(())
+                })?;
+                list.into()
+            }
+            Kind::String => self.text()?.unwrap_or_default().into(),
+            // The game takes `TRUE` too, and what is no number for a string.
+            Kind::Other => serde_json::from_str(&self.raw.to_ascii_lowercase())
+                .unwrap_or_else(|_| self.raw.into()),
+        })
     }
 
     pub(crate) fn is_snbt(self) -> bool {
@@ -290,7 +389,7 @@ impl<'a> Value<'a> {
     /// `text` as a new string in a list this value is in.
     pub(crate) fn write_beside(self, output: &mut String, text: &str) {
         let quote = match self.syntax {
-            Syntax::Json | Syntax::Lenient => Quote::Json('"'),
+            Syntax::Json | Syntax::Lenient | Syntax::Game => Quote::Json('"'),
             Syntax::Command => Quote::Snbt('"'),
         };
         output.push('"');
@@ -401,10 +500,11 @@ impl<'a> Reader<'a> {
 
     fn space(&mut self) {
         loop {
-            let trimmed = self.rest.trim_ascii_start();
-            let comment = match self.syntax {
-                Syntax::Lenient => comment_len(trimmed),
-                _ => 0,
+            let (trimmed, comment) = if self.syntax.is_by_hand() {
+                let trimmed = self.rest.trim_start_matches([' ', '\t', '\r', '\n']);
+                (trimmed, comment_len(trimmed))
+            } else {
+                (self.rest.trim_ascii_start(), 0)
             };
             self.at += self.rest.len() - trimmed.len() + comment;
             self.rest = &trimmed[comment..];
@@ -428,15 +528,27 @@ impl<'a> Reader<'a> {
         if self.eat(end) {
             return Ok(());
         }
+        let is_by_hand = self.syntax.is_by_hand();
+        let may_end = match self.syntax {
+            Syntax::Json => false,
+            // Behind the comma the game wants a field.
+            Syntax::Game => end == b']',
+            Syntax::Lenient | Syntax::Command => true,
+        };
         loop {
-            next(self)?;
+            self.space();
+            // The game takes the list `1,,2` for one with nothing in the middle.
+            let is_hole = is_by_hand && end == b']' && self.rest.starts_with([',', ';']);
+            if !is_hole {
+                next(self)?;
+            }
             if self.eat(end) {
                 return Ok(());
             }
-            if !(self.eat(b',') || (self.syntax == Syntax::Lenient && self.eat(b';'))) {
+            if !(self.eat(b',') || (is_by_hand && self.eat(b';'))) {
                 return Err("expected a comma or closing delimiter");
             }
-            if self.syntax != Syntax::Json && self.eat(end) {
+            if may_end && self.eat(end) {
                 return Ok(());
             }
         }
@@ -449,7 +561,11 @@ impl<'a> Reader<'a> {
             _ if self.syntax != Syntax::Json => self.word()?,
             _ => return Err("expected a JSON field name"),
         };
-        if !(self.eat(b':') || (self.syntax == Syntax::Lenient && self.eat(b'='))) {
+        if self.syntax.is_by_hand() && self.eat(b'=') {
+            if self.rest.starts_with('>') {
+                self.take(1);
+            }
+        } else if !self.eat(b':') {
             return Err("expected a colon after a field name");
         }
         Ok((key, self.value(depth)?))
@@ -502,7 +618,7 @@ impl<'a> Reader<'a> {
                     Kind::Other
                 } else if match self.syntax {
                     Syntax::Json => false,
-                    Syntax::Lenient => !is_literal(word),
+                    Syntax::Lenient | Syntax::Game => !is_literal(word),
                     Syntax::Command => is_bare_string(word),
                 } {
                     Kind::String
@@ -529,7 +645,9 @@ impl<'a> Reader<'a> {
         let mut len = 0;
         while let Some(&byte) = bytes.get(len) {
             let inside = match self.syntax {
-                Syntax::Lenient => !byte.is_ascii_whitespace() && !br"/\;#={}[]:,".contains(&byte),
+                Syntax::Lenient | Syntax::Game => {
+                    !byte.is_ascii_whitespace() && !br"/\;#={}[]:,".contains(&byte)
+                }
                 Syntax::Json | Syntax::Command => word_byte(byte),
             };
             if inside {
@@ -549,12 +667,13 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// The length of the comment that `text` begins with.
+/// The length of the comment that `text` begins with. One without an end is
+/// none.
 fn comment_len(text: &str) -> usize {
     if let Some(comment) = text.strip_prefix("/*") {
-        comment.find("*/").map_or(text.len(), |end| end + 4)
+        comment.find("*/").map_or(0, |end| end + 4)
     } else if text.starts_with("//") || text.starts_with('#') {
-        text.find('\n').unwrap_or(text.len())
+        text.find(['\n', '\r']).unwrap_or(text.len())
     } else {
         0
     }
@@ -602,7 +721,7 @@ fn string(raw: &str, syntax: Syntax) -> Parse<Option<Cow<'_, str>>> {
     let Some((before, _)) = body.split_once('\\') else {
         return Ok(Some(Cow::Borrowed(body)));
     };
-    if syntax == Syntax::Lenient {
+    if syntax.is_by_hand() {
         let mut decoded = String::with_capacity(body.len());
         let mut chars = body.char_indices();
         while let Some((_, ch)) = chars.next() {

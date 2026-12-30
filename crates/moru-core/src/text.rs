@@ -44,6 +44,22 @@ pub fn one_line(text: &str) -> String {
     out
 }
 
+/// Whether two names are the same but for their colours, capitals and marks. A
+/// pack that lies over a mod often has a copy of its whole file, from a version
+/// that only wrote it a little differently.
+pub fn has_same_words(name: &str, other: &str) -> bool {
+    fn words(name: &str) -> impl Iterator<Item = char> {
+        let mut is_colour = false;
+        let shown = name.chars().filter(move |&c| {
+            let is_code = is_colour;
+            is_colour = !is_code && c == '§';
+            !is_code && c.is_alphanumeric()
+        });
+        shown.flat_map(char::to_lowercase)
+    }
+    name == other || words(name).eq(words(other))
+}
+
 /// The longest prefix within `units` UTF-16 units, which Windows and the site
 /// count names in, and `bytes` UTF-8 bytes. It never ends inside what a person
 /// sees as one character.
@@ -157,6 +173,19 @@ mod tests {
     fn decode_drops_the_bom_and_replaces_bad_bytes() {
         assert_eq!(decode(b"\xEF\xBB\xBF{}"), "{}");
         assert_eq!(decode(b"a\xFFb"), "a\u{FFFD}b");
+    }
+
+    #[test]
+    fn a_name_in_a_colour_is_the_same_name() {
+        for (name, other, is_same) in [
+            ("Alloy Forge", " §6Alloy Forge", true),
+            ("Alloy Forge", "§6§lalloy forge!", true),
+            ("Iron Axe", "Iron Axe II", false),
+            ("§aa", "§bb", false),
+            ("합금 용광로", "합금용광로", true),
+        ] {
+            assert_eq!(has_same_words(name, other), is_same, "{name} {other}");
+        }
     }
 
     #[test]

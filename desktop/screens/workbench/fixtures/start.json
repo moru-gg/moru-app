@@ -1,0 +1,611 @@
+{
+ "start": {
+  "pack": {"name": "Prominence II: Hasturian Era", "icon": "art/prominence-2-fabric-icon.webp", "version": "v4.3.0", "minecraft": "1.20.1", "loader": "Fabric", "launcher": null, "path": "/home/player/.local/share/moru/instances/prominence-2", "map": false, "missing_mods": null},
+  "source": "en_us",
+  "target": "ko_kr",
+  "lines": 47692,
+  "kept": 0,
+  "existing": 29863,
+  "pictures": 317,
+  "all_pictures": 351,
+  "units": [
+   {"ids": ["chipped"], "root": "mods/chipped.jar!/", "name": "Chipped", "files": [{"path": "assets/chipped/lang/en_us.json", "purpose": "things", "lines": 4361}, {"path": "assets/chipped/lang/en_us.json", "purpose": "menus", "lines": 2897}]},
+   {"ids": ["simplyswords"], "root": "mods/simplyswords.jar!/", "name": "Simply Swords", "files": [{"path": "assets/simplyswords/lang/en_us.json", "purpose": "things", "lines": 1625}, {"path": "assets/simplyswords/lang/en_us.json", "purpose": "menus", "lines": 1078}]},
+   {"ids": ["ae2"], "root": "mods/ae2.jar!/", "name": "Applied Energistics 2", "files": [{"path": "assets/ae2/lang/en_us.json", "purpose": "things", "lines": 763}, {"path": "assets/ae2/lang/en_us.json", "purpose": "menus", "lines": 507}, {"path": "assets/ae2/patchouli_books/guide/en_us/", "purpose": "books", "lines": 972}]},
+   {"ids": ["prominent"], "root": "mods/prominent.jar!/", "name": "Prominent", "files": [{"path": "assets/prominent/lang/en_us.json", "purpose": "things", "lines": 864}, {"path": "assets/prominent/lang/en_us.json", "purpose": "menus", "lines": 574}]},
+   {"ids": ["zenith"], "root": "mods/zenith.jar!/", "name": "Zenith", "files": [{"path": "assets/zenith/lang/en_us.json", "purpose": "things", "lines": 542}, {"path": "assets/zenith/lang/en_us.json", "purpose": "menus", "lines": 359}, {"path": "assets/zenith/patchouli_books/guide/en_us/", "purpose": "books", "lines": 404}]},
+   {"ids": ["simplyskills"], "root": "mods/simplyskills.jar!/", "name": "Simply Skills", "files": [{"path": "assets/simplyskills/lang/en_us.json", "purpose": "things", "lines": 770}, {"path": "assets/simplyskills/lang/en_us.json", "purpose": "menus", "lines": 511}]},
+   {"ids": ["create"], "root": "mods/create.jar!/", "name": "Create", "files": [{"path": "assets/create/lang/en_us.json", "purpose": "things", "lines": 568}, {"path": "assets/create/lang/en_us.json", "purpose": "menus", "lines": 377}, {"path": "assets/create/patchouli_books/guide/en_us/", "purpose": "books", "lines": 245}]},
+   {"ids": ["farmersdelight"], "root": "mods/farmersdelight.jar!/", "name": "Farmer's Delight", "files": [{"path": "assets/farmersdelight/lang/en_us.json", "purpose": "things", "lines": 685}, {"path": "assets/farmersdelight/lang/en_us.json", "purpose": "menus", "lines": 454}]},
+   {"ids": ["mythicmetals"], "root": "mods/mythicmetals.jar!/", "name": "Mythic Metals", "files": [{"path": "assets/mythicmetals/lang/en_us.json", "purpose": "things", "lines": 657}, {"path": "assets/mythicmetals/lang/en_us.json", "purpose": "menus", "lines": 436}]},
+   {"ids": ["botania"], "root": "mods/botania.jar!/", "name": "Botania", "files": [{"path": "assets/botania/lang/en_us.json", "purpose": "things", "lines": 176}, {"path": "assets/botania/lang/en_us.json", "purpose": "menus", "lines": 116}, {"path": "assets/botania/patchouli_books/guide/en_us/", "purpose": "books", "lines": 757}]},
+   {"ids": ["spectrum"], "root": "mods/spectrum.jar!/", "name": "Spectrum", "files": [{"path": "assets/spectrum/lang/en_us.json", "purpose": "things", "lines": 231}, {"path": "assets/spectrum/lang/en_us.json", "purpose": "menus", "lines": 154}, {"path": "assets/spectrum/patchouli_books/guide/en_us/", "purpose": "books", "lines": 624}]},
+   {"ids": ["deeperanddarker"], "root": "mods/deeperanddarker.jar!/", "name": "Deeper and Darker", "files": [{"path": "assets/deeperanddarker/lang/en_us.json", "purpose": "things", "lines": 584}, {"path": "assets/deeperanddarker/lang/en_us.json", "purpose": "menus", "lines": 388}]},
+   {"ids": ["betterend"], "root": "mods/betterend.jar!/", "name": "BetterEnd", "files": [{"path": "assets/betterend/lang/en_us.json", "purpose": "things", "lines": 564}, {"path": "assets/betterend/lang/en_us.json", "purpose": "menus", "lines": 374}]},
+   {"ids": ["betternether"], "root": "mods/betternether.jar!/", "name": "BetterNether", "files": [{"path": "assets/betternether/lang/en_us.json", "purpose": "things", "lines": 545}, {"path": "assets/betternether/lang/en_us.json", "purpose": "menus", "lines": 361}]},
+   {"ids": ["adastra"], "root": "mods/adastra.jar!/", "name": "Ad Astra", "files": [{"path": "assets/adastra/lang/en_us.json", "purpose": "things", "lines": 527}, {"path": "assets/adastra/lang/en_us.json", "purpose": "menus", "lines": 349}]},
+   {"ids": ["archon"], "root": "mods/archon.jar!/", "name": "Archon", "files": [{"path": "assets/archon/lang/en_us.json", "purpose": "things", "lines": 299}, {"path": "assets/archon/lang/en_us.json", "purpose": "menus", "lines": 199}, {"path": "assets/archon/patchouli_books/guide/en_us/", "purpose": "books", "lines": 350}]},
+   {"ids": ["spellengine"], "root": "mods/spellengine.jar!/", "name": "Spell Engine", "files": [{"path": "assets/spellengine/lang/en_us.json", "purpose": "things", "lines": 494}, {"path": "assets/spellengine/lang/en_us.json", "purpose": "menus", "lines": 327}]},
+   {"ids": ["bewitchment"], "root": "mods/bewitchment.jar!/", "name": "Bewitchment", "files": [{"path": "assets/bewitchment/lang/en_us.json", "purpose": "things", "lines": 281}, {"path": "assets/bewitchment/lang/en_us.json", "purpose": "menus", "lines": 187}, {"path": "assets/bewitchment/patchouli_books/guide/en_us/", "purpose": "books", "lines": 329}]},
+   {"ids": ["things"], "root": "mods/things.jar!/", "name": "Things", "files": [{"path": "assets/things/lang/en_us.json", "purpose": "things", "lines": 465}, {"path": "assets/things/lang/en_us.json", "purpose": "menus", "lines": 308}]},
+   {"ids": ["alloyforgery"], "root": "mods/alloyforgery.jar!/", "name": "Alloy Forgery", "files": [{"path": "assets/alloyforgery/lang/en_us.json", "purpose": "things", "lines": 451}, {"path": "assets/alloyforgery/lang/en_us.json", "purpose": "menus", "lines": 300}]},
+   {"ids": ["travelersbackpack"], "root": "mods/travelersbackpack.jar!/", "name": "Traveler's Backpack", "files": [{"path": "assets/travelersbackpack/lang/en_us.json", "purpose": "things", "lines": 439}, {"path": "assets/travelersbackpack/lang/en_us.json", "purpose": "menus", "lines": 292}]},
+   {"ids": ["friendsfoes"], "root": "mods/friendsfoes.jar!/", "name": "Friends & Foes", "files": [{"path": "assets/friendsfoes/lang/en_us.json", "purpose": "things", "lines": 427}, {"path": "assets/friendsfoes/lang/en_us.json", "purpose": "menus", "lines": 284}]},
+   {"ids": ["thebumblezone"], "root": "mods/thebumblezone.jar!/", "name": "The Bumblezone", "files": [{"path": "assets/thebumblezone/lang/en_us.json", "purpose": "things", "lines": 287}, {"path": "assets/thebumblezone/lang/en_us.json", "purpose": "menus", "lines": 190}, {"path": "assets/thebumblezone/patchouli_books/guide/en_us/", "purpose": "books", "lines": 215}]},
+   {"ids": ["supplementaries"], "root": "mods/supplementaries.jar!/", "name": "Supplementaries", "files": [{"path": "assets/supplementaries/lang/en_us.json", "purpose": "things", "lines": 406}, {"path": "assets/supplementaries/lang/en_us.json", "purpose": "menus", "lines": 269}]},
+   {"ids": ["regionsunexplored"], "root": "mods/regionsunexplored.jar!/", "name": "Regions Unexplored", "files": [{"path": "assets/regionsunexplored/lang/en_us.json", "purpose": "things", "lines": 396}, {"path": "assets/regionsunexplored/lang/en_us.json", "purpose": "menus", "lines": 262}]},
+   {"ids": ["terralith"], "root": "mods/terralith.jar!/", "name": "Terralith", "files": [{"path": "assets/terralith/lang/en_us.json", "purpose": "things", "lines": 386}, {"path": "assets/terralith/lang/en_us.json", "purpose": "menus", "lines": 256}]},
+   {"ids": ["everycompat"], "root": "mods/everycompat.jar!/", "name": "Every Compat", "files": [{"path": "assets/everycompat/lang/en_us.json", "purpose": "things", "lines": 377}, {"path": "assets/everycompat/lang/en_us.json", "purpose": "menus", "lines": 250}]},
+   {"ids": ["universalores"], "root": "mods/universalores.jar!/", "name": "Universal Ores", "files": [{"path": "assets/universalores/lang/en_us.json", "purpose": "things", "lines": 368}, {"path": "assets/universalores/lang/en_us.json", "purpose": "menus", "lines": 244}]},
+   {"ids": ["minecolonies"], "root": "mods/minecolonies.jar!/", "name": "MineColonies", "files": [{"path": "assets/minecolonies/lang/en_us.json", "purpose": "things", "lines": 230}, {"path": "assets/minecolonies/lang/en_us.json", "purpose": "menus", "lines": 152}, {"path": "assets/minecolonies/patchouli_books/guide/en_us/", "purpose": "books", "lines": 216}]},
+   {"ids": ["techreborn"], "root": "mods/techreborn.jar!/", "name": "Tech Reborn", "files": [{"path": "assets/techreborn/lang/en_us.json", "purpose": "things", "lines": 352}, {"path": "assets/techreborn/lang/en_us.json", "purpose": "menus", "lines": 233}]},
+   {"ids": ["modernindustrialization"], "root": "mods/modernindustrialization.jar!/", "name": "Modern Industrialization", "files": [{"path": "assets/modernindustrialization/lang/en_us.json", "purpose": "things", "lines": 238}, {"path": "assets/modernindustrialization/lang/en_us.json", "purpose": "menus", "lines": 158}, {"path": "assets/modernindustrialization/patchouli_books/guide/en_us/", "purpose": "books", "lines": 177}]},
+   {"ids": ["artifacts"], "root": "mods/artifacts.jar!/", "name": "Artifacts", "files": [{"path": "assets/artifacts/lang/en_us.json", "purpose": "things", "lines": 337}, {"path": "assets/artifacts/lang/en_us.json", "purpose": "menus", "lines": 223}]},
+   {"ids": ["trinkets"], "root": "mods/trinkets.jar!/", "name": "Trinkets", "files": [{"path": "assets/trinkets/lang/en_us.json", "purpose": "things", "lines": 330}, {"path": "assets/trinkets/lang/en_us.json", "purpose": "menus", "lines": 219}]},
+   {"ids": ["waystones"], "root": "mods/waystones.jar!/", "name": "Waystones", "files": [{"path": "assets/waystones/lang/en_us.json", "purpose": "things", "lines": 323}, {"path": "assets/waystones/lang/en_us.json", "purpose": "menus", "lines": 215}]},
+   {"ids": ["origins"], "root": "mods/origins.jar!/", "name": "Origins", "files": [{"path": "assets/origins/lang/en_us.json", "purpose": "things", "lines": 317}, {"path": "assets/origins/lang/en_us.json", "purpose": "menus", "lines": 210}]},
+   {"ids": ["wizards"], "root": "mods/wizards.jar!/", "name": "Wizards", "files": [{"path": "assets/wizards/lang/en_us.json", "purpose": "things", "lines": 311}, {"path": "assets/wizards/lang/en_us.json", "purpose": "menus", "lines": 206}]},
+   {"ids": ["paladinspriests"], "root": "mods/paladinspriests.jar!/", "name": "Paladins & Priests", "files": [{"path": "assets/paladinspriests/lang/en_us.json", "purpose": "things", "lines": 305}, {"path": "assets/paladinspriests/lang/en_us.json", "purpose": "menus", "lines": 202}]},
+   {"ids": ["rogueswarriors"], "root": "mods/rogueswarriors.jar!/", "name": "Rogues & Warriors", "files": [{"path": "assets/rogueswarriors/lang/en_us.json", "purpose": "things", "lines": 299}, {"path": "assets/rogueswarriors/lang/en_us.json", "purpose": "menus", "lines": 198}]},
+   {"ids": ["conjuring"], "root": "mods/conjuring.jar!/", "name": "Conjuring", "files": [{"path": "assets/conjuring/lang/en_us.json", "purpose": "things", "lines": 293}, {"path": "assets/conjuring/lang/en_us.json", "purpose": "menus", "lines": 195}]},
+   {"ids": ["bossesofmassdestruction"], "root": "mods/bossesofmassdestruction.jar!/", "name": "Bosses of Mass Destruction", "files": [{"path": "assets/bossesofmassdestruction/lang/en_us.json", "purpose": "things", "lines": 288}, {"path": "assets/bossesofmassdestruction/lang/en_us.json", "purpose": "menus", "lines": 191}]},
+   {"ids": ["mutantmonsters"], "root": "mods/mutantmonsters.jar!/", "name": "Mutant Monsters", "files": [{"path": "assets/mutantmonsters/lang/en_us.json", "purpose": "things", "lines": 283}, {"path": "assets/mutantmonsters/lang/en_us.json", "purpose": "menus", "lines": 188}]},
+   {"ids": ["graveyard"], "root": "mods/graveyard.jar!/", "name": "Graveyard", "files": [{"path": "assets/graveyard/lang/en_us.json", "purpose": "things", "lines": 278}, {"path": "assets/graveyard/lang/en_us.json", "purpose": "menus", "lines": 184}]},
+   {"ids": ["illagerinvasion"], "root": "mods/illagerinvasion.jar!/", "name": "Illager Invasion", "files": [{"path": "assets/illagerinvasion/lang/en_us.json", "purpose": "things", "lines": 274}, {"path": "assets/illagerinvasion/lang/en_us.json", "purpose": "menus", "lines": 181}]},
+   {"ids": ["numismaticoverhaul"], "root": "mods/numismaticoverhaul.jar!/", "name": "Numismatic Overhaul", "files": [{"path": "assets/numismaticoverhaul/lang/en_us.json", "purpose": "things", "lines": 269}, {"path": "assets/numismaticoverhaul/lang/en_us.json", "purpose": "menus", "lines": 178}]},
+   {"ids": ["playerex"], "root": "mods/playerex.jar!/", "name": "Player Ex", "files": [{"path": "assets/playerex/lang/en_us.json", "purpose": "things", "lines": 264}, {"path": "assets/playerex/lang/en_us.json", "purpose": "menus", "lines": 175}]},
+   {"ids": ["dungeonz"], "root": "mods/dungeonz.jar!/", "name": "Dungeon Z", "files": [{"path": "assets/dungeonz/lang/en_us.json", "purpose": "things", "lines": 260}, {"path": "assets/dungeonz/lang/en_us.json", "purpose": "menus", "lines": 172}]},
+   {"ids": [], "root": "config/ftbquests/quests/", "name": null, "files": [{"path": "chapters/", "purpose": "quests", "lines": 3831}]}
+  ],
+  "unseen": 953,
+  "scope": {},
+  "offers": [
+   {"preset": "quick", "minutes": [29, 85], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [8.209, 13.4328], "cap": 17.4129, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [4.1045, 6.7164], "cap": 8.7064, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [35, 105], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [14.1791, 23.1343], "cap": 29.8507, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [7.0896, 11.5672], "cap": 14.9253, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [35, 105], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [20.8955, 33.5821], "cap": 43.5323, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [10.4478, 16.791], "cap": 21.7661, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "chosen": "balanced",
+  "slow": false,
+  "ais": [
+   {"id": "google", "name": "Google Gemini", "maker": "Google", "kind": "key", "model": "Gemini 3.5 Flash Lite", "stands": "connected", "inUse": true},
+   {"id": "chatgpt", "name": "ChatGPT", "maker": "OpenAI", "kind": "plan", "model": "GPT-6 Luna"},
+   {"id": "claude", "name": "Claude", "maker": "Anthropic", "kind": "plan", "model": "Claude Haiku 5.5"},
+   {"id": "ollama", "name": "Ollama", "maker": "Ollama", "kind": "local", "model": "qwen3:14b", "stands": "ready"},
+   {"id": "deepseek", "name": "DeepSeek", "maker": "DeepSeek", "kind": "key", "model": "DeepSeek V4 Flash"},
+   {"id": "custom", "name": "직접 추가한 AI 서버", "maker": "", "kind": "server"}
+  ],
+  "goes_on": true,
+  "ends": "put_in",
+  "speech": "auto",
+  "terms": "auto",
+  "blocked": null,
+  "limit": null,
+  "problem": null,
+  "map": null,
+  "ways": [],
+  "share": null
+ },
+ "start-ai-connected": {
+  "ais": [
+   {"id": "google", "name": "Google Gemini", "maker": "Google", "kind": "key", "model": "Gemini 3.5 Flash Lite", "stands": "connected", "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [14.1791, 23.1343], "cap": 29.8507, "share": null, "unpriced": null}},
+   {"id": "chatgpt", "name": "ChatGPT", "maker": "OpenAI", "kind": "plan", "model": "GPT-6 Luna", "stands": "connected", "inUse": true},
+   {"id": "claude", "name": "Claude", "maker": "Anthropic", "kind": "plan", "model": "Claude Haiku 5.5"},
+   {"id": "ollama", "name": "Ollama", "maker": "Ollama", "kind": "local", "model": "qwen3:14b", "stands": "ready"},
+   {"id": "deepseek", "name": "DeepSeek", "maker": "DeepSeek", "kind": "key", "model": "DeepSeek V4 Flash"},
+   {"id": "custom", "name": "직접 추가한 AI 서버", "maker": "", "kind": "server"}
+  ],
+  "offers": [
+   {"preset": "quick", "minutes": [35, 105], "cost": {"payer": {"kind": "plan", "provider": "ChatGPT", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": null}, "model": "GPT-6 Luna", "reads": "odd", "slow": null, "blind": false},
+   {"preset": "balanced", "minutes": [35, 105], "cost": {"payer": {"kind": "plan", "provider": "ChatGPT", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": null}, "model": "GPT-6 Luna", "reads": {"all": "GPT-6.1 Terra"}, "slow": null, "blind": false},
+   {"preset": "best", "minutes": [35, 105], "cost": {"payer": {"kind": "plan", "provider": "ChatGPT", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": null}, "model": "GPT-6.1 Terra", "reads": {"all": "GPT-6.1 Terra"}, "slow": null, "blind": false}
+  ]
+ },
+ "start-no-ai": {
+  "ais": [
+   {"id": "google", "name": "Google Gemini", "maker": "Google", "kind": "key", "model": "Gemini 3.5 Flash Lite"},
+   {"id": "chatgpt", "name": "ChatGPT", "maker": "OpenAI", "kind": "plan", "model": "GPT-6 Luna"},
+   {"id": "claude", "name": "Claude", "maker": "Anthropic", "kind": "plan", "model": "Claude Haiku 5.5"},
+   {"id": "ollama", "name": "Ollama", "maker": "Ollama", "kind": "local", "model": "qwen3:14b", "stands": "ready"},
+   {"id": "deepseek", "name": "DeepSeek", "maker": "DeepSeek", "kind": "key", "model": "DeepSeek V4 Flash"},
+   {"id": "custom", "name": "직접 추가한 AI 서버", "maker": "", "kind": "server"}
+  ],
+  "offers": [],
+  "blocked": "no_ai"
+ },
+ "start-plan": {
+  "ais": [
+   {"id": "google", "name": "Google Gemini", "maker": "Google", "kind": "key", "model": "Gemini 3.5 Flash Lite", "stands": "connected"},
+   {"id": "chatgpt", "name": "ChatGPT", "maker": "OpenAI", "kind": "plan", "model": "GPT-6 Luna", "stands": "connected", "inUse": true},
+   {"id": "claude", "name": "Claude", "maker": "Anthropic", "kind": "plan", "model": "Claude Haiku 5.5"},
+   {"id": "ollama", "name": "Ollama", "maker": "Ollama", "kind": "local", "model": "qwen3:14b", "stands": "ready"},
+   {"id": "deepseek", "name": "DeepSeek", "maker": "DeepSeek", "kind": "key", "model": "DeepSeek V4 Flash"},
+   {"id": "custom", "name": "직접 추가한 AI 서버", "maker": "", "kind": "server"}
+  ],
+  "offers": [
+   {"preset": "quick", "minutes": [35, 105], "cost": {"payer": {"kind": "plan", "provider": "ChatGPT", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": null}, "model": "GPT-6 Luna", "reads": "odd", "slow": null, "blind": false},
+   {"preset": "balanced", "minutes": [35, 105], "cost": {"payer": {"kind": "plan", "provider": "ChatGPT", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": null}, "model": "GPT-6 Luna", "reads": {"all": "GPT-6.1 Terra"}, "slow": null, "blind": false},
+   {"preset": "best", "minutes": [35, 105], "cost": {"payer": {"kind": "plan", "provider": "ChatGPT", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": null}, "model": "GPT-6.1 Terra", "reads": {"all": "GPT-6.1 Terra"}, "slow": null, "blind": false}
+  ]
+ },
+ "start-unpriced": {
+  "ais": [
+   {"id": "google", "name": "Google Gemini", "maker": "Google", "kind": "key", "model": "Gemini 3.5 Flash Lite"},
+   {"id": "chatgpt", "name": "ChatGPT", "maker": "OpenAI", "kind": "plan", "model": "GPT-6 Luna"},
+   {"id": "claude", "name": "Claude", "maker": "Anthropic", "kind": "plan", "model": "Claude Haiku 5.5"},
+   {"id": "ollama", "name": "Ollama", "maker": "Ollama", "kind": "local", "model": "qwen3:14b", "stands": "ready"},
+   {"id": "deepseek", "name": "DeepSeek", "maker": "DeepSeek", "kind": "key", "model": "DeepSeek V4 Flash"},
+   {"id": "custom", "name": "직접 추가한 AI 서버", "maker": "", "kind": "server", "stands": "connected", "inUse": true}
+  ],
+  "offers": [
+   {"preset": "quick", "minutes": null, "cost": {"payer": {"kind": "key", "provider": "", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": "llama-4-70b"}, "model": "llama-4-70b", "reads": "odd", "slow": null, "blind": false},
+   {"preset": "balanced", "minutes": null, "cost": {"payer": {"kind": "key", "provider": "", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": "llama-4-70b"}, "model": "llama-4-70b", "reads": {"all": "llama-4-70b"}, "slow": null, "blind": false},
+   {"preset": "best", "minutes": null, "cost": {"payer": {"kind": "key", "provider": "", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": "llama-4-70b"}, "model": "llama-4-70b", "reads": {"all": "llama-4-70b"}, "slow": null, "blind": false}
+  ]
+ },
+ "start-kept": {
+  "lines": 7289,
+  "kept": 18335,
+  "kept_part": true,
+  "existing": 18819,
+  "free": true,
+  "offers": [
+   {"preset": "quick", "minutes": [4, 13], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.2546, 2.053], "cap": 2.6613, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.6273, 1.0265], "cap": 1.3306, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [5, 16], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.1671, 3.5357], "cap": 4.5622, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.0835, 1.7679], "cap": 2.2811, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [5, 16], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.1936, 5.1325], "cap": 6.6533, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.5968, 2.5663], "cap": 3.3266, "share": null, "unpriced": null}}, "blind": false}
+  ]
+ },
+ "start-shown": {
+  "lines": 3949,
+  "existing": 53158,
+  "shown": 33510,
+  "offers": [
+   {"preset": "quick", "minutes": [4, 13], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.2546, 2.053], "cap": 2.6613, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.6273, 1.0265], "cap": 1.3306, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [5, 16], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.1671, 3.5357], "cap": 4.5622, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.0835, 1.7679], "cap": 2.2811, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [5, 16], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.1936, 5.1325], "cap": 6.6533, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.5968, 2.5663], "cap": 3.3266, "share": null, "unpriced": null}}, "blind": false}
+  ]
+ },
+ "start-kept-older": {
+  "lines": 7289,
+  "kept": 18335,
+  "existing": 0
+ },
+ "start-anew": {
+  "anew": true,
+  "lines": 25624,
+  "existing": 18819,
+  "free": true,
+  "offers": [
+   {"preset": "quick", "minutes": [16, 46], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [4.4105, 7.2172], "cap": 9.3556, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.2053, 3.6086], "cap": 4.6778, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [19, 56], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [7.6182, 12.4296], "cap": 16.0382, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.8091, 6.2148], "cap": 8.0191, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [19, 56], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [11.2268, 18.043], "cap": 23.3891, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [5.6134, 9.0215], "cap": 11.6945, "share": null, "unpriced": null}}, "blind": false}
+  ]
+ },
+ "start-all-kept": {
+  "lines": 0,
+  "kept": 18335,
+  "existing": 18819,
+  "pictures": 0,
+  "all_pictures": null,
+  "offers": [
+   {"preset": "balanced", "minutes": null, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0, 0.0], "cap": 0.05, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": null, "blind": false}
+  ]
+ },
+ "start-new": {
+  "is_rest": true,
+  "lines": 312,
+  "kept": 77243,
+  "kept_part": false,
+  "existing": 0,
+  "offers": [
+   {"preset": "quick", "minutes": [1, 2], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0522, 0.0896], "cap": 0.1181, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0261, 0.0448], "cap": 0.059, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [1, 3], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.097, 0.1493], "cap": 0.199, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0485, 0.0746], "cap": 0.0995, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [1, 3], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1418, 0.2239], "cap": 0.286, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0709, 0.1119], "cap": 0.143, "share": null, "unpriced": null}}, "blind": false}
+  ]
+ },
+ "start-free": {
+  "ais": [
+   {"id": "google", "name": "Google Gemini", "maker": "Google", "kind": "key", "model": "Gemini 3.5 Flash Lite"},
+   {"id": "chatgpt", "name": "ChatGPT", "maker": "OpenAI", "kind": "plan", "model": "GPT-6 Luna"},
+   {"id": "claude", "name": "Claude", "maker": "Anthropic", "kind": "plan", "model": "Claude Haiku 5.5"},
+   {"id": "ollama", "name": "Ollama", "maker": "Ollama", "kind": "local", "model": "qwen3:14b", "stands": "connected", "inUse": true},
+   {"id": "deepseek", "name": "DeepSeek", "maker": "DeepSeek", "kind": "key", "model": "DeepSeek V4 Flash"},
+   {"id": "custom", "name": "직접 추가한 AI 서버", "maker": "", "kind": "server"}
+  ],
+  "offers": [
+   {"preset": "quick", "minutes": null, "cost": {"payer": {"kind": "free", "provider": "Ollama", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": null}, "model": "qwen3:14b", "reads": "odd", "slow": null, "blind": false},
+   {"preset": "balanced", "minutes": null, "cost": {"payer": {"kind": "free", "provider": "Ollama", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": null}, "model": "qwen3:14b", "reads": {"all": "qwen3:14b"}, "slow": null, "blind": false},
+   {"preset": "best", "minutes": null, "cost": {"payer": {"kind": "free", "provider": "Ollama", "account": null}, "usd": null, "cap": null, "share": null, "unpriced": null}, "model": "qwen3:14b", "reads": {"all": "qwen3:14b"}, "slow": null, "blind": false}
+  ]
+ },
+ "start-pricing": {
+  "offers": null,
+  "units": [],
+  "blocked": "counting"
+ },
+ "start-unread": {
+  "lost": [
+   {"name": "Integrated Stronghold", "purpose": "books"}
+  ]
+ },
+ "start-unread-many": {
+  "lost": [
+   {"name": "Integrated Stronghold", "purpose": "books"},
+   {"name": "Example A", "purpose": "quests"},
+   {"name": "Example B", "purpose": "menus"}
+  ]
+ },
+ "start-quest": {
+  "lines": 3797,
+  "scope": {"purposes": ["things", "menus", "books"]},
+  "chosen": "quick",
+  "offers": [
+   {"preset": "quick", "minutes": [5, 15], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.1194, 1.791], "cap": 2.8606, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.5597, 0.8955], "cap": 1.4303, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [6, 18], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.9403, 3.0597], "cap": 4.9129, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.9701, 1.5672], "cap": 2.4564, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [6, 18], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.8358, 4.4776], "cap": 6.8407, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.4179, 2.2388], "cap": 3.4203, "share": null, "unpriced": null}}, "blind": false}
+  ]
+ },
+ "start-slow": {
+  "slow": true
+ },
+ "start-ja": {
+  "target": "ja_jp",
+  "lines": 52525,
+  "existing": 25030,
+  "offers": [
+   {"preset": "quick", "minutes": [32, 94], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [9.0299, 14.7761], "cap": 19.2786, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [4.5522, 7.3881], "cap": 9.6393, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [40, 120], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [15.597, 25.4478], "cap": 32.3383, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [7.8358, 12.7612], "cap": 16.1691, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [40, 120], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [22.9851, 37.0149], "cap": 47.8855, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [11.4925, 18.5075], "cap": 23.9427, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "instead_of": {"language": "ko_kr", "is_in": true}
+ },
+ "start-ja-mangchi": {
+  "target": "ja_jp",
+  "lines": 52525,
+  "existing": 25030,
+  "offers": [
+   {"preset": "quick", "minutes": [32, 94], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [9.0299, 14.7761], "cap": 19.2786, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [4.5522, 7.3881], "cap": 9.6393, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [40, 120], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [15.597, 25.4478], "cap": 32.3383, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [7.8358, 12.7612], "cap": 16.1691, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [40, 120], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [22.9851, 37.0149], "cap": 47.8855, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [11.4925, 18.5075], "cap": 23.9427, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "instead_of": {"language": "ko_kr", "is_in": true},
+  "ends": {"shown": "once_chosen"}
+ },
+ "start-shared": {
+  "pack": {"name": "All the Mods 10", "icon": "art/all-the-mods-10-icon.webp", "version": "5.4", "minecraft": "1.21.1", "loader": "NeoForge", "launcher": null, "path": "/home/player/.local/share/moru/instances/atm-10", "map": false, "missing_mods": null},
+  "lines": 134562,
+  "existing": 54667,
+  "offers": [
+   {"preset": "quick", "minutes": [80, 240], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [23.1343, 37.9104], "cap": 49.1293, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [11.5672, 18.9552], "cap": 24.5646, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [100, 300], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [40.0, 65.2985], "cap": 83.9552, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [20.0, 32.6119], "cap": 41.9776, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [100, 300], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [58.9552, 94.7761], "cap": 122.5124, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [29.4776, 47.3881], "cap": 61.2562, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "free": true
+ },
+ "start-mangchi": {
+  "ends": {"shown": "at_once"}
+ },
+ "start-mangchi-restart": {
+  "ends": {"shown": "after_restart"}
+ },
+ "start-mangchi-language": {
+  "ends": {"shown": "once_chosen"}
+ },
+ "start-file-only": {
+  "pack": {"name": "Hollow Era II: The Pale King", "icon": null, "version": "4.1.5", "minecraft": "1.20.1", "loader": "Fabric", "launcher": null, "path": "/home/player/Downloads/Hollow Era II 4.1.5.mrpack", "map": false, "missing_mods": 212},
+  "lines": 4865,
+  "existing": 0,
+  "pictures": 0,
+  "all_pictures": null,
+  "unseen": 0,
+  "offers": [
+   {"preset": "quick", "minutes": [13, 36], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.8955, 1.3433], "cap": 1.8034, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.4478, 0.6716], "cap": 0.9017, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [16, 45], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.4925, 2.3134], "cap": 3.1094, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.7463, 1.194], "cap": 1.5547, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [16, 45], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.1642, 3.4328], "cap": 4.4154, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.1194, 1.7164], "cap": 2.2077, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "units": [
+   {"ids": [], "root": "overrides/config/ftbquests/quests/", "name": null, "files": [{"path": "chapters/", "purpose": "quests", "lines": 3912}]},
+   {"ids": [], "root": "overrides/config/fancymenu/", "name": null, "files": [{"path": "customization/", "purpose": "menus", "lines": 953}]}
+  ]
+ },
+ "start-behind": {
+  "queues": true
+ },
+ "start-running": {
+  "runs": true
+ },
+ "start-limit": {
+  "limit": 12.4378,
+  "offers": [
+   {"preset": "quick", "minutes": [29, 85], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [8.209, 13.4328], "cap": 12.4378, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [4.1045, 6.7164], "cap": 8.7064, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [35, 105], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [14.1791, 23.1343], "cap": 12.4378, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [7.0896, 11.5672], "cap": 14.9253, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [35, 105], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [20.8955, 33.5821], "cap": 12.4378, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [10.4478, 16.791], "cap": 21.7661, "share": null, "unpriced": null}}, "blind": false}
+  ]
+ },
+ "start-nothing": {
+  "lines": 0,
+  "blocked": "nothing",
+  "scope": {"purposes": ["things", "menus", "books", "quests", "pictures"]}
+ },
+ "start-pictures": {
+  "lines": 0,
+  "scope": {"purposes": ["things", "menus", "books", "quests"]},
+  "offers": [
+   {"preset": "quick", "minutes": [29, 85], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": null, "cap": 17.4129, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": null, "blind": false},
+   {"preset": "balanced", "minutes": [35, 105], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": null, "cap": 29.8507, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": null, "blind": false},
+   {"preset": "best", "minutes": [35, 105], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": null, "cap": 43.5323, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": null, "blind": false}
+  ]
+ },
+ "start-trouble": {
+  "problem": {"code": "scan-cancelled", "detail": ""}
+ },
+ "start-map": {
+  "pack": {"name": "Drehmal: APOTHEOSIS 2.2.2f", "icon": "art/drehmal-icon.png", "version": null, "minecraft": "1.20.1", "loader": "Fabric", "launcher": null, "path": "C:\\Users\\player\\AppData\\Roaming\\moru\\packs\\drehmal\\minecraft\\saves\\Drehmal", "map": true, "thing": {"form": "folder", "bytes": 4000000000}, "missing_mods": null},
+  "lines": 11307,
+  "existing": 0,
+  "pictures": 0,
+  "all_pictures": null,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [29, 89], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.0149, 3.1343], "cap": 4.2288, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.0448, 1.5672], "cap": 2.1144, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [35, 110], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.5075, 5.3731], "cap": 7.2139, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.791, 2.6866], "cap": 3.6069, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [35, 110], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [5.1493, 7.4627], "cap": 10.5721, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.6119, 3.8806], "cap": 5.286, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "scope": {"way": "overwrite"},
+  "map": {"lines": [10631, 676], "names": 246, "pack": {"name": "Drehmal Resource Pack v2.2.2f.zip", "bytes": 190000000, "from": "installed"}, "in_place": true},
+  "ways": [
+   {"way": "overwrite", "lines": 11307, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.5075, 5.3731], "cap": 7.2139, "share": null, "unpriced": null}},
+   {"way": "pack", "lines": 676, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.209, 0.3209], "cap": 0.4353, "share": null, "unpriced": null}, "stays": [["signs", 2432], ["commands", 2312], ["books", 2112], ["names", 1954], ["items", 687], ["tags", 612], ["advancements", 522]]},
+   {"way": "both", "lines": 11307, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.5075, 5.3731], "cap": 7.2139, "share": null, "unpriced": null}}
+  ]
+ },
+ "start-map-both": {
+  "pack": {"name": "Drehmal: APOTHEOSIS 2.2.2f", "icon": "art/drehmal-icon.png", "version": null, "minecraft": "1.20.1", "loader": "Fabric", "launcher": null, "path": "C:\\Users\\player\\AppData\\Roaming\\moru\\packs\\drehmal\\minecraft\\saves\\Drehmal", "map": true, "thing": {"form": "folder", "bytes": 4000000000}, "missing_mods": null},
+  "lines": 11307,
+  "existing": 0,
+  "pictures": 0,
+  "all_pictures": null,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [29, 89], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.0149, 3.1343], "cap": 4.2288, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.0448, 1.5672], "cap": 2.1144, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [35, 110], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.5075, 5.3731], "cap": 7.2139, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.791, 2.6866], "cap": 3.6069, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [35, 110], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [5.1493, 7.4627], "cap": 10.5721, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.6119, 3.8806], "cap": 5.286, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "scope": {"way": "both"},
+  "map": {"lines": [10631, 676], "names": 246, "pack": {"name": "Drehmal Resource Pack v2.2.2f.zip", "bytes": 190000000, "from": "installed"}, "in_place": true},
+  "ways": [
+   {"way": "overwrite", "lines": 11307, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.5075, 5.3731], "cap": 7.2139, "share": null, "unpriced": null}},
+   {"way": "pack", "lines": 676, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.209, 0.3209], "cap": 0.4353, "share": null, "unpriced": null}, "stays": [["signs", 2432], ["commands", 2312], ["books", 2112], ["names", 1954], ["items", 687], ["tags", 612], ["advancements", 522]]},
+   {"way": "both", "lines": 11307, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.5075, 5.3731], "cap": 7.2139, "share": null, "unpriced": null}}
+  ]
+ },
+ "start-map-beside": {
+  "pack": {"name": "Drehmal: APOTHEOSIS 2.2.2f", "icon": "art/drehmal-icon.png", "version": null, "minecraft": "1.20.1", "loader": "Fabric", "launcher": null, "path": "C:\\Users\\player\\Downloads\\Drehmal.zip", "map": true, "thing": {"form": "zip", "bytes": 4000000000}, "missing_mods": null},
+  "lines": 10631,
+  "existing": 0,
+  "pictures": 0,
+  "all_pictures": null,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [29, 81], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.8657, 2.9104], "cap": 3.98, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.9701, 1.4925], "cap": 1.99, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [35, 100], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.2836, 5.0746], "cap": 6.8407, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.6418, 2.5373], "cap": 3.4203, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [35, 100], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [4.8507, 7.3881], "cap": 9.9502, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.3881, 3.6567], "cap": 4.9751, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "scope": {"way": "overwrite"},
+  "map": {"lines": [10631, 0], "names": 246, "offered": {"name": "Drehmal Resource Pack v2.2.2f.zip", "bytes": 190000000}},
+  "ways": [
+   {"way": "overwrite", "lines": 10631, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.2836, 5.0746], "cap": 6.8407, "share": null, "unpriced": null}},
+   {"way": "pack", "lines": 0, "blocked": "empty"},
+   {"way": "both", "lines": 10631, "blocked": "empty"}
+  ]
+ },
+ "start-map-pack": {
+  "pack": {"name": "Drehmal Resource Pack v2.2.2f.zip", "icon": null, "version": null, "minecraft": null, "loader": null, "launcher": null, "path": "C:\\Users\\player\\Downloads\\Drehmal Resource Pack v2.2.2f.zip", "map": true, "thing": {"form": "pack", "bytes": 190000000}, "missing_mods": null},
+  "lines": 676,
+  "existing": 0,
+  "pictures": 0,
+  "all_pictures": null,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [2, 6], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1194, 0.1866], "cap": 0.2549, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0604, 0.097], "cap": 0.1274, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [2, 7], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.209, 0.3209], "cap": 0.4353, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1045, 0.1642], "cap": 0.2176, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [2, 7], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.306, 0.4627], "cap": 0.6218, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1567, 0.2388], "cap": 0.3109, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "scope": {"way": "pack"},
+  "map": {"alone": true, "lines": [0, 676]},
+  "ways": [
+   {"way": "overwrite", "lines": 0, "blocked": "no_map"},
+   {"way": "pack", "lines": 676, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.209, 0.3209], "cap": 0.4353, "share": null, "unpriced": null}},
+   {"way": "both", "lines": 0, "blocked": "no_map"}
+  ]
+ },
+ "start-map-permafrost": {
+  "pack": {"name": "Permafrost 1.2", "icon": "art/permafrost-icon.png", "version": null, "minecraft": "1.21.4", "loader": null, "launcher": null, "path": "C:\\Users\\player\\Downloads\\Permafrost 1.2.zip", "map": true, "thing": {"form": "zip", "bytes": 6000000}, "missing_mods": null},
+  "lines": 908,
+  "existing": 0,
+  "pictures": 0,
+  "all_pictures": null,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [2, 7], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1642, 0.2537], "cap": 0.342, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0821, 0.1269], "cap": 0.171, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [3, 9], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.2836, 0.4328], "cap": 0.5845, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1418, 0.2164], "cap": 0.2922, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [3, 9], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.4179, 0.6269], "cap": 0.8706, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.209, 0.3134], "cap": 0.4353, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "scope": {"way": "overwrite"},
+  "map": {"lines": [37, 871], "names": 2, "pack": {"name": "resources.zip", "bytes": null, "from": "map"}},
+  "ways": [
+   {"way": "overwrite", "lines": 908, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.2836, 0.4328], "cap": 0.5845, "share": null, "unpriced": null}},
+   {"way": "pack", "lines": 871, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.2687, 0.4179], "cap": 0.5597, "share": null, "unpriced": null}, "stays": [["functions", 32], ["signs", 3], ["level", 1], ["resources", 1]]},
+   {"way": "both", "lines": 908, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.2836, 0.4328], "cap": 0.5845, "share": null, "unpriced": null}}
+  ]
+ },
+ "start-map-permafrost-pack": {
+  "pack": {"name": "Permafrost 1.2", "icon": "art/permafrost-icon.png", "version": null, "minecraft": "1.21.4", "loader": null, "launcher": null, "path": "C:\\Users\\player\\Downloads\\Permafrost 1.2.zip", "map": true, "thing": {"form": "zip", "bytes": 6000000}, "missing_mods": null},
+  "lines": 871,
+  "existing": 0,
+  "pictures": 0,
+  "all_pictures": null,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [2, 6], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1567, 0.2463], "cap": 0.3233, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0746, 0.1194], "cap": 0.1616, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [3, 8], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.2687, 0.4179], "cap": 0.5597, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1343, 0.209], "cap": 0.2798, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [3, 8], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.3955, 0.6045], "cap": 0.8084, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.2015, 0.306], "cap": 0.4042, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "scope": {"way": "pack"},
+  "map": {"lines": [37, 871], "names": 2, "pack": {"name": "resources.zip", "bytes": null, "from": "map"}},
+  "ways": [
+   {"way": "overwrite", "lines": 908, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.2836, 0.4328], "cap": 0.5845, "share": null, "unpriced": null}},
+   {"way": "pack", "lines": 871, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.2687, 0.4179], "cap": 0.5597, "share": null, "unpriced": null}, "stays": [["functions", 32], ["signs", 3], ["level", 1], ["resources", 1]]},
+   {"way": "both", "lines": 908, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.2836, 0.4328], "cap": 0.5845, "share": null, "unpriced": null}}
+  ]
+ },
+ "start-map-alpine": {
+  "pack": {"name": "Parkour Alpine 1.7", "icon": "art/alpine-icon.png", "version": null, "minecraft": "26.3", "loader": null, "launcher": null, "path": "C:\\Users\\player\\Downloads\\Parkour Alpine 1.7.zip", "map": true, "thing": {"form": "zip", "bytes": 36000000}, "missing_mods": null},
+  "lines": 327,
+  "existing": 0,
+  "pictures": 11,
+  "all_pictures": 11,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [1, 2], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0604, 0.0896], "cap": 0.1243, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0291, 0.0478], "cap": 0.0621, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [1, 3], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1045, 0.1567], "cap": 0.2114, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0507, 0.0821], "cap": 0.1057, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [1, 3], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1567, 0.2239], "cap": 0.3109, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0746, 0.1194], "cap": 0.1554, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "scope": {"way": "overwrite"},
+  "map": {"lines": [327, 0]},
+  "ways": [
+   {"way": "overwrite", "lines": 327, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1045, 0.1567], "cap": 0.2114, "share": null, "unpriced": null}, "pictures": 11},
+   {"way": "pack", "lines": 0, "blocked": "empty"},
+   {"way": "both", "lines": 327, "blocked": "empty"}
+  ]
+ },
+ "start-blind": {
+  "pack": {"name": "Parkour Alpine 1.7", "icon": "art/alpine-icon.png", "version": null, "minecraft": "26.3", "loader": null, "launcher": null, "path": "C:\\Users\\player\\Downloads\\Parkour Alpine 1.7.zip", "map": true, "thing": {"form": "zip", "bytes": 36000000}, "missing_mods": null},
+  "lines": 327,
+  "existing": 0,
+  "pictures": 11,
+  "all_pictures": 11,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [1, 2], "cost": {"payer": {"kind": "key", "provider": "DeepSeek", "account": null}, "usd": [0.0604, 0.0896], "cap": 0.1243, "share": null, "unpriced": null}, "model": "DeepSeek V4 Flash", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "DeepSeek", "account": null}, "usd": [0.0291, 0.0478], "cap": 0.0621, "share": null, "unpriced": null}}, "blind": true},
+   {"preset": "balanced", "minutes": [1, 3], "cost": {"payer": {"kind": "key", "provider": "DeepSeek", "account": null}, "usd": [0.1045, 0.1567], "cap": 0.2114, "share": null, "unpriced": null}, "model": "DeepSeek V4 Flash", "reads": {"all": "DeepSeek V4 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "DeepSeek", "account": null}, "usd": [0.0507, 0.0821], "cap": 0.1057, "share": null, "unpriced": null}}, "blind": true},
+   {"preset": "best", "minutes": [1, 3], "cost": {"payer": {"kind": "key", "provider": "DeepSeek", "account": null}, "usd": [0.1567, 0.2239], "cap": 0.3109, "share": null, "unpriced": null}, "model": "DeepSeek V4 Flash", "reads": {"all": "DeepSeek V4 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "DeepSeek", "account": null}, "usd": [0.0746, 0.1194], "cap": 0.1554, "share": null, "unpriced": null}}, "blind": true}
+  ],
+  "scope": {"way": "overwrite"},
+  "map": {"lines": [327, 0]},
+  "ways": [
+   {"way": "overwrite", "lines": 327, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1045, 0.1567], "cap": 0.2114, "share": null, "unpriced": null}, "pictures": 11},
+   {"way": "pack", "lines": 0, "blocked": "empty"},
+   {"way": "both", "lines": 327, "blocked": "empty"}
+  ],
+  "ais": [
+   {"id": "google", "name": "Google Gemini", "maker": "Google", "kind": "key", "model": "Gemini 3.5 Flash Lite", "stands": "connected"},
+   {"id": "chatgpt", "name": "ChatGPT", "maker": "OpenAI", "kind": "plan", "model": "GPT-6 Luna"},
+   {"id": "claude", "name": "Claude", "maker": "Anthropic", "kind": "plan", "model": "Claude Haiku 5.5"},
+   {"id": "ollama", "name": "Ollama", "maker": "Ollama", "kind": "local", "model": "qwen3:14b", "stands": "ready"},
+   {"id": "deepseek", "name": "DeepSeek", "maker": "DeepSeek", "kind": "key", "model": "DeepSeek V4 Flash", "stands": "connected", "inUse": true},
+   {"id": "custom", "name": "직접 추가한 AI 서버", "maker": "", "kind": "server"}
+  ]
+ },
+ "start-map-more": {
+  "pack": {"name": "Permafrost 1.2", "icon": "art/permafrost-icon.png", "version": null, "minecraft": "1.21.4", "loader": null, "launcher": null, "path": "C:\\Users\\player\\Downloads\\Permafrost 1.2.zip", "map": true, "thing": {"form": "zip", "bytes": 6000000}, "missing_mods": null},
+  "lines": 37,
+  "existing": 0,
+  "pictures": 0,
+  "all_pictures": null,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [1, 2], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0069, 0.0104], "cap": 0.0143, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0034, 0.0052], "cap": 0.0068, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [1, 2], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0119, 0.0179], "cap": 0.0248, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.006, 0.009], "cap": 0.0124, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [1, 2], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0179, 0.0261], "cap": 0.036, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.009, 0.0127], "cap": 0.018, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "scope": {"way": "overwrite"},
+  "map": {"lines": [37, 0], "names": 2, "pack": {"name": "resources.zip", "bytes": null, "from": "map"}},
+  "ways": [
+   {"way": "overwrite", "lines": 908, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.2836, 0.4328], "cap": 0.5845, "share": null, "unpriced": null}},
+   {"way": "pack", "lines": 871, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.2687, 0.4179], "cap": 0.5597, "share": null, "unpriced": null}, "stays": [["functions", 32], ["signs", 3], ["level", 1], ["resources", 1]]},
+   {"way": "both", "lines": 908, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.2836, 0.4328], "cap": 0.5845, "share": null, "unpriced": null}}
+  ],
+  "is_rest": true,
+  "kept": 871
+ },
+ "start-map-copy": {
+  "pack": {"name": "Drehmal: APOTHEOSIS 2.2.2f", "icon": "art/drehmal-icon.png", "version": null, "minecraft": "1.20.1", "loader": "Fabric", "launcher": null, "path": "C:\\Users\\player\\AppData\\Roaming\\moru\\packs\\drehmal\\minecraft\\saves\\Drehmal", "map": true, "thing": {"form": "folder", "bytes": 4000000000}, "missing_mods": null},
+  "lines": 11307,
+  "existing": 0,
+  "pictures": 0,
+  "all_pictures": null,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [29, 89], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.0149, 3.1343], "cap": 4.2288, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.0448, 1.5672], "cap": 2.1144, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [35, 110], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.5075, 5.3731], "cap": 7.2139, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.791, 2.6866], "cap": 3.6069, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [35, 110], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [5.1493, 7.4627], "cap": 10.5721, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.6119, 3.8806], "cap": 5.286, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "scope": {"way": "overwrite"},
+  "map": {"lines": [10631, 676], "names": 246, "drawn": 4, "unreadable_chunks": 2, "pack": {"name": "Drehmal Resource Pack v2.2.2f.zip", "bytes": 190000000, "from": "installed"}, "in_place": false},
+  "ways": [
+   {"way": "overwrite", "lines": 11307, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.5075, 5.3731], "cap": 7.2139, "share": null, "unpriced": null}},
+   {"way": "pack", "lines": 676, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.209, 0.3209], "cap": 0.4353, "share": null, "unpriced": null}, "stays": [["signs", 2432], ["commands", 2312], ["books", 2112], ["names", 1954], ["items", 687], ["tags", 612], ["advancements", 522]]},
+   {"way": "both", "lines": 11307, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.5075, 5.3731], "cap": 7.2139, "share": null, "unpriced": null}}
+  ]
+ },
+ "start-map-plain": {
+  "pack": {"name": "Parkour Alpine 1.7", "icon": null, "version": null, "minecraft": "26.3", "loader": null, "launcher": null, "path": "C:\\Users\\player\\Downloads\\Parkour Alpine 1.7.zip", "map": true, "thing": {"form": "zip", "bytes": 36000000}, "missing_mods": null},
+  "lines": 327,
+  "existing": 0,
+  "pictures": 0,
+  "all_pictures": null,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [1, 2], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0604, 0.0896], "cap": 0.1243, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0291, 0.0478], "cap": 0.0621, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [1, 3], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1045, 0.1567], "cap": 0.2114, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0507, 0.0821], "cap": 0.1057, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [1, 3], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1567, 0.2239], "cap": 0.3109, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0746, 0.1194], "cap": 0.1554, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "scope": {"way": "overwrite"},
+  "map": {"lines": [327, 0]},
+  "ways": [
+   {"way": "overwrite", "lines": 327, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1045, 0.1567], "cap": 0.2114, "share": null, "unpriced": null}},
+   {"way": "pack", "lines": 0, "blocked": "empty"},
+   {"way": "both", "lines": 327, "blocked": "empty"}
+  ]
+ },
+ "start-map-reading": {
+  "pack": {"name": "Drehmal: APOTHEOSIS 2.2.2f", "icon": "art/drehmal-icon.png", "version": null, "minecraft": "1.20.1", "loader": "Fabric", "launcher": null, "path": "C:\\Users\\player\\Downloads\\Drehmal.zip", "map": true, "thing": {"form": "zip", "bytes": 4000000000}, "missing_mods": null},
+  "lines": 10631,
+  "existing": 0,
+  "pictures": 0,
+  "all_pictures": null,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [29, 81], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.8657, 2.9104], "cap": 3.98, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.9701, 1.4925], "cap": 1.99, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [35, 100], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.2836, 5.0746], "cap": 6.8407, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [1.6418, 2.5373], "cap": 3.4203, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [35, 100], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [4.8507, 7.3881], "cap": 9.9502, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [2.3881, 3.6567], "cap": 4.9751, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "scope": {"way": "overwrite"},
+  "map": {"lines": [10631, 0], "names": 246, "looking": true},
+  "ways": [
+   {"way": "overwrite", "lines": 10631, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.2836, 5.0746], "cap": 6.8407, "share": null, "unpriced": null}},
+   {"way": "pack", "lines": 0, "blocked": "empty"},
+   {"way": "both", "lines": 10631, "blocked": "empty"}
+  ]
+ },
+ "start-map-full": {
+  "pack": {"name": "Drehmal: APOTHEOSIS 2.2.2f", "icon": "art/drehmal-icon.png", "version": null, "minecraft": "1.20.1", "loader": "Fabric", "launcher": null, "path": "C:\\Users\\player\\AppData\\Roaming\\moru\\packs\\drehmal\\minecraft\\saves\\Drehmal", "map": true, "thing": {"form": "folder", "bytes": 4000000000}, "missing_mods": null},
+  "lines": 676,
+  "existing": 0,
+  "pictures": 0,
+  "all_pictures": null,
+  "units": [],
+  "offers": [
+   {"preset": "quick", "minutes": [2, 6], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1194, 0.1866], "cap": 0.2549, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": "odd", "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.0604, 0.097], "cap": 0.1274, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "balanced", "minutes": [2, 7], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.209, 0.3209], "cap": 0.4353, "share": null, "unpriced": null}, "model": "Gemini 3.5 Flash Lite", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1045, 0.1642], "cap": 0.2176, "share": null, "unpriced": null}}, "blind": false},
+   {"preset": "best", "minutes": [2, 7], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.306, 0.4627], "cap": 0.6218, "share": null, "unpriced": null}, "model": "Gemini 3.8 Flash", "reads": {"all": "Gemini 3.8 Flash"}, "slow": {"minutes": [60, 180], "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.1567, 0.2388], "cap": 0.3109, "share": null, "unpriced": null}}, "blind": false}
+  ],
+  "scope": {"way": "pack"},
+  "map": {"lines": [10631, 676], "names": 246, "pack": {"name": "Drehmal Resource Pack v2.2.2f.zip", "bytes": 190000000, "from": "installed"}, "in_place": true},
+  "ways": [
+   {"way": "overwrite", "lines": 11307, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.5075, 5.3731], "cap": 7.2139, "share": null, "unpriced": null}, "blocked": {"no_room": {"needs": 8100000000, "free": 2300000000}}},
+   {"way": "pack", "lines": 676, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [0.209, 0.3209], "cap": 0.4353, "share": null, "unpriced": null}, "stays": [["signs", 2432], ["commands", 2312], ["books", 2112], ["names", 1954], ["items", 687], ["tags", 612], ["advancements", 522]]},
+   {"way": "both", "lines": 11307, "cost": {"payer": {"kind": "key", "provider": "Google Gemini", "account": null}, "usd": [3.5075, 5.3731], "cap": 7.2139, "share": null, "unpriced": null}, "blocked": {"no_room": {"needs": 8100000000, "free": 2300000000}}}
+  ]
+ }
+}

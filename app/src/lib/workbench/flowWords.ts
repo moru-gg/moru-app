@@ -39,6 +39,7 @@ export const problemWords = {
   prob_world_limit: mapCauses['world-limit'],
   prob_world_changed: mapCauses['world-changed'],
   prob_world_destination: mapCauses['world-destination'],
+  prob_world_denied: mapCauses['world-denied'],
   prob_map_pack_gone: mapCauses['map-pack-gone'],
   prob_map_pack_invalid: mapCauses['map-pack-invalid'],
   prob_map_pack_large: mapCauses['map-pack-large'],
@@ -62,6 +63,7 @@ export const problemKeys: Record<string, keyof typeof problemWords> = {
   'apply-no-game': 'prob_no_game', 'share-part': 'prob_part_only',
   'world-open': 'prob_world_open', 'world-old': 'prob_world_old', 'world-bedrock': 'prob_world_bedrock', 'world-large': 'prob_world_large',
   'world-limit': 'prob_world_limit', 'world-changed': 'prob_world_changed', 'world-destination': 'prob_world_destination',
+  'world-denied': 'prob_world_denied', 'disk-short': 'prob_disk_full',
   'map-pack-gone': 'prob_map_pack_gone', 'map-pack-invalid': 'prob_map_pack_invalid', 'map-pack-large': 'prob_map_pack_large',
   'refused-program': 'prob_refused_program', 'refused-path': 'prob_refused_path', 'refused-encrypted': 'prob_refused_encrypted',
   'refused-bomb': 'prob_refused_size', 'refused-size': 'prob_refused_size', 'refused-format': 'prob_refused_format', 'refused-other': 'prob_refused_format',
@@ -91,6 +93,7 @@ export const moreWords = {
   hold_name: ['공유 이름 필요', 'Needs name to share', '共有名が必要', '需填写共享名称'],
   hold_network: ['공유 대기', 'Waiting to share', '共有待ち', '等待分享'],
   hold_site: ['공유 대기', 'Waiting to share', '共有待ち', '等待分享'],
+  hold_busy: ['차례 대기', 'Waiting its turn', '順番待ち', '等待中'],
   // Which languages a pack is translated from and into
   languagesTitle: ['어떤 언어로 번역할까요?', 'Choose translation languages', 'どの言語に翻訳しますか？', '要翻译成哪种语言？'],
   // What a pack got since it was translated

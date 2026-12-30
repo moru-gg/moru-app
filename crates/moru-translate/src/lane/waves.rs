@@ -12,15 +12,17 @@ use moru_core::entry::translation_filler;
 use moru_core::glossary::miner::clean_text;
 use moru_core::glossary::vanilla;
 use moru_core::glossary::{LangPair, TermOrigin, TermRule};
-use moru_core::placeholder::{self, ProtectedText};
+use moru_core::placeholder::{self, Piece, ProtectedText};
 use moru_core::quality;
 use moru_core::scene::{Scene, SceneKind};
+use moru_core::world;
 use regex::Regex;
 
 use super::{
     Bindings, Lane, LaneEvent, PREP_CHUNK, Prepared, TICKER_TEXT_LIMIT, Wave, WorkerStage,
 };
 use crate::answer::{self, Subject, finished};
+use crate::context::{home, is_button};
 use crate::graph::{TranslationGraph, is_name_entry};
 use crate::prompt::{self, Ask, Line, Passage, Row};
 use crate::rules::LabelRules;
@@ -94,18 +96,19 @@ struct Batch {
 #[derive(PartialEq, Eq, Hash)]
 struct Same<'t> {
     text: &'t str,
-    place: Place,
+    place: Place<'t>,
 }
 
 #[derive(PartialEq, Eq, Hash)]
-enum Place {
+enum Place<'t> {
     /// What a name of this kind of thing is called.
     Name(String),
     Anywhere,
     /// A line somebody says, or a map shows.
     Scene(usize),
-    /// A label: `Close` closes a window here and is near there.
-    Field(usize, SceneKind, String),
+    /// A label: `Close` closes a window here and is near there, but not in one
+    /// mod's texts of one kind.
+    Field(&'t str, SceneKind, &'t str),
 }
 
 /// A row under way.
@@ -286,7 +289,7 @@ impl<'a> Lane<'a> {
                 let (key, source) = row_of(file.source, at.row);
                 let same = Same {
                     text: file.to_translate[key].as_str(),
-                    place: place(index, scene.kind, at.file, key, source),
+                    place: place(index, scene.kind, file.rel, key, source),
                 };
                 match first.entry(same) {
                     std::collections::hash_map::Entry::Occupied(other) => {
@@ -834,6 +837,7 @@ impl<'a> Lane<'a> {
                 let mut rules = index.select([(key.as_str(), name.as_str())]);
                 rules.retain(|rule| {
                     rule.origin != TermOrigin::Vanilla
+                        && !rule.hint
                         && !ledger.supersedes(rule)
                         && rule
                             .surfaces()
@@ -889,14 +893,24 @@ fn row_of(source: &Entries, row: usize) -> (&str, &str) {
     (key, text)
 }
 
-/// Where `source` at `key` means the same as the same text elsewhere.
-fn place(scene: usize, kind: SceneKind, file: usize, key: &str, source: &str) -> Place {
+/// Where `source`, which `file` has at `key`, means the same as the same text
+/// elsewhere.
+fn place<'t>(
+    scene: usize,
+    kind: SceneKind,
+    file: &'t str,
+    key: &'t str,
+    source: &str,
+) -> Place<'t> {
     if is_name_entry(key, source)
         && let Some(sense) = quality::sense(key)
     {
         return Place::Name(sense);
     }
-    if matches!(kind, SceneKind::World | SceneKind::Dialogue) {
+    let is_map = world::is_rows(file);
+    // The buildings of a pack have the same signs again and again.
+    let is_building = !is_map && file.ends_with(".nbt");
+    if kind == SceneKind::Dialogue || kind == SceneKind::World && !is_building {
         return Place::Scene(scene);
     }
     if clean_text(source).split(' ').count() >= PLAIN_WORDS {
@@ -904,7 +918,7 @@ fn place(scene: usize, kind: SceneKind, file: usize, key: &str, source: &str) ->
     }
     let field = key.rsplit(['.', '/']).next().unwrap_or(key);
     let field = field.trim_end_matches(|c: char| c.is_ascii_digit() || matches!(c, '[' | ']'));
-    Place::Field(file, kind, field.to_owned())
+    Place::Field(if is_map { file } else { home(file) }, kind, field)
 }
 
 /// A label in front of a value with its unit, which says what the label
@@ -924,11 +938,20 @@ static QUOTED_RE: LazyLock<Regex> = LazyLock::new(|| {
         .expect("quote pattern compiles")
 });
 
+/// What a line of an item's text gives its wearer in one word: `+2 Armor`.
+static GAIN_RE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[+−-](?:\d[\d.,]*|…)%?\s+(\S+)$").expect("gain pattern compiles")
+});
+
 /// The scene's note, and what a token of the row stands for where that can
 /// be told: `{{VAR}}` is `{player}`. What the row quotes from the game's own
-/// screens has a name there.
+/// screens, or says as its tooltips do, has a name there.
 pub(crate) fn note_of(pair: &LangPair, note: &str, text: &ProtectedText) -> String {
     let mut note = match text.lines() {
+        1 if is_button(note) => {
+            let room = quality::room(&pair.target, &text.original);
+            format!("{note}, room for {room} letters")
+        }
         1 => note.to_owned(),
         lines if note.is_empty() => format!("{lines} lines"),
         lines => format!("{note}, {lines} lines"),
@@ -957,13 +980,30 @@ pub(crate) fn note_of(pair: &LangPair, note: &str, text: &ProtectedText) -> Stri
     }
     let quoted = QUOTED_RE.captures_iter(&text.protected);
     let quoted = quoted.filter_map(|found| Some(found.iter().skip(1).flatten().next()?.as_str()));
-    for button in quoted {
-        if let Some(label) = vanilla::label(pair, button) {
-            if !note.is_empty() {
-                note.push_str(", ");
-            }
-            note.push_str(&format!("the game's own \"{button}\" is \"{label}\""));
+    let quoted = quoted.filter_map(|button| Some((button, vanilla::label(pair, button)?)));
+    let mut owned: Vec<(&str, String)> = quoted.collect();
+    let shown = placeholder::pieces(&text.original);
+    let shown = shown.iter().map(|piece| match piece {
+        Piece::Text(text) => text,
+        Piece::Code(_) => "",
+        Piece::Value(_) => "…",
+        Piece::Break(_) => "\n",
+    });
+    let shown: String = shown.collect();
+    for line in shown.lines().map(str::trim) {
+        let gain = GAIN_RE.captures(line).and_then(|found| found.get(1));
+        let line = gain.map_or(line, |gain| gain.as_str());
+        if !owned.iter().any(|(own, _)| *own == line)
+            && let Some(shown) = vanilla::tooltip(pair, line)
+        {
+            owned.push((line, shown));
         }
+    }
+    for (own, shown) in owned {
+        if !note.is_empty() {
+            note.push_str(", ");
+        }
+        note.push_str(&format!("the game's own \"{own}\" is \"{shown}\""));
     }
     // The note ends at the bracket.
     note.replace(['[', ']', '\n'], " ")
@@ -997,6 +1037,14 @@ mod tests {
         assert_eq!(
             note("hint", "Press \"Back\" or 'Nothing at all'."),
             "hint, the game's own \"Back\" is \"뒤로\""
+        );
+        assert_eq!(
+            note(
+                "",
+                "Old armor.\n\nWhen in offhand:\n+2 Armor\n+4 Max Health"
+            ),
+            "the game's own \"When in offhand:\" is \"다른 손에 있을 때:\", \
+             the game's own \"Armor\" is \"방어\""
         );
     }
 }

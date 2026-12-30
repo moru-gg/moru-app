@@ -3,13 +3,13 @@
 
 use crate::handlers::{extract_language_text, lang_filename_locale};
 use crate::parsers::Entries;
-use crate::world::scan::drop_games_lines;
+use crate::world::scan::drop_idle_lines;
 
 /// What the game speaks when it has no line in the player's language.
 const ENGLISH: &str = "en_us";
 
 /// A line of a language file: its file, and its place in that.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(super) struct LineAt {
     file: usize,
     line: usize,
@@ -111,7 +111,7 @@ impl Languages {
                 Some(lines.clone())
             };
             let mut own = file.lines.clone();
-            drop_games_lines(&file.path, &self.source, &mut own, &games);
+            drop_idle_lines(&file.path, &self.source, &mut own, &games);
             let lines = file.lines.iter();
             lines
                 .filter(move |(key, _)| own.contains_key(*key))

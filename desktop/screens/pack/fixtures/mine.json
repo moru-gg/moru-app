@@ -1,0 +1,356 @@
+{
+ "fixed": [
+  {
+   "id": "iris",
+   "name": "Iris Shaders",
+   "version": "1.7.2",
+   "author": {
+    "ko": "coderbot",
+    "en": "coderbot"
+   },
+   "size_kb": 3277,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": "1.7.5",
+   "comes_with": null,
+   "mine": true,
+   "pack_version": null
+  },
+  {
+   "id": "sodium",
+   "name": "Sodium",
+   "version": "0.5.11",
+   "author": {
+    "ko": "jellysquid3",
+    "en": "jellysquid3"
+   },
+   "size_kb": 1434,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/mr_resourcepack_translations-for-sodium.webp",
+   "needed_by": [],
+   "update": null,
+   "comes_with": null,
+   "mine": false,
+   "pack_version": "0.5.8"
+  },
+  {
+   "id": "cupboard",
+   "name": "Cupboard",
+   "version": "4.2",
+   "author": {
+    "ko": "someaddon",
+    "en": "someaddon"
+   },
+   "size_kb": 118,
+   "enabled": true,
+   "words": "wordless",
+   "icon": null,
+   "needed_by": [
+    "Prominent Talents",
+    "Prominent Armory",
+    "Obscure API",
+    "Illager Invasion",
+    "Spell Engine",
+    "Better Combat",
+    "Artifacts",
+    "Bountiful",
+    "Dungeon Difficulty",
+    "Spell Power",
+    "Paladins & Priests",
+    "Rogues & Warriors"
+   ],
+   "update": "4.4.1",
+   "comes_with": "v4.3.0",
+   "mine": false,
+   "pack_version": null
+  },
+  {
+   "id": "emi",
+   "name": "EMI",
+   "version": "1.1.12",
+   "author": {
+    "ko": "emilyploszaj",
+    "en": "emilyploszaj"
+   },
+   "size_kb": 1946,
+   "enabled": true,
+   "words": {
+    "translated": 99
+   },
+   "icon": "art/mods/mr_proj_emi.webp",
+   "needed_by": [],
+   "update": "1.1.18",
+   "comes_with": null,
+   "mine": false,
+   "pack_version": null
+  },
+  {
+   "id": "prominent",
+   "name": "Prominent-GLOBAL",
+   "version": "4.2.0",
+   "author": {
+    "ko": "LunaPixel",
+    "en": "LunaPixel"
+   },
+   "size_kb": 6963,
+   "enabled": true,
+   "words": {
+    "translated": 97
+   },
+   "icon": null,
+   "needed_by": [
+    "Prominent Talents",
+    "Prominent Armory",
+    "Obscure API",
+    "Illager Invasion",
+    "Spell Engine",
+    "Better Combat"
+   ],
+   "update": "4.3.0",
+   "comes_with": "v4.3.0",
+   "mine": false,
+   "pack_version": null
+  },
+  {
+   "id": "xaero",
+   "name": "Xaero's World Map",
+   "version": "1.38.8",
+   "author": {
+    "ko": "xaero96",
+    "en": "xaero96"
+   },
+   "size_kb": 1126,
+   "enabled": true,
+   "words": {
+    "translated": 98
+   },
+   "icon": "art/mods/mr_proj_xaeros-minimap.webp",
+   "needed_by": [],
+   "update": "1.39.0",
+   "comes_with": null,
+   "mine": true,
+   "pack_version": null
+  },
+  {
+   "id": "betterclouds",
+   "name": "Better Clouds",
+   "version": "1.3.19",
+   "author": {
+    "ko": "qendolin",
+    "en": "qendolin"
+   },
+   "size_kb": 628,
+   "enabled": false,
+   "words": {
+    "translated": 96
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "comes_with": null,
+   "mine": false,
+   "pack_version": null
+  },
+  {
+   "id": "mousetweaks",
+   "name": "Mouse Tweaks",
+   "version": "2.26",
+   "author": {
+    "ko": "YaLTeR",
+    "en": "YaLTeR"
+   },
+   "size_kb": 84,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/mousetweaks.png",
+   "needed_by": [],
+   "update": null,
+   "comes_with": null,
+   "mine": true,
+   "pack_version": null
+  },
+  {
+   "id": "invhud",
+   "name": "Inventory HUD+",
+   "version": "3.4.22",
+   "author": {
+    "ko": "dmitrylovin",
+    "en": "dmitrylovin"
+   },
+   "size_kb": 412,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/inventoryessentials.png",
+   "needed_by": [],
+   "update": null,
+   "comes_with": null,
+   "mine": true,
+   "pack_version": null
+  },
+  {
+   "id": "lamb",
+   "name": "LambDynamicLights",
+   "version": "4.4.0",
+   "author": {
+    "ko": "LambdAurora",
+    "en": "LambdAurora"
+   },
+   "size_kb": 246,
+   "enabled": true,
+   "words": {
+    "translated": 95
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": null,
+   "comes_with": null,
+   "mine": true,
+   "pack_version": null
+  },
+  {
+   "id": "effect-limiter",
+   "name": "Effect Limiter",
+   "version": "1.0.1",
+   "author": {
+    "ko": "LunaPixel",
+    "en": "LunaPixel"
+   },
+   "size_kb": 64,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": null,
+   "needed_by": [],
+   "update": "1.0.2",
+   "comes_with": "v4.3.0",
+   "mine": false,
+   "pack_version": null
+  },
+  {
+   "id": "ambient",
+   "name": "AmbientSounds 6",
+   "version": "6.1.3",
+   "author": {
+    "ko": "CreativeMD",
+    "en": "CreativeMD"
+   },
+   "size_kb": 14541,
+   "enabled": false,
+   "words": {
+    "translated": 92
+   },
+   "icon": "art/mods/ambientsounds.png",
+   "needed_by": [],
+   "update": null,
+   "comes_with": null,
+   "mine": false,
+   "pack_version": null
+  }
+ ],
+ "own": [
+  {
+   "id": "c-sodium",
+   "name": "Sodium",
+   "version": "0.6.3",
+   "author": {
+    "ko": "jellysquid3",
+    "en": "jellysquid3"
+   },
+   "size_kb": 1536,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/mr_resourcepack_translations-for-sodium.webp",
+   "needed_by": [],
+   "update": "0.6.5",
+   "comes_with": null,
+   "mine": false,
+   "pack_version": null
+  },
+  {
+   "id": "c-appleskin",
+   "name": "AppleSkin",
+   "version": "3.0.5",
+   "author": {
+    "ko": "squeek502",
+    "en": "squeek502"
+   },
+   "size_kb": 78,
+   "enabled": true,
+   "words": {
+    "translated": 100
+   },
+   "icon": "art/mods/mr_proj_appleskin.png",
+   "needed_by": [],
+   "update": "3.0.6",
+   "comes_with": null,
+   "mine": false,
+   "pack_version": null
+  },
+  {
+   "id": "c-ferrite",
+   "name": "FerriteCore",
+   "version": "7.0.2",
+   "author": {
+    "ko": "malte0811",
+    "en": "malte0811"
+   },
+   "size_kb": 132,
+   "enabled": true,
+   "words": "wordless",
+   "icon": "art/mods/mr_mod_ferrite-core.webp",
+   "needed_by": [],
+   "update": "7.1.0",
+   "comes_with": null,
+   "mine": false,
+   "pack_version": null
+  },
+  {
+   "id": "c-xaero",
+   "name": "Xaero's Minimap",
+   "version": "24.6.1",
+   "author": {
+    "ko": "xaero96",
+    "en": "xaero96"
+   },
+   "size_kb": 1331,
+   "enabled": true,
+   "words": {
+    "translated": 98
+   },
+   "icon": "art/mods/mr_proj_xaeros-minimap.webp",
+   "needed_by": [],
+   "update": null,
+   "comes_with": null,
+   "mine": false,
+   "pack_version": null
+  },
+  {
+   "id": "c-culling",
+   "name": "Entity Culling",
+   "version": "1.7.1",
+   "author": {
+    "ko": "tr7zw",
+    "en": "tr7zw"
+   },
+   "size_kb": 94,
+   "enabled": true,
+   "words": "untranslated",
+   "icon": "art/mods/mr_mod_entityculling.webp",
+   "needed_by": [],
+   "update": null,
+   "comes_with": null,
+   "mine": false,
+   "pack_version": null
+  }
+ ]
+}

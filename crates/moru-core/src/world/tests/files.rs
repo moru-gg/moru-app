@@ -1,8 +1,15 @@
 //! Where a save lies, and what of it a copy has.
 
+use std::io::{self, Cursor, Read, Seek, SeekFrom};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+
 use super::*;
 use crate::archive::Archive;
-use crate::world::save;
+use crate::world::look::Looks;
+use crate::world::save::{self, Storage, Stream};
 use crate::world::scan::{open_pack, read_member};
 
 /// The save in a zip, below `prefix`, among these other files.
@@ -336,9 +343,64 @@ fn a_copy_that_fails_leaves_nothing() {
     std::fs::write(&source, zip).unwrap();
     let files = outputs(&scan(&source), |_, text| Some(loud(text)));
     let folder = world.out.join("folder");
-    let error = translate(&source, &files, &[], &folder, "en_us", "ko_kr", &|_| ()).unwrap_err();
+    let error = translate(&source, changes(&files, &[]), &folder, &|_| ()).unwrap_err();
     assert!(error.contains("data/villages.dat"), "{error}");
     assert_eq!(std::fs::read_dir(&world.out).unwrap().count(), 1);
+}
+
+/// A zip in memory, and how often its list of files was read: that is found
+/// from the end.
+#[derive(Clone)]
+struct Counted {
+    zip: Cursor<Arc<[u8]>>,
+    lists: Arc<AtomicUsize>,
+}
+
+impl Read for Counted {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.zip.read(buffer)
+    }
+}
+
+impl Seek for Counted {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        if matches!(to, SeekFrom::End(_)) {
+            self.lists.fetch_add(1, Ordering::Relaxed);
+        }
+        self.zip.seek(to)
+    }
+}
+
+impl Storage for Counted {
+    fn open(&self) -> io::Result<Box<dyn Stream>> {
+        Ok(Box::new(self.clone()))
+    }
+}
+
+/// Threads that share the work get a new reader for each part of it.
+#[test]
+fn the_list_of_a_zip_is_not_read_again_for_each_thread() {
+    let world = guide();
+    for n in 0..200 {
+        let path = format!("datapacks/p/data/p/functions/n{n}.mcfunction");
+        world.file(&path, format!("say Number {n}"));
+    }
+    let zip: Arc<[u8]> = zip_of(&world, "", &[]).into();
+    let lists_read = |threads| {
+        let lists = Arc::default();
+        let map = Counted {
+            zip: Cursor::new(zip.clone()),
+            lists: Arc::clone(&lists),
+        };
+        let threads = rayon::ThreadPoolBuilder::new().num_threads(threads);
+        let looks = threads
+            .build()
+            .unwrap()
+            .install(|| Looks::open_zip(Arc::new(map), "en_us", "ko_kr").unwrap());
+        assert!(looks.rows().count() > 200);
+        lists.load(Ordering::Relaxed)
+    };
+    assert_eq!(lists_read(8), lists_read(1));
 }
 
 #[test]

@@ -4,7 +4,8 @@
 //! `models.json` uses omp's compact encoding (`model-catalog-format.ts`):
 //! interned object/array nodes, boolean fields packed into bit masks, per
 //! provider constants hoisted out of the rows and one shared `compat` base per
-//! protocol with per-row deltas. Providers are decoded on first use.
+//! protocol with per-row deltas. Nodes and rows stay text until something needs
+//! them: parsed, all of them take 30 MB, and most providers are never asked for.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
@@ -12,6 +13,7 @@ use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
 use serde::de::Deserializer;
 use serde::{Deserialize, Serialize};
+use serde_json::value::RawValue;
 use serde_json::{Map, Value};
 
 use crate::types::Effort;
@@ -302,9 +304,11 @@ struct CatalogData {
     version: u32,
     keys: Vec<String>,
     boolean_shapes: Vec<Vec<usize>>,
-    nodes: Vec<Value>,
+    #[serde(borrow)]
+    nodes: Vec<&'static RawValue>,
     compat: Vec<(String, Value)>,
-    providers: Vec<(String, Value, Vec<Value>)>,
+    #[serde(borrow)]
+    providers: Vec<(String, Value, Vec<&'static RawValue>)>,
 }
 
 static CATALOG: LazyLock<Catalog> = LazyLock::new(|| {
@@ -317,7 +321,7 @@ pub fn catalog() -> &'static Catalog {
 }
 
 impl Catalog {
-    fn parse(json: &str) -> Result<Catalog, String> {
+    fn parse(json: &'static str) -> Result<Catalog, String> {
         let data: CatalogData =
             serde_json::from_str(json).map_err(|error| format!("models.json: {error}"))?;
         if data.version != 1 {
@@ -380,8 +384,9 @@ impl Catalog {
         models
     }
 
-    fn decode_row(&self, constants: &Value, row: &Value) -> Result<Model, String> {
-        let fields = row.as_array().ok_or("model row is not an array")?;
+    fn decode_row(&self, constants: &Value, row: &RawValue) -> Result<Model, String> {
+        let fields: Vec<Value> = serde_json::from_str(row.get())
+            .map_err(|error| format!("model row is not an array: {error}"))?;
         let id = fields
             .first()
             .and_then(Value::as_str)
@@ -395,7 +400,7 @@ impl Catalog {
                 object.insert(key.clone(), value.clone());
             }
         }
-        self.decode_object_into(&mut object, &self.data.nodes[node]);
+        self.decode_object_into(&mut object, &self.node(node));
         let compat = match fields.get(2) {
             Some(delta) => {
                 let api = object.get("api").and_then(Value::as_str).unwrap_or("");
@@ -447,6 +452,10 @@ impl Catalog {
         compat
     }
 
+    fn node(&self, id: usize) -> Value {
+        serde_json::from_str(self.data.nodes[id].get()).expect("models.json is valid JSON")
+    }
+
     fn decode(&self, value: &Value) -> Value {
         let Some(id) = reference(value) else {
             return match value {
@@ -456,7 +465,7 @@ impl Catalog {
         };
         self.nodes[id]
             .get_or_init(|| {
-                let node = &self.data.nodes[id];
+                let node = self.node(id);
                 match node.get(0).and_then(Value::as_u64) {
                     Some(1) => Value::Array(
                         node.get(1)
@@ -466,7 +475,7 @@ impl Catalog {
                     ),
                     _ => {
                         let mut object = Map::new();
-                        self.decode_object_into(&mut object, node);
+                        self.decode_object_into(&mut object, &node);
                         Value::Object(object)
                     }
                 }

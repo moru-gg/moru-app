@@ -1,5 +1,6 @@
-//! Markdown guide pages: GuideME guides (AE2 and its addons, `.md`) and
-//! Oracle Index books (Oritech, `.mdx`, with `_meta.json` folder titles).
+//! Pages of guides and books: GuideME guides (AE2 and its addons, `.md`),
+//! Oracle Index books (Oritech, `.mdx`, with `_meta.json` folder titles),
+//! Lavender's, and those a mod opens itself out of a folder for each language.
 //!
 //! A translation is a copy of the page in the guide's language folder.
 //! Only prose and titles change; tags, link targets, code, ids and the rest
@@ -7,18 +8,21 @@
 //! model as tags the placeholder pass protects, and is turned back into
 //! Markdown on the way out.
 
+pub(super) mod plain;
 #[cfg(test)]
 mod tests;
 
 use std::borrow::Cow;
-use std::fmt::Write;
 use std::ops::Range;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::Value;
 
-use super::Picks;
+use super::datapack::value;
+use super::{Picks, inline};
+use crate::handlers::{is_locale_part, suffix};
+use crate::language_folder::of_language;
 use crate::parsers::Entries;
 use crate::parsers::json::{self, Object};
 use crate::placeholder;
@@ -28,13 +32,24 @@ const DEFAULT_LOCALE: &str = "en_us";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Guide {
-    /// `assets/<ns>/ae2guide/…` or `assets/<ns>/guides/<ns>/<id>/…`, with
-    /// translations under `_<locale>/`.
-    GuideMe,
+    /// GuideME: `assets/<ns>/ae2guide/…` or `assets/<ns>/guides/<ns>/<id>/…`,
+    /// with translations under `_<locale>/`.
+    Known,
+    /// GuideME too, in a folder a mod has given a name of its own:
+    /// `assets/modern_industrialization/mi_guidebook/…`. Other Markdown can
+    /// lie at such a place, so a page also has to begin like one.
+    Named,
     /// `assets/oracle_index/books/<book>/…`, with translations under
     /// `translated/<locale>/`, or `.translated/` for books without
     /// `content/` and `docs/`.
     Oracle,
+    /// `assets/<ns>/lavender/entries/<book>/…` and `categories`, with
+    /// translations under `<locale>/` in the book.
+    Lavender,
+    /// Whatever a mod calls it, with English in a folder too:
+    /// `assets/<ns>/manual/en_us/…`. [`crate::language_folder`] tells whether
+    /// somebody opens it.
+    ByLanguage,
 }
 
 /// Where a page sits in its guide.
@@ -64,11 +79,17 @@ fn locate(path: &str) -> Option<Page<'_>> {
             continue;
         }
         let (guide, root_end) = if is(at + 2, "ae2guide") {
-            (Guide::GuideMe, at + 2)
+            (Guide::Known, at + 2)
         } else if is(at + 2, "guides") {
-            (Guide::GuideMe, at + 4)
+            (Guide::Known, at + 4)
         } else if is(at + 1, "oracle_index") && is(at + 2, "books") {
             (Guide::Oracle, at + 3)
+        } else if is(at + 2, "lavender") && (is(at + 3, "entries") || is(at + 3, "categories")) {
+            (Guide::Lavender, at + 4)
+        } else if let Some(page) = by_language(path) {
+            return Some(page);
+        } else if is_resource(&path[segments[at].0..]) {
+            (Guide::Named, at + 2)
         } else {
             continue;
         };
@@ -83,7 +104,7 @@ fn locate(path: &str) -> Option<Page<'_>> {
         let mut locale = None;
         let folder = segments[first].1;
         match guide {
-            Guide::GuideMe => {
+            Guide::Known | Guide::Named => {
                 if let Some(code) = folder.strip_prefix('_')
                     && first + 1 < segments.len()
                 {
@@ -91,6 +112,13 @@ fn locate(path: &str) -> Option<Page<'_>> {
                     first += 1;
                 }
             }
+            Guide::Lavender => {
+                if is_locale_part(&folder.to_ascii_lowercase()) && first + 1 < segments.len() {
+                    locale = Some(folder);
+                    first += 1;
+                }
+            }
+            Guide::ByLanguage => unreachable!("it has no such root"),
             Guide::Oracle => {
                 if (folder.eq_ignore_ascii_case("translated")
                     || folder.eq_ignore_ascii_case(".translated"))
@@ -117,10 +145,41 @@ fn locate(path: &str) -> Option<Page<'_>> {
     None
 }
 
+/// Everything but the language is the same for all of them, `lang/bestiary/` and
+/// `_0/egg.txt` too.
+fn by_language(path: &str) -> Option<Page<'_>> {
+    let file = of_language(path)?;
+    let rel = &path[file.locale.end..];
+    // `how_it_is_in.md` is in no language.
+    let is_page = match suffix(path).as_str() {
+        ".md" => rel.contains('/'),
+        ".txt" | ".xml" => true,
+        _ => false,
+    };
+    is_page.then(|| Page {
+        guide: Guide::ByLanguage,
+        root: file.assets..file.locale.start,
+        locale: Some(&path[file.locale]),
+        rel,
+    })
+}
+
+/// Whether its mod opens the page by itself, if anybody does.
+pub(crate) fn is_by_language(path: &str) -> bool {
+    locate(path).is_some_and(|page| page.guide == Guide::ByLanguage)
+}
+
+/// Whether the game can load it: a `README.md` it cannot.
+fn is_resource(path: &str) -> bool {
+    path.bytes()
+        .all(|byte| matches!(byte, b'a'..=b'z' | b'0'..=b'9' | b'_' | b'-' | b'.' | b'/'))
+}
+
 fn is_page(guide: Guide, rel: &str) -> bool {
     let lowered = rel.to_ascii_lowercase();
     match guide {
-        Guide::GuideMe => lowered.ends_with(".md"),
+        Guide::Known | Guide::Named | Guide::Lavender => lowered.ends_with(".md"),
+        Guide::ByLanguage => unreachable!("it is one already"),
         Guide::Oracle => {
             let top = lowered.split('/').next().unwrap_or_default();
             !matches!(top, "assets" | ".assets" | "data")
@@ -135,12 +194,12 @@ fn is_meta(path: &str) -> bool {
 
 /// Whether `path` is a guide page or an Oracle Index folder-title file.
 pub(crate) fn accepts(path: &str) -> bool {
-    let path = path.replace('\\', "/");
     let lowered = path.to_ascii_lowercase();
-    ["ae2guide/", "guides/", "oracle_index/"]
-        .iter()
-        .any(|marker| lowered.contains(marker))
-        && locate(&path).is_some()
+    (lowered.ends_with(".md")
+        || lowered.ends_with(".txt")
+        || lowered.ends_with(".xml")
+        || lowered.contains("oracle_index"))
+        && locate(&path.replace('\\', "/")).is_some()
 }
 
 /// The page's identity across languages (lowercased, from `assets/`) and
@@ -153,12 +212,15 @@ pub(crate) fn locale_slot(path: &str) -> Option<(String, String)> {
     Some((base, locale))
 }
 
-/// `path` moved into the guide's folder for `locale`.
+/// `path` moved into the guide's folder for `locale`. Where English has one,
+/// that is only another name in it, as for any file.
 pub(crate) fn target_path(path: &str, locale: &str) -> Option<String> {
     let path = path.replace('\\', "/");
     let page = locate(&path)?;
     let folder = match page.guide {
-        Guide::GuideMe => format!("_{locale}"),
+        Guide::Known | Guide::Named => format!("_{locale}"),
+        Guide::Lavender => locale.to_owned(),
+        Guide::ByLanguage => return None,
         Guide::Oracle => {
             let top = page.rel.split('/').next().unwrap_or_default();
             let dir = if top.eq_ignore_ascii_case("content") || top.eq_ignore_ascii_case("docs") {
@@ -176,8 +238,13 @@ pub(super) fn extract(path: &str, bytes: &[u8]) -> Result<Entries, String> {
     if is_meta(path) {
         return meta_extract(path, bytes);
     }
+    if !has_place(bytes)
+        && locate(&path.replace('\\', "/")).is_some_and(|page| page.guide == Guide::Named)
+    {
+        return Ok(Entries::new());
+    }
     let text = utf8(path, bytes)?;
-    Ok(slots(text)
+    Ok(page_slots(path, text)
         .into_iter()
         .map(|slot| (slot.key, slot.source))
         .collect())
@@ -188,9 +255,14 @@ pub(super) fn apply(path: &str, original: &[u8], picks: &mut Picks<'_>) -> Resul
         return meta_apply(path, original, picks);
     }
     let text = utf8(path, original)?;
+    Ok(filled(text, page_slots(path, text), picks))
+}
+
+/// `text` with the translations of its `slots` in their places.
+pub(super) fn filled(text: &str, slots: Vec<Slot>, picks: &mut Picks<'_>) -> Vec<u8> {
     let mut out = String::with_capacity(text.len() + text.len() / 2);
     let mut last = 0;
-    for slot in slots(text) {
+    for slot in slots {
         // Untouched prose keeps its original line breaks.
         let Some(value) = picks.take(&slot.key, &slot.source) else {
             continue;
@@ -200,7 +272,35 @@ pub(super) fn apply(path: &str, original: &[u8], picks: &mut Picks<'_>) -> Resul
         last = slot.range.end;
     }
     out.push_str(&text[last..]);
-    Ok(out.into_bytes())
+    out.into_bytes()
+}
+
+/// What somebody reads on a page in Markdown that nobody writes back.
+#[cfg(feature = "native")]
+pub(super) fn read(text: &str) -> Entries {
+    let read = |slot: Slot| (slot.key, inline::said(&slot.source).replace("**", ""));
+    slots(text, false).into_iter().map(read).collect()
+}
+
+fn page_slots(path: &str, text: &str) -> Vec<Slot> {
+    match suffix(path).as_str() {
+        ".txt" => plain::lines(text),
+        ".xml" => plain::nodes(text),
+        _ => slots(text, is_by_language(path)),
+    }
+}
+
+/// Whether a page says at its top where in the guide it is, as those of
+/// GuideME do.
+fn has_place(bytes: &[u8]) -> bool {
+    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+    let mut lines = bytes
+        .split(|&byte| byte == b'\n')
+        .map(<[u8]>::trim_ascii_end);
+    lines.next() == Some(b"---")
+        && lines
+            .take_while(|&line| line != b"---")
+            .any(|line| line == b"navigation:")
 }
 
 fn utf8<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str, String> {
@@ -210,9 +310,11 @@ fn utf8<'a>(path: &str, bytes: &'a [u8]) -> Result<&'a str, String> {
 // ---- `_meta.json`: file or folder name → title, or {"name": title, …}
 
 fn meta_load(path: &str, bytes: &[u8]) -> Result<Object, String> {
-    let text = utf8(path, bytes)?;
-    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    serde_json::from_str(text).map_err(|error| format!("{path}: {error}"))
+    match json::read(utf8(path, bytes)?) {
+        Ok(Value::Object(document)) => Ok(document),
+        Ok(_) => Err(format!("{path}: expected a JSON object")),
+        Err(error) => Err(format!("{path}: {error}")),
+    }
 }
 
 fn meta_extract(path: &str, bytes: &[u8]) -> Result<Entries, String> {
@@ -264,9 +366,19 @@ fn meta_apply(path: &str, bytes: &[u8], picks: &mut Picks<'_>) -> Result<Vec<u8>
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Kind {
     Title,
+    /// What the list of a category says of the page, in Markdown.
+    Description,
     Heading,
     Text,
     Cell,
+    /// A string in JSON.
+    Json,
+    /// One of a page without Markdown.
+    Line,
+    /// What stands between two tags of XML.
+    Node,
+    /// What a picture says under the pointer.
+    Caption,
 }
 
 /// How a front matter title was quoted.
@@ -277,11 +389,11 @@ enum Style {
     Double,
 }
 
-struct Slot {
-    key: String,
+pub(super) struct Slot {
+    pub(super) key: String,
     /// The bytes a translation replaces.
-    range: Range<usize>,
-    source: String,
+    pub(super) range: Range<usize>,
+    pub(super) source: String,
     kind: Kind,
     style: Style,
 }
@@ -290,7 +402,13 @@ impl Slot {
     fn render(&self, translated: &str) -> String {
         match self.kind {
             Kind::Title => yaml_scalar(translated, self.style),
+            Kind::Description => yaml_scalar(&restore_inline(translated, false), self.style),
             Kind::Cell => restore_inline(translated, true),
+            Kind::Json => Value::from(translated.replace(['\r', '\n'], " ")).to_string(),
+            Kind::Line => plain::written(&plain::ended(&self.source, translated)),
+            Kind::Node => plain::written_node(translated),
+            // A bracket would end the words.
+            Kind::Caption => restore_inline(translated, false).replace(['[', ']'], ""),
             Kind::Heading | Kind::Text => restore_inline(translated, false),
         }
     }
@@ -302,19 +420,24 @@ struct Slots {
     headings: usize,
     texts: usize,
     cells: usize,
+    captions: usize,
 }
 
 impl Slots {
-    fn title(&mut self, key: &str, range: Range<usize>, raw: &str) {
-        let Some((source, style)) = yaml_value(raw) else {
+    /// A line of the front matter.
+    fn matter(&mut self, kind: Kind, key: &str, range: Range<usize>, raw: &str) {
+        let Some((mut source, style)) = yaml_value(raw) else {
             return;
         };
+        if kind == Kind::Description {
+            source = protect_inline(&source, 0);
+        }
         if readable(&source) {
             self.found.push(Slot {
                 key: key.to_owned(),
                 range,
                 source,
-                kind: Kind::Title,
+                kind,
                 style,
             });
         }
@@ -328,7 +451,8 @@ impl Slots {
         let (count, name) = match kind {
             Kind::Heading => (&mut self.headings, "heading"),
             Kind::Cell => (&mut self.cells, "cell"),
-            Kind::Text | Kind::Title => (&mut self.texts, "text"),
+            Kind::Caption => (&mut self.captions, "caption"),
+            _ => (&mut self.texts, "text"),
         };
         *count += 1;
         self.found.push(Slot {
@@ -385,6 +509,10 @@ static LIST_ITEM: LazyLock<Regex> = LazyLock::new(|| {
 });
 static QUOTE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^(?:[ \t]{0,3}>[ \t]?)+").expect("quote pattern"));
+/// A picture that has the line to itself.
+static PICTURE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[ \t]*!\[([^\[\]]+)\]\([^()]+\)[ \t]*$").expect("picture pattern")
+});
 static ALERT: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\[![A-Za-z]+\][ \t]*$").expect("alert pattern"));
 static BREAK: LazyLock<Regex> = LazyLock::new(|| {
@@ -417,11 +545,16 @@ fn lines(text: &str, from: usize) -> Vec<Range<usize>> {
     lines
 }
 
-fn slots(text: &str) -> Vec<Slot> {
+/// `has_captions`: the reader of the page shows the words of a picture, as that
+/// of OpenComputers does and GuideME doesn't.
+fn slots(text: &str, has_captions: bool) -> Vec<Slot> {
     let mut slots = Slots::default();
     let start = if text.starts_with('\u{feff}') { 3 } else { 0 };
     let lines = lines(text, start);
-    let mut at = front_matter(text, &lines, &mut slots);
+    let mut at = match front_matter(text, &lines, &mut slots) {
+        0 => json_matter(text, &lines, &mut slots),
+        body => body,
+    };
     while at < lines.len() {
         let line = lines[at].clone();
         let content = &text[line.clone()];
@@ -443,6 +576,13 @@ fn slots(text: &str) -> Vec<Slot> {
             continue;
         }
         if BREAK.is_match(content) {
+            at += 1;
+            continue;
+        }
+        if has_captions && let Some(caption) = PICTURE.captures(content) {
+            let words = caption.get(1).expect("a picture has words");
+            let range = line.start + words.start()..line.start + words.end();
+            slots.body(Kind::Caption, range, words.as_str());
             at += 1;
             continue;
         }
@@ -514,7 +654,8 @@ fn slots(text: &str) -> Vec<Slot> {
 }
 
 /// Reads the `---` block a page may open with and returns the first body
-/// line. Only titles are text; ids, categories and the rest are data.
+/// line. Only titles and descriptions are text; ids, categories and the rest
+/// are data.
 fn front_matter(text: &str, lines: &[Range<usize>], slots: &mut Slots) -> usize {
     let Some(first) = lines.first() else {
         return 0;
@@ -543,15 +684,44 @@ fn front_matter(text: &str, lines: &[Range<usize>], slots: &mut Slots) -> usize 
             // GuideME keeps its title under `navigation:`; Oracle Index at the top.
             navigation = key == "navigation" && value.is_none();
         }
-        let name = match (nested, navigation, key) {
-            (false, _, "title") => "title",
-            (true, true, "title") => "navigation.title",
+        let (kind, name) = match (nested, navigation, key) {
+            (false, _, "title") => (Kind::Title, "title"),
+            (true, true, "title") => (Kind::Title, "navigation.title"),
+            (false, _, "description") => (Kind::Description, "description"),
             _ => continue,
         };
         if let Some(value) = value {
             let range = line.start + value.start()..line.start + value.end();
-            slots.title(name, range, value.as_str());
+            slots.matter(kind, name, range, value.as_str());
         }
+    }
+    close + 1
+}
+
+/// Reads the block of JSON a page of Lavender opens with, `title` and icon, and
+/// returns the first body line.
+fn json_matter(text: &str, lines: &[Range<usize>], slots: &mut Slots) -> usize {
+    let is = |line: &Range<usize>, mark: &str| text[line.clone()].trim_end() == mark;
+    if !lines.first().is_some_and(|line| is(line, "```json")) {
+        return 0;
+    }
+    let Some(close) = lines.iter().position(|line| is(line, "```")) else {
+        return 0;
+    };
+    let block = lines[0].end..lines[close].start;
+    let title = value::parse_lenient(&text[block.clone()], block.start)
+        .and_then(|block| block.fields(["title"]));
+    if let Ok([Some(title)]) = title
+        && let Ok(Some(source)) = title.text()
+        && readable(&source)
+    {
+        slots.found.push(Slot {
+            key: "title".to_owned(),
+            range: title.range(),
+            source: source.into_owned(),
+            kind: Kind::Json,
+            style: Style::Plain,
+        });
     }
     close + 1
 }
@@ -738,17 +908,6 @@ fn brace_end(text: &str, start: usize) -> Option<usize> {
 
 // ---- Inline markup
 
-const KEEP_OPEN: &str = "<md-keep raw=\"";
-const LINK_OPEN: &str = "<md-link to=\"";
-const LINK_CLOSE: &str = "</md-link>";
-
-static MARKUP: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"<md-keep raw="([^"]*)"/>|<md-link to="([^"]*)">|</md-link>"#)
-        .expect("inline markup pattern")
-});
-static ENTITY: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"&#(\d{1,7});").expect("entity pattern"));
-
 /// A link in the text of a link is none in Markdown, and more of them than
 /// this are no one's text.
 const MAX_LINKS: usize = 8;
@@ -770,24 +929,29 @@ fn protect_inline(markdown: &str, links: usize) -> String {
             b'`' => {
                 let run = markdown[at..].bytes().take_while(|&b| b == b'`').count();
                 match code_end(markdown, at, run) {
-                    Some(end) => Some((end, keep(&markdown[at..end]))),
+                    Some(end) => Some((end, Cow::Owned(inline::keep(&markdown[at..end])))),
                     None => {
                         at += run;
                         continue;
                     }
                 }
             }
-            b'!' if bytes.get(at + 1) == Some(&b'[') => {
-                link_end(markdown, at + 1).map(|(_, end)| (end, keep(&markdown[at..end])))
-            }
+            b'!' if bytes.get(at + 1) == Some(&b'[') => link_end(markdown, at + 1)
+                .map(|(_, end)| (end, Cow::Owned(inline::keep(&markdown[at..end])))),
             b'[' => link_end(markdown, at).map(|(label, end)| {
                 if links == MAX_LINKS {
-                    return (end, keep(&markdown[at..end]));
+                    return (end, Cow::Owned(inline::keep(&markdown[at..end])));
                 }
                 let target = &markdown[label.end + 2..end - 1];
                 let text = protect_inline(&markdown[label], links + 1);
-                let link = format!("{LINK_OPEN}{}\">{text}{LINK_CLOSE}", escape(target));
-                (end, Cow::Owned(link))
+                (
+                    end,
+                    Cow::Owned(format!(
+                        "{}{text}{}",
+                        inline::link_open(target),
+                        inline::LINK_CLOSE
+                    )),
+                )
             }),
             b'<' => tag_end(markdown, at).map(|end| (end, guarded(&markdown[at..end]))),
             b'{' => brace_end(markdown, at).map(|end| (end, guarded(&markdown[at..end]))),
@@ -871,76 +1035,17 @@ fn guarded(raw: &str) -> Cow<'_, str> {
     let protected = placeholder::protect(raw);
     match protected.placeholders.as_slice() {
         [only] if only.original == raw => Cow::Borrowed(raw),
-        _ => keep(raw),
+        _ => Cow::Owned(inline::keep(raw)),
     }
 }
 
-fn keep(raw: &str) -> Cow<'static, str> {
-    Cow::Owned(format!("{KEEP_OPEN}{}\"/>", escape(raw)))
-}
-
-/// Numeric references for every character another placeholder pattern
-/// reacts to, so the tag stays one token.
-fn escape(raw: &str) -> String {
-    let mut out = String::with_capacity(raw.len());
-    for c in raw.chars() {
-        if matches!(
-            c,
-            '&' | '"' | '<' | '>' | '{' | '}' | '%' | '§' | '$' | '\\'
-        ) {
-            let _ = write!(out, "&#{};", u32::from(c));
-        } else {
-            out.push(c);
-        }
-    }
-    out
-}
-
-fn unescape(text: &str) -> Cow<'_, str> {
-    ENTITY.replace_all(text, |caps: &regex::Captures<'_>| {
-        caps[1]
-            .parse()
-            .ok()
-            .and_then(char::from_u32)
-            .map_or_else(|| caps[0].to_owned(), String::from)
-    })
-}
-
-/// Translated text back to Markdown on one line. Links whose tags came back
-/// out of order lose the link, never the words.
+/// Translated text back to Markdown on one line.
 fn restore_inline(text: &str, cell: bool) -> String {
-    let mut depth = 0i32;
-    let mut ordered = true;
-    for caps in MARKUP.captures_iter(text) {
-        if caps.get(2).is_some() {
-            depth += 1;
-            ordered &= depth == 1;
-        } else if caps.get(1).is_none() {
-            depth -= 1;
-            ordered &= depth == 0;
-        }
-    }
-    ordered &= depth == 0;
-    let mut out = String::with_capacity(text.len());
-    let mut target = None;
-    let mut last = 0;
-    for caps in MARKUP.captures_iter(text) {
-        let whole = caps.get(0).expect("a match has a whole");
-        push_prose(&mut out, &text[last..whole.start()], cell);
-        if let Some(raw) = caps.get(1) {
-            out.push_str(&unescape(raw.as_str()));
-        } else if let Some(to) = caps.get(2) {
-            if ordered {
-                out.push('[');
-                target = Some(unescape(to.as_str()).into_owned());
-            }
-        } else if ordered && let Some(to) = target.take() {
-            let _ = write!(out, "]({to})");
-        }
-        last = whole.end();
-    }
-    push_prose(&mut out, &text[last..], cell);
-    out
+    inline::restore(
+        text,
+        |out, prose| push_prose(out, prose, cell),
+        inline::markdown,
+    )
 }
 
 fn push_prose(out: &mut String, text: &str, cell: bool) {

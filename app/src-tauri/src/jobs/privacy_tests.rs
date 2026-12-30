@@ -10,14 +10,15 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 use url::Url;
 
-use super::fixtures::{Heard, Told, go_on, listen, now, react, run, stats};
+use super::fixtures::{Heard, InGame, Told, go_on, listen, now, react, run, stats};
 use super::*;
 use crate::models::Role;
-use crate::{Environment, Shell, ToolPickKind};
+use crate::{Environment, Shell, Shown, ToolPickKind};
 
 pub(super) struct FixtureShell {
     pub(super) folder: PathBuf,
     pub(super) told: Told,
+    pub(super) game: Arc<InGame>,
 }
 
 impl FixtureShell {
@@ -25,6 +26,7 @@ impl FixtureShell {
         Arc::new(Self {
             folder,
             told: Told::default(),
+            game: Arc::default(),
         })
     }
 }
@@ -55,6 +57,44 @@ impl Shell for FixtureShell {
 
     fn notify(&self, title: &str, body: &str, _: &str) {
         lock(&self.told).push((title.into(), body.into()));
+    }
+
+    fn lay_options(&self, game: &Path) -> Result<(), String> {
+        let options = game.join("options.txt");
+        if let Some(text) = *lock(&self.game.options)
+            && !options.exists()
+        {
+            std::fs::write(options, text).unwrap();
+        }
+        Ok(())
+    }
+
+    fn shown(&self, game: &Path, _: &str, _: &str) -> Option<Vec<Shown>> {
+        (game == self.folder).then(|| match self.game.has_mod() {
+            true => lock(&self.game.from_site).clone(),
+            false => Vec::new(),
+        })
+    }
+
+    fn shows(&self, game: &Path) -> bool {
+        assert_eq!(game, self.folder);
+        self.game.has_mod()
+    }
+
+    fn show(&self, game: &Path, file: &Path, language: Option<&str>) -> Result<bool, String> {
+        assert_eq!((game, language), (&*self.folder, Some("ko_kr")));
+        self.game.show(file, "ko_kr")
+    }
+
+    fn language_back(&self, game: &Path, before: Option<&str>, after: &str) -> Result<(), String> {
+        assert_eq!((game, after), (&*self.folder, "ko_kr"));
+        *lock(&self.game.language) = before.map(str::to_owned);
+        Ok(())
+    }
+
+    fn hide(&self, file: &Path) -> Result<(), String> {
+        lock(&self.game.first).retain(|there| there != file);
+        Ok(())
     }
 }
 

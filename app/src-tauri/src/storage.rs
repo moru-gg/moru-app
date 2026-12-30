@@ -28,6 +28,14 @@ fn size(folder: &Path) -> u64 {
 }
 
 impl Workbench {
+    /// What is free where the jobs are, and the folder of that disk. None
+    /// when it does not say.
+    pub fn free_space(&self) -> Option<(String, u64)> {
+        let jobs = self.jobs_dir();
+        let free = fs4::available_space(&jobs).ok()?;
+        Some((path_text(dunce::simplified(&jobs)), free))
+    }
+
     pub async fn storage(&self) -> Result<Storage, String> {
         let this = self.clone();
         blocking(move || {
@@ -35,7 +43,7 @@ impl Workbench {
             Ok(Storage {
                 folder: path_text(dunce::simplified(data)),
                 bytes: size(data),
-                cache_bytes: size(&data.join("scan-cache"))
+                cache_bytes: size(&data.join(crate::SCANS))
                     + this
                         .spare_unpacked()
                         .iter()
@@ -52,7 +60,7 @@ impl Workbench {
             this.forget_unpacked();
             // No scan reads it now.
             let _gate = this.0.scanner.blocking_lock();
-            match fs::remove_dir_all(this.0.data.join("scan-cache")) {
+            match fs::remove_dir_all(this.0.data.join(crate::SCANS)) {
                 Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(detail(error)),
                 _ => Ok(()),
             }

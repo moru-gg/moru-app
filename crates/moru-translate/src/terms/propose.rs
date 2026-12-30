@@ -19,6 +19,7 @@ use std::sync::LazyLock;
 use indexmap::IndexMap;
 use moru_core::glossary::filter::IndexedTerms;
 use moru_core::glossary::{TermOrigin, TermRule, is_key_scope_pattern, normalize_key_scope};
+use moru_core::script::has_letter_of;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 
@@ -131,7 +132,7 @@ pub fn refusal(
         Refusal::Placeholder
     } else if source.to_lowercase() == target.to_lowercase() {
         Refusal::SameAsSource
-    } else if !has_script(target, target_lang) {
+    } else if !has_letter_of(target_lang, target) {
         Refusal::WrongScript
     } else if key_scope.len() > MAX_SCOPE_PATTERNS
         || key_scope
@@ -332,6 +333,17 @@ impl<'a> Seen<'a> {
     }
 }
 
+/// Who says what a pack file says: a mod, or what the pack keeps the file
+/// for, `config/ftbquests`.
+pub(crate) fn owner(file: &str) -> &str {
+    let folder = || {
+        file.match_indices('/')
+            .nth(1)
+            .map_or(file, |(at, _)| &file[..at])
+    };
+    namespace(file).unwrap_or_else(folder)
+}
+
 /// The namespace a pack file belongs to: the folder after its last
 /// `assets/` or `data/`, as `mods/create.jar!/assets/create/lang/en_us.json`
 /// belongs to `create`.
@@ -387,119 +399,6 @@ static PLACEHOLDER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?-u)%(?:[0-9]+\$)?[-#+0,(]*[0-9]*(?:\.[0-9]+)?[sdifxXcboeEgGn]|\{[\w.-]*\}|\$\{")
         .expect("placeholder pattern")
 });
-static LETTER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\p{L}").expect("letter pattern"));
-static SCRIPTS: LazyLock<HashMap<&'static str, Regex>> = LazyLock::new(|| {
-    [
-        "Latin",
-        "Cyrillic",
-        "Arabic",
-        "Greek",
-        "Hebrew",
-        "Devanagari",
-        "Tamil",
-        "Han",
-        "Hiragana",
-        "Katakana",
-        "Hangul",
-        "Kannada",
-        "Thai",
-        "Lao",
-        "Georgian",
-        "Armenian",
-        "Gothic",
-    ]
-    .into_iter()
-    .map(|name| {
-        let pattern = Regex::new(&format!(r"\p{{Script={name}}}")).expect("a Unicode script");
-        (name, pattern)
-    })
-    .collect()
-});
-
-/// Whether `text` has a letter of `target_lang`'s script, as moru.gg asks.
-fn has_script(text: &str, target_lang: &str) -> bool {
-    match target_scripts(target_lang) {
-        Some(scripts) => scripts.iter().any(|name| {
-            SCRIPTS
-                .get(name)
-                .is_some_and(|script| script.is_match(text))
-        }),
-        None => LETTER.is_match(text),
-    }
-}
-
-/// The scripts a translation into `lang` must use: a script subtag decides,
-/// else the language; `None` accepts any letter.
-fn target_scripts(lang: &str) -> Option<&'static [&'static str]> {
-    match lang {
-        "sr_cs" => return Some(&["Latin"]),
-        "sr_sp" => return Some(&["Cyrillic"]),
-        // Upside-down English is mostly symbols.
-        "en_ud" => return None,
-        _ => {}
-    }
-    let mut parts = lang.split('_');
-    let language = parts.next().unwrap_or_default();
-    parts
-        .find_map(subtag_scripts)
-        .or_else(|| language_scripts(language))
-}
-
-fn subtag_scripts(subtag: &str) -> Option<&'static [&'static str]> {
-    Some(match subtag {
-        "latn" => &["Latin"],
-        "cyrl" => &["Cyrillic"],
-        "arab" => &["Arabic"],
-        "grek" => &["Greek"],
-        "hebr" => &["Hebrew"],
-        "deva" => &["Devanagari"],
-        "taml" => &["Tamil"],
-        "hans" | "hant" => &["Han"],
-        "jpan" => &["Hiragana", "Katakana", "Han"],
-        "kore" => &["Hangul"],
-        _ => return None,
-    })
-}
-
-fn language_scripts(language: &str) -> Option<&'static [&'static str]> {
-    const LATIN: [&str; 89] = [
-        "af", "ast", "az", "bar", "br", "brb", "bs", "ca", "cbk", "cs", "cy", "da", "de", "en",
-        "enp", "enws", "eo", "es", "esan", "et", "eu", "fi", "fil", "fo", "fr", "fra", "fur", "fy",
-        "ga", "gd", "gl", "go", "haw", "hn", "hr", "hu", "id", "ig", "io", "is", "isv", "it",
-        "jbo", "jv", "ksh", "kw", "la", "lb", "li", "lmo", "lol", "lt", "lv", "ms", "mt", "nah",
-        "nds", "nl", "nn", "no", "oc", "ovd", "pl", "pls", "pt", "qcb", "qid", "qya", "ro", "se",
-        "sk", "sl", "so", "sq", "sv", "sxu", "szl", "tl", "tlh", "tok", "tr", "tzo", "uz", "val",
-        "vec", "vi", "vp", "vro", "yo",
-    ];
-    const CYRILLIC: [&str; 15] = [
-        "ru", "uk", "be", "bg", "mk", "kk", "ky", "mn", "tt", "ba", "sah", "cv", "hal", "ry", "rpr",
-    ];
-    if LATIN.contains(&language) {
-        return Some(&["Latin"]);
-    }
-    if CYRILLIC.contains(&language) {
-        return Some(&["Cyrillic"]);
-    }
-    Some(match language {
-        "sr" => &["Cyrillic", "Latin"],
-        "el" => &["Greek"],
-        "he" | "yi" => &["Hebrew"],
-        "ar" | "fa" => &["Arabic"],
-        "zlm" => &["Arabic", "Latin"],
-        "hi" => &["Devanagari"],
-        "ta" => &["Tamil"],
-        "kn" => &["Kannada"],
-        "th" => &["Thai"],
-        "lo" => &["Lao"],
-        "ka" => &["Georgian"],
-        "hy" => &["Armenian"],
-        "got" => &["Gothic"],
-        "zh" | "lzh" => &["Han"],
-        "ja" => &["Hiragana", "Katakana", "Han"],
-        "ko" => &["Hangul"],
-        _ => return None,
-    })
-}
 
 #[cfg(test)]
 mod tests;

@@ -10,15 +10,18 @@ pub(super) mod advancement;
 pub(super) mod board;
 pub(super) mod dialog;
 mod draw;
-mod fonts;
+pub(super) mod fonts;
+pub(super) mod lacking;
 mod layout;
 mod messages;
 mod places;
 pub(crate) mod runs;
 mod said;
+pub(super) mod shapes;
 pub(super) mod sketch;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::hash_map::Entry as Slot;
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use serde::Serialize;
@@ -26,21 +29,22 @@ use serde::Serialize;
 pub use runs::{Value, ValueKind};
 
 use draw::{Drawing, WHITE};
+use fonts::InUse;
 use layout::{Letters, Origin, Paint};
 use places::Rarity;
 use said::Languages;
-use sketch::{Asked, Sketches};
+use sketch::{Asked, InFont, Sketches, Which};
 
 use super::copy;
 use super::region::{self, Unread};
 use super::resources::Resources;
 #[cfg(feature = "native")]
 use super::save::disk::MapSource;
-use super::save::{Resting, Save, Storage};
-use super::scan::{self, FIRST, Keeps, Kind, Piece, Scanned, is_nbt};
-use super::text::Answers;
+use super::save::{Resting, Save, Storage, unread};
+use super::scan::{self, FIRST, FromPacks, Keeps, Kind, Piece, Scanned, is_nbt};
+use super::text::{Accepts, Answers};
 use super::visit::{Found, Role, Site, SiteId};
-use crate::progress::Inventory;
+use crate::progress::{ControlledScanError, CopyStep, Observer};
 use crate::scene::RowRef;
 
 /// Words of one look on a line.
@@ -62,6 +66,13 @@ pub struct Span {
     /// The font its component asks for.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub font: Option<String>,
+    /// The letters of `text` that font doesn't have: the game draws a box for
+    /// each.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub missing: String,
+    /// That font draws pictures in the place of letters, or may do so.
+    #[serde(skip_serializing_if = "is_false")]
+    pub pictures: bool,
     /// Where it begins, and how far the line moves on with it. `None` from
     /// letters on whose font can't be measured.
     pub x: Option<f32>,
@@ -334,6 +345,45 @@ fn is_false(it: &bool) -> bool {
 /// As many documents stay in memory for the next question.
 const OPEN: usize = 8;
 
+/// A row of which the translation has letters that a font of the map doesn't
+/// have.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Lacking {
+    pub row: RowRef,
+    /// Without the game's namespace, so that a font has one name.
+    pub font: String,
+    /// Each once.
+    pub letters: String,
+    /// Whether the game's letters can go behind those the font has.
+    pub fills: bool,
+    /// Whether they are there. Where the font is kept without, see
+    /// [`Looks::keep_fonts`], the game draws a box for each.
+    pub filled: bool,
+}
+
+/// Somebody who waits until a map is read, or doesn't any more.
+struct Controlled<'c> {
+    interrupted: &'c (dyn Fn() -> bool + Sync),
+    progress: &'c (dyn Fn(u64, u64) + Sync),
+}
+
+impl Observer for Controlled<'_> {
+    const PAIR_ONLY: bool = false;
+    // To look for that later is to read all of the map once more.
+    const TRANSLATIONS: bool = true;
+
+    fn check(&self) -> Result<(), ControlledScanError> {
+        match (self.interrupted)() {
+            true => Err(ControlledScanError::Interrupted),
+            false => Ok(()),
+        }
+    }
+
+    fn done(&self, _: CopyStep, bytes: u64, of: u64) {
+        (self.progress)(bytes, of);
+    }
+}
+
 /// A map that is open to be looked at.
 pub struct Looks {
     save: Resting,
@@ -341,9 +391,10 @@ pub struct Looks {
     version: i32,
     scanned: Scanned,
     languages: Languages,
-    fonts: fonts::Fonts,
-    /// Once someone looks at a line of a language file.
-    asks: Option<Asks>,
+    /// See [`Self::keep_fonts`] and [`Self::in_games_font`].
+    kept_fonts: BTreeSet<String>,
+    only_games_font: bool,
+    asks: Asks,
     /// The last first.
     open: VecDeque<Arc<Document>>,
 }
@@ -353,6 +404,25 @@ pub struct Looks {
 struct Asks {
     places: HashMap<String, Vec<(SiteId, Asked)>>,
     documents: Vec<scan::Document>,
+    /// The words that stand in a font without all letters.
+    in_fonts: Vec<InFont>,
+}
+
+impl Asks {
+    fn of(found: FromPacks, resources: &Resources) -> Self {
+        let mut in_fonts = found.in_fonts;
+        in_fonts.retain(|words| resources.fonts.is_known(&words.font));
+        let mut places: HashMap<String, Vec<_>> = HashMap::new();
+        for ask in found.asks {
+            let of = places.entry(ask.key).or_default();
+            of.push((ask.id, ask.asked));
+        }
+        Asks {
+            places,
+            documents: found.asking,
+            in_fonts,
+        }
+    }
 }
 
 /// A document of the map, or a chunk of one, with its places.
@@ -364,6 +434,14 @@ struct Document {
     /// Text, or NBT without its compression.
     bytes: Vec<u8>,
     found: Found,
+}
+
+/// A document with the translations in it.
+struct DocumentCopy {
+    /// `None` when it is as it was.
+    new: Option<(Vec<u8>, Sketches)>,
+    /// Whether some translation has no valid spelling in it.
+    unspelled: bool,
 }
 
 impl Document {
@@ -406,26 +484,54 @@ impl Looks {
         source: &str,
         target: &str,
     ) -> Result<Self, String> {
-        Self::of_save(Save::of(map.into())?, source, target)
+        Self::open_controlled(map, source, target, &|| false, &|_, _| {})
+    }
+
+    /// [`Self::open`] for somebody who waits for it: `progress` hears from any
+    /// thread how many bytes are read and of how many. Once it is
+    /// `interrupted` the reading ends with an error.
+    #[cfg(feature = "native")]
+    pub fn open_controlled<'m>(
+        map: impl Into<MapSource<'m>>,
+        source: &str,
+        target: &str,
+        interrupted: &(dyn Fn() -> bool + Sync),
+        progress: &(dyn Fn(u64, u64) + Sync),
+    ) -> Result<Self, String> {
+        let observer = Controlled {
+            interrupted,
+            progress,
+        };
+        Self::of_save(Save::of(map.into())?, source, target, &observer)
     }
 
     /// [`Self::open`] for a zip, wherever that is.
     pub fn open_zip(map: Arc<dyn Storage>, source: &str, target: &str) -> Result<Self, String> {
-        Self::of_save(Save::from_zip(map)?, source, target)
+        let observer = Controlled {
+            interrupted: &|| false,
+            progress: &|_, _| {},
+        };
+        Self::of_save(Save::from_zip(map)?, source, target, &observer)
     }
 
-    fn of_save(save: Save, source: &str, target: &str) -> Result<Self, String> {
+    fn of_save(
+        save: Save,
+        source: &str,
+        target: &str,
+        observer: &Controlled<'_>,
+    ) -> Result<Self, String> {
         let resources = Resources::of(&save).map_err(|error| error.0)?;
-        let scanned = scan::scan(&save, resources, scan::Asked::Places, &Inventory)
+        let mut scanned = scan::scan(&save, resources, scan::Asked::Places, observer)
             .map_err(|error| error.to_string())?;
-        let fonts = fonts::Fonts::of(&save);
+        let from_packs = std::mem::take(&mut scanned.from_packs);
         Ok(Looks {
             version: save.version,
             save: Resting::new(save),
             languages: Languages::of(scanned.resources.all_languages(), source, target),
+            asks: Asks::of(from_packs, &scanned.resources),
             scanned,
-            fonts,
-            asks: None,
+            kept_fonts: BTreeSet::new(),
+            only_games_font: false,
             open: VecDeque::new(),
         })
     }
@@ -444,7 +550,8 @@ impl Looks {
             let count = self.scanned.plan.places[row].len();
             (Origin::Row(row), places.collect::<Vec<_>>(), count)
         } else if let Some(line) = self.languages.at(file, key) {
-            let places = self.asked_for(key)?;
+            let places = self.asks.places.get(key);
+            let places = places.map_or(&[][..], Vec::as_slice);
             let first = places.iter().take(FIRST);
             let first = first.map(|(id, asked)| (*id, Some(*asked)));
             (Origin::Line(line), first.collect(), places.len())
@@ -452,9 +559,10 @@ impl Looks {
             return Ok(None);
         };
         let plan = &self.scanned.plan;
-        let (answers, refused) = plan.answers(translated, &HashSet::new(), true);
+        let (answers, refused) = plan.answers(translated, &HashSet::new(), Accepts::AnyLength);
         self.read(places.iter().map(|(id, _)| *id))?;
         let mut looks = Vec::with_capacity(places.len());
+        let mut copies = HashMap::new();
         // One that is typed out a letter at a time is whole nowhere.
         let mut whole = None;
         for (id, asked) in places {
@@ -470,7 +578,8 @@ impl Looks {
                 });
                 continue;
             };
-            let place = self.place(&document, (asked, number), row, translated, &answers)?;
+            let answers = (&answers, &mut copies);
+            let place = self.place(&document, (asked, number), row, translated, answers)?;
             looks.push(place);
         }
         if looks.is_empty() {
@@ -513,41 +622,121 @@ impl Looks {
         }
     }
 
-    /// Where the map asks for the line `key` of a language file.
-    fn asked_for(&mut self, key: &str) -> Result<&[(SiteId, Asked)], String> {
-        let asks = match &mut self.asks {
-            Some(asks) => asks,
-            none => {
-                let save = self.save.open()?;
-                let world = (&save, &self.scanned.resources);
-                let (asks, documents) = scan::translations(world)?;
-                let mut places: HashMap<String, Vec<_>> = HashMap::new();
-                for ask in asks {
-                    let of = places.entry(ask.key).or_default();
-                    of.push((ask.id, ask.asked));
-                }
-                none.insert(Asks { places, documents })
-            }
+    /// The rows of which `translated` has letters that the font they stand in
+    /// doesn't have, in the order of [`Self::rows`]. What the map's own words
+    /// lack there too is no fault of a translation.
+    pub fn lacking<'t>(&self, translated: &dyn Fn(&str, &str) -> Option<&'t str>) -> Vec<Lacking> {
+        if !self.scanned.resources.fonts.any_boxes() {
+            return Vec::new();
+        }
+        let plan = &self.scanned.plan;
+        let (answers, _) = plan.answers(translated, &HashSet::new(), Accepts::AnyLength);
+        let languages = &self.languages;
+        let line_of = |key: &str| languages.find(&languages.source, key);
+        let line = |key: &str| {
+            let (file, key, own) = languages.line(line_of(key)?);
+            Some((own, translated(file, key)?))
         };
-        Ok(asks.places.get(key).map_or(&[], Vec::as_slice))
+        let row_of = |words: &Which| match words {
+            Which::Piece {
+                site,
+                unit,
+                loose,
+                line,
+                piece,
+            } => {
+                let rows = plan.origins(unit, *site, *loose, None);
+                let row = rows.get(*line).and_then(|line| *line.get(*piece)?);
+                row.map(Origin::Row)
+            }
+            Which::Line(key) => line_of(key).map(Origin::Line),
+        };
+        let fonts = &self.scanned.resources.fonts;
+        let mut found: BTreeMap<(Origin, &str), String> = BTreeMap::new();
+        let translated = (Some(&answers), &line as &_);
+        lacking::lacking(
+            fonts,
+            &self.asks.in_fonts,
+            translated,
+            &mut |words, letters| {
+                let Some(row) = row_of(&words.words) else {
+                    return;
+                };
+                let known = found.entry((row, fonts::bare(&words.font))).or_default();
+                for letter in letters.chars() {
+                    if !known.contains(letter) {
+                        known.push(letter);
+                    }
+                }
+            },
+        );
+        let rows = found.into_iter().map(|((row, font), letters)| {
+            let fills = fonts.takes_letters(font);
+            Lacking {
+                row: self.reference(row),
+                font: font.to_owned(),
+                letters,
+                fills,
+                filled: fills && !self.kept_fonts.contains(font),
+            }
+        });
+        rows.collect()
+    }
+
+    /// Look at the map as it is without the game's letters in the fonts
+    /// `kept`, as [`super::copy::Changes::kept_fonts`] leaves them.
+    pub fn keep_fonts(&mut self, kept: &BTreeSet<String>) {
+        let kept = kept.iter().map(|font| fonts::bare(font).to_owned());
+        self.kept_fonts = kept.collect();
+    }
+
+    /// Whether all is looked at in the game's own font, whatever the map says.
+    pub fn in_games_font(&mut self, on: bool) {
+        self.only_games_font = on;
+    }
+
+    fn fonts(&self) -> InUse<'_> {
+        InUse {
+            fonts: &self.scanned.resources.fonts,
+            kept: None,
+            only_games: self.only_games_font,
+        }
+    }
+
+    /// `document` as a copy with `answers` has it.
+    fn copy(&self, document: &Document, answers: &Answers) -> Result<DocumentCopy, String> {
+        let mut unspelled = false;
+        let mut refuse = |found: Found| unspelled |= !found.refused.is_empty();
+        let piece = self.piece(document.id, &document.about, &document.path);
+        let new = match copy::visit(&piece, &document.bytes, answers, &mut refuse)? {
+            Some(new) => {
+                let (found, _) = piece.visit(&new, None)?;
+                let sketches = found.sketches.expect("it is read to be looked at");
+                Some((new, sketches))
+            }
+            None => None,
+        };
+        Ok(DocumentCopy { new, unspelled })
     }
 
     /// The place of a text, by the number it was met by when it has one, and
-    /// whether a translation has no valid spelling there.
+    /// whether a translation has no valid spelling there. `copies` are the
+    /// documents that were written for the places before.
     fn place<'t>(
         &self,
         document: &Document,
         (asked, number): (Asked, Option<usize>),
         row: Origin,
         translated: &dyn Fn(&str, &str) -> Option<&'t str>,
-        answers: &Answers,
+        (answers, copies): (&Answers, &mut HashMap<SiteId, DocumentCopy>),
     ) -> Result<(PlaceLook, bool), String> {
         let sketches = document.sketches();
         let sketch = &sketches.all[asked.place];
         let mut drawing = Drawing {
             plan: &self.scanned.plan,
             languages: &self.languages,
-            fonts: &self.fonts,
+            fonts: self.fonts(),
+            kept_fonts: &self.kept_fonts,
             document,
             version: self.version,
             region: matches!(document.about.kind, Kind::Region { .. }),
@@ -573,15 +762,13 @@ impl Looks {
         }
         let mut unspelled = false;
         let after = if given {
-            let mut refuse = |found: Found| unspelled |= !found.refused.is_empty();
-            let piece = self.piece(document.id, &document.about, &document.path);
-            let new = copy::visit(&piece, &document.bytes, answers, &mut refuse)?;
-            Some(match new {
-                Some(new) => {
-                    let (found, _) = piece.visit(&new, None)?;
-                    let sketches = found.sketches.expect("it is read to be looked at");
-                    drawing.look(&sketches, &new, Some(answers))
-                }
+            let copy = match copies.entry(document.id) {
+                Slot::Occupied(copy) => copy.into_mut(),
+                Slot::Vacant(none) => none.insert(self.copy(document, answers)?),
+            };
+            unspelled = copy.unspelled;
+            Some(match &copy.new {
+                Some((new, sketches)) => drawing.look(sketches, new, Some(answers)),
                 None => drawing.look(sketches, &document.bytes, Some(answers)),
             })
         } else {
@@ -639,7 +826,7 @@ impl Looks {
         let item = items.next().filter(|id| !id.contains('.'));
         let look = |text: &str| {
             let color = item.map_or(WHITE, |id| Rarity::of(id, None).color());
-            let mut letters = Letters::new(&self.fonts);
+            let mut letters = Letters::new(self.fonts());
             letters.words(text, &Paint::plain(color), Some(row), false);
             let lines = letters.split(f32::INFINITY).into_iter();
             let mut lines = lines.map(|(line, _)| letters.line(line, Some(0.0), &mut |_| 0));
@@ -701,8 +888,7 @@ impl Looks {
         let gone = || format!("world-changed: {path}");
         let touched = self.scanned.touched.iter();
         let touched = touched.map(|touched| &touched.document);
-        let asking = self.asks.iter().flat_map(|asks| &asks.documents);
-        let about = touched.chain(asking).find(|about| {
+        let about = touched.chain(&self.asks.documents).find(|about| {
             let own = SiteId {
                 chunk: id.chunk,
                 ..about.id()
@@ -728,7 +914,7 @@ impl Looks {
         about: &scan::Document,
     ) -> Result<Option<Vec<u8>>, String> {
         let path = &save.files[id.file].path;
-        let unreadable = |error: std::io::Error| format!("world-changed: {path}: {error}");
+        let unreadable = unread(path);
         if let Some((index, _)) = &about.member
             && scan::resources(save) == Some(id.file)
         {

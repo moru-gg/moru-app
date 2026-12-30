@@ -13,7 +13,6 @@ use std::sync::{Arc, Mutex};
 
 use moru_translate::{Pause, PauseReason};
 use serde::Deserialize;
-use serde_json::Value;
 use tokio::sync::Notify;
 
 use super::order::Approved;
@@ -42,8 +41,8 @@ type Sink = Arc<dyn Fn(JobsEvent<'_>) + Send + Sync>;
 #[derive(Serialize)]
 #[serde(tag = "event", rename_all = "snake_case")]
 pub enum JobsEvent<'a> {
-    /// What the job's run says; `message` is a [`JobEvent`].
-    Run { id: &'a str, message: &'a Value },
+    /// What the job's run says.
+    Run { id: &'a str, message: &'a RunSays },
     /// That run ended.
     Done { id: &'a str, result: &'a JobResult },
     /// It ended in an error; `job` says what happens next.
@@ -55,6 +54,39 @@ pub enum JobsEvent<'a> {
     Placed { id: &'a str, file: &'a str },
     /// The person asked to see the job from outside the window.
     Open { id: &'a str },
+}
+
+/// A [`JobEvent`] that is kept, for a window that opens later.
+#[derive(Clone, Serialize)]
+#[serde(tag = "event", rename_all = "snake_case")]
+pub enum RunSays {
+    /// It begins.
+    Job { job: Box<Job>, control_id: String },
+    #[serde(untagged)]
+    Lane(LaneEvent),
+}
+
+impl RunSays {
+    fn of(event: JobEvent<'_>) -> Self {
+        match event {
+            JobEvent::Started {
+                job, control_id, ..
+            } => Self::Job {
+                // Whoever hears this hears of a run under way.
+                job: Box::new(Job {
+                    state: JobState::Running,
+                    pause: None,
+                    now: Now::Running,
+                    ..job.clone()
+                }),
+                control_id: control_id.to_owned(),
+            },
+            JobEvent::Preparing {
+                phase, done, total, ..
+            } => Self::Lane(LaneEvent::Preparing { phase, done, total }),
+            JobEvent::Lane(event) => Self::Lane(event.clone()),
+        }
+    }
 }
 
 pub(crate) struct Keeper {
@@ -91,7 +123,7 @@ impl Default for Keeper {
 /// What only the person can put right.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum Need {
+pub enum Need {
     /// A price nobody showed them, or none on record.
     Approval,
     /// The cap is reached.
@@ -135,8 +167,7 @@ impl Need {
         if error == crate::locations::REVOKED {
             return Some(Need::Folder);
         }
-        let code = error.split_once(": ").map_or("", |(code, _)| code);
-        Some(match code {
+        Some(match code_of(error) {
             "approval-needed" | "price-unseen" => Need::Approval,
             "version-changed" => Need::Version,
             "folder-gone" => Need::Folder,
@@ -145,18 +176,25 @@ impl Need {
             "key-missing" => Need::SignIn,
             "model-unknown" | "signin-model" => Need::Model,
             // No known cause may be a busy computer: worth another try.
-            "signin-network" | "signin-timed-out" | "signin-busy" | "signin-in-use"
+            UNREACHABLE | "signin-timed-out" | "signin-busy" | "signin-in-use"
             | "signin-failed" => return None,
-            _ if code.starts_with("signin-") => Need::SignIn,
+            code if code.starts_with("signin-") => Need::SignIn,
             _ => return None,
         })
     }
 }
 
+/// The code of an error for which a plan's provider did not answer.
+const UNREACHABLE: &str = "signin-network";
+
+fn code_of(error: &str) -> &str {
+    error.split_once(": ").map_or("", |(code, _)| code)
+}
+
 /// What a job waits for that comes by itself.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum WaitsFor {
+pub enum WaitsFor {
     /// The provider's limit.
     Limit,
     /// The way to the provider.
@@ -168,7 +206,7 @@ pub(crate) enum WaitsFor {
 /// Where a job stands, for a person.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
-pub(crate) enum Now {
+pub enum Now {
     /// Its run is next once the one under way ends.
     Queued,
     Running,
@@ -193,6 +231,13 @@ pub(crate) enum Now {
     Stopped,
 }
 
+impl Now {
+    pub fn waits_for_network(&self) -> bool {
+        let network = WaitsFor::Network;
+        matches!(self, Now::Waiting { why, .. } if *why == network)
+    }
+}
+
 /// What a job keeps about going on by itself.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -207,14 +252,17 @@ struct AutoState {
     failed: u32,
     /// When the last of either was; 0 before the first.
     last_ms: u64,
+    /// What the last run that failed said; none when it did not reach the
+    /// provider.
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     needs: Option<Need>,
-    /// The person put the account right: worth a try at once.
+    /// What stopped the job was put right: worth a try at once, and until
+    /// the provider answers one, why the job's record says it waits is over.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     fixed: bool,
-    /// The last need the person was told of.
+    /// The need the person was told of, for as long as it lasts.
     #[serde(skip_serializing_if = "Option::is_none")]
     told: Option<Need>,
 }
@@ -255,11 +303,25 @@ impl AutoState {
         }
         match pause.resume_at_ms {
             Some(at) if self.last_ms < at => (at + SLACK_MS, true),
-            _ => {
-                let step = (self.refused as usize).min(TRY_AGAIN_MINUTES.len() - 1);
-                let waited = TRY_AGAIN_MINUTES[step] * MINUTE_MS;
-                (self.last_ms.max(paused_ms) + waited, false)
+            // The connection may be back any moment.
+            _ if pause.reason == PauseReason::Unreachable && self.refused == 0 => {
+                (paused_ms + MINUTE_MS, false)
             }
+            _ => (self.after_limit(paused_ms), false),
+        }
+    }
+
+    /// The same for a limit nobody says the end of.
+    fn after_limit(&self, paused_ms: u64) -> u64 {
+        let step = (self.refused as usize).min(TRY_AGAIN_MINUTES.len() - 1);
+        self.last_ms.max(paused_ms) + TRY_AGAIN_MINUTES[step] * MINUTE_MS
+    }
+
+    /// What a job waits for whose last run failed.
+    fn waits_for(&self) -> WaitsFor {
+        match self.error {
+            Some(_) => WaitsFor::Retry,
+            None => WaitsFor::Network,
         }
     }
 
@@ -268,6 +330,7 @@ impl AutoState {
         let kept = AutoState {
             on: self.on,
             last_ms: now,
+            fixed: self.fixed,
             told: self.told,
             ..AutoState::default()
         };
@@ -276,8 +339,10 @@ impl AutoState {
                 on: self.on,
                 ..AutoState::default()
             },
-            Ended::Refused => AutoState {
+            Ended::Refused(reason) => AutoState {
                 refused: self.refused + 1,
+                // Throttled says nothing about the account.
+                fixed: self.fixed && reason == PauseReason::RateLimit,
                 ..kept
             },
             Ended::Unreachable => AutoState {
@@ -285,14 +350,18 @@ impl AutoState {
                 failed: self.failed + 1,
                 ..kept
             },
-            Ended::Trouble(error) => AutoState {
-                refused: self.refused,
-                failed: self.failed + 1,
-                needs: Need::of_error(error)
-                    .or_else(|| (self.failed + 1 >= TROUBLES).then_some(Need::Trouble)),
-                error: Some(error.to_owned()),
-                ..kept
-            },
+            Ended::Trouble(error) => {
+                // However long there was no connection, that was no trouble.
+                let failed = 1 + self.error.as_ref().map_or(0, |_| self.failed);
+                AutoState {
+                    refused: self.refused,
+                    failed,
+                    needs: Need::of_error(error)
+                        .or_else(|| (failed >= TROUBLES).then_some(Need::Trouble)),
+                    error: Some(error.to_owned()),
+                    ..kept
+                }
+            }
         }
     }
 }
@@ -303,10 +372,23 @@ enum Ended<'a> {
     /// The job's record says it all.
     Itself,
     /// It only tried, and the provider still refuses.
-    Refused,
-    /// It only tried, and did not reach the provider.
+    Refused(PauseReason),
+    /// It did not reach the provider.
     Unreachable,
     Trouble(&'a str),
+}
+
+impl<'a> Ended<'a> {
+    /// `through`: the run did more than try. `reason`: why it paused.
+    fn of<T>(result: &'a Result<T, String>, through: bool, reason: Option<PauseReason>) -> Self {
+        match (result, reason) {
+            (Err(error), _) if code_of(error) == UNREACHABLE => Self::Unreachable,
+            (Err(error), _) => Self::Trouble(error),
+            (Ok(_), _) if through => Self::Itself,
+            (Ok(_), None | Some(PauseReason::Unreachable)) => Self::Unreachable,
+            (Ok(_), Some(reason)) => Self::Refused(reason),
+        }
+    }
 }
 
 /// What the run under way said: as little of it as a window needs to show
@@ -317,8 +399,8 @@ struct Said {
     aloud: bool,
     count: u64,
     /// The last word on each thing, with its place among the others.
-    latest: HashMap<String, (u64, Value)>,
-    lines: VecDeque<Value>,
+    latest: HashMap<String, (u64, RunSays)>,
+    lines: VecDeque<RunSays>,
 }
 
 impl Said {
@@ -332,36 +414,40 @@ impl Said {
         }
     }
 
-    fn keep(&mut self, message: Value) {
-        let text = |name: &str| message[name].as_str().unwrap_or_default();
-        let thing = match text("event") {
-            "entry_done" | "entry_failed" | "corrected" => {
-                if self.lines.len() == LINES_KEPT {
-                    self.lines.pop_front();
+    fn keep(&mut self, message: RunSays) {
+        let batch = |id: &u64| format!("batch {id}");
+        let thing = match &message {
+            RunSays::Job { .. } => "job".to_owned(),
+            RunSays::Lane(event) => match event {
+                LaneEvent::EntryDone { .. }
+                | LaneEvent::EntryFailed { .. }
+                | LaneEvent::Corrected { .. } => {
+                    if self.lines.len() == LINES_KEPT {
+                        self.lines.pop_front();
+                    }
+                    self.lines.push_back(message);
+                    return;
                 }
-                self.lines.push_back(message);
-                return;
-            }
-            // The job keeps its own record of them.
-            "term_message" => return,
-            "batch_finished" => {
-                self.latest
-                    .remove(&format!("batch {}", message["request_id"]));
-                return;
-            }
-            "batch_started" => format!("batch {}", message["request_id"]),
-            event @ "progress" => format!("{event} {}", text("file")),
-            event @ "preparing" => format!("{event} {}", text("phase")),
-            event @ "stage" => format!("{event} {}", text("stage")),
-            event @ "model_switched" => format!("{event} {}", text("role")),
-            event => event.to_owned(),
+                // The job keeps its own record of them.
+                LaneEvent::TermMessage { .. } => return,
+                LaneEvent::BatchFinished { request_id, .. } => {
+                    self.latest.remove(&batch(request_id));
+                    return;
+                }
+                LaneEvent::BatchStarted { request_id, .. } => batch(request_id),
+                LaneEvent::Progress { file, .. } => format!("progress {file}"),
+                LaneEvent::Preparing { phase, .. } => format!("preparing {phase}"),
+                LaneEvent::Stage { stage, .. } => format!("stage {stage:?}"),
+                LaneEvent::ModelSwitched { switch } => format!("switch {:?}", switch.role),
+                event => format!("{:?}", std::mem::discriminant(event)),
+            },
         };
         self.count += 1;
         self.latest.insert(thing, (self.count, message));
     }
 
-    fn replay(&self, hear: impl Fn(&Value)) {
-        let mut messages: Vec<&(u64, Value)> = self.latest.values().collect();
+    fn replay(&self, hear: impl Fn(&RunSays)) {
+        let mut messages: Vec<&(u64, RunSays)> = self.latest.values().collect();
         messages.sort_unstable_by_key(|(place, _)| *place);
         messages
             .into_iter()
@@ -392,15 +478,7 @@ impl Voice<'_> {
             }
             _ => {}
         }
-        let Ok(mut message) = serde_json::to_value(&event) else {
-            return;
-        };
-        if let JobEvent::Started { .. } = event {
-            // Whoever hears this hears of a run under way.
-            message["job"]["state"] = "running".into();
-            message["job"]["pause"] = Value::Null;
-            message["job"]["now"] = serde_json::json!(Now::Running);
-        }
+        let message = RunSays::of(event);
         let mut said = lock(&self.keeper.said);
         let run = said.get_or_insert_with(|| Said::new(self.id));
         if run.aloud {
@@ -572,19 +650,38 @@ impl Workbench {
     /// Someone signed in, saved a key or topped up: what waited for that is
     /// worth a try.
     pub(crate) fn account_changed(&self) {
-        for job in self.unfinished() {
-            let state = self.auto_state(&job);
-            let waited = matches!(
-                self.stand(&job, &state),
+        self.put_right(|now| {
+            matches!(
+                now,
                 Now::Needs {
                     what: Need::SignIn | Need::Credit | Need::Model,
                     ..
                 }
-            );
-            if waited
+            )
+        });
+    }
+
+    /// There is a network again: what waited for that is worth a try.
+    pub async fn network_is_back(&self) -> Result<(), String> {
+        let this = self.clone();
+        blocking(move || {
+            this.put_right(Now::waits_for_network);
+            Ok(())
+        })
+        .await
+    }
+
+    /// What stopped the jobs that stand so is over.
+    fn put_right(&self, stands_so: impl Fn(&Now) -> bool) {
+        for job in self.unfinished() {
+            if stands_so(&self.stand(&job, &self.auto_state(&job)))
                 && let Err(error) = self.keep_auto(&job, |state| {
-                    state.needs = None;
-                    state.fixed = true;
+                    *state = AutoState {
+                        on: state.on,
+                        fixed: true,
+                        told: state.told,
+                        ..AutoState::default()
+                    }
                 })
             {
                 moru_core::warn!("{} waits for its next look: {error}", job.record.id);
@@ -597,8 +694,7 @@ impl Workbench {
     pub(crate) fn job_found(&self, job: &JobDir) -> Result<(), String> {
         self.forget_tries(job)?;
         self.0.keeper.runs.notify_one();
-        self.0.keeper.steps.notify_one();
-        Ok(())
+        self.folder_found(job)
     }
 
     /// Settings no longer let jobs go on: neither do the tries that follow
@@ -666,11 +762,12 @@ impl Workbench {
         if let Some(what) = state.needs {
             return Now::Needs { what, error };
         }
+        let is_paused = record.state == JobState::Paused && !state.fixed;
         let pause = match &record.pause {
-            Some(pause) if record.state == JobState::Paused => pause,
-            None if record.state == JobState::Paused => return Now::Paused { why: None },
-            // Approved, and nobody has it: it was cut short, or its turn is
-            // still to come.
+            Some(pause) if is_paused => pause,
+            None if is_paused => return Now::Paused { why: None },
+            // Approved, and nobody has it: it was cut short, its turn is
+            // still to come, or what stopped it was put right.
             _ => {
                 let Some(approved) = Approved::load(&job.dir).filter(|_| !self.is_mock(job)) else {
                     return Now::Needs {
@@ -680,14 +777,22 @@ impl Workbench {
                 };
                 if state.failed > 0 {
                     return Now::Waiting {
-                        why: WaitsFor::Retry,
+                        why: state.waits_for(),
                         at_ms: state.after_trouble(),
                         sure: false,
                         error,
                     };
                 }
+                if state.fixed && state.refused > 0 {
+                    return Now::Waiting {
+                        why: WaitsFor::Limit,
+                        at_ms: state.after_limit(0),
+                        sure: false,
+                        error,
+                    };
+                }
                 let cut_short = approved.at_ms < self.0.keeper.since_ms;
-                return if cut_short && !self.goes_on(state) {
+                return if cut_short && !state.fixed && !self.goes_on(state) {
                     Now::Paused { why: None }
                 } else {
                     Now::Queued
@@ -738,7 +843,7 @@ impl Workbench {
             })
         };
         match self.stand(job, &state) {
-            _ if state.fixed => Some(asked(true)),
+            _ if state.fixed && state.last_ms == 0 => Some(asked(true)),
             Now::Queued => Some(asked(false)),
             Now::Waiting { at_ms, .. } => waited(at_ms),
             // Nobody says when the account was topped up; asking costs
@@ -816,15 +921,7 @@ impl Workbench {
             return false;
         }
         let through = !control.is_trying();
-        let reason = *lock(&voice.ended);
-        let ended = match &result {
-            Err(error) => Ended::Trouble(error),
-            Ok(_) if through => Ended::Itself,
-            Ok(_) if reason.is_some_and(|reason| reason != PauseReason::Unreachable) => {
-                Ended::Refused
-            }
-            Ok(_) => Ended::Unreachable,
-        };
+        let ended = Ended::of(&result, through, *lock(&voice.ended));
         if let Ok(job) = self.open_job(id)
             && let Err(error) = self.keep_auto(&job, |state| *state = state.after(ended, now))
         {
@@ -881,14 +978,17 @@ impl Workbench {
     /// Say once that the job waits for something only the person can do.
     fn tell_need(&self, id: &str) {
         let Ok(job) = self.open_job(id) else { return };
-        let Now::Needs { what, .. } = self.now(&job).0 else {
-            return;
+        let what = match self.now(&job).0 {
+            Now::Needs { what, .. } => Some(what),
+            _ => None,
         };
-        if self.auto_state(&job).told == Some(what) {
+        if self.auto_state(&job).told == what {
             return;
         }
-        self.notify_need(&job, what);
-        if let Err(error) = self.keep_auto(&job, |state| state.told = Some(what)) {
+        if let Some(what) = what {
+            self.notify_need(&job, what);
+        }
+        if let Err(error) = self.keep_auto(&job, |state| state.told = what) {
             moru_core::warn!("that {id} was told could not be saved: {error}");
         }
     }

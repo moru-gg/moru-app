@@ -6,7 +6,7 @@
 //! already settled or paid for is in the job's folder, so a run goes on
 //! where the last one ended, whatever ended it.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
@@ -16,9 +16,10 @@ use indexmap::IndexMap;
 use moru_core::entry::in_target_language;
 use moru_core::glossary::store::RunGlossary;
 use moru_core::glossary::{GlossaryStore, LangPair, TermRule};
-use moru_core::handlers::Handler;
+use moru_core::jar::code_text;
 use moru_core::lock::Origin;
-use moru_core::output::{self, FileOutput, GenerationResult, OutputConfig};
+use moru_core::mangchi;
+use moru_core::output::{self, FileOutput, GenerationResult, Installable, OutputConfig};
 use moru_core::parsers::Entries;
 use moru_core::scanner::ScanResult;
 use moru_core::scene::Scene;
@@ -26,11 +27,11 @@ use moru_core::tm::Tm;
 use serde_json::json;
 
 use crate::brief::{self, Brief, BriefRun};
-use crate::context::{self, QuestOrder};
+use crate::context::{self, QuestOrder, Values};
 use crate::finish::{self, Finishing};
 use crate::job::{
-    CheckpointState, JobControl, JobDir, JobError, JobRecord, JobState, Pause, PauseReason,
-    UsageTotals, identity, write_record,
+    CheckpointEntry, CheckpointState, JobControl, JobDir, JobError, JobRecord, JobState, Pause,
+    PauseReason, UsageTotals, identity, source_digest, write_record,
 };
 use crate::lane::{
     EntryResult, EntryStatus, EventSink, Lane, LaneConfig, LaneEvent, LaneFile, LaneOutcome, Stage,
@@ -45,14 +46,16 @@ use crate::review::{Held, Review, ReviewError};
 use crate::sources::{TermSource, TmMemory, glossary_version};
 use crate::terms::curate::{CurateRun, curate_job};
 use crate::terms::{LedgerEntry, TermLog};
-use crate::texts::Texts;
+use crate::texts::{Known, Texts};
 
-/// Extracted game text and paths that cannot be parsed or installed.
+/// Extracted game text and paths that cannot be parsed or installed. The
+/// `loader` is that of [`JobOptions`](crate::job::JobOptions).
 pub fn lane_files(
     scan: &ScanResult,
     minecraft_version: Option<&str>,
+    loader: Option<&str>,
 ) -> (Vec<LaneFile>, Vec<String>) {
-    lane_files_controlled(scan, minecraft_version, &|| false)
+    lane_files_controlled(scan, minecraft_version, loader, &|| false)
         .expect("uncontrolled lane conversion cannot be interrupted")
 }
 
@@ -61,66 +64,47 @@ pub fn lane_files(
 pub fn lane_files_controlled(
     scan: &ScanResult,
     minecraft_version: Option<&str>,
+    loader: Option<&str>,
     interrupted: &impl Fn() -> bool,
 ) -> Option<(Vec<LaneFile>, Vec<String>)> {
-    // Use the raw inventory: an otherwise empty member or one hidden by
-    // pairing still owns its server ID and can make an overlay ambiguous.
-    let mut interrupted_inventory = false;
-    let server = output::preflight_server_pack_controlled(
-        Path::new(&scan.modpack_path),
-        minecraft_version,
-        scan.translation_files
-            .iter()
-            .take_while(|_| {
-                interrupted_inventory = interrupted();
-                !interrupted_inventory
-            })
-            .filter(|file| file.handler == Handler::Datapack)
-            .map(|file| {
-                let has_text = file
-                    .entries
-                    .as_ref()
-                    .is_some_and(|entries| !entries.is_empty());
-                (file.input_path.as_str(), has_text)
-            }),
-        interrupted,
-    )?;
-    if interrupted_inventory || interrupted() {
-        return None;
+    let Installable {
+        pairs,
+        mut only_mod,
+        mut refused,
+    } = output::installable(scan, minecraft_version, interrupted)?;
+    // What nothing but the mod shows is only worth it where there is one.
+    let has_mod = minecraft_version.map(|game| mangchi::may_run(game, loader));
+    if scan.map.is_some() || has_mod != Some(true) {
+        only_mod.clear();
     }
-    let mut files = Vec::with_capacity(scan.total_source_files);
-    let mut unsupported = Vec::new();
-    for path in server.blocked_paths() {
+    let lacks_mod = scan.map.is_none() && has_mod == Some(false);
+    let shown = only_mod.iter().map(|pair| pair.source_path.as_str());
+    let shown: HashSet<&str> = shown.collect();
+    refused.retain(|path| !shown.contains(path.as_str()));
+    let mut files = Vec::with_capacity(pairs.len() + only_mod.len());
+    let pairs = pairs.into_iter().map(|pair| (pair, false));
+    for (pair, is_alone) in pairs.chain(only_mod.into_iter().map(|pair| (pair, true))) {
         if interrupted() {
             return None;
         }
-        unsupported.push(path.to_owned());
-    }
-    for pair in scan.all_translation_pairs() {
-        if interrupted() {
-            return None;
-        }
-        let file = scan.source_file(pair);
-        if server.blocks(&file.input_path) {
-            continue;
-        }
-        if matches!(
-            output::route_for(&file.input_path),
-            output::Route::SkipJarData | output::Route::SkipExtracted
-        ) {
-            if file
-                .entries
-                .as_ref()
-                .is_none_or(|entries| !entries.is_empty())
-            {
-                unsupported.push(file.input_path.clone());
-            }
-            continue;
-        }
-        let Some((source, mut existing)) = scan.lane_entries(pair, interrupted).ok()? else {
-            unsupported.push(pair.source_path.clone());
+        let Some((mut source, mut existing)) = scan.lane_entries(pair, interrupted).ok()? else {
             continue;
         };
+        let path = pair.source_path.as_str();
+        if is_alone {
+            source.retain(|key, text| mangchi::knows(path, key, text));
+            if source.is_empty() {
+                continue;
+            }
+        } else if lacks_mod && !source.is_empty() {
+            // Some rows of these nothing but the mod shows, too. Those in code
+            // are a kind by themselves, and left out as one.
+            source.retain(|key, _| code_text::is_key(key) || mangchi::without(path, key).is_some());
+            if source.is_empty() {
+                refused.push(path.to_owned());
+                continue;
+            }
+        }
         // A patch that translated the file in place left no target file: the
         // text itself is the translation.
         for (key, text) in &source {
@@ -132,13 +116,13 @@ pub fn lane_files_controlled(
         }
         files.push(LaneFile {
             path: pair.source_path.clone(),
-            handler: file.handler.name().to_owned(),
+            handler: scan.source_file(pair).handler.name().to_owned(),
             namespace: pair.namespace.clone(),
             source,
             existing,
         });
     }
-    (!interrupted()).then_some((files, unsupported))
+    (!interrupted()).then_some((files, refused))
 }
 
 /// A run whose glossary and memory the caller has ready: no brief, no
@@ -241,6 +225,8 @@ pub struct PackFacts {
     pub loader: Option<String>,
     /// The names its mods declare for people.
     pub mods: Vec<String>,
+    /// What their code puts into the lines of their language files.
+    pub values: Values,
 }
 
 impl PackFacts {
@@ -260,6 +246,7 @@ impl PackFacts {
                 .iter()
                 .filter_map(|jar| jar.name.clone())
                 .collect(),
+            values: Values::of(&scan.code),
             ..PackFacts::default()
         }
     }
@@ -372,7 +359,8 @@ pub async fn run_whole_job(
         words: Words::Job {
             memory: run
                 .memory
-                .map(|tm| TmMemory::new(tm, run.glossary.terms().index().clone(), &style)),
+                .map(|tm| TmMemory::new(tm, run.glossary.terms().index().clone(), &style))
+                .map(|memory| memory.in_pack(&run.glossary.terms().pair, run.files)),
             glossary: run.glossary,
             store: run.store,
         },
@@ -700,7 +688,7 @@ impl Stages<'_> {
         // finished one always does: nothing of it goes to a translator again.
         let settled = match self.fresh {
             true => None,
-            false => result::settled(&self.job, files)?,
+            false => result::settled(&self.job, files, previous.as_ref())?,
         };
         let before = match (replayed.state.completed, &settled) {
             (false, _) => Before::Unfinished,
@@ -712,7 +700,10 @@ impl Stages<'_> {
         let held = Review::new(&self.job).held().unwrap_or_default();
         let target = &self.job.record.target;
         let keeps = |file: &str, key: &str, source: &str| held.contains(file, key, source);
-        let texts = Texts::of(files, target, keeps);
+        let known = Known::of(scenes);
+        known.save(&self.job)?;
+        context::save(&self.job, scenes)?;
+        let texts = Texts::of(files, &known, target, keeps);
         // A row an earlier version keeps counts as installed: its names bind
         // the new rows, and nothing about it is asked again.
         let installed = previous
@@ -721,7 +712,7 @@ impl Stages<'_> {
             .map(|previous| previous.as_installed(files));
         let installed = installed
             .as_deref()
-            .map(|files| Texts::of(files, target, keeps));
+            .map(|files| Texts::of(files, &known, target, keeps));
         let open = installed
             .as_ref()
             .map_or(&texts.files, |texts| &texts.files);
@@ -737,11 +728,16 @@ impl Stages<'_> {
         };
         let open = remembered.as_deref().unwrap_or(open);
         let order = QuestOrder::read(Path::new(&self.job.record.modpack), files);
-        let scenes = context::scenes(&texts.files, scenes, &order);
+        let mut scenes = context::scenes(&texts.files, scenes, &order);
         let brief = match self.brief(open, &scenes, pack, wanted).await {
             Ok(brief) => brief,
             Err(pause) => return Ok(stopped(self.paused(pause))),
         };
+        // Not before the brief, which reads who speaks from the notes.
+        if let Some(pack) = pack {
+            pack.values.save(&self.job)?;
+            pack.values.tell(&mut scenes, &texts.files);
+        }
         let (glossary, keyed);
         let mut keeps = None;
         let (terms, memory): (&dyn TermSource, Option<&TmMemory>) = match words {
@@ -967,7 +963,10 @@ impl Stages<'_> {
         )
         .await?;
         Ok(match curation {
-            Some(curation) => Ok(curation.entries.iter().map(LedgerEntry::rule).collect()),
+            Some(curation) => {
+                let rules = curation.entries.iter().map(LedgerEntry::rule);
+                Ok(rules.chain(curation.hints).collect())
+            }
             None => Err(match job.record.pause {
                 Some(pause) if job.record.state == JobState::Paused => Stop::Paused(pause),
                 _ => self.asked_to_stop(),
@@ -1184,6 +1183,46 @@ impl<'a> Told<'a> {
             (self.sink)(&LaneEvent::Stage { stage, done, total });
         }
     }
+}
+
+/// What a run that is still going has translated of `files`, by the journal it
+/// keeps while it works. Nobody has read it over, and what the memory or an
+/// earlier version answered comes only with the result. It takes no lock: the
+/// run holds the job.
+pub fn so_far(job: &JobDir, files: &[LaneFile]) -> Vec<FileOutput> {
+    let Some(state) = job.checkpoint.load() else {
+        return Vec::new();
+    };
+    let mut kept: HashMap<String, HashMap<String, CheckpointEntry>> = HashMap::new();
+    for ((file, key), entry) in state.entries {
+        kept.entry(file).or_default().insert(key, entry);
+    }
+    let mut rows = Vec::new();
+    for file in files {
+        let Some(mut kept) = kept.remove(&file.path) else {
+            continue;
+        };
+        for (key, source) in &file.source {
+            // A line whose text has changed since is another line.
+            let is_it = |entry: &CheckpointEntry| {
+                entry.src_sha == source_digest(source)
+                    && !entry.text.trim().is_empty()
+                    && entry.text != *source
+            };
+            let Some(entry) = kept.remove(key).filter(is_it) else {
+                continue;
+            };
+            rows.push(EntryResult {
+                file: file.path.clone(),
+                key: key.clone(),
+                source_text: source.clone(),
+                translated_text: Some(entry.text),
+                status: EntryStatus::Passed,
+                errors: Vec::new(),
+            });
+        }
+    }
+    file_outputs(&rows, files, &job.record.model)
 }
 
 /// The export's view of a run: per file, what this run produced (`fresh`,

@@ -198,6 +198,14 @@ const RESOURCE_PACK_FORMATS: &[(&[u32], u32)] = &[
     (&[1, 6, 1], 1),
 ];
 
+/// Whether a language is a file of lines for this version, `en_us.lang`. Since
+/// 1.13 it is JSON, and the game reads none of the other kind.
+pub(crate) fn reads_lang_files(version: &str) -> bool {
+    let mut parts = version.split(['.', '-']);
+    let mut part = || parts.next().and_then(|part| part.parse::<u32>().ok());
+    (part().unwrap_or(0), part().unwrap_or(0)) < (1, 13)
+}
+
 /// A whole version string: `1.20.1`, `v26.1`.
 static RELEASE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\Av?(\d{1,4}(?:\.\d+){0,3})\z").expect("release pattern compiles")
@@ -251,6 +259,15 @@ pub fn pack_format_for_minecraft_version(mc_version: Option<&str>, fallback: u32
                 .is_le()
         })
         .map_or(fallback, |&(_, format)| format)
+}
+
+/// The first release that reads packs of `format`, or of the last one before
+/// it that has a number of its own.
+pub fn release_of_format(format: u64) -> Option<String> {
+    let mut formats = RESOURCE_PACK_FORMATS.iter();
+    let (release, _) = formats.find(|(_, of)| u64::from(*of) <= format)?;
+    let numbers: Vec<String> = release.iter().map(ToString::to_string).collect();
+    Some(numbers.join("."))
 }
 
 pub fn pack_metadata(pack_format: u32, description: &str) -> String {

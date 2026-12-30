@@ -1,41 +1,47 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use moru_core::archive::Overlay;
+use moru_core::entry::why_literal;
 use moru_core::glossary::{LangPair, store::is_locale};
 use moru_core::scanner::{
     ControlledScanError, ModJar, ScanOptions, ScanPhase, ScanProgress, ScanResult, Scanner,
     minecraft_version,
 };
 use moru_core::scene::Scene;
-use moru_core::world::{MapInfo, MapSource, MapWay};
+use moru_core::world::{self, MapInfo, MapSource, MapWay, Originals};
+use moru_translate::context::Values;
+use moru_translate::elsewhere::Came;
 use moru_translate::job::now_ms;
 use moru_translate::model::fallback::ModelSwitch;
 use moru_translate::pictures::Drawn;
 use moru_translate::review::{
-    ManualEdit, RetranslateFailure, Review, ReviewBatch, ReviewFilter, ReviewPreview, ReviewRow,
-    RowId, Withheld,
+    Headway, ManualEdit, RetranslateFailure, Review, ReviewBatch, ReviewFilter, ReviewPreview,
+    ReviewRow, RowId, Withheld,
 };
-use moru_translate::scope::{TextKind, Unit, WayWork};
+use moru_translate::scope::{TextKind, Unit};
 use moru_translate::{
-    Budget, JobControl, JobDir, JobOptions, JobRecord, JobState, LaneEvent, LaneFile, LeftOut,
-    Preset, Scope, Stats, TermMessage, TranslationModel, TransportPolicy,
+    Budget, Elsewhere, JobControl, JobDir, JobOptions, JobRecord, JobState, LaneEvent, LaneFile,
+    LeftOut, Preset, Scope, Stats, TermMessage, TranslationModel, TransportPolicy,
 };
 use serde::Serialize;
 use uuid::Uuid;
 
+use crate::locations::identity::pack_identity;
+use crate::maps::{PackInUse, PackOffer, pack_among};
 use crate::review_actions::retranslate_chain;
-use crate::{FolderPurpose, Job, Lease, Settings, Workbench, blocking, detail, lock, path_text};
+use crate::{
+    FolderPurpose, Job, Lease, Selection, Settings, Workbench, blocking, detail, lock, path_text,
+};
 
 mod after;
 mod budget;
 mod facts;
 #[cfg(test)]
 pub(crate) mod fixtures;
-mod hardcoded;
 mod keeper;
 pub(crate) mod lock;
 mod notices;
@@ -48,95 +54,121 @@ mod quotes;
 mod removal;
 mod scope;
 mod stamp;
+mod ways;
 
-pub use after::FinishStep;
-pub(crate) use after::{AfterView, Finishing};
+pub use after::{AfterView, FinishStep, Hold, StepView};
+pub(crate) use after::{Finishing, Taken};
 pub use facts::{JobFacts, Sample};
-pub(crate) use hardcoded::{
-    HardcodedView, short as hardcoded_short, utf16_prefix as hardcoded_utf16_prefix,
-};
-pub use keeper::JobsEvent;
-pub(crate) use keeper::{Keeper, Now};
-pub use order::{Order, SeenPrice};
-pub(crate) use order::{RunCrew, over_usd, reads_again};
-pub use places::ReviewPlaces;
+pub(crate) use keeper::Keeper;
+pub use keeper::{JobsEvent, Need, Now, RunSays, WaitsFor};
+pub use order::{Order, RunCrew, SeenPrice, Tone};
+pub(crate) use order::{over_usd, reads_again};
 pub(crate) use places::keep as keep_places;
-pub(crate) use plan_use::{PlanUse, of as plan_use};
+pub use places::{FilePlace, ReviewPlaces};
+pub use plan_use::PlanUse;
+pub(crate) use plan_use::of as plan_use;
 pub use previous::PreviousPreview;
-pub use quotes::{JobAi, Quote};
-pub use removal::JobDeletion;
-pub(crate) use removal::sweep_deleted;
-pub use scope::{JobScope, ScopePreview};
-pub(crate) use scope::{LeftView, Scanned};
-pub(crate) use stamp::{moved_on, stamp};
+pub use quotes::{AiOffers, JobAi, Offer, Pays, Quote, Rest};
+pub use removal::{JobDeletion, Reason as Refused, Refusal, Thrown};
+pub(crate) use removal::{sweep_deleted, sweep_thrown};
+pub use scope::{JobScope, Keep, LeftView, ScopePreview};
+pub(crate) use scope::{NEEDS_RUN, Scanned};
+pub(crate) use stamp::{map_stamp, moved_on, stamp};
+pub use ways::{Makes, Room, WayLeft, WayView};
 
 #[derive(Serialize)]
 pub struct ScanSummary {
-    folder: String,
-    source: String,
-    target: String,
-    files: usize,
-    entries: usize,
-    existing: usize,
+    pub folder: String,
+    pub source: String,
+    pub target: String,
+    pub files: usize,
+    pub entries: usize,
+    /// Lines that are in the target language already.
+    pub existing: usize,
+    /// Those of them that only a mod shows in it.
+    pub shown: usize,
+    /// Lines that are translated in a file the game can't read, and that come
+    /// along with the translation.
+    pub mended: usize,
     /// Lines a run sends to the model, before memory or an earlier run answers them.
-    pending: usize,
-    unsupported: Vec<String>,
+    pub pending: usize,
+    /// The files nobody could read, whose texts stay as they are. A copy of one
+    /// for another version of the game is none of them.
+    pub unsupported: Vec<String>,
+    /// The same, with what is in them and whose they are.
+    pub unread: Vec<Unread>,
     manual_review: Vec<String>,
-    minecraft_version: Option<String>,
+    pub minecraft_version: Option<String>,
     /// What translating it comes to with each preset; none without an AI.
-    offers: Vec<quotes::Offer>,
-    /// Mods whose classes hold display text no language file reaches.
-    hardcoded: Vec<HardcodedView>,
+    pub offers: Vec<quotes::Offer>,
     /// The whole pack by mod and kind; the numbers above are without what
     /// `scope` leaves out.
-    units: Vec<Unit>,
-    scope: Scope,
-    left_out: LeftView,
+    pub units: Vec<Unit>,
+    /// The same without what is `shown`. Empty where that is nothing.
+    #[serde(skip)]
+    pub units_left: Vec<Unit>,
+    pub scope: Scope,
+    pub left_out: LeftView,
     /// What a map holds, when one was scanned.
-    map: Option<MapInfo>,
+    pub map: Option<MapInfo>,
     /// The ways to translate it, and what each comes to; none for a modpack.
-    ways: Vec<WayWork>,
+    pub ways: Vec<WayView>,
+    /// The resource pack it is read with.
+    pub pack: Option<PackInUse>,
+    /// One beside it that seems to be its, when it has none.
+    pub offered: Option<PackOffer>,
+    /// Minecraft has the world open now. Reading and translating it go on,
+    /// only writing into it waits.
+    pub open: bool,
     /// Pictures on its walls; which of them have words shows once a model
     /// looked at them.
-    pictures: usize,
+    pub pictures: usize,
+}
+
+/// A file whose texts stay in the source language, since nobody could read it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Unread {
+    pub path: String,
+    pub kind: TextKind,
+    /// Its mod, as that calls itself.
+    pub of: Option<String>,
 }
 
 /// How far a scan is, and the files with text it found so far.
 #[derive(Serialize)]
 pub struct ScanEvent {
-    done: usize,
+    pub done: usize,
     /// None until the folder was walked.
-    total: Option<usize>,
-    found: BTreeMap<TextKind, usize>,
+    pub total: Option<usize>,
+    pub found: BTreeMap<TextKind, usize>,
 }
 
 #[derive(Serialize)]
 pub struct ExportResult {
-    pub(crate) directory: String,
-    pub(crate) files: Vec<String>,
-    pub(crate) sizes: std::collections::BTreeMap<String, u64>,
+    pub directory: String,
+    pub files: Vec<String>,
+    pub sizes: std::collections::BTreeMap<String, u64>,
     /// What each file is, by path: the names are for players.
-    pub(crate) kinds: std::collections::BTreeMap<String, moru_runtime::ExportKind>,
+    pub kinds: std::collections::BTreeMap<String, moru_runtime::ExportKind>,
     /// Saved by the app in the job's own folder, not exported by the person.
-    pub(crate) automatic: bool,
+    pub automatic: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) open_error: Option<String>,
+    pub open_error: Option<String>,
     /// What the files leave in the source language; none for an export read
     /// back later, when review may have moved on.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) withheld: Option<Withheld>,
+    pub withheld: Option<Withheld>,
     /// Pictures with their words translated, as far as `withheld` is known.
-    pub(crate) pictures: usize,
+    pub pictures: usize,
 }
 
 /// What a run came to. The files, the game and moru.gg follow by themselves
 /// ([`after`]).
 #[derive(Clone, Serialize)]
 pub struct JobResult {
-    pub(crate) job: Job,
+    pub job: Job,
     stats: Stats,
     unsupported_files: Vec<String>,
-    hardcoded: Vec<HardcodedView>,
 }
 
 #[derive(Serialize)]
@@ -177,22 +209,32 @@ pub(crate) struct Scan {
     pub(crate) files: Vec<LaneFile>,
     pub(crate) left: Vec<LaneFile>,
     pub(crate) left_out: LeftOut,
+    /// Of the whole pack. None for a map.
+    elsewhere: Option<Elsewhere>,
     pub(crate) unsupported: Vec<String>,
     left_unsupported: Vec<String>,
+    unread: Vec<Unread>,
     pub(crate) manual_review: Vec<String>,
     pub(crate) version: Option<String>,
-    pub(crate) hardcoded: Vec<moru_core::jar::HardcodedMod>,
+    pub(crate) loader: Option<String>,
     /// The whole pack by mod and kind, and what a scope names its mods by.
     units: Vec<Unit>,
     mods: Vec<ModJar>,
     target: String,
     pub(crate) map: Option<MapInfo>,
-    /// Where a map's rows show.
+    /// Where rows show, as far as a map or a mod's code says.
     scenes: Vec<Scene>,
+    /// What that code puts into the lines of the mods.
+    values: Values,
     /// What may have words in it, on a map's walls or in a pack's menus, and
     /// what of it the job leaves out.
     pictures: Vec<Drawn>,
     left_pictures: Vec<Drawn>,
+    /// Lines on whole pages that somebody has translated, by their files. None
+    /// of them is in `files`.
+    pages: Vec<(String, usize)>,
+    /// The keys of the lines whose translation is where the game can't read it.
+    mended: HashMap<String, HashSet<String>>,
     lines: Lines,
 }
 
@@ -201,6 +243,8 @@ pub(crate) struct Scan {
 struct Lines {
     all: usize,
     existing: usize,
+    /// Those of the existing that the game can't read.
+    mended: usize,
     pending: usize,
 }
 
@@ -211,20 +255,53 @@ impl Scan {
         version: Option<String>,
         scope: Option<&Scope>,
     ) -> Self {
-        Self::from_result_controlled(scan, version, None, scope, &|| false)
+        Self::from_result_controlled(scan, version, None, None, scope, |_| None, &|| false)
             .expect("uninterrupted scan")
     }
 
     fn from_result_controlled(
         scan: ScanResult,
         version: Option<String>,
+        loader: Option<String>,
         overlay: Option<Overlay>,
         scope: Option<&Scope>,
+        who_put: impl Fn(&str) -> Option<Came>,
         stop: &impl Fn() -> bool,
     ) -> Option<Self> {
-        let (files, unsupported) =
-            moru_translate::run::lane_files_controlled(&scan, version.as_deref(), stop)?;
+        let (files, unsupported) = moru_translate::run::lane_files_controlled(
+            &scan,
+            version.as_deref(),
+            loader.as_deref(),
+            stop,
+        )?;
         let units = moru_translate::scope::units(&scan, &files, stop)?;
+        let is_pack = scan.map.is_none();
+        let elsewhere = is_pack.then(|| Elsewhere::find(&scan, &files, who_put));
+        let pages = scan.translated_pages().filter_map(|(page, _)| {
+            let lines = page.entries.as_ref()?.iter();
+            let lines = lines.filter(|(key, text)| why_literal(key, text).is_none());
+            Some((page.input_path.clone(), lines.count()))
+        });
+        let pages = pages.collect();
+        let mut mended = HashMap::new();
+        for pair in scan.all_translation_pairs() {
+            let unreadable = scan.unreadable_targets(pair);
+            if unreadable.is_empty() {
+                continue;
+            }
+            let lines = scan.target_lines(pair);
+            let lines = lines.filter(|line| line.path.is_some_and(|at| unreadable.contains(&at)));
+            let keys: HashSet<String> = lines.map(|line| line.key.to_owned()).collect();
+            mended.insert(pair.source_path.clone(), keys);
+        }
+        let unread = scan.unread();
+        let unread = unread
+            .map(|(file, _, of)| Unread {
+                path: file.input_path.clone(),
+                kind: TextKind::read_by(file.handler),
+                of: of.map(str::to_owned),
+            })
+            .collect();
         let manual_review = scan
             .manual_review()
             .map(|(path, note)| format!("{path}: {note}"))
@@ -237,16 +314,21 @@ impl Scan {
         });
         let mut scanned = Self {
             files,
+            elsewhere,
+            pages,
+            mended,
             pictures,
             unsupported,
+            unread,
             manual_review,
             version,
-            hardcoded: scan.hardcoded,
+            loader,
             units,
             mods: scan.mods,
             target: scan.target_locale,
             map: scan.map,
             scenes: scan.scenes,
+            values: Values::of(&scan.code),
             ..Self::default()
         };
         scanned.rescope(scope);
@@ -292,30 +374,58 @@ impl Workbench {
                     found,
                 });
             };
-            let scan = this
-                .scan_current(selection.source(), &pair, None, Some(&control), &progress)?
-                .ok_or("scan-cancelled: The check was stopped.")?;
-            let scanned = this.keep_scanned(selection.source(), pair.clone(), scan);
+            let look = |selection: &Selection| {
+                this.scan_current(selection.source(), &pair, None, Some(&control), &progress)?
+                    .ok_or("scan-cancelled: The check was stopped.".to_owned())
+            };
+            let mut selection = selection;
+            let mut scan = look(&selection)?;
+            // Nobody said yet which pack a map without one is played with.
+            let packless = scan.map.as_ref();
+            let packless = packless.filter(|map| map.pack.is_none() && !selection.pack_said);
+            let given = packless.zip(selection.pack_among.as_deref());
+            let given = given.map(|(map, file)| pack_among(file, map)).transpose()?;
+            selection.pack_said |= given.is_some();
+            let found = packless.filter(|_| given.is_none());
+            let found = given.or_else(|| this.pack_in_game(&selection, found?));
+            let offered = packless.filter(|_| found.is_none());
+            let offered = offered.and_then(|map| this.pack_beside(&selection, map));
+            if found.is_some() {
+                this.keep_map_pack(&selection.path, found.clone(), selection.pack_said)?;
+                selection.map_pack = found;
+                scan = look(&selection)?;
+            }
+            let mut scanned = this.keep_scanned(selection.source(), pair.clone(), scan);
+            let in_place = selection.in_place(MapWay::Overwrite, None);
+            let counted = this.preview(&mut scanned, in_place);
             let scan = &scanned.scan;
-            let (files, entries, existing, pending) = scan.counts();
             let summary = ScanSummary {
                 folder: path_text(&selection.path),
                 source: pair.source.clone(),
                 target: pair.target.clone(),
-                files,
-                entries,
-                existing,
-                pending,
-                unsupported: scan.unsupported.clone(),
+                files: counted.files,
+                entries: counted.entries,
+                existing: counted.existing,
+                shown: counted.shown,
+                mended: counted.mended,
+                pending: counted.pending,
+                unsupported: scan.unread.iter().map(|file| file.path.clone()).collect(),
+                unread: scan.unread.clone(),
                 minecraft_version: scan.version.clone(),
                 manual_review: scan.manual_review.clone(),
-                offers: this.offers(scan, &pair, None),
-                hardcoded: hardcoded::views(&scan.hardcoded),
+                offers: counted.offers,
                 units: scan.units.clone(),
-                left_out: (&scan.left_out).into(),
-                scope: scanned.scope.clone(),
+                units_left: counted.units,
+                left_out: counted.left_out,
+                scope: counted.scope,
                 map: scan.map.clone(),
-                ways: scan.ways(Some(&scanned.scope)),
+                ways: counted.ways,
+                pack: scan
+                    .map
+                    .as_ref()
+                    .and_then(|map| PackInUse::of(&selection, map)),
+                offered,
+                open: selection.metadata.map && world::is_open(&selection.path) == Some(true),
                 pictures: scan.pictures.len() + scan.left_pictures.len(),
             };
             *lock(&this.0.scanned) = Some(scanned);
@@ -354,19 +464,22 @@ impl Workbench {
             self.0.scanner.blocking_lock()
         };
         let stop = || control.is_some_and(JobControl::is_stopping);
-        let MapSource { save: folder, pack } = source.into();
+        let MapSource {
+            save: folder, pack, ..
+        } = source.into();
         check_source(folder)?;
         let options = ScanOptions {
-            cache_dir: Some(self.0.data.join("scan-cache")),
+            cache_dir: Some(self.0.data.join(crate::SCANS)),
         };
         // A translation applied to the instance from this source language is
         // read as it was before, so its own text never becomes a new job's
         // source; a translation from another language reads it as it is.
         let originals = self.originals_of(folder, &pair.source)?;
+        let in_map = Originals::find(&self.jobs_dir(), folder, &pair.source);
         let scanner = Scanner::new(&pair.source, &pair.target, &[])
-            .with_hardcoded_text(true)
             .with_pictures(true)
-            .with_map_pack(pack);
+            .with_map_pack(pack)
+            .with_map_job(in_map.as_deref());
         let scan = match scanner.scan_controlled_over(
             folder,
             &options,
@@ -382,11 +495,14 @@ impl Workbench {
         if stop() {
             return Ok(None);
         }
+        let loader = pack_identity(folder).runs_under().map(str::to_owned);
         Ok(Scan::from_result_controlled(
             scan,
             minecraft_version::detect(folder),
+            loader,
             originals,
             scope,
+            self.0.shell.who_put(folder),
             &stop,
         ))
     }
@@ -433,6 +549,27 @@ impl Workbench {
         filter: ReviewFilter,
     ) -> Result<Vec<ReviewRow>, String> {
         self.look(id, move |review| review.list(filter)).await
+    }
+
+    /// How far people have got with the rows of these jobs. One that can't be
+    /// read, or is being translated right now, is left out.
+    pub async fn headway(&self, ids: Vec<String>) -> Result<Vec<(String, Headway)>, String> {
+        let this = self.clone();
+        blocking(move || {
+            let of = |id: String| {
+                let job = this.open_job(&id);
+                let headway = job.and_then(|job| Review::new(&job).headway().map_err(detail));
+                match headway {
+                    Ok(headway) => Some((id, headway)),
+                    Err(error) => {
+                        moru_core::warn!("job {id}: {error}");
+                        None
+                    }
+                }
+            };
+            Ok(ids.into_iter().filter_map(of).collect())
+        })
+        .await
     }
 
     pub async fn review_replace(
@@ -726,10 +863,8 @@ pub(crate) fn pair(source: String, target: String) -> Result<LangPair, String> {
 
 /// Refuses a job of `scan` without anything to translate.
 fn require_files(scan: &Scan, scope: Option<&Scope>) -> Result<(), String> {
-    let pack = scope.is_some_and(|scope| scope.way == MapWay::Pack);
-    if pack && scan.ways(scope).iter().any(|way| way.blocked.is_some()) {
-        return Err(moru_translate::scope::NOTHING_IN_A_PACK.into());
-    }
+    let way = scope.map(|scope| scope.way).unwrap_or_default();
+    moru_translate::scope::check_way(&scan.ways(scope), way)?;
     if !scan.files.iter().any(|file| !file.source.is_empty()) && scan.pictures.is_empty() {
         return Err(if scan.left.is_empty() {
             "nothing-to-translate: Nothing in this pack is in the source language."

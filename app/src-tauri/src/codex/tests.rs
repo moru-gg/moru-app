@@ -433,6 +433,22 @@ async fn a_sign_in_that_ends_without_an_account_says_why() {
     }
     let nobody = codex_on(dir.path(), MemoryBackend::new(), "http://127.0.0.1:9", 0);
     assert_eq!(sign_in(&nobody, approve).await, Err(UNREACHABLE));
+
+    // With a code, which runs out or is turned down.
+    for (status, code, expected) in [
+        (403, "deviceauth_user_code_expired", TIMED_OUT),
+        (400, "deviceauth_authorization_denied", DENIED),
+    ] {
+        let fake = Fake::start(move |request| match request.path.as_str() {
+            DEVICE_TOKEN => Reply::json(status, json!({"error": {"code": code}})),
+            _ => openai(request),
+        })
+        .await;
+        let app = codex(dir.path(), &MemoryBackend::new(), &fake);
+        let launch = |_| panic!("no page to open");
+        let account = app.login(launch, Some(Uuid::new_v4()), true, |_| {}).await;
+        assert_eq!(account, Err(expected), "{code}");
+    }
 }
 
 #[tokio::test]

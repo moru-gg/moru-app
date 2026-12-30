@@ -1,6 +1,6 @@
 name: CurseForge
 
-# CurseForge API 키로 모드팩 파일을 받을 수 있는지 확인
+# 실제 CurseForge에서 검색, 다운로드, 설치 테스트
 on:
   push:
     branches: [try/curseforge]
@@ -9,12 +9,20 @@ permissions:
   contents: read
 
 jobs:
-  check:
+  curseforge:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Check access to CurseForge
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - name: Build test
+        run: cargo build --locked -p moru-launcher --example curseforge
+      - name: Test CurseForge
         env:
           MORU_CURSEFORGE_API_KEY: ${{ secrets.MORU_CURSEFORGE_API_KEY }}
-        run: scripts/check-curseforge.sh
+        run: |
+          key="$RUNNER_TEMP/curseforge-key"
+          (umask 077 && printf %s "$MORU_CURSEFORGE_API_KEY" > "$key")
+          unset MORU_CURSEFORGE_API_KEY
+          MORU_CURSEFORGE_KEY_FILE=$key target/debug/examples/curseforge

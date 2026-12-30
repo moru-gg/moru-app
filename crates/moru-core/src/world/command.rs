@@ -93,6 +93,15 @@ impl Target {
     }
 }
 
+/// Whether a message is what Animated Java tells whoever builds with the
+/// models it made. Each of its versions signs them another way.
+fn is_animated_javas(message: &str) -> bool {
+    let has = |part: &str| message.contains(part);
+    has("ᴀɴɪᴍᴀᴛᴇᴅ ᴊᴀᴠᴀ")
+        || (has(r#""AJ""#) && has(r#"" → ""#))
+        || (has(r#""Animated Java""#) && has(r#"" > ""#))
+}
+
 /// What powers what is around it.
 fn powers(block: &str) -> bool {
     let (id, states) = block.split_once('[').unwrap_or((block, ""));
@@ -149,7 +158,11 @@ impl Visitor<'_> {
         match name {
             "tellraw" => {
                 self.addressed(&mut args, "tellraw")?;
-                self.component_argument(args.rest(), name)
+                let message = args.rest();
+                if is_animated_javas(message.text) {
+                    return Ok(());
+                }
+                self.component_argument(message, name)
             }
             "title" => {
                 self.addressed(&mut args, "title")?;
@@ -260,6 +273,8 @@ impl Visitor<'_> {
                 self.target(&mut args)?;
                 self.comparing(|visitor| visitor.stack(&mut args))
             }
+            // What a modifier is called nobody sees.
+            "attribute" => self.target(&mut args),
             "replaceitem" => {
                 self.order().name = "item";
                 let whom = self.carrier(&mut args)?;

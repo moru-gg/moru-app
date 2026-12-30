@@ -2,15 +2,17 @@
 //! see them: a sign's side, a book, an item, with the texts in it.
 
 use std::mem;
+use std::sync::Arc;
 
-use super::Align;
 use super::advancement::Shown;
 use super::board::Scoreboard;
 use super::dialog::Dialogue;
 use super::runs::{Run, Runs, Said};
+use super::{Align, is_loose};
 use crate::structured::datapack::node::Node;
 use crate::structured::datapack::value::{Kind, Parse};
-use crate::world::visit::{SiteId, id_of};
+use crate::world::text::Unit;
+use crate::world::visit::{Site, SiteId, id_of};
 
 /// A place a player looks at as one, and what its file says of its looks.
 #[derive(Clone, Debug)]
@@ -209,6 +211,27 @@ pub(in crate::world) struct Ask {
     pub asked: Asked,
 }
 
+/// Words of a text that stand in a font of the map's own.
+#[derive(Debug)]
+pub(in crate::world) struct InFont {
+    pub font: Arc<str>,
+    pub words: Which,
+}
+
+#[derive(Debug)]
+pub(in crate::world) enum Which {
+    /// A piece of a line of a text, which may be anything's name.
+    Piece {
+        site: SiteId,
+        unit: Unit,
+        loose: bool,
+        line: usize,
+        piece: usize,
+    },
+    /// The line of a language file with this key.
+    Line(String),
+}
+
 /// The places of a document in the order they are entered, which is the same
 /// in a copy of it.
 #[derive(Debug, Default)]
@@ -357,6 +380,70 @@ impl Sketches {
             }
         }
         asks
+    }
+
+    /// The words that stand in some font, `sites` being the texts of the
+    /// document.
+    pub fn in_fonts(&self, sites: &[Site]) -> Vec<InFont> {
+        let mut found = Vec::new();
+        for words in self.all.iter().flat_map(|sketch| &sketch.words) {
+            for runs in words.runs.hovers.iter().chain([&words.runs.shown]) {
+                words.in_fonts(runs, sites, &mut found);
+            }
+        }
+        found
+    }
+}
+
+impl Words {
+    fn in_fonts(&self, runs: &[Run], sites: &[Site], found: &mut Vec<InFont>) {
+        for run in runs {
+            let mut put = |words: Option<Which>| {
+                // Letters that change all the time are any the font has.
+                let font = run.style.font.clone();
+                let font = font.filter(|_| run.style.obfuscated != Some(true));
+                found.extend(font.zip(words).map(|(font, words)| InFont { font, words }));
+            };
+            match &run.said {
+                Said::Words(_) => put(self.piece(run.at, sites)),
+                Said::Value(_) => {}
+                Said::Translation {
+                    key,
+                    fallback,
+                    with,
+                } => {
+                    put(Some(Which::Line(key.clone())));
+                    if let Some((_, at)) = fallback {
+                        put(self.piece(*at, sites));
+                    }
+                    for runs in with {
+                        self.in_fonts(runs, sites, found);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The piece that starts at `at`, of the text or of one beside it.
+    fn piece(&self, at: usize, sites: &[Site]) -> Option<Which> {
+        let flows = self.pieces.iter().zip(&self.sites).enumerate();
+        let mut own = flows.filter_map(|(flow, (pieces, number))| {
+            let piece = pieces.iter().position(|start| *start == at)?;
+            Some((flow, piece, (*number)?))
+        });
+        let (flow, piece, number) = own.next()?;
+        let site = sites.binary_search_by_key(&number, |site| site.id.number);
+        let site = &sites[site.ok()?];
+        Some(Which::Piece {
+            site: site.id,
+            unit: site.unit.clone(),
+            loose: is_loose(site),
+            line: match self.stands {
+                Stands::Line(line) if flow == 0 => line,
+                _ => 0,
+            },
+            piece,
+        })
     }
 }
 

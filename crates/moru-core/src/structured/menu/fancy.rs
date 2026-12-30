@@ -3,12 +3,22 @@
 //! action parameters are properties, not additional layout elements.
 
 use std::fmt::Write;
+use std::sync::LazyLock;
+
+use regex::Regex;
 
 use super::{Slot, Style, component};
 
 // v2: https://github.com/Keksuccino/FancyMenu/blob/a23f40f86e9e15ccd4d20dd13bf03d39af351cc0/src/main/java/de/keksuccino/fancymenu/menu/fancy/helper/layoutcreator/PreloadedLayoutEditorScreen.java
 // v3: https://github.com/Keksuccino/FancyMenu/blob/c1fd4e188cffa726642a6d4efe3377426b88ecff/common/src/main/java/de/keksuccino/fancymenu/customization/layout/Layout.java
 const LEGACY_TEXT: &str = "fancymenu_customization_item_text";
+
+/// A file as the whole of a value: `{"path":"config/a/tips.txt"}`, or
+/// `[source:local]/config/a/tips.txt`.
+static FILE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(?i)(?:^|["\]])(?:\.?/)?([^"\\\[\]{}]+\.(?:txt|md))(?:\\*"|\s*$)"#)
+        .expect("the pattern compiles")
+});
 
 #[derive(PartialEq, Eq)]
 enum Layout {
@@ -125,6 +135,28 @@ pub(super) fn visit<'a>(
         }
     }
     Ok(())
+}
+
+/// The text files that the texts of a layout are made of.
+pub(super) fn files(source: &str) -> Vec<String> {
+    let mut lines = source.split_inclusive(['\r', '\n']).map(without_eol);
+    let records = std::iter::from_fn(|| next_record(&mut lines));
+    let texts = records.flat_map(|record| {
+        [
+            record.label,
+            record.hover,
+            record.description,
+            record.source,
+            record.value,
+            record.text,
+            record.splash_file,
+        ]
+    });
+    let mut files = Vec::new();
+    for text in texts.flatten() {
+        files.extend(FILE.captures_iter(text).map(|file| file[1].to_lowercase()));
+    }
+    files
 }
 
 fn button<'a>(

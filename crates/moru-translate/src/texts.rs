@@ -5,7 +5,8 @@
 //! lock get is the text.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::{fs, io};
 
 use moru_core::batching::Entries;
 use moru_core::entry::{EntryAction, classify_entry};
@@ -14,12 +15,84 @@ use moru_core::lines;
 use moru_core::output::RowRule;
 use moru_core::placeholder::{self, ProtectedText};
 use moru_core::quality::{self, Flaw};
+use moru_core::scene::Scene;
+use serde::{Deserialize, Serialize};
 
-use crate::job::source_digest;
+use crate::job::{JobDir, JobError, source_digest, write_atomic};
 use crate::lane::{EntryResult, EntryStatus, LaneFile};
 
 /// The keys of a text's lines, by the key of the first.
 pub(crate) type Lines = HashMap<String, Vec<String>>;
+
+const TEXTS_FILE: &str = "texts.json";
+
+/// The texts of several rows that only the job's scenes tell of, and not the
+/// keys of the rows: those of their lines, by file.
+#[derive(Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub(crate) struct Known(HashMap<String, Vec<Vec<String>>>);
+
+impl Known {
+    pub fn of(scenes: &[Scene]) -> Known {
+        let mut known = Known::default();
+        for scene in scenes {
+            for text in &scene.texts {
+                let rows = || text.iter().filter_map(|row| scene.rows.get(*row));
+                let file = &scene.rows[text[0]].file;
+                if rows().all(|row| row.file == *file) {
+                    let keys = rows().map(|row| row.key.clone()).collect();
+                    known.0.entry(file.clone()).or_default().push(keys);
+                }
+            }
+        }
+        known
+    }
+
+    pub fn load(job: &JobDir) -> Result<Known, JobError> {
+        let path = job.dir.join(TEXTS_FILE);
+        match fs::read(&path) {
+            Ok(text) => serde_json::from_slice(&text)
+                .map_err(|error| JobError::Corrupt(path, error.to_string())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Known::default()),
+            Err(error) => Err(JobError::Io(path, error)),
+        }
+    }
+
+    /// For whoever reads the job's result: its rows are the same texts there.
+    pub fn save(&self, job: &JobDir) -> Result<(), JobError> {
+        let path = job.dir.join(TEXTS_FILE);
+        if self.0.is_empty() && !path.exists() {
+            return Ok(());
+        }
+        let text = serde_json::to_vec(self).expect("texts serialize");
+        write_atomic(&path, &text).map_err(|error| JobError::Io(path, error))
+    }
+
+    /// Every text of the file at `path`, each as the places of its lines
+    /// among its `rows` (`key, source`); `place` finds a key there.
+    pub fn texts<'r>(
+        &self,
+        path: &str,
+        rows: impl IntoIterator<Item = (&'r str, &'r str)>,
+        place: impl Fn(&str) -> Option<usize>,
+    ) -> Vec<Vec<usize>> {
+        let mut texts = lines::texts(path, rows);
+        let Some(known) = self.0.get(path) else {
+            return texts;
+        };
+        let mut taken: HashSet<usize> = texts.iter().flatten().copied().collect();
+        for keys in known {
+            let text: Option<Vec<usize>> = keys.iter().map(|key| place(key)).collect();
+            if let Some(text) = text
+                && text.iter().all(|line| !taken.contains(line))
+            {
+                taken.extend(&text);
+                texts.push(text);
+            }
+        }
+        texts
+    }
+}
 
 /// The keys of the lines of the row at `key`; none for a row of one line.
 pub(crate) fn keys<'l>(lines: Option<&'l Lines>, key: &str) -> &'l [String] {
@@ -131,6 +204,24 @@ impl<'a> Row<'a> {
         quality::flaws(pair, &source, &lines::flowing(&pair.target, text), terms)
     }
 
+    /// `text` with what the game would not read put right
+    /// ([`RowRule::repair`]).
+    pub fn repaired(self, text: String) -> String {
+        match self.rule.repair(self.key, self.source, &text) {
+            Cow::Owned(repaired) => repaired,
+            Cow::Borrowed(_) => text,
+        }
+    }
+
+    /// Why `text` is no translation of it: its file can't have it there, or
+    /// no reader could read it ([`quality::strange`]).
+    pub fn unfit(self, pair: &LangPair, text: &str) -> Vec<String> {
+        let mut why = self.refusals(text);
+        let strange = quality::strange(pair, self.source, text);
+        why.extend(strange.map(|flaw| flaw.to_string()));
+        why
+    }
+
     /// Why its file can't have `text` there.
     pub fn refusals(self, text: &str) -> Vec<String> {
         if self.lines.is_empty() {
@@ -144,6 +235,13 @@ impl<'a> Row<'a> {
             refusals.push(unlike);
         }
         refusals
+    }
+}
+
+impl Row<'_> {
+    /// How much of `text` has no room where the row goes.
+    pub fn over_by(self, text: &str) -> Option<String> {
+        moru_core::world::over_by(self.file, self.key, self.source, text)
     }
 }
 
@@ -168,11 +266,13 @@ pub(crate) struct Texts<'f> {
 }
 
 impl<'f> Texts<'f> {
-    /// A text of which only some lines have a translation already, the
-    /// pack's own in `target` or one that `settled(file, key, source)` tells
-    /// of, stays in rows: nobody writes over those.
+    /// `known`: the texts that the rows' keys don't tell of. One of which
+    /// only some lines have a translation already, the pack's own in `target`
+    /// or one that `settled(file, key, source)` tells of, stays in rows:
+    /// nobody writes over those.
     pub fn of(
         rows: &'f [LaneFile],
+        known: &Known,
         target: &str,
         settled: impl Fn(&str, &str, &str) -> bool,
     ) -> Texts<'f> {
@@ -181,7 +281,8 @@ impl<'f> Texts<'f> {
         for (index, file) in rows.iter().enumerate() {
             let entries = file.source.iter();
             let entries = entries.map(|(key, text)| (key.as_str(), text.as_str()));
-            let mut texts = lines::texts(&file.path, entries);
+            let place = |key: &str| file.source.get_index_of(key);
+            let mut texts = known.texts(&file.path, entries, place);
             texts.retain(|text| {
                 let line = |at: &usize| file.source.get_index(*at).expect("a row of the file");
                 let own = |at: &&usize| {
@@ -291,7 +392,7 @@ pub(crate) fn into_rows(entry: EntryResult, keys: &[String]) -> Vec<EntryResult>
     let text = entry.translated_text.as_deref();
     let text = text.and_then(|text| lines::split(text, keys.len()));
     debug_assert!(
-        text.is_some() || matches!(entry.status, EntryStatus::Failed | EntryStatus::Pending)
+        text.is_some() || entry.translated_text.is_none() || entry.status == EntryStatus::Failed
     );
     let rows = keys.iter().zip(entry.source_text.split('\n')).enumerate();
     rows.map(|(at, (key, source))| EntryResult {

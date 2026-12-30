@@ -1,20 +1,27 @@
-//! A map's delivery: a translated copy of the whole save, a resource pack of
-//! the lines that need none, and the translation alone for whoever has the map
-//! themselves.
+//! A map's delivery: the whole save with its translation, a resource pack of
+//! what that alone can show, and the translation alone for whoever has the
+//! map themselves.
 
 use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::fs::File;
 use std::io::{Read, Write};
 use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
+use moru_core::handlers::is_picture;
 use moru_core::output::{FileOutput, RefusedRow};
+use moru_core::scanner::ScanResult;
 use moru_core::world::patch::{self, Applied, Patch};
 use moru_core::world::pictures::MapTile;
-use moru_core::world::{self, Copied, Left, MapInfo, MapSource, PICTURES};
+use moru_core::world::{
+    self, Changes, InPlace, Left, MadeKind, MapInfo, MapSource, MapWay, Originals, PackFiles, Place,
+};
+use moru_translate::budget::Work;
+use moru_translate::job::now_ms;
 use moru_translate::pictures::Readings;
-use moru_translate::review::{Review, ReviewFilter, ReviewRow, Withheld};
-use moru_translate::{JobDir, LaneFile, lane_files, scope};
+use moru_translate::review::{Review, ReviewFilter, ReviewRow, RowId, Withheld};
+use moru_translate::{JobDir, JobOptions, LaneFile, lane_files, scope};
 use moru_web_client::{
     CancellationToken, MapMetadata, MapReceipt, MapUpload, PublicModel, WebClient,
 };
@@ -23,25 +30,42 @@ use serde::Serialize;
 use crate::deliver::{Names, PackName, PublishError, listed_cost, still_approved};
 use crate::pictures::{self, FontShelf, Gallery, Now};
 
-/// A translated copy of a job's map.
+const EMPTY: &str = "pack-empty: A resource pack alone shows none of this translation.";
+
+/// What came out of a job's map.
+#[derive(Debug, Serialize)]
+pub struct SavedMap {
+    /// The map with everything in it.
+    pub map: Option<MapExport>,
+    /// The resource pack that was chosen for it, corrected; none when there is
+    /// nothing in it to translate.
+    pub pack: Option<PathBuf>,
+    /// A resource pack with what that alone can show.
+    pub added: Option<MapPackExport>,
+    /// Texts that differ from the map's, each counted once.
+    pub translated: usize,
+    /// Pictures with their words translated.
+    pub pictures: usize,
+    /// Rows it goes without, to fix in review.
+    pub withheld: Withheld,
+    /// Texts the map keeps whatever is translated.
+    pub left: Vec<Left>,
+    /// The map and its pack were changed where they are, and can be taken
+    /// back ([`Originals::undo`]).
+    pub in_place: bool,
+}
+
+/// A job's map with its translation in it.
 #[derive(Debug, Serialize)]
 pub struct MapExport {
     pub path: PathBuf,
     /// Files that differ from the map's.
     pub changed: usize,
-    /// Texts that differ, each counted once.
-    pub translated: usize,
-    /// Pictures with their words translated.
-    pub pictures: usize,
-    /// Rows the copy goes without, to fix in review.
-    pub withheld: Withheld,
-    /// Texts the map keeps whatever is translated.
-    pub left: Vec<Left>,
-    /// Files of the map's zip whose names lead out of it; the copy has none.
+    /// Files of the map's zip whose names lead out of it; this one has none.
     pub dropped: Vec<String>,
 }
 
-/// The lines of a job's map that a resource pack alone translates, as one.
+/// What a resource pack alone translates of a job's map, as one.
 #[derive(Debug, Serialize)]
 pub struct MapPackExport {
     pub path: PathBuf,
@@ -49,8 +73,8 @@ pub struct MapPackExport {
     pub translated: usize,
     /// [`MapInfo::pack_rows`]: how many there are.
     pub of: usize,
-    /// Those it goes without, to fix in review.
-    pub withheld: Withheld,
+    /// Pictures with their words translated.
+    pub pictures: usize,
 }
 
 /// A job's translation of a map, to share without the map.
@@ -72,6 +96,8 @@ pub struct MapPatch {
 #[derive(Debug, Serialize)]
 pub struct MapPatched {
     pub path: PathBuf,
+    /// The resource pack that was chosen for it, corrected, beside the copy.
+    pub pack: Option<PathBuf>,
     /// Files that differ from the map's.
     pub changed: usize,
     /// Texts that differ, each counted once.
@@ -95,14 +121,14 @@ pub struct MapPatched {
 /// Where the copy of a map translated to `target` goes in `folder`: named
 /// like a pack's export, `<map> 한글패치` into Korean, and numbered while that
 /// is taken.
-pub fn map_copy_path(target: &str, map: &PackName, folder: &Path, zip: bool) -> PathBuf {
+fn map_copy_path(target: &str, map: &PackName, folder: &Path, zip: bool) -> PathBuf {
     let names = Names::new(target, map);
     let extension = if zip { ".zip" } else { "" };
     free(folder, |n| names.folder(n) + extension)
 }
 
 /// [`map_copy_path`] for the resource pack of a map's lines.
-pub fn map_pack_path(target: &str, map: &PackName, folder: &Path) -> PathBuf {
+fn map_pack_path(target: &str, map: &PackName, folder: &Path) -> PathBuf {
     let names = Names::new(target, map);
     free(folder, |n| names.line_pack(n))
 }
@@ -115,6 +141,129 @@ fn free(folder: &Path, name: impl Fn(usize) -> String) -> PathBuf {
         .expect("a free name")
 }
 
+/// Where what comes out of a job's map goes.
+#[derive(Clone, Debug)]
+pub struct MapPlaces {
+    /// The map with everything in it: a zip when this ends in `.zip`, and a
+    /// world folder otherwise.
+    pub map: Option<PathBuf>,
+    /// The resource pack that was chosen for it, corrected.
+    pub pack: Option<PathBuf>,
+    /// A resource pack with what that alone can show.
+    pub added: Option<PathBuf>,
+    /// These are where all of it is played: the map is changed itself, and so
+    /// is a pack that is there ([`world::overwrite`]). Otherwise nothing may
+    /// be there yet, except a folder that is no world for the map.
+    pub in_place: bool,
+}
+
+impl MapPlaces {
+    /// New files for the job's map, called `name`, that goes this `way`: under
+    /// free names in the folder `out`, or the first of them at `out` itself
+    /// and the others where its [`packs_beside`] are.
+    pub fn new(job: &JobDir, way: MapWay, name: &PackName, out: &Path, zip: bool) -> Self {
+        let record = &job.record;
+        let target = &record.target;
+        let map = way.changes_map().then(|| placed(out, target, name, zip));
+        let beside = &packs_beside(map.as_deref(), out);
+        let chosen = record.options.map_pack.as_deref().filter(|_| map.is_some());
+        let pack = chosen.map(|pack| corrected(target, Path::new(pack), beside));
+        let added = way.adds_pack().then(|| match beside.is_dir() {
+            true => map_pack_path(target, name, beside),
+            false => beside.to_owned(),
+        });
+        Self {
+            map,
+            pack,
+            added,
+            in_place: false,
+        }
+    }
+
+    /// Where the job's map, called `name`, is played: its world folder, and
+    /// for the packs the game's folder of them. Outside of a game they are
+    /// beside the map and beside the pack. None for a map that is a zip.
+    pub fn in_place(job: &JobDir, way: MapWay, name: &PackName) -> Result<Option<Self>, String> {
+        let record = &job.record;
+        let Some(world) = world::folder(Path::new(&record.modpack)) else {
+            return Ok(None);
+        };
+        let target = &record.target;
+        let packs = game_of(&world).map(|game| game.join(PACKS));
+        let earlier = Originals::of(&job.dir).receipt()?;
+        let earlier = |what| earlier.as_ref().and_then(|receipt| receipt.path(what));
+        let chosen = record.options.map_pack.as_deref().map(Path::new);
+        let pack = chosen.filter(|_| way.changes_map()).map(|pack| {
+            if is_played(pack) {
+                return pack.to_owned();
+            }
+            earlier(MadeKind::Pack)
+                .filter(|earlier| earlier.exists())
+                .unwrap_or_else(|| {
+                    let beside = packs.as_deref().unwrap_or(folder_of(pack));
+                    corrected(target, pack, beside)
+                })
+        });
+        let added = way.adds_pack().then(|| {
+            earlier(MadeKind::Added)
+                .filter(|earlier| earlier.exists())
+                .unwrap_or_else(|| {
+                    let beside = packs.as_deref().unwrap_or(folder_of(&world));
+                    map_pack_path(target, name, beside)
+                })
+        });
+        Ok(Some(Self {
+            map: way.changes_map().then_some(world),
+            pack,
+            added,
+            in_place: true,
+        }))
+    }
+
+    fn way(&self) -> MapWay {
+        match (&self.map, &self.added) {
+            (Some(_), Some(_)) => MapWay::Both,
+            (None, Some(_)) => MapWay::Pack,
+            _ => MapWay::Overwrite,
+        }
+    }
+}
+
+/// Where a game has its resource packs.
+pub const PACKS: &str = "resourcepacks";
+
+/// Whether the resource pack at `pack` is where a game looks for them.
+pub fn is_played(pack: &Path) -> bool {
+    let folder = pack.parent().and_then(Path::file_name);
+    folder == Some(OsStr::new(PACKS)) && pack.exists()
+}
+
+/// The folder of the game the world folder `world` is played in: a world
+/// lies in its `saves`.
+pub fn game_of(world: &Path) -> Option<PathBuf> {
+    let saves = world.parent()?;
+    let game = saves.parent()?;
+    let is_game = saves.file_name()? == "saves" && game.join(PACKS).is_dir();
+    is_game.then(|| game.to_owned())
+}
+
+/// Where the resource packs go that come out with `map`, or alone into `out`:
+/// beside a world, but a game looks for them elsewhere than for its worlds.
+fn packs_beside(map: Option<&Path>, out: &Path) -> PathBuf {
+    let game = map.and_then(game_of).map(|game| game.join(PACKS));
+    game.unwrap_or_else(|| map.map_or(out, folder_of).to_owned())
+}
+
+/// Where the corrected `pack` goes in the folder `beside`, by a free name.
+fn corrected(target: &str, pack: &Path, beside: &Path) -> PathBuf {
+    let name = pack.file_stem().unwrap_or_default();
+    let name = PackName {
+        name: name.to_string_lossy().into_owned(),
+        version: None,
+    };
+    map_copy_path(target, &name, beside, true)
+}
+
 /// `destination`, or a place for the copy in it when it is a folder that is
 /// no world.
 fn placed(destination: &Path, target: &str, map: &PackName, zip: bool) -> PathBuf {
@@ -125,99 +274,139 @@ fn placed(destination: &Path, target: &str, map: &PackName, zip: bool) -> PathBu
     }
 }
 
-/// Write the job's map with its reviewed translation to `destination`, a zip
-/// when its name ends in `.zip` and a world folder otherwise. Nothing may be
-/// there yet, except a folder that is no world: that gets the copy in it. The
-/// map itself is only read. `fonts` are for the words in its pictures.
-pub fn export_map(
-    job: &JobDir,
-    fonts: FontShelf<'_>,
-    destination: &Path,
-    wrote: &(dyn Fn(&str) + Sync),
-) -> Result<MapExport, String> {
-    let record = &job.record;
-    let source = record.map_source();
-    let name = PackName::folder(job);
-    let zip = source.save.is_file();
-    let destination = placed(destination, &record.target, &name, zip);
-    let Translated {
-        files,
-        mut withheld,
-        readings,
-        ..
-    } = Translated::read(job)?;
-    let Drawings {
-        tiles,
-        count,
-        undrawn,
-    } = Drawings::of(job, readings, &files, fonts)?;
-    let Copied {
-        path,
-        changed,
-        translated,
-        refused,
-        left,
-        dropped,
-    } = world::translate(
-        source,
-        &files,
-        &tiles,
-        &destination,
-        &record.source,
-        &record.target,
-        wrote,
-    )?;
-    withheld.extend(&files, [refused, undrawn].concat(), Vec::new());
-    Ok(MapExport {
-        path,
-        changed,
-        translated,
-        pictures: count,
-        withheld,
-        left,
-        dropped,
-    })
+/// How many lines of the job's map that `way` needs nobody translated yet.
+pub fn map_lines_left(job: &JobDir, way: MapWay) -> Result<usize, String> {
+    let (scan, _, files, _) = found(job, way)?;
+    let left = Work::left(job, &files, &scan.scenes, None, false);
+    left.map(|left| left.rows)
+        .map_err(|error| error.to_string())
 }
 
-/// Write what a resource pack alone can translate of the job's map to the new
-/// zip `destination`, or into that folder. The map stays as it is, and so does
-/// every text that stands in the map itself.
-pub fn export_map_pack(job: &JobDir, destination: &Path) -> Result<MapPackExport, String> {
+/// Write what comes out of the job's map, with its reviewed translation, to
+/// `places`. `fonts` are for the words in its pictures.
+pub fn save_map(
+    job: &JobDir,
+    fonts: FontShelf<'_>,
+    places: &MapPlaces,
+    wrote: &(dyn Fn(&str) + Sync),
+) -> Result<SavedMap, String> {
     let record = &job.record;
+    let in_it = job.in_its_map();
+    if places.in_place
+        && let Some(other) = in_it.as_ref().filter(|other| **other != job.dir)
+    {
+        let other = other.file_name().unwrap_or_default().to_string_lossy();
+        return Err(format!(
+            "world-translated: The translation of job {other} is in this map. Take that out first."
+        ));
+    }
+    let source = job.map_source(in_it.as_deref());
+    if places.in_place {
+        // Moru may have been stopped here and somebody played since. Until it is
+        // known whose the files are, the translation in them reads as the map's
+        // own text, which is no line of the job.
+        Originals::of(&job.dir).settle()?;
+    }
     let Translated {
         info,
         files,
-        mut withheld,
-        ..
-    } = Translated::read(job)?;
-    let locales = (record.source.as_str(), record.target.as_str());
-    let pack = world::pack(record.map_source(), &files, locales)?;
-    let path = if destination.is_dir() {
-        map_pack_path(&record.target, &PackName::folder(job), destination)
-    } else {
-        destination.to_owned()
-    };
-    write_new(&path, &pack.bytes)?;
-    withheld.rows.retain(|row| !world::is_rows(&row.id.file));
-    withheld.files.retain(|file| !world::is_rows(&file.file));
-    Ok(MapPackExport {
-        path,
-        translated: pack.translated,
-        of: info.pack_rows,
         withheld,
-    })
+        readings,
+    } = Translated::read(job, places.way())?;
+    let Drawings {
+        tiles,
+        packs,
+        count,
+        mut undrawn,
+    } = Drawings::of(job, readings, &files, fonts)?;
+    let changes = Changes {
+        files: &files,
+        tiles: &tiles,
+        packs: &packs,
+        kept_fonts: &record.options.kept_fonts,
+        locales: (&record.source, &record.target),
+    };
+    // Before anything is written.
+    let added = match &places.added {
+        Some(path) => world::pack(source, changes)?.map(|pack| (path.as_path(), pack)),
+        None => None,
+    };
+    if places.map.is_none() && added.is_none() {
+        return Err(EMPTY.to_owned());
+    }
+    let played = InPlace {
+        job: &job.dir,
+        pack: places.pack.as_deref(),
+        added: added.as_ref().map(|(path, pack)| (*path, &*pack.bytes)),
+        now_ms: now_ms(),
+    };
+    let copied = match &places.map {
+        Some(_) if places.in_place => Some(world::overwrite(source, changes, played, wrote)?),
+        Some(map) => {
+            let to = Place {
+                map,
+                pack: places.pack.as_deref(),
+                job: Some(&job.dir),
+            };
+            Some(world::translate(source, changes, to, wrote)?)
+        }
+        None => None,
+    };
+    let mut saved = SavedMap {
+        map: None,
+        pack: None,
+        added: None,
+        translated: 0,
+        pictures: 0,
+        withheld,
+        left: Vec::new(),
+        in_place: places.in_place,
+    };
+    if let Some(copied) = copied {
+        undrawn.extend(copied.refused);
+        (saved.translated, saved.pictures) = (copied.translated, count);
+        saved.left = copied.left;
+        saved.pack = copied.pack;
+        saved.map = Some(MapExport {
+            path: copied.path,
+            changed: copied.changed,
+            dropped: copied.dropped,
+        });
+    }
+    if let Some((path, pack)) = &added {
+        match (places.in_place, &saved.map) {
+            (false, _) => write_new(path, &pack.bytes)?,
+            (true, None) => world::add_pack(&record.source, played)?,
+            (true, Some(_)) => {}
+        }
+        if saved.map.is_none() {
+            (saved.translated, saved.pictures) = (pack.translated, pack.pictures);
+        }
+        saved.added = Some(MapPackExport {
+            path: path.to_path_buf(),
+            translated: pack.translated,
+            of: info.pack_rows,
+            pictures: pack.pictures,
+        });
+    }
+    saved.withheld.extend(&files, undrawn, Vec::new());
+    Ok(saved)
+}
+
+/// The folder `path` is in, also when it is a name alone.
+fn folder_of(path: &Path) -> &Path {
+    match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    }
 }
 
 /// Put `bytes` where nothing is yet, whole or not at all.
 fn write_new(destination: &Path, bytes: &[u8]) -> Result<(), String> {
     let failed = |error| format!("world-destination: {}: {error}", destination.display());
-    let folder = match destination.parent() {
-        Some(folder) if !folder.as_os_str().is_empty() => folder,
-        _ => Path::new("."),
-    };
     let mut file = tempfile::Builder::new()
         .prefix(".moru-map-")
-        .tempfile_in(folder)
+        .tempfile_in(folder_of(destination))
         .map_err(failed)?;
     file.write_all(bytes)
         .and_then(|()| file.as_file().sync_all())
@@ -321,17 +510,19 @@ fn write_patch(
         mut files,
         mut withheld,
         readings,
-    } = Translated::read(job)?;
+    } = Translated::read(job, record.options.map_way())?;
     let refused = take_refused(&mut files);
     let Drawings {
         tiles,
         mut count,
         undrawn,
+        ..
     } = Drawings::of(job, readings, &files, fonts)?;
     withheld.extend(&files, [refused, undrawn].concat(), Vec::new());
     // Whoever takes the patch reads it: a server or a file of this computer
     // that translated stays unnamed.
     let model = PublicModel::new(&record.model).ok();
+    let in_it = job.in_its_map();
     let mut patch = Patch::new(
         name.unwrap_or(&info.name),
         info.release.as_deref(),
@@ -340,7 +531,8 @@ fn write_patch(
         model.as_ref().map(PublicModel::as_str),
         &files,
     )?
-    .with_pictures(Path::new(&record.modpack), &tiles)?;
+    .with_looks(&info.looks)
+    .with_pictures(job.map_source(in_it.as_deref()), &tiles)?;
     let bytes = match patch.write() {
         // The text matters more than what hangs on the walls.
         Err(error) if !patch.pictures.is_empty() && error.starts_with("patch-large") => {
@@ -403,7 +595,7 @@ fn take_refused(files: &mut [FileOutput]) -> Vec<RefusedRow> {
 }
 
 /// Write a copy of `map` with the translation in the file `patch` to
-/// `destination`, as [`export_map`] does with a job's.
+/// `destination`, as [`save_map`] does with a job's.
 pub fn apply_map_patch<'m>(
     map: impl Into<MapSource<'m>>,
     patch: &Path,
@@ -424,6 +616,14 @@ pub fn apply_map_patch<'m>(
         &PackName::map(map.save),
         map.save.is_file(),
     );
+    let pack = map
+        .pack
+        .map(|pack| corrected(&patch.target, pack, folder_of(&destination)));
+    let to = Place {
+        map: &destination,
+        pack: pack.as_deref(),
+        job: None,
+    };
     let Applied {
         copied,
         unmatched,
@@ -431,9 +631,10 @@ pub fn apply_map_patch<'m>(
         pictures,
         pictures_unmatched,
         ..
-    } = patch::apply(map, &patch, &destination)?;
+    } = patch::apply(map, &patch, to)?;
     Ok(MapPatched {
         path: copied.path,
+        pack: copied.pack,
         changed: copied.changed,
         translated: copied.translated,
         unmatched,
@@ -454,30 +655,38 @@ struct Translated {
     readings: Readings,
 }
 
+/// The job's map as it is now, what was read in its pictures, the files whose
+/// lines `way` needs, and the options that leave the others out.
+type Found = (ScanResult, Readings, Vec<LaneFile>, JobOptions);
+
+fn found(job: &JobDir, way: MapWay) -> Result<Found, String> {
+    let record = &job.record;
+    let scan = job
+        .scanner()
+        .scan(Path::new(&record.modpack))
+        .map_err(|error| error.to_string())?;
+    let version = record.options.minecraft_version.as_deref();
+    let (mut files, unsupported) = lane_files(&scan, version, None);
+    let readings = Readings::load(job).map_err(|error| error.to_string())?;
+    files.extend(readings.files(&record.source, &record.target));
+    let mut options = record.options.clone();
+    options.scope.get_or_insert_default().way = way;
+    let parted = scope::part(&scan.mods, &record.target, &mut options, files, unsupported);
+    Ok((scan, readings, parted.files, options))
+}
+
 impl Translated {
-    fn read(job: &JobDir) -> Result<Self, String> {
-        let record = &job.record;
-        let scan = record
-            .scanner()
-            .scan(Path::new(&record.modpack))
-            .map_err(|error| error.to_string())?;
-        let (mut lanes, unsupported) =
-            lane_files(&scan, record.options.minecraft_version.as_deref());
-        let readings = Readings::load(job).map_err(|error| error.to_string())?;
-        lanes.extend(readings.files(&record.source, &record.target));
-        let mut parted = scope::part(
-            &scan.mods,
-            &record.target,
-            &mut record.options.clone(),
-            lanes,
-            unsupported,
-        );
+    /// What `way` needs of it.
+    fn read(job: &JobDir, way: MapWay) -> Result<Self, String> {
+        let (scan, readings, mut files, options) = found(job, way)?;
         let info = scan.map.ok_or("This job does not translate a map.")?;
         let review = Review::new(job);
         let failed = |error: moru_translate::review::ReviewError| error.to_string();
         let rows = review.list(ReviewFilter::default()).map_err(failed)?;
-        let renamed = Renamed::find(&rows, &mut parted.files);
-        let (mut files, withheld) = review.file_outputs(&parted.files).map_err(failed)?;
+        let renamed = Renamed::find(&rows, &mut files);
+        let (mut files, mut withheld) = review.file_outputs(&files).map_err(failed)?;
+        let is_needed = |row: &RowId| !options.leaves_out(&row.file);
+        withheld.rows.retain(|row| is_needed(&row.id));
         renamed.settle(&mut files);
         Ok(Translated {
             info,
@@ -492,6 +701,8 @@ impl Translated {
 #[derive(Default)]
 struct Drawings {
     tiles: Vec<MapTile>,
+    /// Those in the map's resource packs.
+    packs: PackFiles,
     /// How many pictures these are.
     count: usize,
     /// Rows whose words are not in their picture.
@@ -507,18 +718,30 @@ impl Drawings {
     ) -> Result<Self, String> {
         let mut drawings = Self::default();
         if let Some(patch) = pictures::shared_patch(job)? {
-            (drawings.tiles, _) = patch.tiles(Path::new(&job.record.modpack))?;
+            let in_it = job.in_its_map();
+            (drawings.tiles, _) = patch.tiles(job.map_source(in_it.as_deref()))?;
             drawings.count = pictures::painted(job)?.len();
         }
-        let rows = files.iter().find(|file| file.source_path == PICTURES);
-        let Some(rows) = rows.filter(|rows| !rows.fresh.is_empty()) else {
+        let words = files.iter().filter(|file| is_picture(&file.source_path));
+        let words: HashMap<&str, &str> = words
+            .flat_map(|file| &file.fresh)
+            .map(|(key, text)| (key.as_str(), text.as_str()))
+            .collect();
+        if words.is_empty() {
             return Ok(drawings);
-        };
-        let text = |key: &str| rows.fresh.get(key).map(String::as_str);
+        }
+        let text = |key: &str| words.get(key).copied();
         for drawn in Gallery::open(job, readings, fonts)?.draw_all(text) {
-            if let Now::OnMaps(_, tiles) = drawn.now {
-                drawings.count += usize::from(!tiles.is_empty());
-                drawings.tiles.extend(tiles);
+            match drawn.now {
+                Now::OnMaps(_, tiles) => {
+                    drawings.count += usize::from(!tiles.is_empty());
+                    drawings.tiles.extend(tiles);
+                }
+                Now::InFiles(png, files) => {
+                    drawings.count += usize::from(!files.is_empty());
+                    let files = files.into_iter().map(|file| (file, png.clone()));
+                    drawings.packs.extend(files);
+                }
             }
             drawings.undrawn.extend(drawn.left);
         }
@@ -661,6 +884,19 @@ mod tests {
                 .collect(),
             existing: Default::default(),
         }
+    }
+
+    #[test]
+    fn the_packs_of_a_copy_are_where_its_game_looks_for_them() {
+        let temp = tempfile::tempdir().unwrap();
+        let saves = temp.path().join("game/saves");
+        std::fs::create_dir_all(&saves).unwrap();
+        let copy = saves.join("Castle 한글패치");
+        assert_eq!(packs_beside(Some(&copy), &saves), saves);
+        let packs = temp.path().join("game/resourcepacks");
+        std::fs::create_dir(&packs).unwrap();
+        assert_eq!(packs_beside(Some(&copy), &saves), packs);
+        assert_eq!(packs_beside(None, temp.path()), temp.path());
     }
 
     /// A job from before some rows were told apart, or named for the lines

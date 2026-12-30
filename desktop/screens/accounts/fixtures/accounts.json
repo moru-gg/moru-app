@@ -1,0 +1,105 @@
+{
+  "players": [
+    {
+      "id": "mc-1",
+      "name": "AnvilWalker",
+      "head": "skins/anvil.png",
+      "in_use": true
+    },
+    {
+      "id": "mc-2",
+      "name": "OakBuilder",
+      "head": "skins/oak.png",
+      "in_use": false
+    },
+    {
+      "id": "mc-3",
+      "name": "RedstoneAlt",
+      "head": "skins/redstone.png",
+      "in_use": false,
+      "signed_out": "invalid_grant"
+    }
+  ],
+  "moru": {
+    "handle": "maru_tr"
+  },
+  "ais": [
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "maker": "OpenAI",
+      "kind": "plan",
+      "model": "GPT-6 Luna",
+      "takesCode": true
+    },
+    {
+      "id": "claude",
+      "name": "Claude",
+      "maker": "Anthropic",
+      "kind": "plan",
+      "model": "Claude Haiku 5.5"
+    },
+    {
+      "id": "google",
+      "keyPage": "https://aistudio.google.com/apikey",
+      "name": "Google Gemini",
+      "maker": "Google",
+      "kind": "key",
+      "model": "Gemini 3.5 Flash Lite"
+    },
+    {
+      "id": "anthropic",
+      "keyPage": "https://console.anthropic.com/settings/keys",
+      "name": "Claude",
+      "maker": "Anthropic",
+      "kind": "key",
+      "model": "Claude Haiku 5.5"
+    },
+    {
+      "id": "openai",
+      "keyPage": "https://platform.openai.com/api-keys",
+      "name": "OpenAI",
+      "maker": "OpenAI",
+      "kind": "key",
+      "model": "GPT-6 Luna"
+    },
+    {
+      "id": "openrouter",
+      "keyPage": "https://openrouter.ai/settings/keys",
+      "name": "OpenRouter",
+      "maker": "OpenRouter",
+      "kind": "key",
+      "model": "DeepSeek V4 Flash"
+    },
+    {
+      "id": "deepseek",
+      "keyPage": "https://platform.deepseek.com/api_keys",
+      "name": "DeepSeek",
+      "maker": "DeepSeek",
+      "kind": "key",
+      "model": "DeepSeek V4 Flash"
+    },
+    {
+      "id": "custom",
+      "name": "OpenAI",
+      "maker": "OpenAI",
+      "kind": "server"
+    },
+    {
+      "id": "ollama",
+      "name": "Ollama",
+      "maker": "Ollama",
+      "kind": "local",
+      "model": "qwen3:14b",
+      "stands": "ready"
+    },
+    {
+      "id": "lm-studio",
+      "name": "LM Studio",
+      "maker": "LM Studio",
+      "kind": "local",
+      "model": "Qwen3 8B",
+      "stands": "ready"
+    }
+  ]
+}

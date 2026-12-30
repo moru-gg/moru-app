@@ -141,6 +141,7 @@ pub fn make_zip(path: &Path, content: &[u8]) -> Vec<u8> {
 pub fn slot(object_origin: &str, prefix: &str, kind: &str, group: Option<&str>) -> Value {
     let file = match kind {
         "moru_lock" => "moru.lock".to_owned(),
+        "moru_json" => "moru.json.gz".to_owned(),
         "map_patch" => "map_patch.moru-map".to_owned(),
         _ => format!("{kind}.zip"),
     };

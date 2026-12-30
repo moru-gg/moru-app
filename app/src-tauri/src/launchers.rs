@@ -180,7 +180,7 @@ impl Workbench {
             let (path, metadata) = Catalog::new(&this.0.environment, &overrides)
                 .find(&expected, &mut cache)
                 .ok_or(STALE_INSTANCE)?;
-            let is_example = matches!(&this.0.environment, Environment::Native { example }
+            let is_example = matches!(&this.0.environment, Environment::Native { example, .. }
                 if example.canonicalize().is_ok_and(|root| path.starts_with(root)));
             // The listing already read this instance's launcher files.
             this.select_with(path, is_example, Some(metadata))

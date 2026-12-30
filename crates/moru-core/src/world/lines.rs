@@ -3,49 +3,69 @@
 //! as it is. A copy of the map has them in its own pack.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::BTreeMap;
 use std::io::{Read, Seek};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use zip::ZipArchive;
 
+#[cfg(feature = "native")]
+use super::copy::Changes;
 use super::plan::{ROWS_ROOT, is_rows};
-use super::resources::{is_own_font, with_letters};
+#[cfg(feature = "native")]
+use super::resources::Resources;
+use super::resources::{Filled, is_own_font};
 #[cfg(feature = "native")]
 use super::save::disk::MapSource;
 use super::save::{Archive, Save};
 use super::scan;
 use crate::archive;
-use crate::handlers::extract_language_text;
+use crate::handlers::{extract_language_text, is_picture};
 use crate::mcmeta::{self, DEFAULT_PACK_FORMAT, pack_format_for_minecraft_version, pack_metadata};
 use crate::parsers::{Entries, json};
 use crate::translated::{FileOutput, language_file, replace_locale_in_path};
 
-/// How a map's translation gets to whoever plays it.
+/// What comes out of a map's translation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MapWay {
-    /// In a copy of the map, with everything it says.
+    /// The map with everything it says, and the resource pack it came with.
     #[default]
-    Copy,
-    /// As a resource pack with what that alone can show. The map stays as it
-    /// is.
+    #[serde(alias = "copy")]
+    Overwrite,
+    /// A resource pack with what that alone can show. The map stays as it is.
     Pack,
+    /// Both at once.
+    Both,
 }
 
 impl MapWay {
-    pub fn is_copy(&self) -> bool {
-        *self == MapWay::Copy
+    pub const ALL: [MapWay; 3] = [MapWay::Overwrite, MapWay::Pack, MapWay::Both];
+
+    pub fn is_overwrite(&self) -> bool {
+        *self == MapWay::Overwrite
+    }
+
+    /// Whether the map itself says it.
+    pub fn changes_map(self) -> bool {
+        self != MapWay::Pack
+    }
+
+    /// Whether a resource pack of its own does.
+    pub fn adds_pack(self) -> bool {
+        self != MapWay::Overwrite
     }
 }
 
-/// Whether only a copy of the map shows a translation of `text`, a row of the
-/// file at `path`: it stands in the map itself, or the map's own pack has it
-/// untranslated in the language, where it says `own`, and that pack is above
-/// any other. A pack that was `chosen` for the map is a player's, as others.
+/// Whether only the map itself can show a translation of `text`, a row of the
+/// file at `path` or a picture there: it stands in the map, or the map's own
+/// pack has it, and that pack is above any other. Of a language file it only
+/// covers what it has untranslated in the language, where it says `own`. A
+/// pack that was `chosen` for the map is a player's, as others.
 pub fn needs_copy(path: &str, text: &str, own: Option<&str>, chosen: bool) -> bool {
-    let covered = || own.is_some_and(|own| own == text || own.trim().is_empty());
+    let covered =
+        || is_picture(path) || own.is_some_and(|own| own == text || own.trim().is_empty());
     let of_own_pack = || {
         let pack = archive::split_member(path).map(|(pack, _)| pack);
         pack.is_some_and(|pack| scan::RESOURCES.contains(&pack))
@@ -62,7 +82,7 @@ pub fn list_of(path: &str) -> &str {
     })
 }
 
-/// The lines of a map's translation as a resource pack.
+/// What a resource pack alone shows of a map's translation.
 #[cfg(feature = "native")]
 #[derive(Debug)]
 pub struct LinePack {
@@ -71,20 +91,23 @@ pub struct LinePack {
     /// How many of the map's lines are translated with it, those the map has
     /// in the language itself among them.
     pub translated: usize,
+    /// How many pictures of its packs are.
+    pub pictures: usize,
 }
 
-/// A pack with what `files` translate of the language files that the map at
-/// `source` has, in it, beside it or in the pack that was chosen for it. The
-/// rest of them stands in the map and needs a copy of it.
+/// A pack with what of `changes` stands in the packs of the map at `source`:
+/// in it, beside it or in the one that was chosen for it. The rest of them
+/// stands in the map itself, and when that is all of them there is no pack.
 #[cfg(feature = "native")]
 pub fn pack<'m>(
     source: impl Into<MapSource<'m>>,
-    files: &[FileOutput],
-    locales: (&str, &str),
-) -> Result<LinePack, String> {
+    changes: Changes<'_>,
+) -> Result<Option<LinePack>, String> {
     use super::save::Storage;
     use crate::archive::NewMember;
 
+    let Changes { files, locales, .. } = changes;
+    let changed: Vec<_> = super::copy::borrowed(changes.packs).collect();
     let save = Save::of(source.into())?;
     let mut packs = save.beside();
     let own = scan::resources(&save);
@@ -95,16 +118,21 @@ pub fn pack<'m>(
         let own = own.map_err(|error| format!("{path}: {error}"))?;
         packs.push((path.clone(), own));
     }
-    let lines = files.iter().filter(|file| !is_rows(&file.source_path));
-    let letters = super::copy::letters(lines);
+    // The map itself stays, so only the lines of its packs stand in a font.
+    let resources = Resources::of(&save).map_err(|error| error.0)?;
+    let filled = Filled::of(&save, &resources, None, files, changes.kept_fonts)?;
     let mut shown = Shown::default();
     let mut added = Vec::new();
-    for (path, pack) in &mut packs {
-        added.extend(shown.add(&save, (path, pack), files, locales, &letters));
-    }
     // A pack that was chosen is among the player's others, and this one goes
     // above them.
     let covers = own.is_some() && save.chosen_pack().is_none();
+    let last = packs.len();
+    for (at, (path, pack)) in packs.iter_mut().enumerate() {
+        added.extend(shown.add(&save, (path, pack), files, locales, &filled));
+        if !covers || at + 1 < last {
+            shown.put(&save, (path, pack), &changed);
+        }
+    }
     if let Some((_, own)) = packs.last_mut().filter(|_| covers) {
         shown.go_below(own, format_of(&save));
     }
@@ -117,23 +145,20 @@ pub fn pack<'m>(
     };
     let translated = added.iter().map(read).sum();
     shown.lines.retain(|_, (_, lines)| !lines.is_empty());
-    if shown.lines.is_empty() {
-        return Err("pack-empty: A resource pack alone shows none of this translation.".to_owned());
+    if shown.lines.is_empty() && shown.files.is_empty() {
+        return Ok(None);
     }
 
-    let mut members: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+    let pictures = shown.files.len();
+    let mut members = shown.files;
+    let fonts = shown.fonts.into_iter();
+    members.extend(fonts.map(|(name, font)| (name, font.into_bytes().into())));
     for (name, (original, lines)) in &shown.lines {
         let written = written(name, original, lines, None);
-        members.extend(written.map(|written| (name.clone(), written.into_bytes())));
+        members.extend(written.map(|written| (name.clone(), written.into_bytes().into())));
     }
-    // The world's own pack is above all others, so its fonts keep their
-    // letters and get the ones they lack from below.
-    if let Some(behind) = super::resources::letters_behind(save.version) {
-        let fonts = shown.fonts.into_iter();
-        members.extend(fonts.map(|name| (name, behind.clone().into_bytes())));
-    }
-    members.insert("pack.mcmeta".to_owned(), about(&save, locales.1));
-    members.insert("pack.png".to_owned(), crate::output::PACK_ICON.to_vec());
+    members.insert("pack.mcmeta".to_owned(), about(&save, locales.1).into());
+    members.insert("pack.png".to_owned(), crate::output::PACK_ICON.into());
     let members: Vec<NewMember<'_>> = members
         .iter()
         .map(|(name, data)| NewMember {
@@ -143,22 +168,31 @@ pub fn pack<'m>(
         })
         .collect();
     let bytes = archive::write_zip(&members).map_err(|error| error.to_string())?;
-    Ok(LinePack { bytes, translated })
+    Ok(Some(LinePack {
+        bytes,
+        translated,
+        pictures,
+    }))
 }
 
 /// What another pack has to show of some packs' translation.
 #[derive(Default)]
-pub(super) struct Shown {
+pub(super) struct Shown<'c> {
     /// The lines, by the language file they go into and with the text of the
     /// one they are from.
     pub lines: BTreeMap<String, (String, Entries)>,
-    /// The fonts without some of its letters.
-    pub fonts: BTreeSet<String>,
+    /// The fonts without some of its letters, which have the game's now behind
+    /// their own. All of one is here: were it only the game's, they would hide
+    /// those of a pack below.
+    pub fonts: BTreeMap<String, String>,
+    /// Files that are other than theirs.
+    pub files: BTreeMap<String, Cow<'c, [u8]>>,
 }
 
-impl Shown {
+impl<'c> Shown<'c> {
     pub fn is_empty(&self) -> bool {
-        self.fonts.is_empty() && self.lines.values().all(|(_, lines)| lines.is_empty())
+        let mut lines = self.lines.values();
+        self.fonts.is_empty() && self.files.is_empty() && lines.all(|(_, lines)| lines.is_empty())
     }
 
     pub fn has(&self, name: &str, key: &str) -> bool {
@@ -174,7 +208,7 @@ impl Shown {
         (path, pack): (&str, &mut Archive),
         files: &'f [FileOutput],
         (from, into): (&str, &str),
-        letters: &HashSet<char>,
+        filled: &Filled,
     ) -> Vec<(String, &'f FileOutput)> {
         let layers = layers(pack, format_of(save));
         let fonts = pack.file_names().filter_map(Result::ok);
@@ -208,12 +242,42 @@ impl Shown {
             let name = layers.iter().find_map(|layer| below(font, layer));
             if let Some(name) = name
                 && let Some(source) = text(font)
-                && with_letters(&source, letters, save.version).is_some()
+                && let Some(new) = filled.font(name, &source, save.version)
             {
-                self.fonts.insert(name.to_owned());
+                self.fonts.insert(name.to_owned(), new);
             }
         }
         added
+    }
+
+    /// Add those of `files` that are in `pack`, which is at `path`.
+    pub fn put(
+        &mut self,
+        save: &Save,
+        (path, pack): (&str, &mut Archive),
+        files: &[(&str, Cow<'c, [u8]>)],
+    ) {
+        let own = files.iter().filter_map(|(file, bytes)| {
+            let (of, member) = archive::split_member(file)?;
+            (of == path).then_some((member, bytes))
+        });
+        let own: Vec<(&str, &Cow<'c, [u8]>)> = own.collect();
+        if own.is_empty() {
+            return;
+        }
+        let layers = layers(pack, format_of(save));
+        for (at, layer) in layers.iter().enumerate() {
+            for (member, bytes) in &own {
+                let Some(name) = below(member, layer) else {
+                    continue;
+                };
+                // The game shows what the last folder has.
+                let mut above = layers[at + 1..].iter();
+                if !above.any(|above| pack.index_for_name(&format!("{above}{name}")).is_some()) {
+                    self.files.insert(name.to_owned(), (*bytes).clone());
+                }
+            }
+        }
     }
 
     /// Leave out the lines that `pack`, which is above the one these go into,
@@ -299,6 +363,14 @@ pub(super) fn fits<R: Read + Seek>(pack: &mut ZipArchive<R>, save: &Save) -> boo
         formats => formats,
     };
     suits(about, formats, format_of(save))
+}
+
+/// The last format that `pack` says it is for.
+#[cfg(feature = "native")]
+pub(super) fn made_for<R: Read + Seek>(pack: &mut ZipArchive<R>) -> Option<u64> {
+    let about = &said(pack)["pack"];
+    let major = |bound: &Value| bound.as_u64().or_else(|| bound[0].as_u64());
+    major(&about["max_format"]).or_else(|| major(&about["pack_format"]))
 }
 
 /// What a pack's `pack.mcmeta` says.
