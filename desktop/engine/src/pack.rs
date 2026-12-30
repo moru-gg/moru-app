@@ -291,6 +291,7 @@ fn nobody(id: &str) -> Pack {
         launcher: None,
         own: true,
         game: Game::Off,
+        closing: None,
         place: None,
         offers_sign_in: false,
         played_for: None,
@@ -417,6 +418,7 @@ fn show(engine: &Engine, pack: &crate::Pack, page: Option<&Page>, cx: &App) -> P
         played_for: played_for(page.places.played),
         last_played: pack.played.max(page.places.last()).map(places::ago),
         game: page.game(engine, pack),
+        closing: pack.closing,
         place: pack.place.clone(),
         offers_sign_in: engine.players().is_empty(),
         reading: Reading {
@@ -567,6 +569,7 @@ impl Engine {
             Act::Play => self.enter(id, None, cx),
             Act::PlayIn(place) => self.enter(id, Some(&place), cx),
             Act::StopGame => self.stop(id, cx),
+            Act::ForceStop => self.stop_by_force(id),
             Act::FixAndPlay => self.mend(id, cx),
             Act::GetLauncher => Self::open_official_page(cx),
             Act::PlayOfficially => self.play_there(id, cx),

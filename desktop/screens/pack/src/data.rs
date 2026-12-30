@@ -11,7 +11,9 @@ use std::{
 
 use gpui::SharedString;
 pub use moru_frame::ByName;
-use moru_frame::{Both, Far, Folder, NoCurseForge, Seen, Site, Translating, Wanted, starting};
+use moru_frame::{
+    Both, Closing, Far, Folder, NoCurseForge, Seen, Site, Translating, Wanted, starting,
+};
 use serde::Deserialize;
 
 pub use self::{game::*, settings::*, translation::*};
@@ -241,6 +243,9 @@ pub struct Pack {
     pub own: bool,
     #[serde(skip)]
     pub game: Game,
+    /// How far it is with closing, once it was asked to.
+    #[serde(skip)]
+    pub closing: Option<Closing>,
     /// The world or the server the game went straight into.
     #[serde(skip)]
     pub place: Option<SharedString>,
@@ -345,6 +350,11 @@ pub struct Pack {
 }
 
 impl Pack {
+    /// Whether its game is still there a while after it was asked to close.
+    pub fn stays(&self) -> bool {
+        self.closing == Some(Closing::Stays)
+    }
+
     /// Whether worlds lose blocks or items when these mods go. As long as nobody has looked for worlds, there may be some.
     pub fn may_harm_worlds<'c>(&self, mods: impl IntoIterator<Item = &'c Content>) -> bool {
         let has_worlds = self.reading.worlds == State::Looking || !self.worlds.is_empty();
@@ -454,8 +464,10 @@ pub enum Act {
     Play,
     /// Goes straight into a world or onto a server.
     PlayIn(SharedString),
-    /// Closes the game, or keeps it from starting.
+    /// Asks the game to close, or keeps it from starting.
     StopGame,
+    /// Ends the game with everything in it that isn't saved. Whoever wants that was asked before.
+    ForceStop,
     /// Puts right what made the game end, and starts it again.
     FixAndPlay,
     /// Opens the page where the official launcher is.

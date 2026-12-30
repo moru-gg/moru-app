@@ -1,7 +1,7 @@
 //! The game, its worlds and servers, and the pictures taken in it, each called as in the design.
 
 use moru_frame::{
-    Offer, Place, Side, Tab, Word, before_start,
+    Closing, Offer, Place, Side, Tab, Word, before_start,
     shots::{Shot, shot},
     words::KOREAN,
 };
@@ -61,6 +61,16 @@ fn no_player(name: &'static str, why: Word, then: Option<Word>) -> Shot<Sample> 
     )
 }
 
+/// The game runs, and somebody has asked it to close.
+fn closes(name: &'static str, tab: Tab, closing: Closing) -> Shot<Sample> {
+    shot(name, Place::Pack(PROMINENCE.into(), tab))
+        .side(Side::Play)
+        .data(move |sample: &mut Sample| {
+            let pack = sample.played();
+            (pack.game, pack.closing) = (Sample::running(), Some(closing));
+        })
+}
+
 /// The question before a pack starts for the first time.
 fn asked(name: &'static str, is_translated: bool) -> Shot<Sample> {
     play(name, |_| {}).then(move |_: &mut PackScreen, window, cx| {
@@ -93,6 +103,14 @@ pub(super) fn games() -> Vec<Shot<Sample>> {
         game("play-getting", Sample::getting()),
         game("play-starting", Sample::starting()),
         game("play-running", Sample::running()),
+        // The window is still at work on its own.
+        game("play-stop", Sample::running())
+            .then(|_: &mut PackScreen, window, cx| cx.defer_in(window, PackScreen::ask_to_stop)),
+        closes("play-closing", Tab::Worlds, Closing::Asked),
+        closes("play-stays", Tab::Worlds, Closing::Stays),
+        closes("play-stays-elsewhere", Tab::Mods, Closing::Stays),
+        closes("play-force", Tab::Worlds, Closing::Stays)
+            .then(|_: &mut PackScreen, window, cx| cx.defer_in(window, PackScreen::ask_to_force)),
         game("play-opening", Game::Opening),
         game("play-official", Game::HandedOver),
         play("play-official-first", |pack| {

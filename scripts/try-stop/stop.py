@@ -1,14 +1,17 @@
-"""stop.py <play.exe> <installer> <mesa> <pictures> <hold.jar> [<a newer moru.exe>]: somebody is in a world and ends the game with moru's button. Was the world saved?
+"""stop.py <play.exe> <installer> <mesa> <pictures> <hold.jar> <case> [<another moru.exe>]: somebody is in a world and ends the game with moru's button.
+Was the world saved? A case is named <program>-<version of the game>[-slow-<seconds> | -force].
 
 The world is world.py's: its clock places a block every second and says the number, which stands in the game's log. The game is opened again afterwards, and
-the first number it says then tells what was lost. With a delay the game waits for that long before it saves, as a large pack may (Hold.java)."""
+the first number it says then tells what was lost. A slow one waits for that long before it saves, as a large pack may (Hold.java). With `force` it never
+saves, and is ended by force."""
 import ctypes, json, os, pathlib, re, shutil, subprocess, sys, time
 from ctypes import byref, wintypes
 
 import world
 
 PLAY, SETUP, MESA, OUT, HOLD = (pathlib.Path(word).resolve() for word in sys.argv[1:6])
-NEWER = pathlib.Path(sys.argv[6]).resolve() if len(sys.argv) > 6 else None
+CASE = sys.argv[6]
+ANOTHER = pathlib.Path(sys.argv[7]).resolve() if len(sys.argv) > 7 else None
 HOME = pathlib.Path(os.environ["USERPROFILE"])
 ROOT = HOME / "moru"
 COUNT = re.compile(r"\[CHAT\] count (\d+)")
@@ -102,11 +105,36 @@ def wait_for(done, seconds, pause=0.25):
 
 class Moru:
     def __init__(self, program):
-        self.run = subprocess.Popen([program], cwd=pathlib.Path(program).parent)
+        global number
+        number += 1
+        # An installed one writes its log beside itself, any other says it.
+        self.beside = pathlib.Path(program).parent / "moru2.log"
+        self.said = OUT / f"{number:02}-moru.txt"
+        self.run = subprocess.Popen([program], cwd=pathlib.Path(program).parent, stdout=self.said.open("wb"), stderr=subprocess.STDOUT)
         time.sleep(8)
         self.window = window(self.run.pid)
         front(self.window, (0, 0, 916, 639))
         time.sleep(2)
+
+    def log(self):
+        return text(self.said) + text(self.beside)
+
+    def stop_game(self):
+        """The button on the pack's page, and the same in the question it asks: left of the green one."""
+        press(self.window, 747, 97)
+        time.sleep(1.2)
+        picture("asks")
+        from PIL import ImageGrab
+
+        x, y = 8, 31
+        screen = ImageGrab.grab().convert("RGB")
+        green = [(at, down) for at in range(300, 700, 2) for down in range(240, 420, 2)
+                 if (lambda r, g, b: 150 < r < 190 and 185 < g < 215 and 95 < b < 140)(*screen.getpixel((x + at, y + down)))]
+        if not green:
+            raise SystemExit("the question before the end did not come")
+        left = min(at for at, _ in green)
+        rows = [down for _, down in green]
+        press(self.window, left - 50, (min(rows) + max(rows)) // 2)
 
     def close(self):
         self.run.kill()
@@ -185,13 +213,12 @@ def installed():
     return pathlib.Path(os.environ["LOCALAPPDATA"]) / "moru 2" / "moru2.exe"
 
 
-def try_it(name, program, pack, held=0, replaces=False):
+def prove(name, program, pack, seconds=0, forces=False, replaces=False):
     """One game, ended by the button. Returns what is wrong."""
     say(f"======== {name}")
-    java_args(pack, [f"-javaagent:{HOLD.as_posix()}={held}"] if held else [])
+    java_args(pack, [f"-javaagent:{HOLD.as_posix()}={3000 if forces else seconds}"] if seconds or forces else [])
     saves = ROOT / "i" / pack / "game/saves"
-    shutil.rmtree(saves, ignore_errors=True)
-    shutil.copytree(WORLDS[pack], saves / "Test")
+    shutil.copytree(WORLD, saves / "Test")
     game = Game(pack)
     wrong = []
     if replaces:
@@ -210,56 +237,65 @@ def try_it(name, program, pack, held=0, replaces=False):
         moru.close()
     moru = Moru(program)
     wait_for(lambda: max(game.counts()) >= 35, 90)
-    picture(f"{name}-in-the-world", game.window)
+    picture("in-the-world", game.window)
     press(moru.window, 805, 85)
     time.sleep(2)
-    picture(f"{name}-page", moru.window)
-    press(moru.window, 747, 97)
-    began, last = time.monotonic(), max(game.counts())
+    picture("page", moru.window)
+    moru.stop_game()
+    began, at_press = time.monotonic(), max(game.counts())
     since = lambda: time.monotonic() - began
-    for seconds in (6, 25) if held else (6,):
-        wait_for(lambda: not game.is_alive(), max(0, seconds - since()))
+    if ANOTHER and not wait_for(lambda: "asked to close" in moru.log(), 6):
+        picture("not-heard", moru.window)
+        raise SystemExit(f"moru has not heard the button: {moru.log()[-700:]}")
+    for at in (3, 12, 27) if seconds or forces else (3, 12):
+        wait_for(lambda: not game.is_alive(), max(0.1, at - since()))
         if game.is_alive():
-            picture(f"{name}-after-{seconds}", moru.window)
+            picture(f"after-{at}", moru.window)
+    if forces:
+        wait_for(lambda: not game.is_alive(), max(0.1, 45 - since()))
+        if not game.is_alive():
+            wrong.append("it was ended before anybody forced it")
+        say(f"    it is there {since():.0f} s after the button: {game.is_alive()}")
+        press(moru.window, 820, 224)
+        time.sleep(1.2)
+        picture("asks-by-force")
+        press(moru.window, 489, 344)
     is_over = wait_for(lambda: not game.is_alive(), LONGEST)
-    last = max(last, *game.counts())
-    lines = text(game.log).splitlines()
+    took, code = since(), game.code() if is_over else None
+    last = max(at_press, *game.counts())
     for line in text(game.home / "log.txt").splitlines():
         if line.startswith("[Hold]"):
             say("    " + line)
-    for line in lines:
-        if any(word in line for word in ("Stopping!", "Saving worlds", "All dimensions are saved")):
-            say("    " + line[:110])
-    says = [word for word in ("Stopping!", "Stopping server", "Saving players", "Saving worlds", "Saving chunks", "All dimensions are saved") if any(word in line for line in lines)]
-    say(f"    ended: {bool(is_over)} {since():.1f} s after the button, code {game.code() if is_over else None}; its log: {', '.join(says) or 'nothing of an end'}")
+    for line in text(game.log).splitlines():
+        if any(word in line for word in ("Stopping!", "Stopping server", "Saving worlds", "All dimensions are saved")):
+            say("    game: " + line[:130])
+    say(f"    ended: {bool(is_over)}, {took:.1f} s after the button, code {code}")
     time.sleep(3)
-    picture(f"{name}-over", moru.window)
+    picture("over", moru.window)
     if not is_over:
         wrong.append("it never ended")
         game.kill()
-    elif game.code() != 0:
-        wrong.append(f"it ended with {game.code()}")
-    shutil.copy(game.log, OUT / f"{name}-1.log")
+    elif code != 0 and not forces:
+        wrong.append(f"it ended with {code}")
+    shutil.copy(game.log, OUT / "game-1.log")
+    for line in moru.log().splitlines():
+        if any(word in line for word in ("asked to close", "still there", "by force", "panicked")):
+            say("    moru: " + line[:160])
     moru.close()
-    for log in pathlib.Path(program).parent.glob("moru*.log"):
-        shutil.copy(log, OUT / f"{name}-moru.log")
-        for line in text(log).splitlines()[-60:]:
-            if "asked to close" in line or "still there" in line or "by force" in line or "panicked" in line:
-                say("    moru: " + line[:160])
     java_args(pack, [])
 
     game = Game(pack)
     wait_for(lambda: len(game.counts()) >= 4, 30)
-    picture(f"{name}-opened-again", game.window)
-    first = game.counts()[0]
+    picture("opened-again", game.window)
+    saved = game.counts()[0] - 1
     is_there = "the last block is there" in text(game.log)
-    lost = last - (first - 1)
-    say(f"    {last} s were played, {first - 1} s of them are saved: {lost} s LOST; the last saved block is there: {is_there}")
-    if lost > 1:
+    lost = max(0, at_press - saved)
+    say(f"    {at_press} s in the world when the button was pressed, {last} at its end, {saved} are saved: {lost} s LOST; the last saved block is there: {is_there}")
+    if lost > 1 and not forces:
         wrong.append(f"{lost} s are lost")
-    shutil.copy(game.log, OUT / f"{name}-2.log")
+    shutil.copy(game.log, OUT / "game-2.log")
     game.kill()
-    say(f"    {name}: {'; '.join(wrong) or 'GOOD'}")
+    say(f"{name}: {'; '.join(wrong) or 'GOOD'}")
     return wrong
 
 
@@ -267,56 +303,30 @@ OUT.mkdir(parents=True, exist_ok=True)
 subprocess.run([SETUP, "/S"], check=True, timeout=180)
 (ROOT / "i").mkdir(parents=True, exist_ok=True)
 (ROOT / "settings.json").write_text('{"language":"ko","side":"play","keepsWindow":true}')
-WORLDS, PACKS = {}, {}
-for version, java in ("1.12.2", "JAVA_HOME_8_X64"), ("1.20.1", "JAVA_HOME_17_X64"):
-    done = subprocess.run([PLAY, ROOT, version, "forge", "--no-start"], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if done.returncode:
-        sys.exit(f"{version} could not be installed: {(done.stdout + done.stderr)[-900:]}")
-    for file in (ROOT / "i").glob("*/instance.json"):
-        kept = json.loads(text(file))
-        if kept["game"] == version:
-            kept.update(memoryMb=2048, window={"size": {"width": 854, "height": 480}}, wantsMangchi=False)
-            file.write_text(json.dumps(kept))
-            PACKS[version] = file.parent.name
-    pack = PACKS[version]
-    options = "guiScale:2\nlang:en_us\npauseOnLostFocus:false\ntutorialStep:none\nrenderDistance:4\nmaxFps:60\nsoundCategory_master:0.0\n"
-    if version != "1.12.2":
-        options += "onboardAccessibility:false\nskipMultiplayerWarning:true\nsimulationDistance:5\n"
-    (ROOT / "i" / pack / "game").mkdir(exist_ok=True)
-    (ROOT / "i" / pack / "game/options.txt").write_text(options)
-    WORLDS[pack] = world.make(version, str(pathlib.Path(os.environ[java]) / "bin/java.exe"), pathlib.Path(os.environ["RUNNER_TEMP"]) / f"world-{version}")
-    say(f"{version} is installed as {pack}")
-for java in (ROOT / "store/runtimes").glob("java-*/bin"):
-    for file in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll", "dxil.dll":
-        if (MESA / file).exists():
-            shutil.copy(MESA / file, java)
-
-old, new = PACKS["1.12.2"], PACKS["1.20.1"]
-all_wrong = {}
-
-
-def prove(name, *words, **more):
-    """One that cannot be brought to its end doesn't keep the others from theirs."""
-    try:
-        return try_it(name, *words, **more)
-    except (Exception, SystemExit) as error:
-        picture(f"{name}-broke-off")
-        say(f"    {name} BROKE OFF: {type(error).__name__} {error}")
-        for program in "javaw.exe", "play.exe", "moru.exe", "moru2.exe":
-            subprocess.run(["taskkill", "/F", "/IM", program], capture_output=True)
-        shown.clear()
-        return ["it broke off"]
-
-
-if NEWER:
-    all_wrong["mended-1.12.2"] = prove("mended-1.12.2", NEWER, old)
-    all_wrong["mended-1.20.1"] = prove("mended-1.20.1", NEWER, new)
-    all_wrong["mended-1.20.1-slow-40"] = prove("mended-1.20.1-slow-40", NEWER, new, held=40)
-    all_wrong["mended-1.12.2-slow-40"] = prove("mended-1.12.2-slow-40", NEWER, old, held=40)
-else:
-    prove("seventh-1.12.2", installed(), old)
-    prove("seventh-1.20.1", installed(), new, replaces=True)
-    prove("seventh-1.20.1-slow-40", installed(), new, held=40)
-for name, wrong in all_wrong.items():
-    say(f"{name}: {'; '.join(wrong) or 'GOOD'}")
-sys.exit(any(all_wrong.values()))
+which, version, *rest = CASE.split("-")
+java = "JAVA_HOME_8_X64" if version == "1.12.2" else "JAVA_HOME_17_X64"
+done = subprocess.run([PLAY, ROOT, version, "forge", "--no-start"], capture_output=True, text=True, encoding="utf-8", errors="replace")
+if done.returncode:
+    sys.exit(f"{version} could not be installed: {(done.stdout + done.stderr)[-900:]}")
+[file] = (ROOT / "i").glob("*/instance.json")
+kept = json.loads(text(file))
+kept.update(memoryMb=2048, window={"size": {"width": 854, "height": 480}}, wantsMangchi=False)
+file.write_text(json.dumps(kept))
+options = "guiScale:2\nlang:en_us\npauseOnLostFocus:false\ntutorialStep:none\nrenderDistance:4\nmaxFps:60\nsoundCategory_master:0.0\n"
+if version != "1.12.2":
+    options += "onboardAccessibility:false\nskipMultiplayerWarning:true\nsimulationDistance:5\n"
+(file.parent / "game").mkdir(exist_ok=True)
+(file.parent / "game/options.txt").write_text(options)
+WORLD = world.make(version, str(pathlib.Path(os.environ[java]) / "bin/java.exe"), pathlib.Path(os.environ["RUNNER_TEMP"]) / "world")
+for runtime in (ROOT / "store/runtimes").glob("java-*/bin"):
+    for name in "opengl32.dll", "libgallium_wgl.dll", "libglapi.dll", "dxil.dll":
+        if (MESA / name).exists():
+            shutil.copy(MESA / name, runtime)
+try:
+    wrong = prove(CASE, ANOTHER or installed(), file.parent.name, seconds=int(rest[1]) if rest[:1] == ["slow"] else 0,
+                  forces=rest == ["force"], replaces=CASE == "seventh-1.20.1")
+except (Exception, SystemExit) as error:
+    picture("broke-off")
+    say(f"{CASE}: BROKE OFF, {type(error).__name__}: {error}")
+    wrong = True
+sys.exit(bool(wrong))

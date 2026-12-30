@@ -73,6 +73,7 @@ fn prominence() -> Found {
         }),
         plays: true,
         state: State::Before,
+        closing: None,
     }
 }
 
@@ -293,7 +294,10 @@ impl Source for Sample {
             Act::GetApp => self.become_theirs(App::Ready),
             Act::OpenApp => self.become_theirs(App::Getting { done: 124, of: 312 }),
             Act::Play => self.starting(),
-            Act::Stop => self.become_state(State::Here),
+            Act::Stop | Act::ForceStop => {
+                self.become_state(State::Here);
+                self.change(|found| found.closing = None);
+            }
             Act::Look | Act::GetMoru | Act::OpenLog => {}
         }
         None

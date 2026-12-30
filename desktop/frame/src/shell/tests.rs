@@ -6,7 +6,7 @@ use gpui::{Keystroke, TestAppContext, VisualTestContext, size};
 use moru_ui::Tone;
 
 use super::*;
-use crate::{Answer, Language, Offer, Section, before_start};
+use crate::{Answer, Language, Offer, Section, before_start, closing::ask_by_force};
 
 /// Any screen. The first one wants the keyboard whenever nobody has it.
 struct Page {
@@ -374,6 +374,57 @@ fn a_game_starts_with_the_answer_and_not_without_one(cx: &mut TestAppContext) {
     let marks = "shift-tab shift-tab space tab";
     assert_eq!(answered(&format!("{marks} tab enter")), answer(true, true));
     assert_eq!(answered(&format!("{marks} enter")), answer(false, false));
+}
+
+#[gpui::test]
+fn a_game_is_ended_by_force_only_after_a_question_that_goes_with_it(cx: &mut TestAppContext) {
+    let mut seat = sit(Place::Home, cx);
+    let stays = cx.new(|_| true);
+    let is_asked = |seat: &Seat| {
+        seat.shell
+            .read_with(&seat.cx, |shell, _| shell.question.is_some())
+    };
+    let ask = |seat: &mut Seat| {
+        let forced = Rc::new(Cell::new(false));
+        let (hears, shell) = (forced.clone(), seat.shell.downgrade());
+        let stop = move |_: &mut App| hears.set(true);
+        seat.cx.update(|window, cx| {
+            ask_by_force(&stays, |stays| *stays, stop, &shell, window, cx);
+        });
+        seat.settle();
+        assert!(is_asked(seat));
+        forced
+    };
+    // Enter is for whoever has pressed it without reading.
+    for (keys, is_forced) in [
+        ("escape", false),
+        ("enter", false),
+        ("shift-tab enter", true),
+    ] {
+        let forced = ask(&mut seat);
+        for key in keys.split(' ') {
+            seat.press(key);
+            seat.settle();
+        }
+        assert_eq!(
+            (is_asked(&seat), forced.get()),
+            (false, is_forced),
+            "{keys}"
+        );
+    }
+
+    let forced = ask(&mut seat);
+    let mut changes = |is_there: bool| {
+        stays.update(&mut seat.cx, |stays, cx| {
+            *stays = is_there;
+            cx.notify();
+        });
+        seat.settle();
+        is_asked(&seat)
+    };
+    assert!(changes(true));
+    assert!(!changes(false));
+    assert!(!forced.get());
 }
 
 #[gpui::test]

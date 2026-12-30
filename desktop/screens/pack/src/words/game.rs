@@ -40,10 +40,6 @@ pub fn playing(since: &str, cx: &App) -> SharedString {
 }
 
 pub const STOP_ASK: Word = Word("게임을 끌까요?", "Quit the game?");
-pub const STOP_LOSES: Word = Word(
-    "저장하지 않은 내용이 사라질 수 있어요. 월드를 먼저 저장해 주세요.",
-    "Unsaved changes may be lost. Save your world first.",
-);
 pub const KEEP_PLAYING: Word = Word("계속 플레이하기", "Keep playing");
 
 /// Above one's worlds.

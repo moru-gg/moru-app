@@ -5,7 +5,7 @@ use gpui::{
     AnyElement, App, Context, Div, Hsla, IntoElement, ParentElement, RenderOnce, SharedString,
     StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px, relative,
 };
-use moru_frame::{Answer, Place, ask_mangchi, hammer, size as size_of, words as common};
+use moru_frame::{Answer, Place, ask_mangchi, closing, hammer, size as size_of, words as common};
 use moru_ui::{
     Colors, Icon, Mood, Room, Text, Touch, busy, button, clear, dot, icon, pill, pressable,
     progress, spinner, text,
@@ -159,6 +159,11 @@ fn line(found: &Found, sizes: Sizes, cx: &App) -> Div {
     let joined = |parts: Vec<SharedString>| detail(parts.join("  ·  ").into());
     let turning = || spinner(12., p.fg_2, cx).into_any_element();
     let parts = match &found.state {
+        _ if found.stays() => vec![
+            turning(),
+            first(closing::STAYS.say(cx), p.fg),
+            detail(closing::LEAVE_THERE.say(cx)),
+        ],
         State::Before | State::Waiting | State::App(TheirApp::Ready | TheirApp::HasIt) => {
             let what = match found.state {
                 State::Waiting => first(words::IN_LINE.say(cx), p.fg),
