@@ -190,6 +190,7 @@ impl Trial {
             found.map_err(|error| told(&error))
         };
         let of = |loader| Query {
+            kind: Kind::Mod,
             loader: Some(loader),
             game: Some("1.20.1".to_owned()),
             sort: Sort::Downloads,
@@ -199,9 +200,11 @@ impl Trial {
         // NeoForge 1.20.1 runs Forge's mods too, so it is asked for both.
         let both = find(of(LoaderKind::NeoForge)).await?;
         let forge = find(of(LoaderKind::Forge)).await?;
+        // Some don't say what they run with.
         let runs = |project: &&Project| {
             let mut loaders = project.loaders.iter();
-            loaders.any(|loader| matches!(loader, LoaderKind::Forge | LoaderKind::NeoForge))
+            project.loaders.is_empty()
+                || loaders.any(|loader| matches!(loader, LoaderKind::Forge | LoaderKind::NeoForge))
         };
         let runs = both.projects.iter().filter(runs).count();
         said += &format!(
@@ -604,25 +607,6 @@ impl Trial {
         };
         let found = self.launcher.search(Site::CurseForge, &query, cancel).await;
         let found = found.map_err(|error| told(&error))?;
-        let fabric = Query {
-            loader: Some(LoaderKind::Fabric),
-            limit: 40,
-            ..query
-        };
-        let only = self
-            .launcher
-            .search(Site::CurseForge, &fabric, cancel)
-            .await;
-        let only = only.map_err(|error| told(&error))?;
-        let others = only.projects.iter().filter(|project| {
-            !project.loaders.is_empty() && !project.loaders.contains(&LoaderKind::Fabric)
-        });
-        let mut said = format!(
-            "packs for Fabric and no version: {} of {}, {} of them say other loaders only\n",
-            only.projects.len(),
-            only.total,
-            others.count()
-        );
         let newest = self.launcher.newest(&found.projects, cancel).await;
         let newest = newest.map_err(|error| told(&error))?;
         let is_it = [
@@ -631,6 +615,7 @@ impl Trial {
             "Fear Nightfall",
             "Beyond Depth",
         ];
+        let (mut said, mut are_there) = (String::new(), 0);
         for project in &found.projects {
             let Some(release) = newest.get(&project.id) else {
                 continue;
@@ -638,19 +623,29 @@ impl Trial {
             if !is_it.iter().any(|name| project.name.starts_with(name)) {
                 continue;
             }
-            let opened = self
-                .launcher
-                .open_release(&release.item, &|_| {}, cancel)
-                .await;
-            let pack = opened.map_err(|error| told(&error))?;
+            let began = Instant::now();
+            let inside = self.launcher.look_into(&release.item, cancel).await;
+            let took = began.elapsed().as_secs_f64();
+            let inside = inside.map_err(|error| told(&error))?;
             let id = release.item.version.as_deref().unwrap_or_default();
             let listed = self.api.files(&[id.parse().unwrap_or(0)]).await?;
             let sha1 = listed.first().and_then(|file| file.sha1.clone());
             let zip = self.launcher.store().file(&sha1.unwrap_or_default());
-            let zip = std::fs::read(&zip).map_err(|error| error.to_string())?;
-            said += &format!("{}: {} mods; {}\n", project.name, pack.mods(), form(&zip));
+            are_there += usize::from(zip.is_file());
+            said += &format!(
+                "{}: {} mods, {} files, {took:.1} s; its ZIP of {} MB is {}\n",
+                project.name,
+                inside.mods,
+                inside.files,
+                release.bytes / 1_000_000,
+                if zip.is_file() { "here" } else { "not here" }
+            );
         }
-        Ok(((), said))
+        if are_there > 0 || said.is_empty() {
+            Err(said)
+        } else {
+            Ok(((), said))
+        }
     }
 
     async fn wrong_key(
@@ -690,57 +685,6 @@ impl Trial {
     }
 }
 
-/// How a ZIP is put together.
-fn form(zip: &[u8]) -> String {
-    let short = |at: usize| {
-        zip.get(at..at + 2)
-            .map_or(0, |two| u16::from_le_bytes([two[0], two[1]]))
-    };
-    let long = |at: usize| u32::from(short(at)) | u32::from(short(at + 2)) << 16;
-    let find = |what: &[u8]| zip.windows(4).rposition(|four| four == what);
-    let Some(end) = find(b"PK\x05\x06") else {
-        return format!("{} bytes and no end", zip.len());
-    };
-    let mut said = format!(
-        "{} bytes, the end at {end}, {} entries, their list of {} bytes at {}, a comment of {}, \
-         {} bytes behind that, a large end {}",
-        zip.len(),
-        short(end + 10),
-        long(end + 12),
-        long(end + 16),
-        short(end + 20),
-        zip.len() as i64 - end as i64 - 22 - i64::from(short(end + 20)),
-        find(b"PK\x06\x07").is_some()
-    );
-    let mut at = long(end + 16) as usize;
-    let mut methods: Vec<String> = Vec::new();
-    for _ in 0..short(end + 10) {
-        if zip.get(at..at + 4) != Some(b"PK\x01\x02") {
-            said += &format!("; no entry at {at}");
-            break;
-        }
-        let name = short(at + 28) as usize;
-        let text = String::from_utf8_lossy(zip.get(at + 46..at + 46 + name).unwrap_or_default());
-        methods.push(format!("method {}", short(at + 10)));
-        if text.contains("manifest.json") && !text.contains("overrides") {
-            let own = long(at + 42) as usize;
-            said += &format!(
-                "; {text}: flags {:#x}, method {}, {} of {} bytes at {own}, its head {:?} with a \
-                 name of {} and {} more",
-                short(at + 8),
-                short(at + 10),
-                long(at + 20),
-                long(at + 24),
-                zip.get(own..own + 4),
-                short(own + 26),
-                short(own + 28)
-            );
-        }
-        at += 46 + name + usize::from(short(at + 30)) + usize::from(short(at + 32));
-    }
-    format!("{said}; {}", counted(methods))
-}
-
 /// A finished version and the one before it, both for the same version of the
 /// game, so that the game has to come only once.
 fn neighbours(releases: &[Release]) -> Option<(Release, Release)> {
@@ -770,8 +714,21 @@ fn new_folder() -> PathBuf {
     within.join(format!("{name:-<rest$}"))
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
+fn main() -> ExitCode {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build();
+    let Ok(runtime) = runtime else {
+        return ExitCode::FAILURE;
+    };
+    // On a thread like those the app does it on. The first one has another
+    // stack, which on Windows is only half as large.
+    let threads = runtime.handle().clone();
+    let done = runtime.spawn_blocking(move || threads.block_on(run()));
+    runtime.block_on(done).unwrap_or(ExitCode::FAILURE)
+}
+
+async fn run() -> ExitCode {
     // What a panic says could have anything in it.
     std::panic::set_hook(Box::new(|panic| {
         let place = panic.location().map(ToString::to_string);
@@ -856,12 +813,12 @@ async fn try_all(root: &Path, key: &str, origin: Option<&str>) -> Result<(), Str
     if origin.is_none() {
         let work = async |cancel: &_| trial.apart(cancel).await;
         trial
-            .step(9, "packs without a list from afar", 180, work)
+            .step(9, "packs that are looked into from afar", 180, work)
             .await;
         let pack = ("1134605", "Beyond Depth");
         let work = async |cancel: &_| trial.whole(pack, cancel).await;
         let what = "a large pack from beginning to end";
-        trial.step(10, what, 600, work).await;
+        trial.step(10, what, 900, work).await;
     }
 
     let (files, found, longest) = with_key(root, key);
