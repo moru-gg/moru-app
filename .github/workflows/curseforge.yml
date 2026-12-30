@@ -139,32 +139,44 @@ jobs:
           $root = Join-Path $env:USERPROFILE 'moru'
           New-Item -ItemType Directory -Force $root | Out-Null
           '{"language":"ko","side":"play"}' | Set-Content "$root\settings.json"
-          $app = Start-Process "$folder\moru2.exe" -PassThru
-          Start-Sleep 10
-          $app.Refresh()
-          [void] [Window]::SetWindowPos($app.MainWindowHandle, [IntPtr]::Zero, 0, 0, 916, 639, 0)
-          Start-Sleep 2
-          Save-Picture 'begin'
-
-          [void] (Install-Pack 'fabulously optimized' 'fabric')
+          function Open-App([string[]] $Words) {
+              $script:app = if ($Words) { Start-Process "$folder\moru2.exe" -ArgumentList $Words -PassThru } else { Start-Process "$folder\moru2.exe" -PassThru }
+              Start-Sleep 12
+              $app.Refresh()
+              [void] [Window]::SetWindowPos($app.MainWindowHandle, [IntPtr]::Zero, 0, 0, 916, 639, 0)
+              Start-Sleep 2
+          }
+          function Close-App {
+              [void] $app.CloseMainWindow()
+              if (-not $app.WaitForExit(15000)) { $app.Kill(); $app.WaitForExit() }
+          }
+          Open-App
           [void] (Install-Pack 'rlcraft' 'forge-1.12.2')
           $project = Install-Pack 'jojo vs scp-610' 'forge-1.20.1'
+          Close-App
 
-          # Microsoft 로그인 없이 "플레이"
+          # Microsoft 로그인 없이 모드팩 화면에서 "플레이", 망치 모드 넣기
           function Start-Pack([string] $Name) {
-              Start-Process "moru://pack/curseforge/$project"
-              Start-Sleep 7
+              Open-App '--open', "moru://pack/curseforge/$project"
               Save-Picture "$Name-page"
-              Press 69 381
+              Press 637 97
               Start-Sleep 3
               Save-Picture "$Name-asks"
               Press 592 377
-              Start-Sleep 25
-              Save-Picture "$Name-play"
+              foreach ($wait in 5, 20) {
+                  Start-Sleep $wait
+                  Save-Picture "$Name-play"
+              }
               Save-Screen "$Name-screen"
           }
           Start-Pack 'nobody'
+          # 로그인하고 모루에서 바로 켜기
+          Press 96 273
+          Start-Sleep 15
+          Save-Picture 'nobody-signs-in'
+          Save-Screen 'nobody-signs-in-screen'
           Get-Process msedge, chrome, firefox -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Close-App
 
           # 공식 런처가 있을 때
           Invoke-WebRequest https://launcher.mojang.com/download/MinecraftInstaller.msi -OutFile launcher.msi
@@ -174,12 +186,15 @@ jobs:
           $list = "$env:APPDATA\.minecraft\launcher_profiles.json"
           '{"profiles":{},"settings":{},"version":3}' | Set-Content $list
           Start-Pack 'official'
-          Start-Sleep 45
-          Save-Screen 'official-screen'
+          foreach ($wait in 30, 45) {
+              Start-Sleep $wait
+              Save-Screen 'official-screen'
+          }
           (Get-Content $list -Raw | ConvertFrom-Json).profiles.PSObject.Properties | ForEach-Object {
               Write-Host "in its list: $($_.Name), $($_.Value.name), $($_.Value.lastVersionId)"
           }
-          Get-Process MinecraftLauncher, Minecraft -ErrorAction SilentlyContinue | Stop-Process -Force
+          Get-Process | Where-Object Name -Match 'minecraft' | ForEach-Object { Write-Host "runs: $($_.Name)" }
+          Get-Process | Where-Object Name -Match 'minecraft' | Stop-Process -Force
 
           $app.Refresh()
           if ($app.HasExited) { throw 'the app has ended' }
@@ -216,7 +231,8 @@ jobs:
           $missing = 0
           $number = 40
           foreach ($pack in Get-Content packs.txt) {
-              $words = $root, '--pack', $pack, '--wait', '25', '--picture', "$env:RUNNER_TEMP\none.png"
+              # Minecraft 1.12.2는 메인 화면보다 훨씬 먼저 준비됐다고 기록
+              $words = $root, '--pack', $pack, '--wait', $(if ($pack -match '^rlcraft') { '110' } else { '25' }), '--picture', "$env:RUNNER_TEMP\none.png"
               $game = Start-Process target\debug\examples\play.exe -ArgumentList $words -PassThru -NoNewWindow `
                   -RedirectStandardOutput "pictures\$pack.txt" -RedirectStandardError "pictures\$pack-errors.txt"
               [void] $game.Handle # Keeps the exit code.
