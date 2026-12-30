@@ -898,7 +898,7 @@ impl Launcher {
             Err(Error::Cancelled) => return Err(Error::Cancelled),
             Err(_) => return Ok(knowledge),
         };
-        let found = self.known_by_none(instance, mine.iter(), &knowledge.files, cancel);
+        let found = self.known_of_rest(instance, mine.iter(), &knowledge.files, cancel);
         knowledge.files.extend(found.await?);
         if names {
             let mut ids: Vec<String> = knowledge

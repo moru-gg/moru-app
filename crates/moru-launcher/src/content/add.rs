@@ -198,7 +198,7 @@ impl Launcher {
         }
         let nameless = contents.iter().filter(|one| one.item.is_none());
         let nameless = nameless.filter_map(|one| Some((&one.path, sums.get(&one.path)?)));
-        let found = self.known_by_none(instance, nameless, &known, cancel);
+        let found = self.known_of_rest(instance, nameless, &known, cancel);
         let found = found.await?;
         let mut others = Vec::new();
         for (place, content) in contents.iter_mut().enumerate() {
@@ -241,7 +241,7 @@ impl Launcher {
 
     /// What CurseForge says of those files of a pack that are not in `known`,
     /// by their SHA-1. Without an answer they have no name.
-    pub(crate) async fn known_by_none(
+    pub(crate) async fn known_of_rest(
         &self,
         instance: &Instance,
         files: impl Iterator<Item = (&String, &String)>,
@@ -690,7 +690,7 @@ impl Launcher {
         let sums = self.sums(instance, contents).await?;
         let all: Vec<String> = sums.values().cloned().collect();
         let mut known = self.known(&all, cancel).await?;
-        let found = self.known_by_none(instance, sums.iter(), &known, cancel);
+        let found = self.known_of_rest(instance, sums.iter(), &known, cancel);
         known.extend(found.await?);
         let of = |(path, sha1): (String, String)| Some((path, known.get(&sha1)?.clone()));
         Ok(sums.into_iter().filter_map(of).collect())

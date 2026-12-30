@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use super::*;
 use crate::fake::{Reply, Site as Shop, zipped};
+use crate::files;
 use crate::platform::Platform;
 use crate::sites::Sites;
 use crate::{Config, download::Checksum};
@@ -358,4 +359,79 @@ async fn what_curseforge_may_not_hand_out_comes_from_modrinth_or_a_person() {
             .all(|asked| asked.header("x-api-key").is_none())
     );
     assert_eq!(curse.asked().len(), 2);
+}
+
+#[tokio::test]
+async fn curseforge_knows_a_jar_from_nowhere_by_a_sum_of_its_own() {
+    let jar = b"moru!!!";
+    // What moru-core's own test has for these bytes.
+    let sum = 3_042_456_682_u32;
+    let file = move |id: u32, project: u32, name: &str, sha1: String| {
+        json!({"id": id, "modId": project, "displayName": name, "fileName": name,
+            "fileDate": "2026-01-01T00:00:00Z", "fileLength": 7, "fileFingerprint": sum,
+            "hashes": [{"algo": 1, "value": sha1}], "downloadUrl": "https://edge/a.jar",
+            "gameVersions": ["1.21.1", "Fabric"]})
+    };
+    let curse = move |path: &str| {
+        let latest = |file: u32, game: &str, kind: u32, loader: u32| json!({"fileId": file, "gameVersion": game, "releaseType": kind, "modLoader": loader});
+        Some(match path {
+            "/fingerprints/432" => json!({"data": {"exactMatches": [
+                {"id": 1, "file": file(10, 1, "as short a sum", "0".repeat(40))},
+                {"id": 2, "file": file(21, 2, "put up again", sha1(jar))},
+                {"id": 2, "file": file(20, 2, "mine 1", sha1(jar))},
+            ]}}),
+            "/mods" => {
+                json!({"data": [{"id": 2, "name": "Mine", "classId": 6, "latestFilesIndexes": [
+                    latest(29, "1.21.1", 2, 4), latest(25, "1.21.1", 1, 4),
+                    latest(28, "1.21.1", 1, 6), latest(30, "26.1", 1, 4),
+                ]}]})
+            }
+            "/mods/files" => json!({"data": [file(25, 2, "mine 2", "1".repeat(40))]}),
+            _ => return None,
+        })
+    };
+    let shop = |path: &str, _: &str| {
+        let is_asked = path.starts_with("/modrinth/version_files");
+        is_asked.then(|| json!({}))
+    };
+    let World {
+        launcher, curse, ..
+    } = &world(shop, curse, Vec::new()).await;
+    let version = crate::Version {
+        game: "1.21.1".to_owned(),
+        loader: Some(crate::LoaderVersion {
+            kind: LoaderKind::Fabric,
+            version: "0.16.10".to_owned(),
+        }),
+    };
+    let instance = crate::Instance::new("Mine", &version).unwrap();
+    launcher.save(&instance).await.unwrap();
+    let mods = launcher.game_folder(&instance).join("mods");
+    files::write(&mods.join("mine.jar"), jar).unwrap();
+    files::write(&mods.join("nobodys.jar"), b"another").unwrap();
+    let cancel = CancellationToken::new();
+    let look = async || {
+        curse.asked().clear();
+        let mut all = launcher.contents(&instance, Kind::Mod).await.unwrap();
+        launcher
+            .look_up(&instance, &mut all, &cancel)
+            .await
+            .unwrap();
+        let of = |name: &str| {
+            let one = all.iter().find(|one| one.path == name).unwrap();
+            let item = one.item.clone().and_then(|item| item.version);
+            (item, one.update.as_ref().map(|newer| newer.name.clone()))
+        };
+        assert_eq!(
+            of("mods/mine.jar"),
+            (Some("20".to_owned()), Some("mine 2".to_owned()))
+        );
+        assert_eq!(of("mods/nobodys.jar"), (None, None));
+        let asked = curse.asked();
+        let asked = asked.iter().map(|asked| asked.path.clone());
+        asked.collect::<Vec<_>>()
+    };
+    assert_eq!(look().await, ["/fingerprints/432", "/mods", "/mods/files"]);
+    // What they are is known from now on, also that nobody knows the other.
+    assert!(!look().await.contains(&"/fingerprints/432".to_owned()));
 }

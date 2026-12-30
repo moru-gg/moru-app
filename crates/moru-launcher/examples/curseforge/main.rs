@@ -15,21 +15,23 @@
 //! `MORU_CURSEFORGE` is the address of somebody who answers as CurseForge
 //! does, to try this program itself.
 
-use std::collections::{BTreeMap, BTreeSet};
+mod folder;
+mod site;
+
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use moru_core::archive::Archive;
 use moru_launcher::{
     CancellationToken, Channel, Config, Error, Instance, Item, Kind, Launcher, LoaderKind,
     LoaderVersion, Pack, Query, Release, Site, Stage, Version, Worlds,
 };
-use reqwest::header::HeaderValue;
 use serde_json::{Value, json};
-use sha1::{Digest, Sha1};
+
+use folder::{Setting, There, Zipped, compare, sums, with_key, write_zip};
+use site::{Api, Asked, Listed, about, counted, host_of, is_for_files, requests};
 
 const REAL: &str = "https://api.curseforge.com/v1";
 /// All of it, however many steps are left.
@@ -64,223 +66,6 @@ fn say(text: &str) {
         return;
     }
     println!("{text}");
-}
-
-type Asked = BTreeMap<(String, u16), u32>;
-
-/// What this program asks by itself, to hold what the launcher does against
-/// what CurseForge says.
-struct Api {
-    http: reqwest::Client,
-    origin: String,
-    key: HeaderValue,
-    asked: Mutex<Asked>,
-}
-
-impl Api {
-    fn new(origin: &str, key: &str) -> Result<Self, String> {
-        let bad = |what: &str| format!("the {what} cannot be used");
-        let mut key = HeaderValue::from_str(key).map_err(|_| bad("key"))?;
-        key.set_sensitive(true);
-        let http = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .redirect(reqwest::redirect::Policy::none())
-            .build();
-        Ok(Self {
-            http: http.map_err(|_| bad("network"))?,
-            origin: origin.to_owned(),
-            key,
-            asked: Mutex::default(),
-        })
-    }
-
-    async fn ask(&self, path: &str, question: Option<Value>) -> Result<(u16, Value), String> {
-        let url = format!("{}/{path}", self.origin);
-        let request = match question {
-            Some(question) => self
-                .http
-                .post(&url)
-                .header("content-type", "application/json")
-                .body(question.to_string()),
-            None => self.http.get(&url),
-        };
-        let answer = request.header("x-api-key", self.key.clone()).send().await;
-        let status = answer.as_ref().map_or(0, |answer| answer.status().as_u16());
-        let host = host_of(&self.origin);
-        *self
-            .asked
-            .lock()
-            .unwrap()
-            .entry((host, status))
-            .or_default() += 1;
-        let body = match answer {
-            Ok(answer) => answer.bytes().await.unwrap_or_default(),
-            Err(_) => return Err("nobody answered".to_owned()),
-        };
-        Ok((status, serde_json::from_slice(&body).unwrap_or(Value::Null)))
-    }
-
-    /// What it says of these files.
-    async fn files(&self, ids: &[u32]) -> Result<Vec<Listed>, String> {
-        let question = json!({ "fileIds": ids });
-        let (status, answer) = self.ask("mods/files", Some(question)).await?;
-        let Some(all) = answer["data"].as_array().filter(|_| status == 200) else {
-            return Err(format!("the list of files was answered with {status}"));
-        };
-        Ok(all.iter().map(Listed::read).collect())
-    }
-}
-
-/// A file as CurseForge lists it.
-struct Listed {
-    id: u32,
-    project: u32,
-    name: String,
-    bytes: u64,
-    sha1: Option<String>,
-    has_other_sum: bool,
-    /// The host of its address, when it gives one.
-    host: Option<String>,
-}
-
-impl Listed {
-    fn read(file: &Value) -> Self {
-        let number = |name: &str| file[name].as_u64().unwrap_or(0);
-        let hashes = file["hashes"].as_array().into_iter().flatten();
-        let hash = |algo: u64| {
-            let mut hashes = hashes.clone().filter(|hash| hash["algo"] == algo);
-            hashes.find_map(|hash| Some(hash["value"].as_str()?.to_ascii_lowercase()))
-        };
-        Self {
-            id: number("id") as u32,
-            project: number("modId") as u32,
-            name: file["fileName"].as_str().unwrap_or_default().to_owned(),
-            bytes: number("fileLength"),
-            sha1: hash(1),
-            has_other_sum: hash(2).is_some() || file["fileFingerprint"].as_u64().is_some(),
-            host: file["downloadUrl"].as_str().map(host_of),
-        }
-    }
-}
-
-fn host_of(url: &str) -> String {
-    let site = url.split_once("://").map_or(url, |(_, rest)| rest);
-    site.split('/').next().unwrap_or_default().to_owned()
-}
-
-/// How often each of these is there, as `3 a, 1 b`.
-fn counted<T: Ord + std::fmt::Display>(all: impl IntoIterator<Item = T>) -> String {
-    let mut counts: BTreeMap<T, u32> = BTreeMap::new();
-    for one in all {
-        *counts.entry(one).or_default() += 1;
-    }
-    let counts: Vec<_> = counts.iter().map(|(one, n)| format!("{n} {one}")).collect();
-    if counts.is_empty() {
-        "none".to_owned()
-    } else {
-        counts.join(", ")
-    }
-}
-
-/// The SHA-1 of everything in a folder, by its path from there on.
-fn sums(folder: &Path) -> BTreeMap<String, String> {
-    fn walk(folder: &Path, name: &str, all: &mut BTreeMap<String, String>) {
-        for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-            let path = entry.path();
-            let name = format!("{name}{}", entry.file_name().to_string_lossy());
-            if path.is_dir() {
-                walk(&path, &format!("{name}/"), all);
-            } else if let Ok(bytes) = std::fs::read(&path) {
-                all.insert(name, hex(&Sha1::digest(&bytes)));
-            }
-        }
-    }
-    let mut all = BTreeMap::new();
-    walk(folder, "", &mut all);
-    all
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-/// What the ZIP of a pack says: the numbers of its files, and what it brings
-/// along itself.
-struct Zipped {
-    ids: Vec<u32>,
-    brings: BTreeSet<String>,
-}
-
-impl Zipped {
-    fn read(path: &Path) -> Result<Self, String> {
-        let bad = |what: &str| format!("the pack's ZIP: {what}");
-        let mut zip = Archive::open(path).map_err(|_| bad("it cannot be opened"))?;
-        let manifest = zip.read("manifest.json").ok().flatten();
-        let manifest: Value = manifest
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .ok_or_else(|| bad("it has no manifest"))?;
-        let files = manifest["files"].as_array().into_iter().flatten();
-        let ids = files.filter_map(|file| file["fileID"].as_u64());
-        let folder = manifest["overrides"].as_str().unwrap_or("overrides");
-        let folder = format!("{folder}/");
-        let mut brings = BTreeSet::new();
-        for name in zip.names() {
-            let name = name
-                .strip_prefix(&folder)
-                .filter(|name| !name.ends_with('/'));
-            brings.extend(name.map(str::to_owned));
-        }
-        Ok(Self {
-            ids: ids.map(|id| id as u32).collect(),
-            brings,
-        })
-    }
-}
-
-/// How much of what is listed lies in a pack's folder, byte for byte.
-struct There {
-    files: usize,
-    bytes: u64,
-}
-
-fn compare(game: &Path, listed: &[Listed], brings: &Zipped) -> Result<There, String> {
-    let sums = sums(game);
-    let folders = ["mods", "resourcepacks", "shaderpacks", "datapacks"];
-    let mut wrong = Vec::new();
-    let mut there = There { files: 0, bytes: 0 };
-    for file in listed {
-        // What a maker lays over his own list wins.
-        if folders
-            .iter()
-            .any(|folder| brings.brings.contains(&format!("{folder}/{}", file.name)))
-        {
-            continue;
-        }
-        let mut found = folders.iter().flat_map(|folder| {
-            let name = format!("{folder}/{}", file.name);
-            let off = format!("{name}.disabled");
-            [sums.get(&name), sums.get(&off)].into_iter().flatten()
-        });
-        let is_right = match &file.sha1 {
-            Some(sha1) => found.any(|sum| sum == sha1),
-            None => found.next().is_some(),
-        };
-        if is_right {
-            there.files += 1;
-            there.bytes += file.bytes;
-        } else {
-            wrong.push(file.name.as_str());
-        }
-    }
-    if wrong.is_empty() {
-        return Ok(there);
-    }
-    Err(format!(
-        "{} of {} files are missing or are others: {}",
-        wrong.len(),
-        listed.len(),
-        wrong[..wrong.len().min(5)].join(", ")
-    ))
 }
 
 /// Everything the steps share.
@@ -361,7 +146,7 @@ impl Trial {
         }
     }
 
-    async fn search(&self, cancel: &CancellationToken) -> Result<(Vec<Release>, String), String> {
+    async fn search(&self, cancel: &CancellationToken) -> Result<((), String), String> {
         let mut said = String::new();
         for (kind, (id, name)) in [(Kind::Modpack, PACK), (Kind::Mod, MOD)] {
             let query = Query {
@@ -390,16 +175,20 @@ impl Trial {
                 project.games.len(),
                 host_of(icon),
             );
-            if project.name != name || project.games.is_empty() || picture != 200 {
+            if !project.name.starts_with(name) || project.games.is_empty() || picture != 200 {
                 return Err(said);
             }
         }
+        Ok(((), said))
+    }
+
+    async fn releases(&self, cancel: &CancellationToken) -> Result<(Vec<Release>, String), String> {
         let releases = self.launcher.releases(Site::CurseForge, PACK.0, cancel);
         let releases = releases.await.map_err(|error| told(&error))?;
         let finished = releases
             .iter()
             .filter(|release| release.channel == Channel::Release);
-        said += &format!(
+        let said = format!(
             "{} has {} versions, {} of them finished",
             PACK.1,
             releases.len(),
@@ -461,12 +250,9 @@ impl Trial {
         Ok((compare(&game, &listed, &zip)?, listed))
     }
 
-    async fn pack(
-        &self,
-        releases: &[Release],
-        cancel: &CancellationToken,
-    ) -> Result<(Brought, String), String> {
-        let (old, new) = neighbours(releases).ok_or("no two versions follow each other")?;
+    async fn pack(&self, cancel: &CancellationToken) -> Result<(Brought, String), String> {
+        let (releases, all) = self.releases(cancel).await?;
+        let (old, new) = neighbours(&releases).ok_or("no two versions follow each other")?;
         let begun = self
             .launcher
             .begin_release(PACK.1, &old, Some("ko_kr"), None);
@@ -479,7 +265,7 @@ impl Trial {
             return Err("it doesn't know which version it is".to_owned());
         }
         let said = format!(
-            "{} for {}: {} files, {:.1} MB, each with the checksum that CurseForge gives\n{}",
+            "{all}\n{} for {}: {} files, {:.1} MB, each with the checksum that CurseForge gives\n{}",
             old.name,
             old.games.join(", "),
             there.files,
@@ -527,11 +313,23 @@ impl Trial {
             *count -= before.get(what).copied().unwrap_or(0);
             *count > 0
         });
+        // A file that was sent on counts where it came from in the end.
+        let came = |is_it: &dyn Fn(&str) -> bool| -> usize {
+            let came = from
+                .iter()
+                .filter(|((host, status), _)| matches!(status, 200 | 206) && is_it(host));
+            came.map(|(_, count)| *count as usize).sum()
+        };
+        let modrinth = came(&|host| host == "cdn.modrinth.com");
+        let here = came(&|host| is_for_files(host, &self.api.origin));
+        let made = here.saturating_sub(listed.len() - closed);
         let said = format!(
-            "{closed} of {} files without an address, all {} came, nobody was asked\n\
-             before it began {by_hand} of them had to be got by hand\n{}\nasked: {}",
-            listed.len(),
+            "all {} files came, and nobody was asked for one\n\
+             {closed} have no address: {made} came from the one that was made for them, \
+             {modrinth} from Modrinth, {} from this computer\n\
+             for {by_hand} it had no other way before it began\n{}\nasked: {}",
             there.files,
+            closed.saturating_sub(made + modrinth),
             about(&listed),
             requests(&from)
         );
@@ -768,36 +566,6 @@ impl Trial {
     }
 }
 
-/// What CurseForge lists of some files, for whoever wrote what reads it.
-fn about(listed: &[Listed]) -> String {
-    let without = listed.iter().filter(|file| file.sha1.is_none());
-    let (sums, others) = (
-        without.clone().count(),
-        without.filter(|file| file.has_other_sum).count(),
-    );
-    let hosts = listed.iter().map(|file| match &file.host {
-        Some(host) => format!("at {host}"),
-        None => "without an address".to_owned(),
-    });
-    format!(
-        "{}; {sums} without a SHA-1, {others} of those with another sum",
-        counted(hosts)
-    )
-}
-
-fn requests(asked: &Asked) -> String {
-    let all = asked.iter().map(|((host, status), count)| match status {
-        0 => format!("{host} no answer x{count}"),
-        status => format!("{host} {status} x{count}"),
-    });
-    let all: Vec<_> = all.collect();
-    if all.is_empty() {
-        "nothing".to_owned()
-    } else {
-        all.join(", ")
-    }
-}
-
 /// A finished version and the one before it, both for the same version of the
 /// game, so that the game has to come only once.
 fn neighbours(releases: &[Release]) -> Option<(Release, Release)> {
@@ -809,75 +577,6 @@ fn neighbours(releases: &[Release]) -> Option<(Release, Release)> {
         .windows(2)
         .find(|two| two[0].games == two[1].games)?;
     Some((two[1].clone(), two[0].clone()))
-}
-
-/// A line in one of the pack's settings files that the person has changed.
-struct Setting {
-    file: String,
-    line: String,
-}
-
-impl Setting {
-    /// Turns the first thing off that is on.
-    fn change(game: &Path, zip: &Zipped) -> Result<Self, String> {
-        let names = zip.brings.iter().filter(|name| {
-            let kind = name.rsplit_once('.').map(|(_, kind)| kind);
-            name.starts_with("config/") && matches!(kind, Some("json" | "toml" | "properties"))
-        });
-        for name in names {
-            let path = game.join(name);
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let is_on = |line: &&str| {
-                let line = line.trim_end_matches(',').trim_end();
-                line.ends_with("=true") || line.ends_with("= true") || line.ends_with(": true")
-            };
-            let Some(line) = text.lines().find(is_on) else {
-                continue;
-            };
-            let changed = line.replace("true", "false");
-            let text = text.replacen(line, &changed, 1);
-            std::fs::write(&path, text).map_err(|error| error.to_string())?;
-            let line = changed.trim().trim_end_matches(',').to_owned();
-            return Ok(Self {
-                file: name.clone(),
-                line,
-            });
-        }
-        Err("no settings file of the pack has anything to switch off".to_owned())
-    }
-
-    fn is_kept(&self, game: &Path) -> bool {
-        let text = std::fs::read_to_string(game.join(&self.file)).unwrap_or_default();
-        let mut lines = text.lines().map(|line| line.trim().trim_end_matches(','));
-        lines.any(|line| line == self.line)
-    }
-}
-
-fn write_zip(path: &Path, manifest: &str) -> zip::result::ZipResult<()> {
-    let mut zip = zip::ZipWriter::new(std::fs::File::create(path)?);
-    zip.start_file("manifest.json", zip::write::SimpleFileOptions::default())?;
-    std::io::Write::write_all(&mut zip, manifest.as_bytes())?;
-    zip.finish()?;
-    Ok(())
-}
-
-/// How many files below a folder have the key in them.
-fn with_key(folder: &Path, key: &str) -> (usize, usize) {
-    let (mut all, mut found) = (0, 0);
-    for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
-        let path = entry.path();
-        if path.is_dir() {
-            let (more, others) = with_key(&path, key);
-            (all, found) = (all + more, found + others);
-        } else if let Ok(bytes) = std::fs::read(&path) {
-            all += 1;
-            let mut parts = bytes.windows(key.len());
-            found += usize::from(parts.any(|part| part == key.as_bytes()));
-        }
-    }
-    (all, found)
 }
 
 fn config(root: &Path, key: &str, origin: Option<&str>) -> Config {
@@ -945,21 +644,11 @@ async fn try_all(root: &Path, key: &str, origin: Option<&str>) -> Result<(), Str
     trial
         .step(1, "the key", 30, async |_| trial.key().await)
         .await;
-    let what = "search";
-    let releases = trial
-        .step(2, what, 60, async |cancel| trial.search(cancel).await)
-        .await;
+    let search = async |cancel: &_| trial.search(cancel).await;
+    trial.step(2, "search", 60, search).await;
+    let work = async |cancel: &_| trial.pack(cancel).await;
     let what = "a pack from beginning to end";
-    let pack = match &releases {
-        Some(releases) => {
-            let work = async |cancel: &_| trial.pack(releases, cancel).await;
-            trial.step(3, what, 200, work).await
-        }
-        None => {
-            Trial::left_out(3, what, 2);
-            None
-        }
-    };
+    let pack = trial.step(3, what, 200, work).await;
     let after = [
         (4, "files without an address"),
         (5, "a ZIP from the computer"),
