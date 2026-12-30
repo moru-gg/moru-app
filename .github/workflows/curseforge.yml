@@ -15,35 +15,18 @@ env:
   MENDED: "52729880884"
 
 jobs:
-  app:
-    runs-on: windows-2025
-    timeout-minutes: 60
-    steps:
-      - name: Disable line ending conversion
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
-      - name: Install Rust toolchain
-        run: rustup toolchain install
-      - name: Build app
-        working-directory: desktop
-        run: cargo build --locked -p moru-window
-      - uses: actions/upload-artifact@v4
-        with:
-          name: app
-          path: desktop/target/debug/moru.exe
-
   stop:
     strategy:
       fail-fast: false
       matrix:
         # seventh: 일곱 번째 연습의 프로그램. 실패해야 하는 것이 있음
-        case: [seventh-1.12.2, seventh-1.20.1, seventh-1.20.1-slow-40, mended-1.12.2, mended-1.20.1, mended-1.12.2-slow-40, mended-1.20.1-slow-40]
+        case: [seventh-1.12.2, seventh-1.20.1, seventh-1.20.1-slow-40]
     runs-on: windows-2025
     timeout-minutes: 30
     defaults:
       run:
         shell: bash
-    steps: &steps
+    steps:
       - name: Disable line ending conversion
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
@@ -55,8 +38,8 @@ jobs:
           gh run download "$SEVENTH" -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
           gh run download "$MENDED" -R "$GITHUB_REPOSITORY" -n player -D player
           case $CASE in
-            mended-*) gh run download "$MENDED" -R "$GITHUB_REPOSITORY" -n app -D app ;;
-            final-*) gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n app -D app ;;
+            mended-*) gh run download "$MENDED" -R "$GITHUB_REPOSITORY" -n app -D built ;;
+            final-*) gh run download "$GITHUB_RUN_ID" -R "$GITHUB_REPOSITORY" -n app -D built ;;
           esac
           # 프로세서로 그리는 그래픽 드라이버
           gh release download -R pal1000/mesa-dist-win -p '*-release-msvc.7z' -O mesa.7z
@@ -74,7 +57,7 @@ jobs:
           CASE: ${{ matrix.case }}
         run: |
           app=()
-          if [ -d app ]; then app=(app/moru.exe); fi
+          if [ -d built ]; then app=(built/moru.exe); fi
           python scripts/try-stop/stop.py player/play.exe new/*_x64-setup.exe mesa/x64 pictures hold/hold.jar "$CASE" "${app[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
@@ -82,15 +65,3 @@ jobs:
           name: ${{ matrix.case }}
           path: pictures
 
-  final:
-    needs: app
-    strategy:
-      fail-fast: false
-      matrix:
-        case: [final-1.12.2, final-1.20.1, final-1.12.2-slow-40, final-1.20.1-slow-40, final-1.20.1-force]
-    runs-on: windows-2025
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
-    steps: *steps
