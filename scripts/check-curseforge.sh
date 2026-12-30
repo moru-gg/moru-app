@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CurseForge API 키로 모드팩 파일을 받을 수 있는지 확인
-# 응답 코드, 개수, 호스트 이름만 출력. API 키와 파일 이름은 출력하지 않음
+# 응답 코드, 개수, 호스트 이름, downloadUrl이 없는 파일의 번호만 출력. API 키와 파일 이름은 출력하지 않음
 set -euo pipefail
 
 api=https://api.curseforge.com
@@ -103,6 +103,9 @@ jq -s 'map(.data // []) | add | sort_by(.fileLength)' "$folder"/files-[12] > "$f
 count() { jq "map(select($1)) | length" "$folder/all"; }
 echo "files: asked ${#files[@]}, found $(count true), downloadUrl null $(count '.downloadUrl == null')"
 echo "files: without hashes $(count '(.hashes // []) == []'), without SHA-1 $(count '(.hashes // []) | all(.algo != 1)')"
+echo "files: fields $(jq -r '.[0] // {} | keys | join(" ")' "$folder/all"), hash algorithms $(jq -c '[.[].hashes[]?.algo] | unique' "$folder/all")"
+echo "files without downloadUrl (modId fileId fileLength):"
+jq -r 'map(select(.downloadUrl == null))[:60][] | "  \(.modId) \(.id) \(.fileLength)"' "$folder/all"
 
 open=$(jq -r 'map(select(.downloadUrl != null))[0].downloadUrl // empty' "$folder/all")
 closed=$(jq -r --arg cdn "$cdn" 'map(select(.downloadUrl == null))[0] // empty
