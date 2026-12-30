@@ -173,22 +173,22 @@ jobs:
 
           # 앱을 켜 둔 채 새 설치 파일을 직접 실행
           $setup = Start-Process (Get-Item new/*_x64-setup.exe).FullName -PassThru
-          Start-Sleep 5
-          Save-Screen 'over-asks'
           # 켜져 있으면 닫을지 묻는 창의 "OK"
-          try {
-              Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-              $of = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $setup.Id)
-              $is = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
-              $both = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]] @($of, $is))
+          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+          $of = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $setup.Id)
+          $is = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+          $both = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]] @($of, $is))
+          $yes = $null
+          for ($second = 0; $second -lt 60 -and -not $yes -and -not $setup.HasExited; $second++) {
+              Start-Sleep 1
               $buttons = @([Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants, $both))
-              $buttons | ForEach-Object { Write-Host "button: $($_.Current.Name)" }
               $yes = $buttons | Where-Object { $_.Current.Name -in 'OK', '확인' } | Select-Object -First 1
-              $yes.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-          } catch {
-              Write-Host "pressed Enter: $_"
-              [Windows.Forms.SendKeys]::SendWait('{ENTER}')
           }
+          Save-Screen 'over-asks'
+          if ($yes) {
+              Write-Host "asked after $second s"
+              $yes.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+          } else { Write-Host 'it asked nothing' }
           Start-Sleep 1
           Save-Screen 'over-runs'
           if (-not $setup.WaitForExit(120000)) { throw 'the installer did not end' }
