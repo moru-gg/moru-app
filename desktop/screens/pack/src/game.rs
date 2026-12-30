@@ -4,7 +4,12 @@ use gpui::{
     AnyElement, ClickEvent, Div, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
-use moru_frame::{Far, Now, Place, Section, Tab, starting::Line, words as common};
+use moru_frame::{
+    Closing, Desk, Far, Now, Place, Section, Tab,
+    closing::{self, ask_by_force, by_force, closes},
+    starting::Line,
+    words as common,
+};
 use moru_ui::{
     Button, Colors, Icon, Kind, Room, Text, Touch, Type, art, asking, button, dialog, icon,
     icon_button, is_short, pressable, text, waits,
@@ -12,7 +17,7 @@ use moru_ui::{
 
 use crate::{
     PackScreen,
-    data::{Act, Game, Pack, Trouble},
+    data::{Act, Game, Pack, Source, Trouble},
     header::{fitted, wide},
     safety,
     standing::Standing,
@@ -34,7 +39,7 @@ impl PackScreen {
     }
 
     /// Asks once more before the game is closed.
-    fn ask_to_stop(&mut self, window: &mut Window, cx: &mut Cx) {
+    pub(crate) fn ask_to_stop(&mut self, window: &mut Window, cx: &mut Cx) {
         let (screen, shell) = (cx.entity(), self.shell.clone());
         let question = asking(cx, move |_, cx| {
             let shell = shell.clone();
@@ -52,7 +57,6 @@ impl PackScreen {
                 .primary()
                 .on_click(move |_, window, cx| keep(window, cx));
             dialog("stop-game", words::STOP_ASK.say(cx))
-                .says(words::STOP_LOSES.say(cx))
                 .answer(stop)
                 .answer(keep)
                 .on_close(common::CLOSE.say(cx), move |_, window, cx| {
@@ -62,6 +66,18 @@ impl PackScreen {
         self.shell
             .update(cx, |shell, cx| shell.ask(Some(question.into()), window, cx))
             .ok();
+    }
+
+    /// The same of one that hasn't closed for that.
+    pub(crate) fn ask_to_force(&mut self, window: &mut Window, cx: &mut Cx) {
+        let (desk, id, of) = (self.desk.clone(), self.id.clone(), self.id.clone());
+        let stop = move |cx: &mut gpui::App| {
+            desk.update(cx, |desk, cx| {
+                desk.act(cx, |source| source.act(&id, Act::ForceStop))
+            });
+        };
+        let stays = move |desk: &Desk<dyn Source>| desk.pack(&of).stays();
+        ask_by_force(&self.desk, stays, stop, &self.shell, window, cx);
     }
 
     /// To where the person has written what Java or the computer didn't take: this pack's settings, or those of all.
@@ -111,15 +127,32 @@ pub fn control(
         }
         Game::Opening => vec![status(words::OPENING.say(cx)).into_any_element()],
         Game::HandedOver | Game::NoLauncher | Game::Nobody { .. } => play(Kind::Cream, cx),
-        Game::Starting(far) => vec![starting(far.as_ref(), window, cx)],
+        Game::Starting(far) => {
+            let stop = match pack.closing {
+                Some(Closing::Asked) => closes(cx),
+                Some(Closing::Stays) if !is_said_below => by_force(cx).on_click(force(cx)),
+                _ => return vec![starting(far.as_ref(), window, cx)],
+            };
+            vec![fitted(stop, sizes).into_any_element()]
+        }
         Game::Running { since, .. } => {
             let since = status(words::playing(since, cx)).into_any_element();
-            let stop = button("stop-game", common::STOP.say(cx))
-                .icon(Icon::Square)
-                .on_click(cx.listener(|screen, _, window, cx| screen.ask_to_stop(window, cx)));
+            let stop = match pack.closing {
+                Some(Closing::Stays) if is_said_below => return vec![since],
+                Some(Closing::Stays) => by_force(cx).on_click(force(cx)),
+                Some(Closing::Asked) => closes(cx),
+                None => button("stop-game", common::STOP.say(cx))
+                    .icon(Icon::Square)
+                    .on_click(cx.listener(|screen, _, window, cx| screen.ask_to_stop(window, cx))),
+            };
             vec![since, fitted(stop, sizes).into_any_element()]
         }
     }
+}
+
+/// Asks whether it is to be ended by force.
+fn force(cx: &mut Cx) -> impl Fn(&ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(|screen, _, window, cx| screen.ask_to_force(window, cx))
 }
 
 /// Whether what can be done about it starts the game again, too.
@@ -208,6 +241,9 @@ pub fn said(screen: &PackScreen, pack: &Pack, window: &mut Window, cx: &mut Cx) 
         (Some(far), _) => {
             let more = drawer("show-coming", words::SEE_DOWNLOADS.say(cx), cx);
             Some(head(far.brief(cx), Some(more), window, cx).into_any_element())
+        }
+        (None, game) if pack.stays() => {
+            Some(stays(!matches!(game, Game::Starting(_)), is_short, cx).into_any_element())
         }
         (None, Game::Off) => None,
         (None, Game::Starting(far)) => {
@@ -359,7 +395,19 @@ fn nobody(says: Option<SharedString>, is_short: bool, cx: &mut Cx) -> Div {
     next.draw(is_short, cx)
 }
 
-/// What there is to do before there is a game.
+/// It was asked to close a while ago, and is still there. As long as it loads it has no menu one could leave it from.
+fn stays(is_loaded: bool, is_short: bool, cx: &mut Cx) -> Div {
+    let next = Next {
+        mark: waits("stays").at_once().into_any_element(),
+        title: closing::STAYS.say(cx),
+        says: is_loaded.then(|| text(closing::LEAVE_THERE.say(cx)).wrap()),
+        action: Some(by_force(cx).on_click(force(cx))),
+        other: None,
+    };
+    next.draw(is_short, cx)
+}
+
+/// What there is to do where the game isn't as one wants it to be.
 struct Next {
     mark: AnyElement,
     title: SharedString,

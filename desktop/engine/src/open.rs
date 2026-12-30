@@ -678,6 +678,7 @@ impl Led {
             }),
             plays: self.plays,
             state,
+            closing: pack.and_then(|pack| pack.closing),
         }))
     }
 
@@ -1115,7 +1116,12 @@ impl Engine {
             }
             Act::Stop => {
                 if let Some(pack) = pack {
-                    self.stop(&pack);
+                    self.stop(&pack, cx);
+                }
+            }
+            Act::ForceStop => {
+                if let Some(pack) = pack {
+                    self.stop_by_force(&pack);
                 }
             }
             Act::OpenLog => {

@@ -11,8 +11,6 @@ publish.workspace = true
 [features]
 # Keys for trying the program on a computer, `../frame/src/proof.rs`.
 proof = ["moru-frame/proof"]
-# `MORU_PLAY_AS=<name>` starts games without an account.
-test-player = ["moru-engine/test-player"]
 # To be tried beside moru 2, which it leaves as it is: `installer/build.sh … preview`.
 preview = ["moru-engine/preview"]
 # `MORU_SAMPLE=1` shows the design's data instead of what is on this computer. No program that people get has it.

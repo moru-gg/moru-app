@@ -7,6 +7,7 @@
 mod accounts;
 mod browse;
 mod by_hand;
+mod closes;
 mod connect;
 mod create;
 mod curseforge_key;

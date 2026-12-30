@@ -16,7 +16,9 @@ use gpui::{
     ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
     Subscription, WeakEntity, Window, div, px,
 };
-use moru_frame::{Desk, Pick, Place, Section, Shell, downloads_width, say, words as common};
+use moru_frame::{
+    Desk, Pick, Place, Section, Shell, closing::ask_by_force, downloads_width, say, words as common,
+};
 use moru_ui::{
     Button, Colors, Icon, Room, Touch, Type, asking, button, clear, dialog, drawer, icon,
     icon_button, is_short, pressable, scroll, text,
@@ -204,6 +206,20 @@ impl Downloads {
         self.opened.push((id.clone(), file.clone()));
         self.act(Act::OpenPage(id.clone(), file.clone()), cx);
         cx.notify();
+    }
+
+    /// Asks once more before a game that was given up and doesn't close goes with everything in it. Once it is loaded it isn't here
+    /// any more, and the question goes with it: the pack's own page has it then.
+    fn ask_to_force(&mut self, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        let (drawer, of) = (cx.entity(), id.clone());
+        let stop = move |cx: &mut App| {
+            drawer.update(cx, |drawer, cx| drawer.act(Act::ForceStop(id), cx));
+        };
+        let stays = move |desk: &Desk<dyn Source>| {
+            let downloads = desk.downloads();
+            downloads.iter().any(|one| one.id == of && one.stays())
+        };
+        ask_by_force(&self.desk, stays, stop, &self.shell, window, cx);
     }
 
     /// Asks once more before what has come already is thrown away, as it is of a pack.

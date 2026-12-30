@@ -9,9 +9,6 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-# Starts the game for somebody without an account. Only for tests that start
-# real games: nothing that is handed out turns it on.
-test-player = []
 preview = ["moru-login/preview"]
 
 [dependencies]
@@ -60,10 +57,6 @@ encoding_rs = "0.8"
 lzma-rust2 = { version = "0.27", default-features = false, features = ["encoder"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
-
-[[example]]
-name = "play"
-required-features = ["test-player"]
 
 [lints]
 workspace = true

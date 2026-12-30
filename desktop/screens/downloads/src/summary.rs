@@ -1,7 +1,11 @@
 //! The one that is looked at: how long it will still take, how far it is, and what can be done about it.
 
 use gpui::{AnyElement, App, Div, Hsla, IntoElement, ParentElement, SharedString, Styled, div, px};
-use moru_frame::{Now, offer_mangchi, speed, words as common};
+use moru_frame::{
+    Closing, Now,
+    closing::{self, by_force, closes},
+    offer_mangchi, speed, words as common,
+};
 use moru_ui::{Colors, Icon, Type, button, icon, icon_button, picture, progress, text};
 
 use crate::{
@@ -195,6 +199,9 @@ fn under_way(download: &Download, fit: Fit, cx: &mut Cx) -> Vec<AnyElement> {
         let since = small(words::since(download.seconds, cx), 13., 500);
         parts.push(since.color(p.fg_muted).into_any_element());
     }
+    if download.stays() {
+        parts.push(says(closing::STAYS.say(cx), cx));
+    }
     let detail = detail(fit, cx);
     let above = fit.above_buttons();
     parts.push(match download.state {
@@ -207,10 +214,18 @@ fn under_way(download: &Download, fit: Fit, cx: &mut Cx) -> Vec<AnyElement> {
             buttons([detail, give_up(download, cx)], resume, above)
         }
         _ if download.is_start() => {
-            let stop = fit
-                .button(button("stop-start", common::CANCEL.say(cx)))
-                .on_click(ask(Act::Cancel(id), cx));
-            buttons([stop.into_any_element()], detail, above)
+            let stop = match download.closing {
+                Some(Closing::Asked) => closes(cx),
+                Some(Closing::Stays) => {
+                    by_force(cx).on_click(cx.listener(move |drawer, _, window, cx| {
+                        drawer.ask_to_force(id.clone(), window, cx)
+                    }))
+                }
+                None => {
+                    button("stop-start", common::CANCEL.say(cx)).on_click(ask(Act::Cancel(id), cx))
+                }
+            };
+            buttons([fit.button(stop).into_any_element()], detail, above)
         }
         _ => {
             // Halfway through putting a loader together there is nothing to keep of it.

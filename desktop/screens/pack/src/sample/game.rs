@@ -163,7 +163,7 @@ pub(super) fn change_game(pack: &mut Pack, act: Act) -> Option<SharedString> {
             pack.place = place.map(|(_, name)| name.clone());
             pack.game = Sample::starting();
         }
-        Act::StopGame => pack.game = Game::Off,
+        Act::StopGame | Act::ForceStop => (pack.game, pack.closing) = (Game::Off, None),
         Act::PlayOfficially => pack.game = Game::HandedOver,
         Act::GetLauncher | Act::SignIn | Act::OpenPage(_) => {}
         other => return change_worlds(pack, other),

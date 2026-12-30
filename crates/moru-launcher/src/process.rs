@@ -7,6 +7,10 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessStatus, ProcessesToUpdate, System,
 
 const MB: u64 = 1024 * 1024;
 
+/// Asks the windows of another program to close, as the X in their corner
+/// does, and says how many there were.
+pub type AsksWindows = fn(pid: u32) -> usize;
+
 /// A program that runs or ran. The system gives out a number again, so it is
 /// known by when it began as well.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,30 +73,37 @@ impl Process {
         self.seen(ProcessRefreshKind::nothing(), |process| process.kill());
     }
 
-    /// Java ends in good order when it is told to: the world is saved.
+    /// Java ends in good order when it is told to: the world is saved. Says
+    /// whether it was told.
     #[cfg(not(windows))]
-    pub(crate) fn ask_to_close(self) {
-        self.seen(ProcessRefreshKind::nothing(), |process| {
+    pub(crate) fn ask_to_close(self, _: Option<AsksWindows>) -> bool {
+        let told = self.seen(ProcessRefreshKind::nothing(), |process| {
             process.kill_with(sysinfo::Signal::Term)
         });
+        told.flatten().unwrap_or_default()
     }
 
-    /// Closes its window, as the button in the corner does.
+    /// Closes its window, as the button in the corner does. Says whether there
+    /// was one.
     #[cfg(windows)]
-    pub(crate) fn ask_to_close(self) {
+    pub(crate) fn ask_to_close(self, windows: Option<AsksWindows>) -> bool {
         use std::os::windows::process::CommandExt;
         use std::process::Stdio;
         if !self.is_alive() {
-            return;
+            return false;
+        }
+        if let Some(ask) = windows {
+            return ask(self.pid) > 0;
         }
         let system = std::env::var_os("SystemRoot").unwrap_or_else(|| r"C:\Windows".into());
-        let _ = std::process::Command::new(Path::new(&system).join(r"System32\taskkill.exe"))
+        std::process::Command::new(Path::new(&system).join(r"System32\taskkill.exe"))
             .args(["/PID", &self.pid.to_string()])
             .creation_flags(crate::platform::NO_WINDOW)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .status()
+            .is_ok_and(|status| status.success())
     }
 }
 

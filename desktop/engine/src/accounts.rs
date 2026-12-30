@@ -241,10 +241,6 @@ impl Engine {
 
     /// Who plays a pack here; `own` is whom it names. None where it goes to the official launcher.
     pub(crate) fn who_plays(&self, own: Option<&str>) -> Option<Arc<dyn moru_launcher::Accounts>> {
-        #[cfg(feature = "test-player")]
-        if let Ok(name) = std::env::var("MORU_PLAY_AS") {
-            return Some(Arc::new(stranger::Stranger(name)));
-        }
         let mut all = self.accounts.accounts().into_iter();
         let has_own = all.any(|account| Some(&*account.uuid) == own);
         (has_own || !self.plays_officially()).then(|| self.accounts.clone() as _)
@@ -539,24 +535,6 @@ impl Engine {
             true => "https://www.minecraft.net/ko-kr/download",
             false => "https://www.minecraft.net/en-us/download",
         });
-    }
-}
-
-#[cfg(feature = "test-player")]
-mod stranger {
-    use moru_launcher::{AccountError, Accounts, CancellationToken, Later, Player};
-
-    /// Somebody who has not signed in, and gets into no server.
-    pub struct Stranger(pub String);
-
-    impl Accounts for Stranger {
-        fn player<'a>(
-            &'a self,
-            _: Option<&'a str>,
-            _: &'a CancellationToken,
-        ) -> Later<'a, Result<Player, AccountError>> {
-            Box::pin(std::future::ready(Ok(Player::for_tests(&self.0))))
-        }
     }
 }
 

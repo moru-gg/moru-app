@@ -98,7 +98,7 @@ pub use newer::{Feed, Newer, Package, TRY, Then};
 pub use pack::{Item, Pack};
 pub use places::{downloads_folder, shortcut_folders};
 pub use platform::{Arch, Os, Platform};
-pub use process::Process;
+pub use process::{AsksWindows, Process};
 pub use progress::{Amount, Getting, Lot, Lots, Stage, Tell};
 pub use runtimes::Runtime;
 pub use server::Answer;

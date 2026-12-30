@@ -95,10 +95,8 @@ pub trait Accounts: Send + Sync {
     ) -> Later<'a, Result<Player, AccountError>>;
 }
 
-#[cfg(any(test, feature = "test-player"))]
+#[cfg(test)]
 impl Player {
-    /// Somebody who has not signed in and gets into no server: for tests that
-    /// start the game, on a computer without an account.
     pub fn for_tests(name: &str) -> Self {
         Self {
             name: name.to_owned(),

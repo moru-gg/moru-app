@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::SharedString;
 use moru_frame::{
-    Answer, Far, NoCurseForge,
+    Answer, Closing, Far, NoCurseForge,
     stage::{Art, Mark},
 };
 
@@ -75,6 +75,15 @@ pub struct Found {
     /// Whether the game starts as soon as everything is there.
     pub plays: bool,
     pub state: State,
+    /// How far its game is with closing, once it was asked to.
+    pub closing: Option<Closing>,
+}
+
+impl Found {
+    /// Whether its game is still there a while after it was asked to close.
+    pub fn stays(&self) -> bool {
+        self.closing == Some(Closing::Stays)
+    }
 }
 
 /// What comes with it, in megabytes; nothing of what is on the computer already.
@@ -203,6 +212,9 @@ pub enum Act {
     /// Makes the pack the app has one of those here.
     Link,
     Play,
+    /// Asks the game to close, or keeps it from starting.
     Stop,
+    /// Ends the game with everything in it that isn't saved. Whoever wants that was asked before.
+    ForceStop,
     OpenLog,
 }

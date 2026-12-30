@@ -81,9 +81,10 @@ impl Source for Downloads {
                             engine.say(words::DOWNLOAD_STOPPED.say(cx), cx);
                         }
                         // A pack that is being started.
-                        None => engine.stop(&id),
+                        None => engine.stop(&id, cx),
                     }
                 }
+                Act::ForceStop(id) => engine.stop_by_force(&id),
                 Act::First(id) => engine.put_first(one(&id), cx),
                 Act::OpenPage(id, file) => engine.open_page_of(&id, &file, cx),
                 Act::UseApp(id) => engine.ask_the_app(one(&id), cx),
@@ -162,6 +163,7 @@ fn show(engine: &Engine, job: &Job, cx: &App) -> Download {
         files: files(job.far.course.getting(), now),
         free_mb: engine.jobs.room.map(megabytes),
         says: None,
+        closing: None,
         state: state(engine, job, now, cx),
     }
 }
@@ -273,6 +275,7 @@ fn start(engine: &Engine, pack: &Pack) -> Option<Download> {
         },
         free_mb: None,
         says: Some(start.says.iter().cloned().collect()),
+        closing: pack.closing,
     })
 }
 

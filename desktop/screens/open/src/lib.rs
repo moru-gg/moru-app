@@ -19,7 +19,9 @@ use gpui::{
     Subscription, WeakEntity, Window, actions, div, px,
 };
 use moru_frame::{
-    Desk, Place, Shell, Tab, say,
+    Closing, Desk, Place, Shell, Tab,
+    closing::{ask_by_force, by_force, closes},
+    say,
     stage::{Backdrop, Scene, Sights, deed, deed_switch, lockup, logo, title},
     words as common,
 };
@@ -150,6 +152,21 @@ impl Open {
         cx.listener(move |open: &mut Self, _: &ClickEvent, _, cx| open.act(act.clone(), cx))
     }
 
+    /// Asks once more before a game that doesn't close goes with everything in it that isn't saved.
+    fn ask_to_force(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (desk, link, of) = (self.desk.clone(), self.link.clone(), self.link.clone());
+        let stop = move |cx: &mut App| {
+            desk.update(cx, |desk, cx| {
+                desk.act(cx, |source| source.act(&link, Act::ForceStop))
+            });
+        };
+        let stays = move |desk: &Desk<dyn Source>| match &*desk.opened(&of) {
+            Opened::Found(found) => found.stays(),
+            _ => false,
+        };
+        ask_by_force(&self.desk, stays, stop, &self.shell, window, cx);
+    }
+
     fn goes(
         place: Place,
         cx: &Context<Self>,
@@ -267,6 +284,14 @@ fn deeds(found: &Found, cx: &Context<Open>) -> Div {
         cancel.on_click(does(Act::Cancel))
     };
     let row = div().flex().flex_wrap().items_center().gap(px(10.));
+    if let Some(closing) = found.closing {
+        let stop = match closing {
+            Closing::Asked => closes(cx).danger(),
+            Closing::Stays => by_force(cx)
+                .on_click(cx.listener(|open, _, window, cx| open.ask_to_force(window, cx))),
+        };
+        return row.child(stop.large()).children(open_pack);
+    }
     match &found.state {
         State::Before => row
             .child(main("install", install, Icon::Download, Act::Install))

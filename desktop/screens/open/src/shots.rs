@@ -2,7 +2,7 @@
 
 use gpui::{AnyView, App, AppContext as _, WeakEntity, Window};
 use moru_frame::{
-    Bar, Desk, NoCurseForge, Place, Shell,
+    Bar, Closing, Desk, NoCurseForge, Place, Shell,
     shots::{Shot, shot},
 };
 
@@ -28,6 +28,12 @@ pub fn open(
 
 fn state(name: &'static str, change: fn(&mut Sample)) -> Shot<Sample> {
     shot(name, Place::Open(LINK.into())).data(change)
+}
+
+/// Somebody has asked the game to close.
+fn closes(sample: &mut Sample, state: State, closing: Closing) {
+    sample.become_state(state);
+    sample.change(|found| found.closing = Some(closing));
 }
 
 fn fetches(bar: &mut Bar, says: &'static str, percent: u8) {
@@ -63,6 +69,15 @@ pub fn all() -> Vec<Shot<Sample>> {
         state("open-starting", Sample::starting),
         state("open-running", |sample| {
             sample.become_state(State::Running("01:14".into()))
+        }),
+        state("open-closing", |sample| {
+            closes(sample, State::Running("01:14".into()), Closing::Asked)
+        }),
+        state("open-stays", |sample| {
+            closes(sample, State::Running("01:41".into()), Closing::Stays)
+        }),
+        state("open-starting-stays", |sample| {
+            closes(sample, State::Starting(None), Closing::Stays)
         }),
         state("open-curseforge", |sample| {
             sample.become_theirs(TheirApp::Ready)

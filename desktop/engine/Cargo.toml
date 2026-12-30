@@ -9,8 +9,6 @@ repository.workspace = true
 publish.workspace = true
 
 [features]
-# `MORU_PLAY_AS=<name>` starts games without an account, to try them on a computer that has none.
-test-player = ["moru-launcher/test-player"]
 preview = ["moru-launcher/preview"]
 
 [dependencies]
@@ -47,6 +45,12 @@ tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "sync", 
 translator = { package = "moru-desktop", path = "../../app/src-tauri", default-features = false }
 url = "2"
 uuid = { version = "1", features = ["serde", "v4"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [dev-dependencies]
 gpui = { workspace = true, features = ["test-support"] }

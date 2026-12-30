@@ -1,7 +1,7 @@
 //! The game, its worlds and servers, and the pictures taken in it, each called as in the design.
 
 use moru_frame::{
-    Offer, Place, Side, Tab, Word, before_start,
+    Closing, Offer, Place, Side, Tab, Word, before_start,
     shots::{Shot, shot},
     words::KOREAN,
 };
@@ -61,6 +61,16 @@ fn no_player(name: &'static str, why: Word, then: Option<Word>) -> Shot<Sample> 
     )
 }
 
+/// Somebody has asked the game to close.
+fn closes(name: &'static str, tab: Tab, game: Game, closing: Closing) -> Shot<Sample> {
+    shot(name, Place::Pack(PROMINENCE.into(), tab))
+        .side(Side::Play)
+        .data(move |sample: &mut Sample| {
+            let pack = sample.played();
+            (pack.game, pack.closing) = (game.clone(), Some(closing));
+        })
+}
+
 /// The question before a pack starts for the first time.
 fn asked(name: &'static str, is_translated: bool) -> Shot<Sample> {
     play(name, |_| {}).then(move |_: &mut PackScreen, window, cx| {
@@ -81,6 +91,7 @@ fn asked(name: &'static str, is_translated: bool) -> Shot<Sample> {
 
 /// What the page says of the game.
 pub(super) fn games() -> Vec<Shot<Sample>> {
+    let (starts, runs) = (Sample::starting, Sample::running);
     let memory = Trouble::Memory {
         given: 10,
         enough: Some(12),
@@ -93,6 +104,27 @@ pub(super) fn games() -> Vec<Shot<Sample>> {
         game("play-getting", Sample::getting()),
         game("play-starting", Sample::starting()),
         game("play-running", Sample::running()),
+        // The window is still at work on its own.
+        game("play-stop", Sample::running())
+            .then(|_: &mut PackScreen, window, cx| cx.defer_in(window, PackScreen::ask_to_stop)),
+        closes("play-closing", Tab::Worlds, runs(), Closing::Asked),
+        closes("play-stays", Tab::Worlds, runs(), Closing::Stays),
+        closes("play-stays-elsewhere", Tab::Mods, runs(), Closing::Stays),
+        closes("play-force", Tab::Worlds, runs(), Closing::Stays)
+            .then(|_: &mut PackScreen, window, cx| cx.defer_in(window, PackScreen::ask_to_force)),
+        closes(
+            "play-starting-closing",
+            Tab::Worlds,
+            starts(),
+            Closing::Asked,
+        ),
+        closes("play-starting-stays", Tab::Worlds, starts(), Closing::Stays),
+        closes(
+            "play-starting-stays-elsewhere",
+            Tab::Mods,
+            starts(),
+            Closing::Stays,
+        ),
         game("play-opening", Game::Opening),
         game("play-official", Game::HandedOver),
         play("play-official-first", |pack| {

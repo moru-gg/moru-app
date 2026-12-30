@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui::{Context, SharedString};
-use moru_frame::{Now, pack_menu::Holds};
+use moru_frame::{Closing, Now, pack_menu::Holds};
 use moru_launcher::{
     self as launcher, AccountError, CancellationToken, Coming, Control, Door, Error, Instance,
     Launcher, Loading, Remedy, Speaks, Trouble,
@@ -46,6 +46,8 @@ pub struct Pack {
     pub phase: Phase,
     /// While it is being started, until everything in the game is loaded.
     pub start: Option<Start>,
+    /// As long as the game is there though somebody wants it closed.
+    pub closing: Option<Closing>,
     /// How long the last start took until then.
     pub loaded_in: Option<Duration>,
     /// What moru could do about its trouble.
@@ -82,6 +84,8 @@ pub struct Start {
     pub launched: Option<Instant>,
     /// What it said last.
     pub says: VecDeque<SharedString>,
+    /// For closing that game, before it has a window as well.
+    pub(crate) control: Option<Control>,
 }
 
 impl Start {
@@ -93,6 +97,7 @@ impl Start {
             loading: None,
             launched: None,
             says: VecDeque::new(),
+            control: None,
         }
     }
 
@@ -187,6 +192,7 @@ impl Pack {
             holds: Holds::default(),
             phase: Phase::default(),
             start: None,
+            closing: None,
             loaded_in: read.loaded_in,
             remedy: None,
             seeks_remedy: false,
@@ -215,6 +221,15 @@ impl Pack {
     pub fn plays_since(&self) -> Option<u64> {
         match self.phase {
             Phase::Running { since, .. } if self.start.is_none() => Some(since),
+            _ => None,
+        }
+    }
+
+    /// Its game, from when there is one.
+    pub(crate) fn control(&self) -> Option<&Control> {
+        match &self.phase {
+            Phase::Running { control, .. } => Some(control),
+            Phase::Starting(_) => self.start.as_ref()?.control.as_ref(),
             _ => None,
         }
     }

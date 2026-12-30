@@ -11,7 +11,7 @@ use std::{
 };
 
 use gpui::{Context, SharedString};
-use moru_frame::Answer;
+use moru_frame::{Answer, Closing};
 use moru_launcher::{
     AccountError, Begun, CancellationToken, Control, Course, Door, Ending, Error, Event, Instance,
     Line, Loading, Official, Play, Running, Speaks, Stage, Trouble,
@@ -25,7 +25,7 @@ use tokio::{
 };
 
 use crate::{
-    Changed, Engine, Phase,
+    Changed, Engine, Pack, Phase,
     ground::spawn,
     jobs,
     mangchi::{remember, unasked},
@@ -33,8 +33,10 @@ use crate::{
     words,
 };
 
-/// How long a game may take to save its world before it is ended.
+/// How long a game that was asked to close may take before somebody is told that it is still there.
 const PATIENCE: Duration = Duration::from_secs(20);
+/// How often a game without a window is asked again.
+const AGAIN: Duration = Duration::from_secs(1);
 const SECOND: u64 = 1000;
 /// How many lines of its log are shown while it loads.
 const LINES: usize = 4;
@@ -53,6 +55,8 @@ enum Heard {
     Answered,
     /// Mangchi couldn't be put in, and why.
     WithoutMangchi(SharedString),
+    /// There is a game, long before anybody sees it.
+    Launched(Control),
     /// The game has its window.
     Started { since: u64, control: Control },
     /// Everything in it is loaded.
@@ -185,15 +189,11 @@ fn time(seconds: u64) -> String {
     }
 }
 
-/// Is there until a game ends, and tells when it has its window and when everything in it is loaded. `cancel` ends one that has
-/// no window yet.
-async fn follow(
-    running: Running,
-    told: &Told,
-    cancel: &CancellationToken,
-) -> Result<Went, NoStart> {
+/// Is there until a game ends, and tells when it has its window and when everything in it is loaded.
+async fn follow(running: Running, told: &Told) -> Result<Went, NoStart> {
     let since = running.started;
     let (control, after) = (running.control.clone(), running.after.clone());
+    told.say(Heard::Launched(control.clone()));
     let begun = || {
         let control = control.clone();
         told.say(Heard::Started { since, control });
@@ -229,11 +229,6 @@ async fn follow(
     let end = tokio::select! {
         end = &mut game => end,
         () = late => unreachable!("it only waits"),
-        () = cancel.cancelled() => {
-            // It is followed all the while, or nobody would notice that it is gone.
-            let ((), end) = tokio::join!(control.stop(PATIENCE), &mut game);
-            end
-        }
     };
     // Now, as the program may end with its last game.
     if let Some(after) = after {
@@ -418,7 +413,7 @@ impl Engine {
                 Err(error) => return stopped(&record, error),
             };
             told.lacks_mangchi(running.without_mangchi.as_ref());
-            follow(running, &told, &cancel).await
+            follow(running, &told).await
         });
     }
 
@@ -459,7 +454,7 @@ impl Engine {
         pack.start = (ago(running.started) < LATE).then(|| Start::new(false));
         self.has_started(&id, running.started, running.control.clone(), cx);
         self.attend(&id, Phase::Off, cx, async move |told| {
-            follow(running, &told, &CancellationToken::new()).await
+            follow(running, &told).await
         });
     }
 
@@ -509,6 +504,7 @@ impl Engine {
                         engine.find_translations(&id, cx);
                     }
                     Heard::WithoutMangchi(why) => engine.lacks_mangchi(&id, why, cx),
+                    Heard::Launched(control) => engine.has_launched(&id, control, cx),
                     Heard::Started { since, control } => {
                         engine.has_started(&id, since, control, cx);
                     }
@@ -567,6 +563,19 @@ impl Engine {
             cx.emit(Changed::Packs);
             cx.emit(Changed::Work);
             self.listen(id, cx);
+        }
+    }
+
+    fn has_launched(&mut self, id: &str, control: Control, cx: &mut Context<Self>) {
+        let Some(pack) = self.pack_mut(id) else {
+            return;
+        };
+        if let Some(start) = &mut pack.start {
+            start.control = Some(control.clone());
+        }
+        // Somebody has stopped the start just when it was too late to.
+        if matches!(&pack.phase, Phase::Starting(cancel) if cancel.is_cancelled()) {
+            self.close(id, control, cx);
         }
     }
 
@@ -720,7 +729,7 @@ impl Engine {
             if let Some(log) = ended {
                 pack.log = log;
             }
-            (pack.start, pack.place) = (None, None);
+            (pack.start, pack.place, pack.closing) = (None, None, None);
             cx.emit(Changed::Packs);
             cx.emit(Changed::Translating);
             cx.emit(Changed::Work);
@@ -789,15 +798,68 @@ impl Engine {
         cx.emit(Changed::Settings);
     }
 
-    /// Has a game save and close, or keeps one from starting.
-    pub fn stop(&mut self, id: &str) {
-        match self.pack(id).map(|pack| &pack.phase) {
-            Some(Phase::Starting(cancel)) => cancel.cancel(),
-            Some(Phase::Running { control, .. }) => {
-                let control = control.clone();
-                spawn(async move || control.stop(PATIENCE).await);
+    /// Has a game save and close, or keeps one from starting. A game may take as long as it needs for that: only
+    /// [`Self::stop_by_force`] ends one.
+    pub fn stop(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(pack) = self.pack(id) else {
+            return;
+        };
+        if let Some(control) = pack.control().cloned() {
+            self.close(id, control, cx);
+        } else if let Phase::Starting(cancel) = &pack.phase {
+            cancel.cancel();
+        }
+    }
+
+    /// Ends a game at once. What it hasn't saved is lost, so this is for somebody who has just been told that.
+    pub fn stop_by_force(&self, id: &str) {
+        let Some(control) = self.pack(id).and_then(Pack::control).cloned() else {
+            return;
+        };
+        log::warn!("the game of {id} is ended by force");
+        spawn(async move || control.kill().await);
+    }
+
+    fn close(&mut self, id: &str, control: Control, cx: &mut Context<Self>) {
+        let pack = self.pack_mut(id);
+        let Some(pack) = pack.filter(|pack| pack.closing != Some(Closing::Asked)) else {
+            return;
+        };
+        pack.closing = Some(Closing::Asked);
+        let loads = matches!(pack.phase, Phase::Starting(_));
+        cx.emit(Changed::Packs);
+        log::info!("the game of {id} is asked to close");
+        let asked = control.clone();
+        spawn(async move || {
+            while !asked.ask_to_close().await {
+                // Nobody is in a world yet when there isn't even a window.
+                if loads {
+                    return asked.kill().await;
+                }
+                if !asked.is_alive().await {
+                    return;
+                }
+                sleep(AGAIN).await;
             }
-            _ => {}
+        });
+        let id = id.to_owned();
+        cx.spawn(async move |engine, cx| {
+            cx.background_executor().timer(PATIENCE).await;
+            // The pack may have another game by now.
+            let is_there = spawn(async move || control.is_alive().await).await;
+            if is_there.unwrap_or_default() {
+                engine.update(cx, |engine, cx| engine.stays(&id, cx)).ok();
+            }
+        })
+        .detach();
+    }
+
+    fn stays(&mut self, id: &str, cx: &mut Context<Self>) {
+        let pack = self.pack_mut(id);
+        if let Some(pack) = pack.filter(|pack| pack.closing == Some(Closing::Asked)) {
+            pack.closing = Some(Closing::Stays);
+            log::warn!("the game of {id} is still there");
+            cx.emit(Changed::Packs);
         }
     }
 }

@@ -3,6 +3,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use gpui::SharedString;
+use moru_frame::Closing;
 
 use crate::{
     data::{Act, App, Download, File, Source, State},
@@ -70,6 +71,14 @@ impl Sample {
         });
     }
 
+    /// A pack was being started, and was given up.
+    pub fn closes(&mut self, closing: Closing) {
+        self.show("launching");
+        for download in Arc::make_mut(&mut self.downloads) {
+            download.closing = Some(closing);
+        }
+    }
+
     fn change(&mut self, id: &str, change: impl FnOnce(&mut Download)) {
         let downloads = Arc::make_mut(&mut self.downloads);
         if let Some(download) = downloads.iter_mut().find(|download| &*download.id == id) {
@@ -102,7 +111,7 @@ impl Source for Sample {
                 self.change(&id, |download| download.state = State::Active);
             }
             Act::ResumeAll => turn(self, State::Paused, State::Active),
-            Act::Cancel(id) => {
+            Act::Cancel(id) | Act::ForceStop(id) => {
                 let rest = self.downloads.iter().filter(|download| download.id != id);
                 self.downloads = rest.cloned().collect();
             }

@@ -16,6 +16,7 @@ use crate::error::Error;
 use crate::files;
 use crate::mangchi::Mangchi;
 use crate::platform::Platform;
+use crate::process::AsksWindows;
 use crate::sites::Sites;
 use crate::store::Store;
 
@@ -52,6 +53,10 @@ pub struct Config {
     pub limits: Limits,
     /// Where the accounts keep what nobody else may see: the system's keychain.
     pub secrets: Arc<dyn SecretBackend>,
+    /// How a game is asked to close on Windows, which takes unsafe code. None
+    /// leaves it to `taskkill`, and that only takes the window of a game up to
+    /// 1.12.2 away: it runs on without one and saves nothing.
+    pub asks_windows: Option<AsksWindows>,
 }
 
 impl Config {
@@ -69,6 +74,7 @@ impl Config {
             defaults: Defaults::default(),
             limits: Limits::default(),
             secrets: Arc::new(KeyringBackend),
+            asks_windows: None,
         }
     }
 }
@@ -85,6 +91,7 @@ pub(crate) struct Inner {
     pub scans: Option<PathBuf>,
     pub defaults: RwLock<Arc<Defaults>>,
     pub secrets: Arc<dyn SecretBackend>,
+    pub asks_windows: Option<AsksWindows>,
     pub curseforge: Mutex<Answers>,
     /// Two packs may want the same loader, and its installer writes where
     /// both look.
@@ -129,6 +136,7 @@ impl Launcher {
             scans: config.scans,
             defaults: RwLock::new(Arc::new(config.defaults)),
             secrets: config.secrets,
+            asks_windows: config.asks_windows,
             curseforge: Mutex::default(),
             building: tokio::sync::Mutex::new(()),
             counting: tokio::sync::Mutex::new(()),
