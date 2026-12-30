@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -34,4 +34,4 @@ jobs:
           key="$RUNNER_TEMP/curseforge-key"
           (umask 077 && printf %s "$MORU_CURSEFORGE_API_KEY" > "$key")
           unset MORU_CURSEFORGE_API_KEY
-          MORU_CURSEFORGE_KEY_FILE=$key target/debug/examples/curseforge
+          MORU_CURSEFORGE_KEY_FILE=$key target/debug/examples/curseforge "$(cygpath -w "$USERPROFILE/moru-plain-name")"
