@@ -18,7 +18,7 @@
 
 ### 실행
 - Microsoft 계정으로 로그인하면 모루에서 게임을 바로 실행합니다. 비밀번호는 브라우저의 Microsoft 페이지에서 입력합니다. 모루는 Microsoft 로그인 토큰을 Windows 자격 증명 관리자에만 저장합니다.
-- 로그인하지 않으면 공식 런처가 열립니다. 공식 런처에서 "플레이"를 한 번 더 누릅니다.
+- 로그인하지 않으면 공식 런처가 열립니다. 공식 런처에서 "플레이"를 한 번 더 누릅니다. 공식 런처가 설치되어 있지 않으면 로그인을 안내합니다.
 - Forge, NeoForge, Fabric, Quilt와 Java를 자동으로 설치합니다. 공식 런처로 실행할 때는 공식 런처의 Java를 사용합니다.
 
 ### 관리
@@ -65,7 +65,7 @@
 The first beta of moru 3. Windows only.
 
 - Lists modpacks of other launchers, downloads modpacks from CurseForge and Modrinth and starts them
-- Starts the game directly after signing in with a Microsoft account. Without signing in, the official launcher opens
+- Starts the game directly after signing in with a Microsoft account. Without signing in, the official launcher opens if it is installed
 - Translates text hardcoded in mods. The [Mangchi mod](https://github.com/moru-gg/mangchi) is included and displays it in the game
 - Uses the matching lines of a translation on moru.gg and translates only the rest. Requires a translation published with moru 2.0 or later
 - Installed in place of moru 2. Translation jobs, settings and sign-ins are kept

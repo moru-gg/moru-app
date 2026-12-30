@@ -104,9 +104,13 @@ pub fn control(
         // The button that puts it right starts it as well.
         Game::Crashed { trouble, .. } if is_said_below && starts_again(trouble) => Vec::new(),
         Game::Off | Game::Crashed { .. } => play(Kind::Cream, cx),
-        Game::Opening | Game::HandedOver | Game::NoLauncher if is_said_below => Vec::new(),
+        Game::Opening | Game::HandedOver | Game::NoLauncher | Game::Nobody { .. }
+            if is_said_below =>
+        {
+            Vec::new()
+        }
         Game::Opening => vec![status(words::OPENING.say(cx)).into_any_element()],
-        Game::HandedOver | Game::NoLauncher => play(Kind::Cream, cx),
+        Game::HandedOver | Game::NoLauncher | Game::Nobody { .. } => play(Kind::Cream, cx),
         Game::Starting(far) => vec![starting(far.as_ref(), window, cx)],
         Game::Running { since, .. } => {
             let since = status(words::playing(since, cx)).into_any_element();
@@ -242,6 +246,12 @@ pub fn said(screen: &PackScreen, pack: &Pack, window: &mut Window, cx: &mut Cx) 
         (None, Game::Opening | Game::HandedOver | Game::NoLauncher) => {
             Some(official(pack, is_short, cx).into_any_element())
         }
+        (None, Game::Nobody { why, then }) => {
+            let says = why
+                .as_ref()
+                .map(|why| words::not_signed_in(why, then.as_ref(), cx));
+            Some(nobody(says, is_short, cx).into_any_element())
+        }
         (
             None,
             Game::Crashed {
@@ -311,12 +321,9 @@ fn official(pack: &Pack, is_short: bool, cx: &mut Cx) -> Div {
             .on_click(ask(act, cx))
     });
     let is_offered = pack.offers_sign_in && pack.game != Game::Opening;
-    let offer = is_offered.then(|| {
-        let sign_in = button("sign-in-instead", words::SIGN_IN_INSTEAD.say(cx))
-            .link()
-            .after(Icon::ChevronRight)
-            .on_click(cx.listener(|screen, _, window, cx| screen.sign_in(window, cx)));
-        div().flex().ml(px(-5.)).child(sign_in)
+    let sign_in = is_offered.then(|| {
+        button("sign-in-instead", words::SIGN_IN_INSTEAD.say(cx))
+            .on_click(cx.listener(|screen, _, window, cx| screen.sign_in(window, cx)))
     });
     let p = cx.colors();
     let mark = match pack.game {
@@ -324,27 +331,74 @@ fn official(pack: &Pack, is_short: bool, cx: &mut Cx) -> Div {
         Game::NoLauncher => icon(Icon::Download, 23., p.ok).into_any_element(),
         _ => icon(Icon::CircleCheck, 23., p.ok).into_any_element(),
     };
-    let title = title_of(title, false);
-    above_line(is_short, cx)
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(6.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(div().flex_none().child(mark))
-                        .child(div().flex_1().min_w_0().child(title.color(p.fg))),
-                )
-                .child(text(says).style(Type::BODY).wrap().color(p.fg_2))
-                .children(offer),
-        )
-        .children(again)
+    let next = Next {
+        mark,
+        title,
+        says: Some(text(says).wrap()),
+        action: again,
+        other: sign_in,
+    };
+    next.draw(is_short, cx)
+}
+
+/// Nobody could play it yet. `says` is why that is so after a try to sign in.
+fn nobody(says: Option<SharedString>, is_short: bool, cx: &mut Cx) -> Div {
+    let sign_in = button("sign-in", words::WITH_MICROSOFT.say(cx))
+        .primary()
+        .icon(Icon::External)
+        .on_click(cx.listener(|screen, _, window, cx| screen.sign_in(window, cx)));
+    let officially =
+        button("officially", words::PLAY_OFFICIALLY.say(cx)).on_click(ask(Act::PlayOfficially, cx));
+    let next = Next {
+        mark: icon(Icon::User, 23., cx.colors().ok).into_any_element(),
+        title: words::SIGN_IN_TO_PLAY.say(cx),
+        says: says.map(|says| text(says).balanced()),
+        action: Some(sign_in),
+        other: Some(officially),
+    };
+    next.draw(is_short, cx)
+}
+
+/// What there is to do before there is a game.
+struct Next {
+    mark: AnyElement,
+    title: SharedString,
+    says: Option<Text>,
+    action: Option<Button>,
+    /// Another way, in small letters.
+    other: Option<Button>,
+}
+
+impl Next {
+    fn draw(self, is_short: bool, cx: &gpui::App) -> Div {
+        let p = cx.colors();
+        let other = self.other.map(|other| {
+            let other = other.link().after(Icon::ChevronRight);
+            div().flex().ml(px(-5.)).child(other)
+        });
+        let says = self.says.map(|says| says.style(Type::BODY).color(p.fg_2));
+        let title = title_of(self.title, false);
+        above_line(is_short, cx)
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .flex_1()
+                    .min_w_0()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(10.))
+                            .child(div().flex_none().child(self.mark))
+                            .child(div().flex_1().min_w_0().child(title.color(p.fg))),
+                    )
+                    .children(says)
+                    .children(other),
+            )
+            .children(self.action)
+    }
 }
 
 fn title_of(words: SharedString, is_small: bool) -> Text {

@@ -48,7 +48,7 @@ pub const STAY: Word = Word(
     "찾은 모드팩은 모두 원래 폴더에서 써요",
     "All the modpacks we found stay in their original folders",
 );
-/// As long as nobody has signed in to play.
+/// As long as nobody has signed in to play, and the official launcher is there for that.
 pub const STAY_OFFICIAL: Word = Word(
     "찾은 모드팩은 모두 원래 폴더에서 써요. 플레이를 누르면 공식 런처가 열려요.",
     "All the modpacks we found stay in their original folders. Play opens the official launcher.",

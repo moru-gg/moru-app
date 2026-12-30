@@ -425,9 +425,9 @@ impl Launcher {
         self.kept(id, languages, Of::Stays(why)).await
     }
 
-    /// The lines that only Mangchi showed when they were counted. None of them
-    /// is in the pack's files, so whoever translates those finds them there
-    /// untranslated.
+    /// The lines that only Mangchi showed when they were counted, as far as
+    /// moru.gg has words for them. None of them is in the pack's files, so
+    /// whoever translates those finds them there untranslated.
     pub async fn shown(&self, id: &str, languages: &Languages) -> Result<Vec<Shown>, Error> {
         self.kept(id, languages, Of::Shown).await
     }
@@ -574,4 +574,4 @@ fn stamp(
 
 /// Another moru may see other lines in the same files. The number goes up when
 /// this one does.
-const RULES: &str = concat!(env!("CARGO_PKG_VERSION"), " 10");
+const RULES: &str = concat!(env!("CARGO_PKG_VERSION"), " 11");

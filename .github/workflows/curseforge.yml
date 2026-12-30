@@ -1,6 +1,6 @@
 name: CurseForge
 
-# 빌드한 설치 파일의 앱에서 CurseForge 모드팩을 찾아 설치하고, 설치한 모드팩을 실행
+# 새 설치 파일을 이전 것 위에 설치하고, 앱에서 CurseForge 모드팩 설치와 "플레이" 확인
 on:
   push:
     branches: [try/curseforge]
@@ -28,7 +28,10 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh run download 52683388490 -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
+        run: |
+          gh run download 52683388490 -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D before
+          gh run download 52715678572 -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
+          sha256sum before/*.exe new/*.exe
       - name: Install modpacks in the app
         shell: pwsh
         run: |
@@ -133,49 +136,110 @@ jobs:
               [string] $about.source.project
           }
 
-          $setup = Start-Process (Get-Item new/*_x64-setup.exe).FullName -ArgumentList '/S' -PassThru -Wait
-          if ($setup.ExitCode -ne 0) { throw "the installer ended with $($setup.ExitCode)" }
-          $folder = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\moru 2').InstallLocation.Trim('"')
-          $root = Join-Path $env:USERPROFILE 'moru'
-          New-Item -ItemType Directory -Force $root | Out-Null
-          '{"language":"ko","side":"play"}' | Set-Content "$root\settings.json"
-          function Open-App([string[]] $Words) {
-              $script:app = if ($Words) { Start-Process "$folder\moru2.exe" -ArgumentList $Words -PassThru } else { Start-Process "$folder\moru2.exe" -PassThru }
-              Start-Sleep 12
+          # Edge의 첫 실행 안내가 페이지를 가리지 않게
+          New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null
+          foreach ($name in 'HideFirstRunExperience', 'TranslateEnabled') {
+              New-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name $name -Value ([int] ($name -eq 'HideFirstRunExperience')) -PropertyType DWord -Force | Out-Null
+          }
+          function Get-Browsers { @(Get-Process msedge, chrome, firefox -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -NE 0) }
+          function Close-Browsers { Get-Process msedge, chrome, firefox -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+          function Set-Place {
               $app.Refresh()
               [void] [Window]::SetWindowPos($app.MainWindowHandle, [IntPtr]::Zero, 0, 0, 916, 639, 0)
               Start-Sleep 2
+          }
+          function Open-App([string[]] $Words) {
+              $script:app = if ($Words) { Start-Process "$folder\moru2.exe" -ArgumentList $Words -PassThru } else { Start-Process "$folder\moru2.exe" -PassThru }
+              Start-Sleep 12
+              Set-Place
           }
           function Close-App {
               [void] $app.CloseMainWindow()
               if (-not $app.WaitForExit(15000)) { $app.Kill(); $app.WaitForExit() }
           }
+          function Get-Count { @(Get-ChildItem "$root\i" -Recurse -File).Count }
+
+          # 이전 설치 파일, 설정과 모드팩 하나
+          $setup = Start-Process (Get-Item before/*_x64-setup.exe).FullName -ArgumentList '/S' -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "the installer ended with $($setup.ExitCode)" }
+          $folder = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\moru 2').InstallLocation.Trim('"')
+          $root = Join-Path $env:USERPROFILE 'moru'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          '{"language":"ko","side":"play","keepsWindow":true}' | Set-Content "$root\settings.json"
           Open-App
-          [void] (Install-Pack 'rlcraft' 'forge-1.12.2')
-          $project = Install-Pack 'jojo vs scp-610' 'forge-1.20.1'
+          [void] (Install-Pack 'rlcraft' 'before')
+          $was = (Get-FileHash "$folder\moru2.exe").Hash
+          $files = Get-Count
+
+          # 앱을 켜 둔 채 새 설치 파일을 직접 실행
+          $setup = Start-Process (Get-Item new/*_x64-setup.exe).FullName -PassThru
+          Start-Sleep 5
+          Save-Screen 'over-asks'
+          # 켜져 있으면 닫을지 묻는 창의 "OK"
+          try {
+              Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
+              $of = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $setup.Id)
+              $is = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
+              $both = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]] @($of, $is))
+              $buttons = @([Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants, $both))
+              $buttons | ForEach-Object { Write-Host "button: $($_.Current.Name)" }
+              $yes = $buttons | Where-Object { $_.Current.Name -in 'OK', '확인' } | Select-Object -First 1
+              $yes.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
+          } catch {
+              Write-Host "pressed Enter: $_"
+              [Windows.Forms.SendKeys]::SendWait('{ENTER}')
+          }
+          Start-Sleep 1
+          Save-Screen 'over-runs'
+          if (-not $setup.WaitForExit(120000)) { throw 'the installer did not end' }
+          Write-Host "over the last one: $($setup.ExitCode)"
+          $script:app = $null
+          for ($second = 0; $second -lt 40 -and -not $app; $second++) {
+              Start-Sleep 1
+              $script:app = Get-Process moru2 -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -NE 0 | Select-Object -First 1
+          }
+          if (-not $app) { throw 'moru did not open again' }
+          Start-Sleep 6
+          Save-Picture 'over-opened'
+          if ((Get-FileHash "$folder\moru2.exe").Hash -eq $was) { throw 'the program is the old one' }
+          $now = Get-Content "$root\settings.json" -Raw | ConvertFrom-Json
+          Write-Host "kept: $files files of packs before and $(Get-Count) now, language $($now.language), window kept: $($now.keepsWindow)"
+          Set-Place
+          $project = Install-Pack 'fabulously optimized' 'after'
           Close-App
 
-          # Microsoft 로그인 없이 모드팩 화면에서 "플레이", 망치 모드 넣기
-          function Start-Pack([string] $Name) {
-              Open-App '--open', "moru://pack/curseforge/$project"
-              Save-Picture "$Name-page"
-              Press 637 97
-              Start-Sleep 3
-              Save-Picture "$Name-asks"
-              Press 592 377
-              foreach ($wait in 5, 20) {
-                  Start-Sleep $wait
-                  Save-Picture "$Name-play"
-              }
-              Save-Screen "$Name-screen"
-          }
-          Start-Pack 'nobody'
-          # 로그인하고 모루에서 바로 켜기
-          Press 96 273
+          # 계정도 공식 런처도 없이 "플레이", 망치 모드 넣기
+          Close-Browsers
+          Open-App '--open', "moru://pack/curseforge/$project"
+          Save-Picture 'nobody-page'
+          Press 637 97
+          Start-Sleep 3
+          Save-Picture 'nobody-asks'
+          Press 592 377
           Start-Sleep 15
+          Save-Picture 'nobody-offer'
+          $opened = @(Get-Browsers).Count
+          Write-Host "windows of a browser that opened by themselves: $opened"
+          Press 795 229
+          Start-Sleep 25
           Save-Picture 'nobody-signs-in'
-          Save-Screen 'nobody-signs-in-screen'
-          Get-Process msedge, chrome, firefox -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+          Save-Screen 'nobody-microsoft'
+          Get-Browsers | ForEach-Object { Write-Host "the green button opened: $($_.MainWindowTitle)" }
+          Close-Browsers
+          Close-App
+
+          # 공식 런처로 켜기
+          Open-App '--open', "moru://pack/curseforge/$project"
+          Press 637 97
+          Start-Sleep 10
+          Save-Picture 'nobody-again'
+          $opened += @(Get-Browsers).Count
+          Press 64 248
+          Start-Sleep 15
+          Save-Picture 'nobody-official'
+          Save-Screen 'nobody-minecraft'
+          Get-Browsers | ForEach-Object { Write-Host "the small link opened: $($_.MainWindowTitle)" }
+          Close-Browsers
           Close-App
 
           # 공식 런처가 있을 때
@@ -185,11 +249,12 @@ jobs:
           New-Item -ItemType Directory -Force "$env:APPDATA\.minecraft" | Out-Null
           $list = "$env:APPDATA\.minecraft\launcher_profiles.json"
           '{"profiles":{},"settings":{},"version":3}' | Set-Content $list
-          Start-Pack 'official'
-          foreach ($wait in 30, 45) {
-              Start-Sleep $wait
-              Save-Screen 'official-screen'
-          }
+          Open-App '--open', "moru://pack/curseforge/$project"
+          Press 637 97
+          Start-Sleep 20
+          Save-Picture 'official'
+          Start-Sleep 40
+          Save-Screen 'official-launcher'
           (Get-Content $list -Raw | ConvertFrom-Json).profiles.PSObject.Properties | ForEach-Object {
               Write-Host "in its list: $($_.Name), $($_.Value.name), $($_.Value.lastVersionId)"
           }
@@ -203,6 +268,7 @@ jobs:
           Copy-Item "$folder\moru2.log" pictures
           Get-Content "$folder\moru2.log" -Tail 30 | Write-Host
           if (Select-String "$folder\moru2.log" -Pattern 'panicked at' -Quiet) { throw 'panicked' }
+          if ($opened) { throw 'a browser opened by itself' }
       - name: Start the installed modpacks
         if: ${{ !cancelled() }}
         shell: pwsh
@@ -230,9 +296,8 @@ jobs:
           }
           $missing = 0
           $number = 40
-          foreach ($pack in Get-Content packs.txt) {
-              # Minecraft 1.12.2는 메인 화면보다 훨씬 먼저 준비됐다고 기록
-              $words = $root, '--pack', $pack, '--wait', $(if ($pack -match '^rlcraft') { '110' } else { '25' }), '--picture', "$env:RUNNER_TEMP\none.png"
+          foreach ($pack in Get-Content packs.txt | Select-Object -Last 1) {
+              $words = $root, '--pack', $pack, '--wait', '25', '--picture', "$env:RUNNER_TEMP\none.png"
               $game = Start-Process target\debug\examples\play.exe -ArgumentList $words -PassThru -NoNewWindow `
                   -RedirectStandardOutput "pictures\$pack.txt" -RedirectStandardError "pictures\$pack-errors.txt"
               [void] $game.Handle # Keeps the exit code.

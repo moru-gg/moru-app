@@ -44,7 +44,8 @@ pub struct Stayed {
 }
 
 /// Lines of a file that Mangchi shows in the words of a translation on
-/// moru.gg, which nobody has put into the pack.
+/// moru.gg, which nobody has put into the pack, or would if the person had no
+/// others for them.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Shown {
     /// As a scan calls it.

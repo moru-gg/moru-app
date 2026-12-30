@@ -73,6 +73,7 @@ pub fn view(screen: &Workbench, check: &Check, window: &mut Window, cx: &mut Cx)
                     let to = words::game_language(&check.target, cx);
                     words::fill(words::ALL_THERE, &[("to", &to)], cx)
                 }
+                Why::Left(left) => words::lists::stayed(*left, &check.source, cx),
                 Why::Empty => words::NO_TEXT.say(cx),
             };
             let back = way_back(pack, cx);

@@ -19,6 +19,7 @@ impl Default for Sample {
         Self(Arc::new(Here {
             language: Some(common::KOREAN.into()),
             has_translated: false,
+            has_official: true,
             is_dressed: true,
             popular: covers,
             offered: Offered::One(Popular {

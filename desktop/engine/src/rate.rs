@@ -98,6 +98,8 @@ struct Known {
     has_failed: bool,
     /// By what it is called on moru.gg.
     offer: Option<(String, Offered)>,
+    /// Whether that is still being read.
+    reads_offer: bool,
 }
 
 #[derive(PartialEq)]
@@ -259,6 +261,20 @@ impl Engine {
         Some(offer)
     }
 
+    /// Whether Mangchi may show the best translation moru.gg has for a pack already, and nobody can tell yet: that takes
+    /// reading it, and counting the pack with it.
+    pub(crate) fn weighs_offer(&self, id: &str) -> bool {
+        let pack = self.pack(id);
+        let has_mangchi = pack.is_some_and(|pack| pack.record.mangchi.is_some());
+        let offers = self.translations_offered(id).unwrap_or_default();
+        if !has_mangchi || offers.is_empty() {
+            return false;
+        }
+        let reads = self.rates.known.get(id).is_some_and(|of| of.reads_offer);
+        let is_told = self.tally(id).is_some_and(|tally| tally.free.is_some());
+        reads || !is_told && !self.is_counted(id)
+    }
+
     pub(crate) fn speech_of(&self, id: &str) -> Option<&Arc<Speech>> {
         self.rates.known.get(id)?.speech.as_ref()
     }
@@ -385,6 +401,8 @@ impl Engine {
     }
 
     fn has_counted(&mut self, speech: Result<Speech, Error>, cx: &mut Context<Self>) {
+        let now = self.rates.now.as_ref();
+        let weighs = now.is_some_and(|now| self.weighs_offer(&now.id));
         let Some(Now { id, languages, .. }) = self.rates.now.take() else {
             return;
         };
@@ -422,6 +440,10 @@ impl Engine {
         }
         cx.emit(Changed::Packs);
         self.count_next(cx);
+        // The page where a translation begins says what is offered, too.
+        if weighs {
+            self.show_translating(cx);
+        }
     }
 
     /// Nothing is offered any more, and the lines that it would have brought are left like all others.
@@ -453,25 +475,33 @@ impl Engine {
         let (launcher, record) = (self.launcher.clone(), pack.record.clone());
         let (site, id, offer) = (self.site.clone(), id.to_owned(), best.id.clone());
         let has_lock = best.has_lock;
+        self.rates.known.entry(id.clone()).or_default().reads_offer = true;
         let read = async move || {
             let mut read = listed_offer(&launcher, &record, &languages, &offer).await;
             if read.is_none() && has_lock {
                 read = locked_offer(&site, &home, &offer).await;
             }
-            read.map(|offered| (id, offer, offered))
+            (id, offer, read)
         };
-        self.work(read, cx, |engine, read, cx| {
-            let Some((id, offer, offered)) = read else {
-                return;
-            };
+        self.work(read, cx, |engine, (id, offer, read), cx| {
             let best = engine.translations_offered(&id);
             let best = best.and_then(|offers| offers.first());
-            if engine.pack(&id).is_none() || best.is_none_or(|best| best.id != offer) {
+            let is_best = best.is_some_and(|best| best.id == offer);
+            // It is gone with its pack, or with the language that was before.
+            let Some(known) = engine.rates.known.get_mut(&id) else {
                 return;
+            };
+            known.reads_offer = false;
+            match read.filter(|_| is_best) {
+                Some(offered) => {
+                    known.offer = Some((offer, offered));
+                    engine.count_first(&id, cx);
+                }
+                None => {
+                    engine.show_translating(cx);
+                    cx.emit(Changed::Packs);
+                }
             }
-            let known = engine.rates.known.entry(id.clone()).or_default();
-            known.offer = Some((offer, offered));
-            engine.count_first(&id, cx);
         });
     }
 }

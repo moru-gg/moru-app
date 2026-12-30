@@ -156,6 +156,8 @@ struct Before {
     is_taken: bool,
     /// Of a map: it isn't in there.
     is_away: bool,
+    /// The lines that stayed as they were.
+    left: usize,
 }
 
 /// What is wanted of the translator.
@@ -557,7 +559,10 @@ impl Found {
         let scan = &self.scan;
         if let Some(before) = &self.before {
             return self.rest.is_none().then(|| Looked::Nothing {
-                why: Why::Translated,
+                why: match before.left {
+                    0 => Why::Translated,
+                    left => Why::Left(left),
+                },
                 job: Some(before.id.clone().into()),
             });
         }
@@ -967,6 +972,7 @@ impl Engine {
                     version: job.instance.as_ref().and_then(|of| of.version.clone()),
                     is_taken: job.taken.is_some(),
                     is_away: job.is_map && !maps::is_in_map(job),
+                    left: job.quality.as_ref().map_or(0, |of| of.kept_source),
                 })
                 .collect(),
             takes_file,
@@ -3058,6 +3064,7 @@ mod tests {
                 version: None,
                 is_taken: false,
                 is_away,
+                left: 0,
             };
             let asked = Asked {
                 folder: map.clone(),

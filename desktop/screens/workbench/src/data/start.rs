@@ -62,6 +62,8 @@ pub enum Looked {
 pub enum Why {
     /// It was translated here.
     Translated,
+    /// It was, but for so many lines.
+    Left(usize),
     /// It came like that.
     Existing,
     /// 망치 shows what the pack doesn't have, and it could be translated anew.

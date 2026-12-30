@@ -22,7 +22,7 @@ use moru_frame::{Desk, Language};
 use moru_launcher::{
     AccountError, Config, Door, Launcher, MemoryBackend, Version, download::Checksum,
 };
-use moru_pack::data::Act as OnPack;
+use moru_pack::data::{Act as OnPack, Game};
 use moru_ui::Tone;
 use serde_json::{Map, Value, json};
 
@@ -45,6 +45,8 @@ const SECRETS: [&str; 5] = [
     "secret-game",
 ];
 const UUID: &str = "0123456789abcdef0123456789abcdef";
+/// Where Mojang says what somebody has bought.
+const LICENSE: &str = "/minecraft/entitlements/license";
 
 fn sha1(bytes: &str) -> String {
     Checksum::sha1_of(bytes.as_bytes()).to_string()
@@ -122,7 +124,7 @@ fn game(address: &str) -> BTreeMap<String, String> {
             json!({ "access_token": game, "expires_in": 86_400 }),
         ),
         (
-            "/minecraft/entitlements/license",
+            LICENSE,
             json!({ "items": [{ "name": "product_minecraft" }] }),
         ),
         (
@@ -139,6 +141,7 @@ fn game(address: &str) -> BTreeMap<String, String> {
 /// Has all of that, and nothing else.
 struct Site {
     address: String,
+    shelf: Arc<Mutex<BTreeMap<String, String>>>,
     asked: Arc<Mutex<Vec<String>>>,
     /// Of these nothing comes for the time being.
     held: Arc<Mutex<HashSet<String>>>,
@@ -148,9 +151,10 @@ impl Site {
     fn new() -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = format!("http://{}", listener.local_addr().unwrap());
-        let shelf = Arc::new(game(&address));
+        let shelf = Arc::new(Mutex::new(game(&address)));
         let site = Self {
             address,
+            shelf: shelf.clone(),
             asked: Arc::default(),
             held: Arc::default(),
         };
@@ -162,6 +166,12 @@ impl Site {
             }
         });
         site
+    }
+
+    /// Has this at a place from now on, and gives back what was there.
+    fn put(&self, place: &str, bytes: String) -> String {
+        let mut shelf = self.shelf.lock().unwrap();
+        shelf.insert(place.to_owned(), bytes).unwrap()
     }
 
     fn hold(&self, file: (&str, &str)) {
@@ -181,7 +191,7 @@ impl Site {
 
 fn answer(
     mut stream: TcpStream,
-    shelf: &BTreeMap<String, String>,
+    shelf: &Mutex<BTreeMap<String, String>>,
     asked: &Mutex<Vec<String>>,
     held: &Mutex<HashSet<String>>,
 ) {
@@ -201,15 +211,16 @@ fn answer(
     while held.lock().unwrap().contains(place) {
         thread::sleep(Duration::from_millis(5));
     }
-    let (status, bytes) = match shelf.get(place) {
-        Some(bytes) => ("200 OK", bytes.as_str()),
-        None => ("404 Not Found", ""),
+    let found = shelf.lock().unwrap().get(place).cloned();
+    let (status, bytes) = match found {
+        Some(bytes) => ("200 OK", bytes),
+        None => ("404 Not Found", String::new()),
     };
     let head = format!(
         "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
         bytes.len()
     );
-    stream.write_all((head + bytes).as_bytes()).ok();
+    stream.write_all((head + &bytes).as_bytes()).ok();
 }
 
 struct Trial {
@@ -525,6 +536,7 @@ fn another_pack_for_the_same_game(cx: &mut TestAppContext) {
 }
 
 type OnesAccounts = Entity<Desk<dyn Source>>;
+type OnesPacks = Entity<Desk<dyn moru_pack::data::Source>>;
 
 impl Trial {
     fn accounts(&self, desk: &OnesAccounts) -> Arc<Accounts> {
@@ -542,8 +554,29 @@ impl Trial {
         self.cx.platform().opened_url()
     }
 
-    /// Whoever sits at the browser says yes on the page that opens there.
+    /// Presses what signs somebody in for this pack, on its page.
+    fn sign_in_for(&self, page: &OnesPacks, pack: &str) {
+        // It isn't what the browser was told to open before.
+        self.cx.update(|cx| cx.open_url(NOWHERE));
+        self.act_on(page, pack, OnPack::SignIn);
+        self.until("Microsoft's page is open", || {
+            self.opened().is_some_and(|page| page != NOWHERE)
+        });
+    }
+
+    fn act_on(&self, page: &OnesPacks, pack: &str, act: OnPack) {
+        page.update(&mut self.cx.clone(), |desk, cx| {
+            desk.act(cx, |source| source.act(pack, act))
+        });
+    }
+
     fn say_yes(&self, desk: &OnesAccounts, times: usize) {
+        self.answer_at_microsoft();
+        self.until("he is signed in", || self.accounts(desk).signed_in == times);
+    }
+
+    /// Whoever sits at the browser says yes on the page that opens there.
+    fn answer_at_microsoft(&self) {
         let is_open = || {
             self.opened()
                 .is_some_and(|page| page.contains("/authorize?"))
@@ -558,7 +591,6 @@ impl Trial {
         let door = back.replace("http://localhost", "127.0.0.1");
         let mut door = TcpStream::connect(door).unwrap();
         write!(door, "GET /?code=yes&state={state} HTTP/1.1\r\n\r\n").unwrap();
-        self.until("he is signed in", || self.accounts(desk).signed_in == times);
     }
 
     fn phase(&self, engine: &Entity<Engine>, pack: &str) -> Phase {
@@ -622,7 +654,7 @@ fn a_sign_in_and_a_game(cx: &mut TestAppContext) {
     let desk = cx.update(|cx| moru_engine::accounts(&engine, cx));
     trial.until("nobody is there", || trial.accounts(&desk).officially);
     assert_eq!(trial.plays_here(&engine, &pack), None);
-    assert!(matches!(trial.phase(&engine, &pack), Phase::NoLauncher));
+    assert!(matches!(trial.phase(&engine, &pack), Phase::Nobody { .. }));
 
     trial.act(&desk, OnAccounts::SignIn(None));
     trial.say_yes(&desk, 1);
@@ -643,6 +675,7 @@ fn a_sign_in_and_a_game(cx: &mut TestAppContext) {
     trial.act(&desk, OnAccounts::PlayOfficially);
     trial.until("it plays", || trial.accounts(&desk).officially);
     assert_eq!(trial.plays_here(&engine, &pack), None);
+    assert!(matches!(trial.phase(&engine, &pack), Phase::NoLauncher));
     trial.act(&desk, OnAccounts::Use(UUID.into()));
     trial.until("he plays", || !trial.accounts(&desk).officially);
     assert!(trial.plays_here(&engine, &pack).is_some());
@@ -660,6 +693,138 @@ fn a_sign_in_and_a_game(cx: &mut TestAppContext) {
     let mut leaks = Vec::new();
     trial.leaks(trial.root.parent().unwrap(), &mut leaks);
     assert!(leaks.is_empty(), "{leaks:?}");
+}
+
+#[test]
+fn whoever_has_neither_an_account_nor_the_launcher_signs_in_and_plays() {
+    start("a_first_sign_in");
+}
+
+#[gpui::test]
+#[ignore = "started by the test above"]
+fn a_first_sign_in(cx: &mut TestAppContext) {
+    let Some(trial) = Trial::with_nobody(cx) else {
+        return;
+    };
+    let engine = trial.open();
+    let pack = trial.make(&engine, "My pack");
+    let desk = cx.update(|cx| moru_engine::accounts(&engine, cx));
+    let page = cx.update(|cx| moru_engine::pack(&engine, cx));
+    trial.act_on(&page, &pack, OnPack::Open);
+    let goes_onto_a_server = || {
+        engine.update(&mut trial.cx.clone(), |engine, cx| {
+            engine.play(&pack, Door::Server("play.example.net".to_owned()), cx)
+        });
+        trial.until_nothing_starts(&engine);
+    };
+    let game = || page.read_with(&trial.cx, |desk, _| desk.pack(&pack).game.clone());
+    // How the last try to sign in went is what the page says beside it.
+    let asks = |after: Option<&str>| {
+        let is_so = || {
+            matches!(game(), Game::Nobody { why, .. }
+                if why.as_ref().map(|why| &*why.ko) == after)
+        };
+        trial.until(&format!("it asks for a sign-in after {after:?}"), is_so);
+    };
+    let comes_to_the_page = || {
+        trial.act_on(&page, &pack, OnPack::Open);
+        apart::go_on(&trial.cx);
+    };
+    let is_taken_back = |times| {
+        let is_so = || trial.accounts(&desk).turned_back == times;
+        trial.until(&format!("he is taken back {times} times"), is_so);
+        comes_to_the_page();
+    };
+    let some_time_goes_by = || thread::sleep(Duration::from_millis(2_100));
+
+    // Nothing opens in the browser that he hasn't asked for.
+    goes_onto_a_server();
+    asks(None);
+    assert_eq!(trial.opened(), None);
+    trial.act_on(&page, &pack, OnPack::PlayOfficially);
+    trial.until("the official launcher's page is open", || {
+        matches!(trial.phase(&engine, &pack), Phase::NoLauncher) && trial.opened().is_some()
+    });
+
+    // He would rather sign in after all, and gives up.
+    trial.sign_in_for(&page, &pack);
+    trial.act(&desk, OnAccounts::CancelSignIn);
+    is_taken_back(1);
+    asks(None);
+    // Another time he may come for something else.
+    some_time_goes_by();
+    comes_to_the_page();
+    assert_eq!(game(), Game::Off);
+
+    // It is an account without the game.
+    goes_onto_a_server();
+    let nothing = json!({ "items": [] }).to_string();
+    let owns = trial.site.put(LICENSE, nothing);
+    trial.sign_in_for(&page, &pack);
+    trial.answer_at_microsoft();
+    is_taken_back(2);
+    asks(Some("이 계정에는 마인크래프트 자바 에디션이 없어요"));
+
+    // With another one the game begins by itself, where he wanted to go, though he hasn't waited beside the browser.
+    trial.site.put(LICENSE, owns);
+    trial.sign_in_for(&page, &pack);
+    some_time_goes_by();
+    comes_to_the_page();
+    asks(None);
+    trial.say_yes(&desk, 1);
+    let log = trial.root.join("i").join(&pack).join("log.txt");
+    trial.until("the game has begun by itself", || log.exists());
+    trial.until_nothing_starts(&engine);
+    let said = fs::read_to_string(log).unwrap();
+    assert!(said.contains("--server play.example.net"), "{said}");
+}
+
+/// Whoever has the official launcher is sent there as long as he doesn't want to sign in, whatever comes of a try.
+#[cfg(target_os = "linux")]
+#[test]
+fn whoever_has_the_official_launcher_plays_there() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let programs = folder.join("programs");
+    let program = programs.join("minecraft-launcher");
+    let list = folder.join(".minecraft/launcher_profiles.json");
+    let nothing = "{\"profiles\":{}}";
+    for (file, bytes) in [(&program, "#!/bin/sh\nsleep 3\n"), (&list, nothing)] {
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, bytes).unwrap();
+    }
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut game = apart::command("a_pack_for_the_official_launcher", folder, NOWHERE);
+    let path = format!("{}:/usr/bin:/bin", programs.display());
+    assert!(game.env("PATH", path).status().unwrap().success());
+    let list = fs::read_to_string(list).unwrap();
+    assert!(list.contains("My pack"), "{list}");
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+#[ignore = "started by the test above"]
+fn a_pack_for_the_official_launcher(cx: &mut TestAppContext) {
+    let Some(trial) = Trial::with_nobody(cx) else {
+        return;
+    };
+    let engine = trial.open();
+    let pack = trial.make(&engine, "My pack");
+    let desk = cx.update(|cx| moru_engine::accounts(&engine, cx));
+    let page = cx.update(|cx| moru_engine::pack(&engine, cx));
+    trial.act_on(&page, &pack, OnPack::Open);
+    trial.act_on(&page, &pack, OnPack::Play);
+    let is_there = || matches!(trial.phase(&engine, &pack), Phase::HandedOver);
+    trial.until("the official launcher has it", is_there);
+    assert_eq!(trial.opened(), None);
+
+    trial.sign_in_for(&page, &pack);
+    trial.act(&desk, OnAccounts::CancelSignIn);
+    trial.wait();
+    assert!(is_there());
+    assert_eq!(trial.accounts(&desk).turned_back, 0);
 }
 
 #[test]

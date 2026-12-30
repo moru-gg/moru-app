@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
+use super::make::is_page;
 use super::{Unused, pages, text};
 use crate::entry::{EntryAction, classify_entry};
 use crate::handlers::{Handler, handler_for, is_picture};
@@ -264,13 +265,17 @@ pub fn without(path: &str, key: &str) -> Option<Route> {
     is_one.then_some(route)
 }
 
-/// Whether the mod would know a text again that only it can show, the row `key`
-/// of the file at `path`. A word by itself may be anybody's, unless its place
-/// tells where it comes from.
-pub fn knows(path: &str, key: &str, text: &str) -> bool {
-    !matches!(by(path), Some((_, By::Heard)))
-        || text::is_phrase(text)
-        || datapack::word_place(path, key).is_some()
+/// Which texts of the file at `path` that only the mod can show it would know
+/// again, by key and text, when they go `from` a language into another. A word
+/// by itself may be anybody's, unless its place tells where it comes from.
+pub fn knows<'p>(path: &'p str, from: &str, to: &str) -> impl Fn(&str, &str) -> bool + use<'p> {
+    let has_place = match by(path) {
+        Some((_, By::Heard)) => false,
+        // The file of a guide book itself is no page, and only says something.
+        Some((_, By::Page)) => is_page(path, from, to),
+        _ => true,
+    };
+    move |key, text| has_place || text::is_phrase(text) || datapack::word_place(path, key).is_some()
 }
 
 /// How many lines the mod shows and nothing else does. Lines without a word

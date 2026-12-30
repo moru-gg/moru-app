@@ -143,6 +143,15 @@ pub enum Phase {
     HandedOver,
     /// There is no official launcher on this computer that could have it.
     NoLauncher,
+    /// The same, and nobody has signed in here either.
+    Nobody {
+        /// Where it goes once somebody has.
+        door: Door,
+        /// Why nobody has after the last try.
+        missed: Option<AccountError>,
+        /// When somebody was told that.
+        told: Instant,
+    },
     /// It ended badly the last time.
     Trouble(Trouble),
     /// There was no start the last time, and why.

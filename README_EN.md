@@ -67,7 +67,7 @@ moru is a desktop app that translates Minecraft modpacks and maps. It finds the 
 ### Launcher (3.0 beta)
 - Search and download of CurseForge and Modrinth modpacks and mods
 - Finds modpacks of the CurseForge app, Modrinth App, Prism Launcher, FTB App, ATLauncher and GDLauncher and starts them from their original folder. For MultiMC, the folder is selected once
-- Starts the game directly after signing in with a Microsoft account. Without signing in, the game starts through the official launcher
+- Starts the game directly after signing in with a Microsoft account. Without signing in, the game starts through the official launcher if it is installed
 - Installs Forge, NeoForge, Fabric, Quilt and Java
 - Updating and turning off mods
 - Changing the version of modpacks downloaded with moru, and reverting it. Worlds are backed up first

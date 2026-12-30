@@ -289,16 +289,17 @@ async fn a_line_is_there_when_the_game_shows_it() {
     assert_eq!(of(&speech, &a), lines(6, 1, 3));
     assert_eq!(of(&speech, &Whose::Itself), lines(2, 0, 1));
 
-    // What he made himself comes on top.
+    // What he made himself comes on top, wherever the same is said.
     let made = launcher.root().join("mine.json");
-    let given = json!({"shown": {hash("Second steps"): "두 걸음"}});
+    let given = json!({"shown": {hash("Second steps"): "두 걸음", hash("Two birds"): "두 새"}});
     files::write(&made, given.to_string().as_bytes()).unwrap();
     instance.translations = vec![made];
     let speech = count(&launcher, &instance, &Sources::default()).await;
     let quests = &speech.speakers[1].lines[&Purpose::Quests];
     assert_eq!((quests.here, quests.site, quests.left()), (1, 1, 0));
 
-    // A translator can be told which of them are only there because of Mangchi.
+    // A translator can be told which of them are only there because of
+    // Mangchi, whoever's words it shows for them.
     let korean = languages();
     let shown = launcher.shown(&instance.id, &korean).await.unwrap();
     let shown = shown.iter().flat_map(|of| {
@@ -331,7 +332,7 @@ async fn a_line_is_there_when_the_game_shows_it() {
         read,
         [
             ("a.one", Some("어느 맑은 날"), Stands::In(By::Own)),
-            ("a.two", Some("새 두 마리"), Stands::In(By::Site)),
+            ("a.two", Some("두 새"), Stands::In(By::Here)),
             ("a.three", Some("돌 셋"), Stands::In(By::Site)),
             ("a.four", None, Stands::Open),
             ("a.five", None, Stands::Open),
@@ -526,9 +527,15 @@ async fn what_only_mangchi_shows_counts_where_there_is_one_for_the_game() {
     let game = launcher.game_folder(&instance);
     let text = json!({"type": "patchouli:text", "text": "Once upon a time"});
     let page = json!({"name": "First page", "pages": [text]}).to_string();
+    // Mangchi leaves a word alone that nothing tells from somebody's own.
+    let cover = json!({"name": "Tales 101", "landing_text": "Read them all"}).to_string();
     // Nothing of a pack reaches the books in a mod's data.
     let book = zipped(&[
         ("fabric.mod.json", b"{\"id\": \"tales\"}"),
+        (
+            "data/tales/patchouli_books/tales/book.json",
+            cover.as_bytes(),
+        ),
         (
             "data/tales/patchouli_books/tales/en_us/entries/first.json",
             page.as_bytes(),
@@ -548,8 +555,8 @@ async fn what_only_mangchi_shows_counts_where_there_is_one_for_the_game() {
     let speech = count(&launcher, &instance, &Sources::default()).await;
     let code = in_code(&speech).all;
     assert!(code > 3, "{speech:?}");
-    assert_eq!(of(&speech, &tales), lines(2, 0, 0));
-    assert_eq!(speech.stays.get(&Stays::NoPlace), None);
+    assert_eq!(of(&speech, &tales), lines(3, 0, 0));
+    assert_eq!(speech.stays[&Stays::NoPlace], 1);
 
     // Whoever goes without has one line fewer to wait for, and none more to read.
     let coupled = moru_core::jar::code_text::key("sample", "Only Minecarts can be coupled");
@@ -577,7 +584,7 @@ async fn what_only_mangchi_shows_counts_where_there_is_one_for_the_game() {
     let speech = count(&launcher, &instance, &Sources::default()).await;
     assert_eq!((in_code(&speech).all, of(&speech, &tales).all), (0, 0));
     assert_eq!(speech.stays[&Stays::NeedsMangchi], code);
-    assert_eq!(speech.stays[&Stays::NoPlace], 2);
+    assert_eq!(speech.stays[&Stays::NoPlace], 4);
 }
 
 #[tokio::test]

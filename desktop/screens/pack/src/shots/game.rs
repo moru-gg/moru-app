@@ -35,6 +35,16 @@ fn crash(name: &'static str, trouble: Trouble) -> Shot<Sample> {
     game(name, Sample::crashed(trouble))
 }
 
+/// Why an account can't play, in the words of the accounts, and what can be done about it.
+const NO_GAME: Word = Word(
+    "이 계정에는 마인크래프트 자바 에디션이 없어요",
+    "This account doesn’t own Minecraft: Java Edition",
+);
+const ANOTHER: Word = Word(
+    "다른 Microsoft 계정으로 로그인해 보세요",
+    "Try signing in with a different Microsoft account",
+);
+
 fn no_player(name: &'static str, why: Word, then: Option<Word>) -> Shot<Sample> {
     let trouble = Trouble::NoPlayer {
         why: why.into(),
@@ -88,6 +98,20 @@ pub(super) fn games() -> Vec<Shot<Sample>> {
         play("play-official-first", |pack| {
             (pack.game, pack.offers_sign_in) = (Game::HandedOver, true);
         }),
+        game(
+            "play-sign-in",
+            Game::Nobody {
+                why: None,
+                then: None,
+            },
+        ),
+        game(
+            "play-sign-in-refused",
+            Game::Nobody {
+                why: Some(NO_GAME.into()),
+                then: Some(ANOTHER.into()),
+            },
+        ),
         play("play-no-official", |pack| {
             (pack.game, pack.offers_sign_in) = (Game::NoLauncher, true);
         }),
@@ -193,17 +217,7 @@ pub(super) fn games() -> Vec<Shot<Sample>> {
             ),
             None,
         ),
-        no_player(
-            "play-refused",
-            Word(
-                "이 계정에는 마인크래프트 자바 에디션이 없어요",
-                "This account doesn’t own Minecraft: Java Edition",
-            ),
-            Some(Word(
-                "다른 Microsoft 계정으로 로그인해 보세요",
-                "Try signing in with a different Microsoft account",
-            )),
-        ),
+        no_player("play-refused", NO_GAME, Some(ANOTHER)),
         game(
             "play-no-start",
             Game::Crashed {

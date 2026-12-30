@@ -275,7 +275,7 @@ pub const UNUSED_CLEARED: Word = Word("쓰지 않는 파일을 비웠어요", "U
 pub fn no_start(why: &NoStart, cx: &App) -> SharedString {
     match why {
         NoStart::Error(why) => error(why, cx),
-        NoStart::NoOfficial => NO_OFFICIAL.say(cx),
+        NoStart::NoOfficial | NoStart::Nobody(_) => NO_OFFICIAL.say(cx),
         NoStart::Account(why) => no_player(why).0.say(cx),
     }
 }

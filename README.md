@@ -67,7 +67,7 @@
 ### Launcher (런처, 3.0 베타)
 - CurseForge, Modrinth의 모드팩과 모드 검색, 다운로드
 - CurseForge 앱, Modrinth App, Prism Launcher, FTB App, ATLauncher, GDLauncher의 모드팩을 자동으로 찾아 원래 폴더에서 실행. MultiMC는 폴더를 한 번 지정
-- Microsoft 계정으로 로그인하여 바로 실행. 로그인하지 않으면 공식 런처로 실행
+- Microsoft 계정으로 로그인하여 바로 실행. 로그인하지 않으면 설치된 공식 런처로 실행
 - Forge, NeoForge, Fabric, Quilt, Java 자동 설치
 - 모드 업데이트, 끄기
 - 모루에서 받은 모드팩의 버전 변경, 되돌리기. 변경 전 월드 백업

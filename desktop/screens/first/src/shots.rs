@@ -94,6 +94,8 @@ pub fn all() -> Vec<Shot<All>> {
         // Packs are played in the language they are written in.
         state("first-as-written").data(|all| all.first.change(|here| here.language = None)),
         plays(state("first-packs")),
+        plays(state("first-packs-no-official"))
+            .data(|all| all.first.change(|here| here.has_official = false)),
         does(plays(state("first-packs-last")), |first, _, cx| {
             first.show_leaf(5, cx)
         }),
