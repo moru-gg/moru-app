@@ -19,8 +19,8 @@ pub enum Stage {
     Getting(Box<Getting>),
     /// The pack's own file is here, and is read through.
     Opening,
-    /// Files that only their own site may hand out, so that the person gets
-    /// them. All else goes on meanwhile.
+    /// Files that nobody gives us, so that the person gets them. All else goes
+    /// on meanwhile.
     ByHand(Arc<[ByHand]>),
     /// The loader is put together out of the game, in so many steps.
     Building { done: u32, of: u32 },
@@ -353,6 +353,24 @@ impl<'t> Together<'t> {
             sum.batches.len() - 1
         };
         move |progress| self.change(|sum| sum.batches[place].1 = progress)
+    }
+
+    /// So much of a batch that is over hasn't come with it, and is still to
+    /// come.
+    pub(crate) fn lacks(&self, lot: Lot, amount: Amount) {
+        self.change(|sum| {
+            let mut batches = sum.batches.iter_mut().rev();
+            let its = |(of, batch): &&mut (Lot, Progress)| {
+                let left = batch.of().less(batch.have());
+                *of == lot && left.bytes >= amount.bytes && left.count >= amount.count
+            };
+            if let Some((_, batch)) = batches.find(its) {
+                batch.of_files -= amount.count;
+                batch.of_bytes -= amount.bytes;
+            }
+            let ahead = &mut sum.ahead[lot as usize];
+            *ahead = ahead.map(|ahead| ahead + amount);
+        });
     }
 
     /// So much is here of what was expected and comes with no batch.

@@ -191,6 +191,7 @@ impl Launcher {
             downloads: inner.downloads.clone(),
             platform: inner.platform.clone(),
             sites: inner.sites.clone(),
+            curseforge: Default::default(),
             scans: inner.scans.as_ref().map(there),
             defaults: RwLock::new(self.defaults()),
             secrets: inner.secrets.clone(),

@@ -325,7 +325,7 @@ impl Launcher {
         self.look_for_theirs(roots).await
     }
 
-    async fn look_for_theirs(&self, roots: Vec<PathBuf>) -> Result<Elsewhere, Error> {
+    pub(crate) async fn look_for_theirs(&self, roots: Vec<PathBuf>) -> Result<Elsewhere, Error> {
         let here = self.instances().await?.all;
         worker(move || {
             let mut found = look_in(&roots);

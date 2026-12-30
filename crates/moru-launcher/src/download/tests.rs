@@ -4,6 +4,8 @@ use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use super::*;
 use crate::fake::{Reply, Request, Site};
 
+const KEY: &str = "a secret";
+
 /// Bytes that do not repeat, so that a piece in the wrong place shows.
 fn bytes(size: usize) -> Vec<u8> {
     let mut state = 0x2545_f491u32;
@@ -28,6 +30,20 @@ impl Desk {
             downloads: Downloads::new("moru test").unwrap(),
             folder: tempfile::tempdir().unwrap(),
         }
+    }
+
+    /// With what opens these sites.
+    fn with_key(sites: &[&Site]) -> Self {
+        let sites: Vec<&str> = sites.iter().map(|site| site.origin.as_str()).collect();
+        let key = Some((&sites[..], KEY));
+        Self {
+            downloads: Downloads::with_key("moru test", key, Limits::default()).unwrap(),
+            ..Self::new()
+        }
+    }
+
+    async fn text(&self, url: &str) -> Result<Vec<u8>, Error> {
+        self.downloads.text(url, &CancellationToken::new()).await
     }
 
     fn fetch(&self, url: String, name: &str, body: &[u8]) -> Fetch {
@@ -521,6 +537,141 @@ async fn another_address_has_what_the_first_does_not() {
     assert_eq!(site.asked().len(), 1);
     file.urls.push(site.url("/there"));
     desk.get([&file]).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_key_stays_with_its_own_sites_and_a_part_is_asked_for_where_the_file_is() {
+    let body = bytes(1_500_000);
+    let served = body.clone();
+    let cellar = site(move |times, request| match times {
+        0 => Reply::file(request, &served).broken_after(1_000_000),
+        _ => Reply::file(request, &served),
+    })
+    .await;
+    // As CurseForge does: it knows no parts, and its files are elsewhere.
+    let there = cellar.url("/files/1/2/a.jar");
+    let door = Site::new(move |request| match request.path.as_str() {
+        _ if request.from().is_some() => Reply::new(404, ""),
+        "/said" => Reply::ok("an answer"),
+        _ => Reply::new(302, "").header("location", there.clone()),
+    })
+    .await;
+    let desk = Desk::with_key(&[&door]);
+    let file = desk.fetch(door.url("/files/1/2/a.jar"), "a.jar", &body);
+    let done = desk.get([&file]).await.unwrap();
+    assert_eq!((done.files, done.again), (1, 1));
+    assert_eq!(fs::read(&file.path).unwrap(), body);
+    assert_eq!(desk.text(&door.url("/said")).await.unwrap(), b"an answer");
+
+    let (door, cellar) = (door.asked(), cellar.asked());
+    assert_eq!((door.len(), cellar.len()), (3, 2));
+    assert!(
+        door.iter()
+            .all(|asked| asked.header("x-api-key") == Some(KEY))
+    );
+    assert!(
+        cellar
+            .iter()
+            .all(|asked| asked.header("x-api-key").is_none())
+    );
+    assert!(cellar[1].from().is_some_and(|from| from > 500_000));
+}
+
+#[tokio::test]
+async fn what_nobody_gives_does_not_stop_the_others_and_never_lies_there() {
+    let body = bytes(2_000);
+    let (right, wrong) = (body.clone(), bytes(2_001)[1..].to_vec());
+    let site = Site::new(move |request| match request.path.as_str() {
+        "/right" => Reply::ok(right.clone()),
+        "/wrong" => Reply::ok(wrong.clone()),
+        "/down" => Reply::new(502, ""),
+        _ => Reply::new(404, ""),
+    })
+    .await;
+    let desk = Desk::new();
+    let fetch = |name: &str| {
+        let url = site.url(&format!("/{name}"));
+        desk.fetch(url, name, &body).called(name)
+    };
+    let mut nowhere = fetch("nowhere");
+    nowhere.urls.clear();
+    let files = vec![fetch("gone"), fetch("wrong"), nowhere, fetch("right")];
+    let (cancel, last) = (CancellationToken::new(), Mutex::new(Progress::default()));
+    let watch = |progress: Progress| *last.lock().unwrap() = progress;
+    let get = |files| desk.downloads.get_most(files, &|_| true, &watch, &cancel);
+    let (done, lacking) = get(files).await.unwrap();
+    let mut names: Vec<_> = lacking.iter().map(|file| file.name()).collect();
+    names.sort();
+    assert_eq!(names, ["gone", "nowhere", "wrong"].map(Arc::from));
+    assert_eq!((done.files, desk.names()), (1, vec!["right".to_owned()]));
+    // What came of the wrong one counts for nothing.
+    let last = last.lock().unwrap().clone();
+    assert_eq!((last.files, last.bytes, last.now.len()), (1, 2_000, 0));
+    // A site that is down hasn't said no.
+    let down = get(vec![fetch("down")]).await;
+    assert!(matches!(down, Err(Error::Refused { status: 502, .. })));
+}
+
+#[tokio::test]
+async fn whoever_refuses_the_key_is_not_asked_again() {
+    let site = || {
+        Site::new(|request| match request.path.as_str() {
+            "/own" => Reply::new(403, ""),
+            "/files" => Reply::new(401, ""),
+            _ => Reply::new(403, r#"{"message": "a secret is no key"}"#),
+        })
+    };
+    let (api, files) = (site().await, site().await);
+    let desk = Desk::with_key(&[&api, &files]);
+    assert!(desk.downloads.has_key() && desk.downloads.has_files());
+    for _ in 0..2 {
+        let said = desk.text(&api.url("/mods?name=a")).await.unwrap_err();
+        assert!(matches!(said, Error::KeyRefused { .. }));
+        assert!(!format!("{said} {said:?}").contains(KEY));
+    }
+    assert_eq!(api.asked().len(), 1);
+    assert!(desk.downloads.is_key_refused() && desk.downloads.has_files());
+
+    // One file it may keep to itself, and still give the others.
+    for (path, status, asked) in [("/own", 403, 1), ("/files", 401, 2), ("/files", 401, 2)] {
+        let said = desk.get([&desk.fetch(files.url(path), "a", b"a")]).await;
+        assert!(matches!(said, Err(Error::Refused { status: said, .. }) if said == status));
+        assert_eq!(files.asked().len(), asked);
+    }
+    assert!(!desk.downloads.has_files());
+}
+
+#[tokio::test]
+async fn too_many_questions_are_said_after_the_pauses_the_site_asks_for() {
+    let site = site(|times, request| match (times, request.path.as_str()) {
+        (0, _) => Reply::new(429, "").header("retry-after", "1"),
+        (_, "/often") => Reply::new(429, "").header("retry-after", "0"),
+        _ => Reply::ok("an answer"),
+    })
+    .await;
+    let desk = Desk::with_key(&[&site]);
+    let began = std::time::Instant::now();
+    assert_eq!(desk.text(&site.url("/")).await.unwrap(), b"an answer");
+    assert!(began.elapsed() >= Duration::from_secs(1));
+    let said = desk.text(&site.url("/often")).await;
+    assert!(matches!(said, Err(Error::TooOften { .. })));
+    assert_eq!(site.asked().len(), 2 + DOCUMENT_TRIES as usize);
+    // It is about the questions, not about the key.
+    assert!(desk.downloads.has_key());
+}
+
+#[test]
+fn a_file_is_known_by_the_sums_curseforge_has() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("a.jar");
+    let own = format!("{:08x}", 3_042_456_682_u32);
+    for sum in ["6ca93278c4f7e6ef9aa020b17c9f3eca", &own] {
+        let sums = [Checksum::parse(sum).unwrap()];
+        for (bytes, is_it) in [("moru!!!", true), ("moru!!?", false)] {
+            fs::write(&path, bytes).unwrap();
+            assert_eq!(is_right(&path, Some(7), &sums), is_it, "{sum}");
+        }
+    }
 }
 
 #[tokio::test]

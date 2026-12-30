@@ -599,7 +599,8 @@ impl Launcher {
         languages: &Languages,
         cancel: &CancellationToken,
     ) -> Result<Option<Vec<u8>>, Error> {
-        let Some(url) = piece.urls.first() else {
+        let addresses = self.addresses(piece);
+        let Some(url) = addresses.first() else {
             return Ok(None);
         };
         if piece.size <= SMALL {

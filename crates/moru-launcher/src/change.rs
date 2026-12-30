@@ -18,7 +18,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::base::{Base, Stock};
-use crate::catalog::{Kind, Known, Release};
+use crate::catalog::{Blocked, Kind, Known, Release};
 use crate::download::{self, Fetch, worker};
 use crate::error::Error;
 use crate::files;
@@ -203,6 +203,9 @@ struct Whole {
     /// much of that is still to come.
     files: Vec<Fetch>,
     open: Amount,
+    /// Those of them that CurseForge is asked for, by their places in the
+    /// store: if it doesn't give them there are other ways.
+    curseforge: HashMap<PathBuf, Blocked>,
     /// All that is still to come, also what the person has to get.
     left: Lots,
 }
@@ -300,11 +303,6 @@ impl Launcher {
     async fn write_note(&self, id: &str, note: Note) -> Result<(), Error> {
         let path = self.home(id)?.join(COMING);
         worker(move || files::write_json(&path, &note)).await
-    }
-
-    /// What a pack on its way will be, once that is known.
-    pub(crate) async fn awaited(&self, id: &str) -> Result<Option<Pack>, Error> {
-        Ok(self.read_note(id).await?.pack)
     }
 
     async fn read_note(&self, id: &str) -> Result<Note, Error> {
@@ -473,8 +471,8 @@ impl Launcher {
     }
 
     /// Does what was noted for a pack: gets everything, and when all of it is
-    /// here and right, changes the folder at once. For files that nobody may
-    /// hand out it waits until the person has got them ([`Stage::ByHand`]).
+    /// here and right, changes the folder at once. For files that nobody gives
+    /// us it waits until the person has got them ([`Stage::ByHand`]).
     /// Stopped at any time, also by ending the program, it goes on from there
     /// the next time.
     pub async fn go_on(
@@ -513,6 +511,7 @@ impl Launcher {
             knowledge,
             files,
             open,
+            curseforge,
             left,
         } = self.whole(&instance, pack, cancel).await?;
         let of = match lots {
@@ -537,10 +536,14 @@ impl Launcher {
         together.expect(of, left);
         let heard = together.batch(Lot::Mods, open);
         let game = self.gather(listed, together, cancel);
-        let files = self.0.downloads.get(files, &heard, cancel);
+        let has_ways = |file: &Fetch| curseforge.contains_key(&file.path);
+        let files = self.0.downloads.get_most(files, &has_ways, &heard, cancel);
         let blocked = pack.as_ref().map(|pack| pack.blocked(self));
         let by_hand = self.get_by_hand(blocked.unwrap_or_default(), together, cancel);
-        futures_util::future::try_join3(game, files, by_hand).await?;
+        let (_, (_, lacking), ()) = futures_util::future::try_join3(game, files, by_hand).await?;
+        let lacking = lacking.iter().filter_map(|file| curseforge.get(&file.path));
+        self.get_elsewhere(lacking.cloned().collect(), together, cancel)
+            .await?;
         let Some(pack) = pack else {
             let remove = move || files::remove(&path).map_err(|error| Error::file(path, error));
             return worker(remove).await;
@@ -580,16 +583,26 @@ impl Launcher {
             }
         };
         let (listed, knowledge) = futures_util::future::try_join(listed, knowledge).await?;
-        let own = pack.as_ref().map(|pack| pack.fetches(self.store()));
+        let own = pack.as_ref().map(|pack| pack.fetches(self));
         let mut files = own.transpose()?.unwrap_or_default();
+        let curseforge = pack.as_ref().map(|pack| pack.curseforge_files(self));
+        let mut curseforge = curseforge.unwrap_or_default();
         // His own mods in the versions that go with the pack's.
-        let more = knowledge.others.values().flatten();
-        for file in more.filter_map(|release| release.file.as_ref()) {
-            files.push(file.fetch(self.store())?);
+        for release in knowledge.others.values().flatten() {
+            let Some(file) = &release.file else {
+                continue;
+            };
+            let piece = file.piece(release.item.clone());
+            let path = format!("mods/{}", file.name);
+            let fetch = piece.fetch(&path, self)?;
+            if self.is_from_curseforge(&piece) {
+                curseforge.insert(fetch.path.clone(), piece.blocked(&path));
+            }
+            files.push(fetch);
         }
         let (files, open, closed) = worker(move || {
             let missing = absent(files, false).into_iter();
-            // What has no address only its own site may hand out.
+            // What has no address the person gets.
             let (files, closed): (Vec<_>, Vec<_>) = missing.partition(|file| !file.urls.is_empty());
             let (open, closed) = (setup::left(&files), setup::left(&closed));
             (files, open, closed)
@@ -605,6 +618,7 @@ impl Launcher {
             knowledge,
             files,
             open,
+            curseforge,
             left,
         })
     }

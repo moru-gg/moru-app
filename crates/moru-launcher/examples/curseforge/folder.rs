@@ -96,7 +96,7 @@ pub(crate) fn compare(game: &Path, listed: &[Listed], brings: &Zipped) -> Result
             there.files += 1;
             there.bytes += file.bytes;
         } else {
-            wrong.push(file.name.as_str());
+            wrong.push(file.id.to_string());
         }
     }
     if wrong.is_empty() {
@@ -112,7 +112,7 @@ pub(crate) fn compare(game: &Path, listed: &[Listed], brings: &Zipped) -> Result
 
 /// A line in one of the pack's settings files that the person has changed.
 pub(crate) struct Setting {
-    pub(crate) file: String,
+    file: String,
     line: String,
 }
 

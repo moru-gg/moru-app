@@ -51,8 +51,18 @@ pub enum Error {
     NoAccess {
         site: Site,
     },
-    /// Files that nobody may hand out but their own site: the person has to
-    /// get them there.
+    /// The site doesn't take the key moru has. It isn't asked again as long as
+    /// moru runs.
+    KeyRefused {
+        site: Site,
+    },
+    /// The site has had too many questions, and still says so after the pauses
+    /// it asked for.
+    TooOften {
+        site: Site,
+    },
+    /// Files that nobody has given us: the person has to get them from their
+    /// own site.
     Blocked {
         files: usize,
     },
@@ -124,6 +134,8 @@ impl Error {
             Self::Unreadable { .. } => "unreadable",
             Self::NoVersion { .. } => "no-version",
             Self::NoAccess { .. } => "no-access",
+            Self::KeyRefused { .. } => "key-refused",
+            Self::TooOften { .. } => "too-often",
             Self::Blocked { .. } => "blocked",
             Self::UnfitJava { .. } => "unfit-java",
             Self::JavaRefused { .. } => "java-refused",
@@ -156,6 +168,16 @@ impl Error {
                 ..
             } => Some(Trouble::Command { said: said.clone() }),
             _ => None,
+        }
+    }
+
+    /// Whether a site has said no to one file, or has something else under its
+    /// name. One that is only down hasn't.
+    pub(crate) fn is_no(&self) -> bool {
+        match self {
+            Self::Refused { status, .. } => (400..500).contains(status),
+            Self::WrongFile { .. } | Self::Blocked { .. } => true,
+            _ => false,
         }
     }
 
@@ -199,6 +221,8 @@ impl fmt::Display for Error {
             Self::Unreadable { what, why } => write!(f, "{what}: {why}"),
             Self::NoVersion { what } => write!(f, "there is no {what}"),
             Self::NoAccess { site } => write!(f, "no key for {site:?}"),
+            Self::KeyRefused { site } => write!(f, "{site:?} doesn't take the key"),
+            Self::TooOften { site } => write!(f, "{site:?} was asked too often"),
             Self::Blocked { files } => write!(f, "{files} files have to be got by hand"),
             Self::UnfitJava { has, needs, why } => {
                 write!(

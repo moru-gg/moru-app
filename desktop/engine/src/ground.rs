@@ -13,7 +13,7 @@ use tokio::{
     task,
 };
 
-use crate::{mangchi, settings::Kept, workbench::data_folder};
+use crate::{curseforge_key::curseforge_key, mangchi, settings::Kept, workbench::data_folder};
 
 /// What the sites hear: a name and a way to reach us.
 pub(crate) const AGENT: &str =
@@ -106,15 +106,16 @@ impl Ground {
         let (opened, launcher) = oneshot::channel();
         std::thread::spawn(move || {
             LazyLock::force(&THREADS);
-            // Somebody who answers as CurseForge does, to try what needs its key.
+            // Somebody who answers as CurseForge does, to try what needs its key. The real one is not for him.
             let curseforge = std::env::var("MORU_CURSEFORGE").ok();
+            let trial = curseforge.as_ref().map(|_| "trial".to_owned());
             let launcher = Launcher::new(Config {
                 defaults,
                 limits,
                 mangchi: mangchi::lay(&root, data.join(translator::FONTS)),
                 // Where translations are taken from instead of moru.gg, to try them.
                 words: std::env::var("MORU_WORDS").ok(),
-                curseforge_key: curseforge.as_ref().map(|_| "trial".to_owned()),
+                curseforge_key: trial.or_else(curseforge_key),
                 curseforge,
                 // What the translator reads of a mod need not be read again to count it.
                 scans: Some(data.join(translator::SCANS)),

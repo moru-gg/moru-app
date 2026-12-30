@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::{Other, Theirs, loader_of_id, source};
+use crate::catalog::{FILES, numbered};
 use crate::error::Error;
 use crate::files;
 use crate::loader::{LoaderKind, LoaderVersion};
@@ -196,16 +197,35 @@ fn curseforge_pieces(folder: &Path, record: &Value) -> Pieces {
         let piece = Piece {
             sha1: curseforge_sha1(file).unwrap_or_default(),
             size: file["fileLength"].as_u64().unwrap_or(0),
+            urls: address(file).into_iter().collect(),
             item: Some(Item {
                 site: Site::CurseForge,
                 project: id(&addon["addonID"])?,
                 version: number.map(|number| number.to_string()),
             }),
+            page: page(&addon["webSiteURL"], file),
             ..Piece::default()
         };
         Some((path.unwrap_or_else(|| format!("mods/{name}")), piece))
     });
     pieces.collect()
+}
+
+/// Where one of CurseForge's files is.
+fn address(file: &Value) -> Option<String> {
+    let by_number = || {
+        let number = u32::try_from(file["id"].as_u64()?).ok()?;
+        Some(numbered(FILES, number, &text(&file["fileName"])?))
+    };
+    text(&file["downloadUrl"]).or_else(by_number)
+}
+
+/// The page to get it from, after that of its project.
+fn page(project: &Value, file: &Value) -> Option<String> {
+    let project = text(project)?;
+    let is_its = project.starts_with("https://www.curseforge.com/");
+    let file = id(&file["id"]).filter(|_| is_its)?;
+    Some(format!("{project}/download/{file}"))
 }
 
 /// Its other checksum is an MD5.
@@ -389,7 +409,10 @@ fn ftb(folder: &Path, record: &Value) -> Option<Theirs> {
         let piece = Piece {
             sha1: text(&file["sha1"])?.to_lowercase(),
             size: file["size"].as_u64()?,
-            urls: text(&file["url"]).into_iter().collect(),
+            urls: std::iter::once(&file["url"])
+                .chain(file["mirrors"].as_array().into_iter().flatten())
+                .filter_map(text)
+                .collect(),
             item: id(&number["project"]).map(|project| Item {
                 site: Site::CurseForge,
                 project,
@@ -471,12 +494,13 @@ fn atlauncher_pieces(folder: &Path, about: &Value) -> Pieces {
             Piece {
                 sha1: curseforge_sha1(file)?,
                 size: file["fileLength"].as_u64()?,
-                urls: text(&file["downloadUrl"]).into_iter().collect(),
+                urls: address(file).into_iter().collect(),
                 item: Some(Item {
                     site: Site::CurseForge,
                     project: id(&one["curseForgeProjectId"])?,
                     version: id(&file["id"]),
                 }),
+                page: page(&one["curseForgeProject"]["links"]["websiteUrl"], file),
                 ..Piece::default()
             }
         };

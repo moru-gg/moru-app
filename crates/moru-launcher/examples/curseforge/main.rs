@@ -40,8 +40,7 @@ const LONGEST: Duration = Duration::from_secs(360);
 /// A small pack that has a new version every few weeks.
 const PACK: (&str, &str) = ("396246", "Fabulously Optimized");
 const MOD: (&str, &str) = ("238222", "Just Enough Items");
-/// Files for 1.20.1 whose makers have switched downloads by others off, so
-/// that CurseForge gives no address for them. Some have names that an address
+/// Files for 1.20.1 without a `downloadUrl`. Some have names that an address
 /// cannot have as they are, the last is a resource pack.
 const CLOSED: [u32; 8] = [
     6_615_082, 6_931_667, 8_786_001, 8_796_589, 5_133_720, 6_863_220, 7_554_859, 5_918_840,
@@ -169,14 +168,18 @@ impl Trial {
             let picture = self.api.http.get(icon).send().await;
             let picture = picture.map_or(0, |answer| answer.status().as_u16());
             said += &format!(
-                "{kind:?}: {} by {}, for {} versions of the game, its picture {picture} from {}\n",
+                "{kind:?}: {}, for {} versions of the game, its picture {picture} from {}\n",
                 project.name,
-                project.author,
                 project.games.len(),
                 host_of(icon),
             );
-            if !project.name.starts_with(name) || project.games.is_empty() || picture != 200 {
-                return Err(said);
+            let wrong = [
+                (!project.name.starts_with(name), "the name"),
+                (project.games.is_empty(), "the versions of the game"),
+                (picture != 200, "the picture"),
+            ];
+            if let Some((_, what)) = wrong.iter().find(|(is_wrong, _)| *is_wrong) {
+                return Err(format!("{said}{what} is not right"));
             }
         }
         Ok(((), said))
@@ -214,7 +217,7 @@ impl Trial {
             return Err(format!(
                 "a person is asked for {} files: {}",
                 by_hand.len(),
-                by_hand.join(", ")
+                self.api.numbers(&by_hand)
             ));
         }
         done.map_err(|error| told(&error))
@@ -302,12 +305,11 @@ impl Trial {
         let before = self.launcher.asked();
         let pack = self.launcher.open_file(&path, cancel).await;
         let pack = pack.map_err(|error| told(&error))?;
-        let by_hand = pack.blocked(&self.launcher).len();
         let begun = self.launcher.begin_new("By numbers", &pack, None);
         let id = begun.await.map_err(|error| told(&error))?.id;
         self.go_on(&id, cancel).await?;
         let (there, listed) = self.is_whole(&id).await?;
-        let closed = listed.iter().filter(|file| file.host.is_none()).count();
+        let closed: Vec<_> = listed.iter().filter(|file| file.host.is_none()).collect();
         let mut from = self.launcher.asked();
         from.retain(|what, count| {
             *count -= before.get(what).copied().unwrap_or(0);
@@ -322,21 +324,27 @@ impl Trial {
         };
         let modrinth = came(&|host| host == "cdn.modrinth.com");
         let here = came(&|host| is_for_files(host, &self.api.origin));
-        let made = here.saturating_sub(listed.len() - closed);
-        let said = format!(
+        let made = here.saturating_sub(listed.len() - closed.len());
+        let mut said = format!(
             "all {} files came, and nobody was asked for one\n\
-             {closed} have no address: {made} came from the one that was made for them, \
-             {modrinth} from Modrinth, {} from this computer\n\
-             for {by_hand} it had no other way before it began\n{}\nasked: {}",
+             {} without a downloadUrl: {made} came from the address made of their numbers, \
+             {modrinth} from Modrinth, {} from this computer\n{}\nasked: {}",
             there.files,
-            closed.saturating_sub(made + modrinth),
+            closed.len(),
+            closed.len().saturating_sub(made + modrinth),
             about(&listed),
             requests(&from)
         );
+        if made < closed.len() {
+            for file in &closed {
+                let status = self.api.made_address(file).await;
+                said += &format!("\nthe address made for {}: {status}", file.id);
+            }
+        }
         let game = self.launcher.game_folder(&self.instance(&id).await?);
-        if closed == 0 && ids.len() > OLD.len() {
+        if closed.is_empty() && ids.len() > OLD.len() {
             return Err(format!(
-                "{said}\nevery one has an address by now: take others"
+                "{said}\nevery one has a downloadUrl by now: take others"
             ));
         }
         Ok((game, said))
@@ -346,27 +354,16 @@ impl Trial {
         let path = self.root.join("downloaded.zip");
         std::fs::copy(&of.zip, &path).map_err(|error| error.to_string())?;
         let pack = self.launcher.open_file(&path, cancel).await;
-        let mut pack = pack.map_err(|error| told(&error))?;
-        self.launcher.recognize(&mut pack, cancel).await;
+        let pack = pack.map_err(|error| told(&error))?;
         let begun = self.launcher.begin_new(&pack.source.name, &pack, None);
         let id = begun.await.map_err(|error| told(&error))?.id;
         self.go_on(&id, cancel).await?;
         let (there, _) = self.is_whole(&id).await?;
-        let source = &pack.source;
-        let is_known =
-            source.project.as_deref() == Some(PACK.0) && source.version == of.old.item.version;
         let said = format!(
-            "{} {}: {} files, each with its checksum\n{}",
-            source.name,
-            source.version_name,
-            there.files,
-            if is_known {
-                "it is known which version of which pack that is"
-            } else {
-                "it is not known which version of which pack that is"
-            }
+            "{} {}: {} files, each with its checksum",
+            pack.source.name, pack.source.version_name, there.files,
         );
-        if is_known { Ok(((), said)) } else { Err(said) }
+        Ok(((), said))
     }
 
     /// There and back with a world, a setting and a mod of the person's own.
@@ -411,7 +408,7 @@ impl Trial {
             }
         }
         if !setting.is_kept(&game) {
-            return Err(format!("the setting in {} was lost", setting.file));
+            return Err("the setting was lost".to_owned());
         }
 
         let undone = self
@@ -430,16 +427,15 @@ impl Trial {
         let new = after.keys().filter(|name| !before.contains_key(*name));
         let others: Vec<_> = changed.map(|(name, _)| name).chain(new).collect();
         if !others.is_empty() {
-            let first: Vec<_> = others.iter().take(5).map(|name| name.as_str()).collect();
+            let folder = |name: &&String| name.split('/').next().unwrap_or_default().to_owned();
             return Err(format!(
-                "{} files are not as before after the way back: {}",
-                others.len(),
-                first.join(", ")
+                "after the way back not all is as before: {}",
+                counted(others.iter().map(folder))
             ));
         }
         let said = format!(
             "{} to {}: {} mods newer, {} more, {} fewer; {} files with their checksums\n\
-             kept: a world, an own mod, a setting in {}\n\
+             kept: a world, an own mod, a line in one of its settings files\n\
              back: all {} files are as before",
             of.old.name,
             of.new.name,
@@ -447,7 +443,6 @@ impl Trial {
             preview.adds.len(),
             preview.drops.len(),
             there.files,
-            setting.file,
             before.len()
         );
         Ok(((), said))
@@ -549,6 +544,8 @@ impl Trial {
                 Err(error) => said.push(error),
             }
         }
+        // The second time it doesn't even ask.
+        let is_right = said.iter().all(|error| error.code() == "key-refused");
         let asked: u32 = launcher.asked().values().sum();
         let modrinth = launcher.search(Site::Modrinth, &query, cancel).await;
         let modrinth = modrinth.map_err(|error| format!("Modrinth stops too: {error}"))?;
@@ -558,10 +555,10 @@ impl Trial {
             told(&said[0]),
             modrinth.total
         );
-        if modrinth.total == 0 {
-            Err(said)
-        } else {
+        if is_right && asked == 1 && modrinth.total > 0 {
             Ok(((), said))
+        } else {
+            Err(said)
         }
     }
 }
@@ -650,7 +647,7 @@ async fn try_all(root: &Path, key: &str, origin: Option<&str>) -> Result<(), Str
     let what = "a pack from beginning to end";
     let pack = trial.step(3, what, 200, work).await;
     let after = [
-        (4, "files without an address"),
+        (4, "files without a downloadUrl"),
         (5, "a ZIP from the computer"),
         (6, "to a newer version and back"),
         (7, "newer versions of loose jars"),

@@ -623,6 +623,7 @@ fn published(world: &World, listed: &[(String, Vec<u8>)]) -> Release {
         url: Some(format!("{origin}/pack.mrpack")),
         sha1: sha1(&archive),
         sha512: None,
+        other: None,
         size: archive.len() as u64,
     };
     shelf.insert("/pack.mrpack".to_owned(), archive);
@@ -748,17 +749,23 @@ async fn all_else_comes_while_the_person_gets_what_nobody_may_hand_out() {
         while last().is_none_or(|getting| getting.left() != closed.len() as u64) {
             a_moment().await;
         }
-        let missing = |stage: &Stage| match stage {
-            Stage::ByHand(files) => files.iter().any(|one| !one.is_here),
-            _ => false,
+        let missing = || {
+            let told = told.lock().unwrap();
+            told.iter().find_map(|stage| match stage {
+                Stage::ByHand(files) => Some(files.iter().map(|one| one.file.clone()).collect()),
+                _ => None,
+            })
         };
-        while !told.lock().unwrap().iter().any(missing) {
-            a_moment().await;
-        }
+        let wanted = loop {
+            match missing() {
+                Some(wanted) => break wanted,
+                None => a_moment().await,
+            }
+        };
         let (other, own) = ("1.0.mrpack", "closed-1 (1).jar");
         let [other, own] = [other, own].map(|name| world.folder.path().join(name));
         files::write(&own, &closed).unwrap();
-        let taken = launcher.take_by_hand(&id, vec![other, own]).await;
+        let taken = launcher.take_by_hand(wanted, vec![other, own]).await;
         assert_eq!(taken.unwrap(), 1);
     };
     let went = futures_util::future::join(launcher.go_on(&id, &tell, &cancel), give);

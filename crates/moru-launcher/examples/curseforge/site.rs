@@ -1,7 +1,7 @@
 //! What this program asks CurseForge by itself, to hold what the launcher does
 //! against it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -17,6 +17,8 @@ pub(crate) struct Api {
     pub(crate) origin: String,
     key: HeaderValue,
     pub(crate) asked: Mutex<Asked>,
+    /// The numbers of the files it has said something about, by their names.
+    names: Mutex<HashMap<String, u32>>,
 }
 
 impl Api {
@@ -33,7 +35,13 @@ impl Api {
             origin: origin.to_owned(),
             key,
             asked: Mutex::default(),
+            names: Mutex::default(),
         })
+    }
+
+    fn counts(&self, url: &str, status: u16) {
+        let mut asked = self.asked.lock().unwrap();
+        *asked.entry((host_of(url), status)).or_default() += 1;
     }
 
     pub(crate) async fn ask(
@@ -52,13 +60,7 @@ impl Api {
         };
         let answer = request.header("x-api-key", self.key.clone()).send().await;
         let status = answer.as_ref().map_or(0, |answer| answer.status().as_u16());
-        let host = host_of(&self.origin);
-        *self
-            .asked
-            .lock()
-            .unwrap()
-            .entry((host, status))
-            .or_default() += 1;
+        self.counts(&self.origin, status);
         let body = match answer {
             Ok(answer) => answer.bytes().await.unwrap_or_default(),
             Err(_) => return Err("nobody answered".to_owned()),
@@ -73,7 +75,50 @@ impl Api {
         let Some(all) = answer["data"].as_array().filter(|_| status == 200) else {
             return Err(format!("the list of files was answered with {status}"));
         };
-        Ok(all.iter().map(Listed::read).collect())
+        let all: Vec<_> = all.iter().map(Listed::read).collect();
+        let names = all.iter().map(|file| (file.name.clone(), file.id));
+        self.names.lock().unwrap().extend(names);
+        Ok(all)
+    }
+
+    /// What it calls these files, which are not to be named here.
+    pub(crate) fn numbers(&self, names: &[String]) -> String {
+        let known = self.names.lock().unwrap();
+        counted(names.iter().map(|name| match known.get(name) {
+            Some(id) => format!("file {id}"),
+            None => "of an unknown number".to_owned(),
+        }))
+    }
+
+    /// What there is at the address made of a file's numbers, by the statuses
+    /// on the way there. Nobody is shown the key.
+    pub(crate) async fn made_address(&self, file: &Listed) -> String {
+        let files = match host_of(&self.origin).as_str() {
+            "api.curseforge.com" => "https://edge.forgecdn.net/files".to_owned(),
+            _ => format!("{}/files", self.origin),
+        };
+        let name: String = file
+            .name
+            .bytes()
+            .map(|byte| format!("%{byte:02X}"))
+            .collect();
+        let mut url = format!("{files}/{}/{}/{name}", file.id / 1000, file.id % 1000);
+        let mut said = Vec::new();
+        for _ in 0..5 {
+            let answer = self.http.head(&url).send().await;
+            let status = answer.as_ref().map_or(0, |answer| answer.status().as_u16());
+            self.counts(&url, status);
+            said.push(status.to_string());
+            let next = answer.ok().and_then(|answer| {
+                let next = answer.headers().get("location")?.to_str().ok()?;
+                next.starts_with("http").then(|| next.to_owned())
+            });
+            match next {
+                Some(next) => url = next,
+                None => break,
+            }
+        }
+        said.join(", then ")
     }
 }
 
@@ -114,7 +159,7 @@ pub(crate) fn host_of(url: &str) -> String {
     site.split('/').next().unwrap_or_default().to_owned()
 }
 
-/// Whether CurseForge has its files there: at none of the hosts for all else.
+/// Whether CurseForge has its files there: it is none of the hosts for all else.
 pub(crate) fn is_for_files(host: &str, origin: &str) -> bool {
     let others = [
         "modrinth.com",
@@ -122,9 +167,7 @@ pub(crate) fn is_for_files(host: &str, origin: &str) -> bool {
         "minecraft.net",
         "fabricmc.net",
     ];
-    let api = host_of(origin);
-    let api = api.split(':').next().unwrap_or_default();
-    host != api && !others.iter().any(|other| host.ends_with(other))
+    host != host_of(origin) && !others.iter().any(|other| host.ends_with(other))
 }
 
 /// How often each of these is there, as `3 a, 1 b`.
@@ -150,7 +193,7 @@ pub(crate) fn about(listed: &[Listed]) -> String {
     );
     let hosts = listed.iter().map(|file| match &file.host {
         Some(host) => format!("at {host}"),
-        None => "without an address".to_owned(),
+        None => "without a downloadUrl".to_owned(),
     });
     format!(
         "{}; {sums} without a SHA-1, {others} of those with another sum",

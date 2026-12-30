@@ -132,8 +132,9 @@ async fn a_pack_of_the_curseforge_app_has_a_list_of_its_mods() {
     let computer = computer();
     let folder = "curseforge/minecraft/Instances/Craft";
     let addon = |project: u32, file: u32, name: &str| {
-        json!({"addonID": project, "fileNameOnDisk": name, "installedFile": {"id": file, "fileName": name,
-            "fileLength": 3, "hashes": [{"type": 1, "value": "ABCD"}, {"type": 2, "value": "x"}]}})
+        json!({"addonID": project, "fileNameOnDisk": name, "webSiteURL": "https://www.curseforge.com/m/a",
+            "installedFile": {"id": file, "fileName": name, "fileLength": 3, "downloadUrl": null,
+            "hashes": [{"type": 1, "value": "ABCD"}, {"type": 2, "value": "x"}]}})
     };
     let record = json!({
         "name": "Craft to Exile 2", "gameVersion": "1.20.1", "isMemoryOverride": true, "allocatedMemory": 10240,
@@ -166,7 +167,14 @@ async fn a_pack_of_the_curseforge_app_has_a_list_of_its_mods() {
     // The pack did not bring the other one.
     let names: Vec<_> = pack.pieces.keys().collect();
     assert_eq!(names, ["mods/a.jar"]);
-    assert_eq!(pack.pieces["mods/a.jar"].sha1, "abcd");
+    let piece = &pack.pieces["mods/a.jar"];
+    assert_eq!(piece.sha1, "abcd");
+    // Its maker lets nobody hand it out, so the record has no address.
+    assert_eq!(piece.urls, ["https://edge.forgecdn.net/files/0/11/a.jar"]);
+    assert_eq!(
+        piece.page.as_deref(),
+        Some("https://www.curseforge.com/m/a/download/11")
+    );
     assert!(pack.icon.is_some());
     // The app's own files stay behind.
     let cancel = CancellationToken::new();
@@ -233,7 +241,7 @@ async fn packs_of_ftb_atlauncher_and_gdlauncher_are_told_apart() {
         "modLoader": "", "installComplete": false});
     computer.write("ftb/instances/half/instance.json", half.to_string());
     let list = json!({"targets": [], "files": [{"path": "./mods", "name": "a.jar", "sha1": "AA", "size": 1,
-        "curseforge": {"project": 5, "file": 6}}]});
+        "url": "https://edge/a.jar", "mirrors": ["https://ftb/a.jar"], "curseforge": {"project": 5, "file": 6}}]});
     computer.write("ftb/instances/evo/.ftbapp/version.json", list.to_string());
     let at = json!({"id": "1.12.2", "launcher": {"name": "SevTech", "version": "3.2", "maximumMemory": 6144,
     "loaderVersion": {"type": "Forge", "version": "14.23.5.2860", "rawVersion": "1.12.2-14.23.5.2860"},
@@ -281,7 +289,9 @@ async fn packs_of_ftb_atlauncher_and_gdlauncher_are_told_apart() {
         (7200, &["-Da=b".to_owned()][..])
     );
     assert_eq!(ftb.source.as_ref().unwrap().site, Site::Ftb);
-    assert_eq!(ftb.pieces["mods/a.jar"].item.as_ref().unwrap().project, "5");
+    let piece = &ftb.pieces["mods/a.jar"];
+    assert_eq!(piece.item.as_ref().unwrap().project, "5");
+    assert_eq!(piece.urls, ["https://edge/a.jar", "https://ftb/a.jar"]);
     let at = of(Other::AtLauncher);
     assert_eq!(at.version.loader, loader(LoaderKind::Forge, "14.23.5.2860"));
     assert_eq!(at.last_played, Some(1_798_206_763_000));

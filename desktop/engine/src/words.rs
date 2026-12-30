@@ -89,6 +89,14 @@ const NO_ACCESS: Word = Word(
     "이 사이트에서는 아직 받을 수 없어요",
     "moru can’t download from this site yet",
 );
+const KEY_REFUSED: Word = Word(
+    "지금은 CurseForge에서 받을 수 없어요",
+    "CurseForge isn’t available in moru right now",
+);
+const TOO_OFTEN: Word = Word(
+    "CurseForge에 요청이 몰렸어요. 잠시 뒤 다시 해 보세요.",
+    "CurseForge is getting too many requests. Try again in a moment.",
+);
 const ELSEWHERE: Word = Word(
     "다른 런처의 모드팩이에요. 복제한 뒤 복사본을 바꿔 주세요.",
     "It’s another launcher’s modpack. Edit a copy instead.",
@@ -198,6 +206,8 @@ pub fn why(error: &Error, cx: &App) -> SharedString {
             .say(cx)
         }
         Error::NoAccess { .. } => NO_ACCESS.say(cx),
+        Error::KeyRefused { .. } => KEY_REFUSED.say(cx),
+        Error::TooOften { .. } => TOO_OFTEN.say(cx),
         Error::Elsewhere => ELSEWHERE.say(cx),
         Error::Installer { .. } => NO_LOADER.say(cx),
     }

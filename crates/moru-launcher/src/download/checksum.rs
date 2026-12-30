@@ -1,9 +1,11 @@
 //! What a file's bytes have to add up to.
 
 use std::fmt;
-use std::io::{self, Read};
+use std::io::{self, Cursor, Read};
 use std::path::Path;
 
+use md5::Md5;
+use moru_core::jar::curseforge_fingerprint_of;
 use sha1::Sha1;
 use sha2::{Digest, Sha256, Sha512};
 
@@ -12,6 +14,10 @@ pub enum Checksum {
     Sha1([u8; 20]),
     Sha256([u8; 32]),
     Sha512([u8; 64]),
+    Md5([u8; 16]),
+    /// CurseForge's own. Two files in some billions have the same, so it goes
+    /// with the length.
+    CurseForge([u8; 4]),
 }
 
 impl Checksum {
@@ -21,6 +27,8 @@ impl Checksum {
             40 => Self::Sha1(bytes(hex)?),
             64 => Self::Sha256(bytes(hex)?),
             128 => Self::Sha512(bytes(hex)?),
+            32 => Self::Md5(bytes(hex)?),
+            8 => Self::CurseForge(bytes(hex)?),
             _ => return None,
         })
     }
@@ -34,6 +42,8 @@ impl Checksum {
             Self::Sha1(digits) => digits,
             Self::Sha256(digits) => digits,
             Self::Sha512(digits) => digits,
+            Self::Md5(digits) => digits,
+            Self::CurseForge(digits) => digits,
         }
     }
 }
@@ -68,6 +78,9 @@ pub(super) struct Sum {
     sha1: Option<Sha1>,
     sha256: Option<Sha256>,
     sha512: Option<Sha512>,
+    md5: Option<Md5>,
+    /// CurseForge's begins with the length, so all of it has to be there.
+    all: Option<Vec<u8>>,
 }
 
 impl Sum {
@@ -76,12 +89,16 @@ impl Sum {
             sha1: None,
             sha256: None,
             sha512: None,
+            md5: None,
+            all: None,
         };
         for checksum in checksums {
             match checksum {
                 Checksum::Sha1(_) => sum.sha1 = Some(Sha1::new()),
                 Checksum::Sha256(_) => sum.sha256 = Some(Sha256::new()),
                 Checksum::Sha512(_) => sum.sha512 = Some(Sha512::new()),
+                Checksum::Md5(_) => sum.md5 = Some(Md5::new()),
+                Checksum::CurseForge(_) => sum.all = Some(Vec::new()),
             }
         }
         sum
@@ -96,6 +113,12 @@ impl Sum {
         }
         if let Some(sum) = &mut self.sha512 {
             sum.update(data);
+        }
+        if let Some(sum) = &mut self.md5 {
+            sum.update(data);
+        }
+        if let Some(all) = &mut self.all {
+            all.extend_from_slice(data);
         }
     }
 
@@ -124,7 +147,12 @@ impl Sum {
         let sha512 = self
             .sha512
             .map(|sum| Checksum::Sha512(sum.finalize().into()));
-        let found = [sha1, sha256, sha512];
+        let md5 = self.md5.map(|sum| Checksum::Md5(sum.finalize().into()));
+        let own = self.all.and_then(|all| {
+            let sum = curseforge_fingerprint_of(Cursor::new(all)).ok()?;
+            Some(Checksum::CurseForge(sum.to_be_bytes()))
+        });
+        let found = [sha1, sha256, sha512, md5, own];
         checksums
             .iter()
             .all(|wanted| found.contains(&Some(*wanted)))

@@ -14,7 +14,6 @@ use crate::piecemeal::{Entry, Piecemeal};
 use crate::progress::{Amount, Lots};
 use crate::setup::{Version, absent, left};
 use crate::sites::Site;
-use crate::store::Store;
 use crate::{CancellationToken, Launcher};
 
 /// A smaller file is downloaded: it is what an installation needs anyway.
@@ -46,8 +45,8 @@ pub struct Difference {
 
 impl Inside {
     /// Of its own file so many bytes are not here.
-    fn of(pack: &Pack, archive: u64, store: &Store) -> Result<Self, Error> {
-        let missing = left(&absent(pack.fetches(store)?, false));
+    fn of(pack: &Pack, archive: u64, launcher: &Launcher) -> Result<Self, Error> {
+        let missing = left(&absent(pack.fetches(launcher)?, false));
         let lots = Lots {
             pack: Amount {
                 count: u32::from(archive > 0),
@@ -117,8 +116,8 @@ impl Launcher {
             return Ok(inside);
         }
         let pack = self.open_release(of, &|_| {}, cancel).await?;
-        let store = self.store().clone();
-        worker(move || Inside::of(&pack, 0, &store)).await
+        let launcher = self.clone();
+        worker(move || Inside::of(&pack, 0, &launcher)).await
     }
 
     /// All that comes for a version of a pack whose own file is not here yet.
@@ -159,8 +158,8 @@ impl Launcher {
         let Some(pack) = self.seen_from_afar(&file, cancel).await? else {
             return Ok(None);
         };
-        let store = self.store().clone();
-        let inside = worker(move || Inside::of(&pack, file.size, &store)).await?;
+        let launcher = self.clone();
+        let inside = worker(move || Inside::of(&pack, file.size, &launcher)).await?;
         Ok(Some(inside))
     }
 

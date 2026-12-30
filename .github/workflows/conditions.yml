@@ -1,0 +1,79 @@
+name: Conditions
+
+# release.yml의 작업 조건 확인: 테스트가 실패하거나 생략되어도 빌드가 계속되는지
+on:
+  push:
+    branches: [try/curseforge]
+
+permissions:
+  contents: read
+
+env:
+  CURSEFORGE: "true"
+
+jobs:
+  systems:
+    runs-on: ubuntu-latest
+    outputs:
+      curseforge: ${{ env.CURSEFORGE }}
+    steps:
+      - run: echo "$CURSEFORGE"
+
+  failed:
+    needs: systems
+    if: needs.systems.outputs.curseforge == 'true'
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ github.ref_type != 'tag' }}
+    outputs:
+      works: ${{ steps.test.outcome == 'success' }}
+    steps:
+      - id: test
+        run: exit 1
+      - if: failure()
+        run: |
+          echo "::error title=CurseForge test failed::Built without CurseForge"
+          echo "## CurseForge test failed. Built without CurseForge" >> "$GITHUB_STEP_SUMMARY"
+
+  build-after-failed:
+    needs: [systems, failed]
+    if: >-
+      ${{ !cancelled() && needs.systems.result == 'success' &&
+      (needs.failed.outputs.works == 'true' || needs.failed.result == 'skipped' || github.ref_type != 'tag') }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "result ${{ needs.failed.result }}, works ${{ needs.failed.outputs.works }}"
+      - if: needs.failed.outputs.works == 'true'
+        run: exit 1
+
+  try-after-failed:
+    needs: build-after-failed
+    if: ${{ !cancelled() && needs.build-after-failed.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok
+
+  skipped:
+    needs: systems
+    if: needs.systems.outputs.curseforge == 'false'
+    runs-on: ubuntu-latest
+    outputs:
+      works: ${{ steps.test.outcome == 'success' }}
+    steps:
+      - id: test
+        run: echo skipped
+
+  build-after-skipped:
+    needs: [systems, skipped]
+    if: >-
+      ${{ !cancelled() && needs.systems.result == 'success' &&
+      (needs.skipped.outputs.works == 'true' || needs.skipped.result == 'skipped' || github.ref_type != 'tag') }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "result ${{ needs.skipped.result }}"
+
+  try-after-skipped:
+    needs: build-after-skipped
+    if: ${{ !cancelled() && needs.build-after-skipped.result == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo ok

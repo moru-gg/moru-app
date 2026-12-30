@@ -1,14 +1,17 @@
 //! CurseForge, which answers whom it gave a key.
 //! <https://docs.curseforge.com/rest-api/>
 //!
-//! Some makers let nobody but CurseForge itself hand out their files. Those
-//! come from Modrinth when it has the very same file, or from another
-//! launcher's folder on this computer; the rest the person gets himself.
+//! What it doesn't give us comes from Modrinth when that has the very same
+//! file, or from another launcher's folder on this computer; the rest the
+//! person gets himself.
 
+use std::any::Any;
 use std::collections::{HashMap, HashSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
-use moru_core::jar::fingerprint::curseforge_fingerprint;
+use moru_core::jar::curseforge_fingerprint;
 use rayon::prelude::*;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -16,19 +19,28 @@ use serde_json::json;
 
 use super::{Channel, File, Found, Kind, Known, Project, Query, Release, Sort, escaped, runs_with};
 use crate::base::whereabouts;
-use crate::download::worker;
+use crate::download::{Checksum, worker};
 use crate::error::Error;
 use crate::files::{self, single};
 use crate::loader::LoaderKind;
-use crate::pack::{Item, Number, OFF, Pack, Piece, is_mod};
+use crate::pack::{Item, Number, Pack, Piece};
 use crate::progress::Together;
 use crate::sites::Site;
 use crate::version::compare;
 use crate::{CancellationToken, Launcher, time};
 
 const MINECRAFT: u32 = 432;
+/// Where its files are, by their numbers.
+pub(crate) const FILES: &str = "https://edge.forgecdn.net/files";
 /// As many as it gives at a time.
 const PAGE: usize = 50;
+/// It lists no more than these, however many it has found.
+const MOST: usize = 10_000;
+/// How many numbers go into one question.
+const AT_ONCE: usize = 500;
+/// For how long a list is the same, and how many of them are kept.
+const FRESH: Duration = Duration::from_secs(60 * 60);
+const LISTS: usize = 100;
 /// A dependency that has to be there.
 const REQUIRED: u32 = 3;
 /// Where it is kept what files it knows, by their SHA-1.
@@ -102,11 +114,11 @@ struct Picture {
 #[serde(rename_all = "camelCase")]
 struct Latest {
     game_version: String,
-    mod_loader: Option<u32>,
     #[serde(default)]
     file_id: u32,
     #[serde(default)]
     release_type: u32,
+    mod_loader: Option<u32>,
 }
 
 #[derive(Deserialize)]
@@ -115,7 +127,7 @@ struct Links {
     website_url: Option<String>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Listed {
     id: u32,
@@ -129,24 +141,25 @@ struct Listed {
     hashes: Vec<Hash>,
     file_date: String,
     file_length: u64,
+    /// Its own sum of the file.
+    file_fingerprint: Option<u32>,
     #[serde(default)]
     download_count: f64,
+    /// None where its maker lets nobody else hand it out.
     download_url: Option<String>,
     #[serde(default)]
     game_versions: Vec<String>,
     #[serde(default)]
     dependencies: Vec<Dependency>,
-    /// A sum of its own, which leaves out blanks.
-    file_fingerprint: Option<u32>,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Deserialize)]
 struct Hash {
     value: String,
     algo: u32,
 }
 
-#[derive(Clone, Deserialize)]
+#[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Dependency {
     mod_id: u32,
@@ -172,7 +185,16 @@ struct Answered {
     known: Option<Known>,
 }
 
-/// A file that its maker lets nobody hand out but CurseForge itself.
+/// What it has said since moru was opened, so that nobody asks it twice.
+#[derive(Default)]
+pub(crate) struct Answers {
+    files: HashMap<u32, Arc<Listed>>,
+    projects: HashMap<u32, Arc<Whole>>,
+    /// An [`Answer`] each, by their addresses, with the time they came.
+    lists: HashMap<String, (Instant, Arc<dyn Any + Send + Sync>)>,
+}
+
+/// A file that CurseForge has and doesn't give us.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Blocked {
     /// As its site calls it, which is what a browser saves it as.
@@ -181,13 +203,55 @@ pub struct Blocked {
     /// Where a person gets it.
     pub page: String,
     pub(crate) sha1: String,
+    /// [`Piece::other`].
+    pub(crate) other: Option<String>,
     pub(crate) is_mod: bool,
 }
 
+/// The address of a file by its number.
+pub(crate) fn numbered(files: &str, id: u32, name: &str) -> String {
+    format!("{files}/{}/{}/{}", id / 1000, id % 1000, escaped(name))
+}
+
+/// What stands behind one of its addresses, `3831/43/mixintrace.jar`: several
+/// of its sites have the same files. None for the address of somebody else.
+pub(crate) fn file_at<'u>(url: &'u str, files: &str) -> Option<&'u str> {
+    let (site, file) = url.split_once("/files/")?;
+    let is_its = site.starts_with("https://") && site.ends_with(".forgecdn.net");
+    (is_its || files.strip_suffix("/files") == Some(site)).then_some(file)
+}
+
+/// The page of a project, by its number.
+pub(crate) fn page_of(project: &str) -> String {
+    format!("https://www.curseforge.com/projects/{project}")
+}
+
 impl Listed {
-    fn sha1(&self) -> Option<String> {
-        let hash = self.hashes.iter().find(|hash| hash.algo == 1)?;
-        Some(hash.value.to_ascii_lowercase())
+    /// What it has to add up to, [`Piece::sha1`] and [`Piece::other`].
+    fn sums(&self) -> (String, Option<String>) {
+        let of = |algo| {
+            let hash = self.hashes.iter().find(|hash| hash.algo == algo)?;
+            let hash = hash.value.to_ascii_lowercase();
+            Checksum::parse(&hash).is_some().then_some(hash)
+        };
+        if let Some(sha1) = of(1) {
+            return (sha1, None);
+        }
+        let own = self.file_fingerprint.filter(|sum| *sum > 0);
+        let other = of(2).or_else(|| own.map(|sum| format!("{sum:08x}")));
+        let number = Checksum::sha1_of(format!("curseforge/{}", self.id).as_bytes());
+        (number.to_string(), Some(other.unwrap_or_default()))
+    }
+
+    fn address(&self, files: &str) -> String {
+        let own = self.download_url.as_deref().filter(|url| !url.is_empty());
+        let Some(url) = own else {
+            return numbered(files, self.id, &self.file_name);
+        };
+        match file_at(url, files) {
+            Some(file) => format!("{files}/{file}"),
+            None => url.to_owned(),
+        }
     }
 
     fn item(&self) -> Item {
@@ -198,7 +262,9 @@ impl Listed {
         }
     }
 
-    fn release(self) -> Release {
+    /// `files` is where files without an address are.
+    fn release(&self, files: &str) -> Release {
+        let (sha1, other) = self.sums();
         // Versions of the game, loaders and sides are all in one list.
         let is_game = |name: &&String| name.starts_with(|letter: char| letter.is_ascii_digit());
         let mut games: Vec<String> = self.game_versions.iter().filter(is_game).cloned().collect();
@@ -227,18 +293,20 @@ impl Listed {
                     version: None,
                 })
                 .collect(),
-            file: self.sha1().map(|sha1| File {
+            file: Some(File {
                 name: self.file_name.clone(),
-                url: self.download_url.clone(),
+                // Nobody could say whether it is the right one.
+                url: (other.as_deref() != Some("")).then(|| self.address(files)),
                 sha1,
                 sha512: None,
+                other,
                 size: self.file_length,
             }),
         }
     }
 
-    fn known(self) -> Known {
-        let release = self.release();
+    fn known(&self) -> Known {
+        let release = self.release("");
         Known {
             item: release.item,
             version: release.name,
@@ -253,14 +321,37 @@ impl Listed {
 }
 
 impl Whole {
-    /// The newest file for this version of the game, with the first of these
-    /// loaders if it can be: a finished one if there is any.
-    fn newest(&self, game: &str, loaders: &[LoaderKind]) -> Option<u32> {
+    fn kind(&self) -> Option<Kind> {
+        let class = self.class_id?;
+        let mut kinds = KINDS.iter();
+        kinds.find(|(id, _)| *id == class).map(|(_, kind)| *kind)
+    }
+
+    fn page(&self) -> String {
+        let url = self
+            .links
+            .as_ref()
+            .and_then(|links| links.website_url.as_ref());
+        url.cloned()
+            .unwrap_or_else(|| page_of(&self.id.to_string()))
+    }
+
+    /// Its newest file, a finished one if there is any.
+    fn newest(&self) -> Option<u32> {
+        let all = self.latest_files_indexes.iter();
+        let newest = all.max_by_key(|latest| (latest.release_type == 1, latest.file_id))?;
+        Some(newest.file_id).filter(|id| *id > 0)
+    }
+
+    /// The same for this version of the game, with the first of these loaders
+    /// that has one.
+    fn newest_for(&self, game: &str, loaders: &[LoaderKind]) -> Option<u32> {
         let latest = self.latest_files_indexes.iter();
         let all: Vec<&Latest> = latest.filter(|one| one.game_version == game).collect();
         // What is no mod has no loader, nor have mods from before they said so.
-        let says = |one: &Latest| one.mod_loader.is_some_and(|loader| loader > 0);
-        let is_said = all.iter().any(|one| says(one));
+        let is_said = all
+            .iter()
+            .any(|one| one.mod_loader.is_some_and(|loader| loader > 0));
         let place = |one: &Latest| {
             let is_it = |loader: &LoaderKind| one.mod_loader == Some(number(*loader));
             loaders.iter().position(is_it)
@@ -275,22 +366,7 @@ impl Whole {
         best.map(|one| one.file_id)
     }
 
-    fn kind(&self) -> Option<Kind> {
-        let class = self.class_id?;
-        let mut kinds = KINDS.iter();
-        kinds.find(|(id, _)| *id == class).map(|(_, kind)| *kind)
-    }
-
-    fn page(&self) -> String {
-        let url = self
-            .links
-            .as_ref()
-            .and_then(|links| links.website_url.as_ref());
-        url.cloned()
-            .unwrap_or_else(|| format!("https://www.curseforge.com/projects/{}", self.id))
-    }
-
-    fn project(self) -> Project {
+    fn project(&self) -> Project {
         let mut games: Vec<String> = Vec::new();
         let mut loaders = Vec::new();
         for latest in &self.latest_files_indexes {
@@ -309,23 +385,22 @@ impl Whole {
         games.sort_by(|left, right| compare(right, left));
         Project {
             site: Site::CurseForge,
-            newest: None,
+            newest: self.newest().map(|id| id.to_string()),
             id: self.id.to_string(),
             kind: self.kind().unwrap_or_default(),
             page: self.page(),
             author: self
                 .authors
-                .into_iter()
-                .next()
-                .map(|author| author.name)
+                .first()
+                .map(|author| author.name.clone())
                 .unwrap_or_default(),
-            name: self.name,
-            about: self.summary,
+            name: self.name.clone(),
+            about: self.summary.clone(),
             downloads: self.download_count as u64,
             games,
             loaders,
-            icon: self.logo.map(|logo| logo.thumbnail_url),
-            cover: self.screenshots.into_iter().next().map(|shot| shot.url),
+            icon: self.logo.as_ref().map(|logo| logo.thumbnail_url.clone()),
+            cover: self.screenshots.first().map(|shot| shot.url.clone()),
             updated: self.date_released.as_deref().and_then(time::read),
         }
     }
@@ -336,14 +411,173 @@ impl Launcher {
         format!("{}/{path}", self.0.sites.curseforge)
     }
 
-    async fn curseforge_get<T: DeserializeOwned>(
+    async fn curseforge_get<T: DeserializeOwned + Send + Sync + 'static>(
         &self,
         path: &str,
         cancel: &CancellationToken,
-    ) -> Result<Answer<T>, Error> {
+    ) -> Result<Arc<Answer<T>>, Error> {
         let url = self.curseforge(path);
+        let kept = {
+            let mut said = self.said();
+            said.lists.retain(|_, (came, _)| came.elapsed() < FRESH);
+            said.lists.get(path).map(|(_, answer)| answer.clone())
+        };
+        if let Some(answer) = kept.and_then(|kept| kept.downcast().ok()) {
+            return Ok(answer);
+        }
         let bytes = self.0.downloads.text(&url, cancel).await?;
-        files::json(&bytes, &url)
+        let answer: Arc<Answer<T>> = Arc::new(files::json(&bytes, &url)?);
+        let mut said = self.said();
+        if said.lists.len() >= LISTS {
+            said.lists.clear();
+        }
+        let kept = (Instant::now(), answer.clone() as _);
+        said.lists.insert(path.to_owned(), kept);
+        Ok(answer)
+    }
+
+    fn said(&self) -> MutexGuard<'_, Answers> {
+        let said = self.0.curseforge.lock();
+        said.unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The files with these numbers. Those it doesn't have are not among them.
+    async fn curseforge_files(
+        &self,
+        ids: &[u32],
+        cancel: &CancellationToken,
+    ) -> Result<HashMap<u32, Arc<Listed>>, Error> {
+        let unknown = unknown(ids, &self.said().files);
+        for some in unknown.chunks(AT_ONCE) {
+            let question = json!({"fileIds": some});
+            let found: Vec<Listed> = self.curseforge_ask("mods/files", &question, cancel).await?;
+            let found = found.into_iter().map(|file| (file.id, Arc::new(file)));
+            self.said().files.extend(found);
+        }
+        Ok(those(ids, &self.said().files))
+    }
+
+    /// The projects with these numbers, in the same way.
+    async fn curseforge_projects(
+        &self,
+        ids: &[u32],
+        cancel: &CancellationToken,
+    ) -> Result<HashMap<u32, Arc<Whole>>, Error> {
+        let unknown = unknown(ids, &self.said().projects);
+        for some in unknown.chunks(AT_ONCE) {
+            let question = json!({"modIds": some});
+            let found: Vec<Whole> = self.curseforge_ask("mods", &question, cancel).await?;
+            let found = found
+                .into_iter()
+                .map(|project| (project.id, Arc::new(project)));
+            self.said().projects.extend(found);
+        }
+        Ok(those(ids, &self.said().projects))
+    }
+
+    /// What files are that only CurseForge may know, by their SHA-1. It goes by
+    /// a sum of its own, for which they are read: `names` are those in `folder`
+    /// with the SHA-1 of each. Each is asked about once, all in one question.
+    pub(crate) async fn curseforge_known(
+        &self,
+        folder: &Path,
+        names: Vec<(String, String)>,
+        cancel: &CancellationToken,
+    ) -> Result<HashMap<String, Known>, Error> {
+        if names.is_empty() || !self.is_open(Site::CurseForge) {
+            return Ok(HashMap::new());
+        }
+        let (kept, folder) = (self.0.store.lists().join(KNOWN), folder.to_owned());
+        let path = kept.clone();
+        let (mut known, new) = worker(move || {
+            let old: HashMap<String, Answered> = files::read_json(&path).unwrap_or_default();
+            let (mut known, mut new) = (HashMap::new(), Vec::new());
+            for (name, sha1) in names {
+                match old.get(&sha1) {
+                    Some(Answered {
+                        known: Some(found), ..
+                    }) => drop(known.insert(sha1, found.clone())),
+                    Some(said) if said.at + AGAIN > time::now() => {}
+                    _ => new.push((name, sha1)),
+                }
+            }
+            let new = new.into_par_iter().filter_map(|(name, sha1)| {
+                let (file, _) = whereabouts(&folder, &name)?;
+                let bytes = file.metadata().ok()?.len();
+                Some((curseforge_fingerprint(&file).ok()?, bytes, sha1))
+            });
+            (known, new.collect::<Vec<_>>())
+        })
+        .await;
+        if new.is_empty() {
+            return Ok(known);
+        }
+        let sums: Vec<u32> = new.iter().map(|(sum, ..)| *sum).collect();
+        let path = format!("fingerprints/{MINECRAFT}");
+        let mut found: Vec<Listed> = Vec::new();
+        for some in sums.chunks(AT_ONCE) {
+            let question = json!({"fingerprints": some});
+            let answer = self.curseforge_ask::<Matches>(&path, &question, cancel);
+            found.extend(answer.await?.exact_matches.into_iter().map(|one| one.file));
+        }
+        // Some put a file up twice.
+        found.sort_by_key(|file| file.id);
+        let mut said = HashMap::with_capacity(new.len());
+        for (sum, bytes, sha1) in new {
+            // Others may have so short a sum too.
+            let is_it = |file: &&Listed| {
+                let (own, other) = file.sums();
+                file.file_fingerprint == Some(sum)
+                    && match other {
+                        None => own == sha1,
+                        Some(_) => file.file_length == bytes,
+                    }
+            };
+            let found = found.iter().find(is_it).map(Listed::known);
+            known.extend(found.clone().map(|found| (sha1.clone(), found)));
+            let at = time::now();
+            said.insert(sha1, Answered { at, known: found });
+        }
+        let found = found.into_iter().map(|file| (file.id, Arc::new(file)));
+        self.said().files.extend(found);
+        worker(move || {
+            let mut all: HashMap<String, Answered> = files::read_json(&kept).unwrap_or_default();
+            all.extend(said);
+            // Without it they are only asked about again.
+            let _ = files::write_json(&kept, &all);
+        })
+        .await;
+        Ok(known)
+    }
+
+    /// For each of these, by its project, the newest release that runs in `game`
+    /// with `loader`, where that is a newer one. However many they are, that is
+    /// two questions.
+    pub(crate) async fn curseforge_updates(
+        &self,
+        items: &[Item],
+        game: &str,
+        loader: Option<LoaderKind>,
+        cancel: &CancellationToken,
+    ) -> Result<HashMap<String, Release>, Error> {
+        let mut have: HashMap<u32, u32> = HashMap::with_capacity(items.len());
+        for item in items {
+            let file = item.version.as_ref().and_then(|file| file.parse().ok());
+            if let (Ok(project), Some(file)) = (item.project.parse(), file) {
+                let has = have.entry(project).or_insert(file);
+                *has = file.min(*has);
+            }
+        }
+        let ids: Vec<u32> = have.keys().copied().collect();
+        let projects = self.curseforge_projects(&ids, cancel).await?;
+        let loaders = loader.map_or_else(Vec::new, |loader| runs_with(loader, game));
+        // It counts its files upwards.
+        let newer = projects.iter().filter_map(|(id, project)| {
+            let newest = project.newest_for(game, &loaders);
+            newest.filter(|file| file > &have[id])
+        });
+        self.curseforge_newest(&newer.collect::<Vec<_>>(), cancel)
+            .await
     }
 
     async fn curseforge_ask<T: DeserializeOwned>(
@@ -380,14 +614,21 @@ impl Launcher {
             path.push_str(&format!("&gameVersion={}", escaped(game)));
         }
         if let Some(loader) = query.loader {
-            path.push_str(&format!("&modLoaderType={}", number(loader)));
+            let loaders = runs_with(loader, query.game.as_deref().unwrap_or_default());
+            path.push_str(&match &loaders[..] {
+                [_] => format!("&modLoaderType={}", number(loader)),
+                all => {
+                    let names: Vec<_> = all.iter().map(|loader| loader.name()).collect();
+                    let names = format!("[{}]", names.join(","));
+                    format!("&modLoaderTypes={}", escaped(&names))
+                }
+            });
         }
         let answer = self.curseforge_get::<Vec<Whole>>(&path, cancel).await?;
+        let total = answer.pagination.as_ref().map(|pages| pages.total_count);
         Ok(Found {
-            total: answer
-                .pagination
-                .map_or(answer.data.len(), |pages| pages.total_count),
-            projects: answer.data.into_iter().map(Whole::project).collect(),
+            total: total.unwrap_or(answer.data.len()).min(MOST),
+            projects: answer.data.iter().map(Whole::project).collect(),
         })
     }
 
@@ -397,8 +638,26 @@ impl Launcher {
         cancel: &CancellationToken,
     ) -> Result<Project, Error> {
         let path = format!("mods/{}", single(id)?);
+        let known = id.parse().ok();
+        let known = known.and_then(|id: u32| self.said().projects.get(&id).cloned());
+        if let Some(known) = known {
+            return Ok(known.project());
+        }
         let answer = self.curseforge_get::<Whole>(&path, cancel).await?;
         Ok(answer.data.project())
+    }
+
+    /// The releases with these numbers, by their projects.
+    pub(super) async fn curseforge_newest(
+        &self,
+        ids: &[u32],
+        cancel: &CancellationToken,
+    ) -> Result<HashMap<String, Release>, Error> {
+        let files = self.curseforge_files(ids, cancel).await?;
+        let site = &self.0.sites.curseforge_files;
+        let releases = files.values().map(|file| file.release(site));
+        let releases = releases.map(|release| (release.item.project.clone(), release));
+        Ok(releases.collect())
     }
 
     pub(super) async fn curseforge_releases(
@@ -408,24 +667,36 @@ impl Launcher {
         cancel: &CancellationToken,
     ) -> Result<Vec<Release>, Error> {
         let mut all: Vec<Release> = Vec::new();
+        // It can only be asked for one of them.
+        let loaders = only.and_then(|(game, loader)| Some(runs_with(loader?, game)));
+        let loaders = loaders.unwrap_or_default();
+        let files = &self.0.sites.curseforge_files;
         loop {
             let mut path = format!(
                 "mods/{}/files?index={}&pageSize={PAGE}",
                 single(project)?,
                 all.len()
             );
-            if let Some((game, loader)) = only {
+            if let Some((game, _)) = only {
                 path.push_str(&format!("&gameVersion={}", escaped(game)));
-                if let Some(loader) = loader {
-                    path.push_str(&format!("&modLoaderType={}", number(loader)));
-                }
+            }
+            if let [loader] = loaders[..] {
+                path.push_str(&format!("&modLoaderType={}", number(loader)));
             }
             let answer = self.curseforge_get::<Vec<Listed>>(&path, cancel).await?;
             let is_empty = answer.data.is_empty();
-            all.extend(answer.data.into_iter().map(Listed::release));
-            let total = answer.pagination.map_or(0, |pages| pages.total_count);
+            all.extend(answer.data.iter().map(|file| file.release(files)));
+            let total = answer.pagination.as_ref();
+            let total = total.map_or(0, |pages| pages.total_count);
             // For one version of the game the newest page is enough.
-            if is_empty || all.len() >= total || only.is_some() {
+            if is_empty || all.len() >= total.min(MOST - PAGE) || only.is_some() {
+                if loaders.len() > 1 {
+                    let runs = |release: &Release| {
+                        let mut own = release.loaders.iter();
+                        own.any(|loader| loaders.contains(loader))
+                    };
+                    all.retain(runs);
+                }
                 return Ok(all);
             }
         }
@@ -438,9 +709,15 @@ impl Launcher {
     ) -> Result<Release, Error> {
         self.unless_closed(Site::CurseForge)?;
         let (project, file) = (single(&of.project)?, file_id(of)?);
+        let files = &self.0.sites.curseforge_files;
+        let known = file.parse().ok();
+        let known = known.and_then(|id: u32| self.said().files.get(&id).cloned());
+        if let Some(known) = known {
+            return Ok(known.release(files));
+        }
         let path = format!("mods/{project}/files/{file}");
         let listed = self.curseforge_get::<Listed>(&path, cancel).await?;
-        Ok(listed.data.release())
+        Ok(listed.data.release(files))
     }
 
     pub(super) async fn curseforge_changes(
@@ -450,7 +727,8 @@ impl Launcher {
     ) -> Result<String, Error> {
         let (project, file) = (single(&of.project)?, file_id(of)?);
         let path = format!("mods/{project}/files/{file}/changelog");
-        Ok(self.curseforge_get::<String>(&path, cancel).await?.data)
+        let answer = self.curseforge_get::<String>(&path, cancel).await?;
+        Ok(answer.data.clone())
     }
 
     pub(super) async fn curseforge_pack(
@@ -483,20 +761,10 @@ impl Launcher {
         let numbers = std::mem::take(&mut pack.numbers);
         let ids: Vec<u32> = numbers.iter().map(|number| number.file).collect();
         let projects: Vec<u32> = numbers.iter().map(|number| number.project).collect();
-        let (files, projects) = (json!({"fileIds": ids}), json!({"modIds": projects}));
-        let files = self.curseforge_ask::<Vec<Listed>>("mods/files", &files, cancel);
-        let projects = self.curseforge_ask::<Vec<Whole>>("mods", &projects, cancel);
+        let files = self.curseforge_files(&ids, cancel);
+        let projects = self.curseforge_projects(&projects, cancel);
         let (files, projects) = futures_util::future::try_join(files, projects).await?;
-        let kinds: HashMap<u32, Kind> = projects
-            .iter()
-            .filter_map(|project| Some((project.id, project.kind()?)))
-            .collect();
-        let pages: HashMap<u32, String> = projects
-            .iter()
-            .map(|project| (project.id, project.page()))
-            .collect();
-        let files: HashMap<u32, Listed> = files.into_iter().map(|file| (file.id, file)).collect();
-        let mut closed = Vec::new();
+        let site = &self.0.sites.curseforge_files;
         for Number {
             project,
             file,
@@ -506,194 +774,67 @@ impl Launcher {
             let listed = files.get(&file).ok_or_else(|| Error::NoVersion {
                 what: format!("file {file} at CurseForge"),
             })?;
-            let kind = kinds.get(&project).copied().unwrap_or(Kind::Mod);
-            let path = format!("{}{}", kind.folder(), single(&listed.file_name)?);
-            let sha1 = listed
-                .sha1()
-                .ok_or_else(|| Error::unreadable(&listed.file_name, "it has no checksum"))?;
-            if listed.download_url.is_none() {
-                closed.push((path.clone(), sha1.clone()));
-            }
+            let of = projects.get(&project);
+            let kind = of.and_then(|project| project.kind());
+            let folder = kind.unwrap_or(Kind::Mod).folder();
+            let path = format!("{folder}{}", single(&listed.file_name)?);
+            let (sha1, other) = listed.sums();
             let piece = Piece {
                 sha1,
+                other,
                 size: listed.file_length,
-                urls: listed.download_url.iter().cloned().collect(),
+                urls: vec![listed.address(site)],
                 item: Some(listed.item()),
                 is_off,
-                page: pages
-                    .get(&project)
-                    .map(|page| format!("{page}/download/{file}")),
+                page: of.map(|project| format!("{}/download/{file}", project.page())),
                 ..Piece::default()
             };
             // What the maker lays over his own list wins.
             pack.pieces.entry(path).or_insert(piece);
-        }
-        self.look_elsewhere(pack, &closed, cancel).await
-    }
-
-    /// What files are that only CurseForge may know, by their SHA-1. It goes by
-    /// a sum of its own, for which they are read: `names` are those in `folder`
-    /// with the SHA-1 of each. Each is asked about once, all in one question.
-    pub(crate) async fn curseforge_known(
-        &self,
-        folder: &Path,
-        names: Vec<(String, String)>,
-        cancel: &CancellationToken,
-    ) -> Result<HashMap<String, Known>, Error> {
-        if names.is_empty() || !self.is_open(Site::CurseForge) {
-            return Ok(HashMap::new());
-        }
-        let (kept, folder) = (self.0.store.lists().join(KNOWN), folder.to_owned());
-        let path = kept.clone();
-        let (mut known, new) = worker(move || {
-            let old: HashMap<String, Answered> = files::read_json(&path).unwrap_or_default();
-            let (mut known, mut new) = (HashMap::new(), Vec::new());
-            for (name, sha1) in names {
-                let is_due = |said: &&Answered| said.at + AGAIN < time::now();
-                match old.get(&sha1) {
-                    Some(Answered {
-                        known: Some(found), ..
-                    }) => drop(known.insert(sha1, found.clone())),
-                    said if said.is_none_or(|said| is_due(&said)) => new.push((name, sha1)),
-                    _ => {}
-                }
-            }
-            let new = new.into_par_iter().filter_map(|(name, sha1)| {
-                let (file, _) = whereabouts(&folder, &name)?;
-                let bytes = file.metadata().ok()?.len();
-                Some((curseforge_fingerprint(&file).ok()?, bytes, sha1))
-            });
-            (known, new.collect::<Vec<_>>())
-        })
-        .await;
-        if new.is_empty() {
-            return Ok(known);
-        }
-        let sums: Vec<u32> = new.iter().map(|(sum, ..)| *sum).collect();
-        let (question, path) = (
-            json!({"fingerprints": sums}),
-            format!("fingerprints/{MINECRAFT}"),
-        );
-        let answer = self.curseforge_ask::<Matches>(&path, &question, cancel);
-        let mut found = answer.await?.exact_matches;
-        // Some put a file up twice.
-        found.sort_by_key(|found| found.file.id);
-        let mut said = HashMap::with_capacity(new.len());
-        for (sum, bytes, sha1) in new {
-            // Others may have so short a sum too.
-            let is_it = |file: &Listed| {
-                file.file_fingerprint == Some(sum)
-                    && file
-                        .sha1()
-                        .map_or(file.file_length == bytes, |own| own == sha1)
-            };
-            let found = found.iter().find(|found| is_it(&found.file));
-            let found = found.map(|found| found.file.clone().known());
-            known.extend(found.clone().map(|found| (sha1.clone(), found)));
-            let at = time::now();
-            said.insert(sha1, Answered { at, known: found });
-        }
-        worker(move || {
-            let mut all: HashMap<String, Answered> = files::read_json(&kept).unwrap_or_default();
-            all.extend(said);
-            // Without it they are only asked about again.
-            let _ = files::write_json(&kept, &all);
-        })
-        .await;
-        Ok(known)
-    }
-
-    /// For each of these, by its project, the newest release that runs in `game`
-    /// with `loader`, where that is a newer one. However many they are, that is
-    /// two questions.
-    pub(crate) async fn curseforge_updates(
-        &self,
-        items: &[Item],
-        game: &str,
-        loader: Option<LoaderKind>,
-        cancel: &CancellationToken,
-    ) -> Result<HashMap<String, Release>, Error> {
-        let mut have: HashMap<u32, u32> = HashMap::with_capacity(items.len());
-        for item in items {
-            let file = item.version.as_ref().and_then(|file| file.parse().ok());
-            if let (Ok(project), Some(file)) = (item.project.parse(), file) {
-                let has = have.entry(project).or_insert(file);
-                *has = file.min(*has);
-            }
-        }
-        if have.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let projects = json!({"modIds": have.keys().collect::<Vec<_>>()});
-        let projects = self.curseforge_ask::<Vec<Whole>>("mods", &projects, cancel);
-        let loaders = loader.map_or_else(Vec::new, |loader| runs_with(loader, game));
-        // It counts its files upwards.
-        let newer: Vec<u32> = (projects.await?.iter())
-            .filter_map(|project| {
-                let has = have.get(&project.id)?;
-                project.newest(game, &loaders).filter(|file| file > has)
-            })
-            .collect();
-        if newer.is_empty() {
-            return Ok(HashMap::new());
-        }
-        let files = json!({"fileIds": newer});
-        let files = self.curseforge_ask::<Vec<Listed>>("mods/files", &files, cancel);
-        let files = files.await?.into_iter();
-        Ok(files
-            .map(|file| (file.mod_id.to_string(), file.release()))
-            .collect())
-    }
-
-    /// Modrinth may have the very same file, and says itself that it may be
-    /// downloaded from there.
-    async fn look_elsewhere(
-        &self,
-        pack: &mut Pack,
-        closed: &[(String, String)],
-        cancel: &CancellationToken,
-    ) -> Result<(), Error> {
-        let sha1s: Vec<String> = closed.iter().map(|(_, sha1)| sha1.clone()).collect();
-        let found = match self.known(&sha1s, cancel).await {
-            Ok(found) => found,
-            Err(Error::Cancelled) => return Err(Error::Cancelled),
-            // Then the person has a little more to do.
-            Err(_) => return Ok(()),
-        };
-        for (path, sha1) in closed {
-            if let (Some(known), Some(piece)) = (found.get(sha1), pack.pieces.get_mut(path)) {
-                piece.urls = known.url.iter().cloned().collect();
-            }
         }
         Ok(())
     }
 }
 
 impl Pack {
-    /// Files nobody may hand out, as far as they are not on this computer
-    /// already: the person has to get them from their pages.
+    /// Files nobody gives us, as far as they are not on this computer already:
+    /// the person has to get them from their pages.
     pub fn blocked(&self, launcher: &Launcher) -> Vec<Blocked> {
         let store = launcher.store();
         let pieces = self.pieces.iter();
         let mut known = HashSet::new();
         let missing = pieces.filter(|(_, piece)| {
-            let is_blocked = piece.member.is_none() && piece.urls.is_empty();
+            let is_blocked = piece.member.is_none() && launcher.addresses(piece).is_empty();
             // One in two folders is one to get.
             is_blocked && known.insert(&piece.sha1) && !store.file(&piece.sha1).is_file()
         });
-        missing
-            .map(|(path, piece)| {
-                let file = path.rsplit('/').next().unwrap_or(path);
-                Blocked {
-                    name: file.trim_end_matches(OFF).to_owned(),
-                    bytes: piece.size,
-                    page: piece.page.clone().unwrap_or_default(),
-                    sha1: piece.sha1.clone(),
-                    is_mod: is_mod(path),
-                }
-            })
+        missing.map(|(path, piece)| piece.blocked(path)).collect()
+    }
+
+    /// Its files that CurseForge is asked for, by their places in the store.
+    pub(crate) fn curseforge_files(&self, launcher: &Launcher) -> HashMap<PathBuf, Blocked> {
+        let pieces = self.pieces.iter();
+        let its = pieces.filter(|(_, piece)| launcher.is_from_curseforge(piece));
+        let store = launcher.store();
+        its.map(|(path, piece)| (store.file(&piece.sha1), piece.blocked(path)))
             .collect()
     }
+}
+
+/// Those of `ids` that nobody has asked for yet.
+fn unknown<T>(ids: &[u32], known: &HashMap<u32, T>) -> Vec<u32> {
+    let ids = ids.iter().copied();
+    let mut unknown: Vec<u32> = ids.filter(|id| !known.contains_key(id)).collect();
+    unknown.sort_unstable();
+    unknown.dedup();
+    unknown
+}
+
+fn those<T: Clone>(ids: &[u32], known: &HashMap<u32, T>) -> HashMap<u32, T> {
+    let those = ids
+        .iter()
+        .filter_map(|id| Some((*id, known.get(id)?.clone())));
+    those.collect()
 }
 
 fn file_id(of: &Item) -> Result<&str, Error> {
@@ -717,3 +858,6 @@ fn number(loader: LoaderKind) -> u32 {
         .find(|(_, kind)| *kind == loader)
         .map_or(0, |(id, _)| *id)
 }
+
+#[cfg(test)]
+mod tests;

@@ -516,14 +516,7 @@ impl Maker<'_> {
             if let Some((version, item, file)) = coming {
                 plan.takes.insert(on_disk);
                 plan.base.added.remove(&name);
-                let piece = Piece {
-                    sha1: file.sha1,
-                    sha512: file.sha512,
-                    size: file.size,
-                    urls: file.url.into_iter().collect(),
-                    item: Some(item),
-                    ..Piece::default()
-                };
+                let piece = file.piece(item);
                 let name = format!("mods/{}", file.name);
                 plan.base.added.insert(name.clone(), piece.clone());
                 plan.lays.insert(name, Lay::Piece(piece));
