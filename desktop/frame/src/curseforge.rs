@@ -20,6 +20,8 @@ pub enum NoCurseForge {
     Silent,
     /// It doesn't have all files of a pack any more.
     Gone,
+    /// Nobody can be asked.
+    Offline,
 }
 
 impl NoCurseForge {
@@ -38,6 +40,7 @@ impl NoCurseForge {
                 "CurseForge에서 지워진 파일이 있어 설치할 수 없어요",
                 "This modpack can’t be installed: CurseForge has removed some of its files",
             ),
+            Self::Offline => Word("인터넷에 연결되지 않았어요", "You’re offline"),
         }
     }
 
@@ -47,6 +50,6 @@ impl NoCurseForge {
 
     /// Whether it helps to ask once more.
     pub fn may_answer(self) -> bool {
-        matches!(self, Self::Busy | Self::Silent)
+        !matches!(self, Self::Closed | Self::Gone)
     }
 }

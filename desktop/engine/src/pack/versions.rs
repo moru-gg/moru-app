@@ -183,8 +183,15 @@ impl Releases {
         (newest < self.at(pack)?).then(|| self.all[newest].name.clone().into())
     }
 
-    pub fn plans(&self) -> Vec<(SharedString, Planned)> {
-        self.plans.clone()
+    pub fn plans(&self, engine: &Engine) -> Vec<(SharedString, Planned)> {
+        let plans = self.plans.iter().map(|(name, plan)| {
+            let plan = match plan {
+                Planned::Failed(why) => Planned::Failed(why.map(|why| engine.by_now(why))),
+                plan => plan.clone(),
+            };
+            (name.clone(), plan)
+        });
+        plans.collect()
     }
 
     /// The versions nobody could say something about: what is new in them, and what going there would change.
@@ -223,7 +230,7 @@ impl Releases {
                 .map(|(place, release)| self.version(release, at == Some(place), pack))
                 .collect(),
             state: self.state,
-            unanswered: self.unanswered,
+            unanswered: self.unanswered.map(|why| engine.by_now(why)),
             from: {
                 let source = pack.record.source.as_ref();
                 let site = source.map(|source| source.site);
@@ -233,7 +240,14 @@ impl Releases {
             change: self.changing(engine, pack, cx),
             way_back: self.way_back(engine, pack),
             beside: self.beside.clone(),
-            file: self.file.clone(),
+            file: self.file.clone().map(|file| match file {
+                Dropped::NoAnswer { file, why, from } => Dropped::NoAnswer {
+                    file,
+                    why: engine.by_now(why),
+                    from,
+                },
+                file => file,
+            }),
         }
     }
 

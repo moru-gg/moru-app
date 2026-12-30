@@ -2,7 +2,7 @@
 //! needs when a game is started.
 
 use std::env::consts;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Os {
@@ -120,18 +120,12 @@ pub(crate) fn said(_: &[&Path], arguments: Vec<String>) -> Vec<String> {
 
 #[cfg(windows)]
 pub(crate) fn said(folders: &[&Path], mut arguments: Vec<String>) -> Vec<String> {
-    let page = windows_registry::LOCAL_MACHINE
-        .open(r"SYSTEM\CurrentControlSet\Control\Nls\CodePage")
-        .and_then(|key| key.get_string("ACP"));
-    let page = page.unwrap_or_default();
+    let page = code_page();
     for folder in folders {
-        let name = folder.to_string_lossy();
-        if is_in_code_page(&name, &page) {
-            continue;
-        }
-        let Some(short) = short_name(folder).filter(|short| is_in_code_page(short, &page)) else {
+        let Some(short) = short_for(folder, &page) else {
             continue;
         };
+        let name = folder.to_string_lossy();
         for argument in &mut arguments {
             if argument.contains(&*name) {
                 *argument = argument.replace(&*name, &short);
@@ -139,6 +133,42 @@ pub(crate) fn said(folders: &[&Path], mut arguments: Vec<String>) -> Vec<String>
         }
     }
     arguments
+}
+
+/// `program`, a Java, by a name it understands: the rest of itself it looks
+/// for beside the one it was started by.
+#[cfg(not(windows))]
+pub(crate) fn started_as(program: &Path) -> PathBuf {
+    program.to_owned()
+}
+
+#[cfg(windows)]
+pub(crate) fn started_as(program: &Path) -> PathBuf {
+    let folder = program.parent();
+    let folder = folder.and_then(|folder| short_for(folder, &code_page()));
+    match (folder, program.file_name()) {
+        (Some(folder), Some(name)) => Path::new(&folder).join(name),
+        _ => program.to_owned(),
+    }
+}
+
+#[cfg(windows)]
+fn code_page() -> String {
+    let page = windows_registry::LOCAL_MACHINE
+        .open(r"SYSTEM\CurrentControlSet\Control\Nls\CodePage")
+        .and_then(|key| key.get_string("ACP"));
+    page.unwrap_or_default()
+}
+
+/// The short name of a folder, where the code page needs it and has it.
+#[cfg(windows)]
+fn short_for(folder: &Path, page: &str) -> Option<String> {
+    let is_there = |name: &str| is_in_code_page(name, page);
+    let needs_it = !is_there(&folder.to_string_lossy());
+    needs_it
+        .then(|| short_name(folder))
+        .flatten()
+        .filter(|short| is_there(short))
 }
 
 /// Nothing in Rust asks Windows for it without unsafe code, but its command

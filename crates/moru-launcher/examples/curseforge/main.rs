@@ -588,13 +588,20 @@ impl Trial {
         let id = begun.await.map_err(|error| told(&error))?.id;
         self.go_on(&id, cancel).await?;
         let (there, listed) = self.is_whole(&id).await?;
-        let said = format!(
+        let mut said = format!(
             "{name} {}: {} files, {:.1} MB, each with its checksum\n{}",
             release.name,
             there.files,
             there.bytes as f64 / 1e6,
             about(&listed)
         );
+        let ways = self.launcher.ways(&self.instance(&id).await?);
+        for runtime in self.launcher.runtimes().await {
+            let program = &runtime.java.program;
+            let java = self.launcher.try_java(program, Some(512), &ways).await;
+            let java = java.map_err(|error| format!("{said}\n{}", told(&error)))?;
+            said += &format!("\nits Java {} starts", java.version);
+        }
         Ok(((), said))
     }
 
@@ -707,7 +714,11 @@ fn config(root: &Path, key: &str, origin: Option<&str>) -> Config {
 }
 
 fn new_folder() -> PathBuf {
-    let within = std::env::var_os("RUNNER_TEMP").map(PathBuf::from);
+    // On Windows it is on the disk where people have theirs.
+    let within = match cfg!(windows) {
+        true => std::env::home_dir(),
+        false => std::env::var_os("RUNNER_TEMP").map(PathBuf::from),
+    };
     let within = within.unwrap_or_else(std::env::temp_dir);
     let name = format!("모루 {}", std::process::id());
     let rest = DEEP.saturating_sub(within.to_string_lossy().chars().count() + 1);

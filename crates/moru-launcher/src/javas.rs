@@ -316,6 +316,7 @@ fn java(program: &Path, version: String, maker: Option<String>, is_32_bit: bool)
 
 async fn ask(program: &Path, arguments: &[String]) -> Result<Java, Error> {
     let console = crate::java::console(program);
+    let console = worker(move || crate::platform::started_as(&console)).await;
     let mut command = tokio::process::Command::new(&console);
     command
         .args(arguments)

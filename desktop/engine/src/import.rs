@@ -45,7 +45,7 @@ enum Thing {
 }
 
 pub fn import(engine: &Entity<Engine>, cx: &mut App) -> Entity<Desk<dyn Source>> {
-    let of = &[Changed::Elsewhere, Changed::Import];
+    let of = &[Changed::Elsewhere, Changed::Import, Changed::Network];
     connect::<dyn Source, _>(engine, cx, of, found, |shows, ask| {
         Box::new(Import { shows, ask })
     })
@@ -288,8 +288,14 @@ fn found(engine: &Engine, _: &App) -> Found {
     Found {
         shelves,
         is_looking: *looks > 0,
-        refused: refused
-            .as_ref()
-            .map(|(why, details)| (why.clone(), details.clone().into())),
+        refused: refused.as_ref().map(|(why, details)| {
+            let why = match why {
+                Refusal::NoAnswer(why, file) => {
+                    Refusal::NoAnswer(engine.by_now(*why), file.clone())
+                }
+                why => why.clone(),
+            };
+            (why, details.clone().into())
+        }),
     }
 }

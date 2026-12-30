@@ -5,7 +5,6 @@
 //! well, which make the loader's copy of the game out of Mojang's.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::ffi::OsString;
 use std::fs::{self, File, OpenOptions};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -642,23 +641,30 @@ impl Step {
         }
     }
 
+    /// All it reads and writes is below `root`.
     async fn run(
         &self,
         java: &Java,
+        root: &Path,
         folder: &Path,
         cancel: &CancellationToken,
     ) -> Result<(), Error> {
-        let jar = self.jar.clone();
-        let main = worker(move || main_class(&jar)).await?;
         let class_path = std::env::join_paths(&self.class_path)
             .map_err(|error| Error::unreadable(self.name(), error))?;
-        let mut command = tokio::process::Command::new(java.console());
+        let class_path = class_path.to_string_lossy().into_owned();
+        let (jar, java, root) = (self.jar.clone(), java.console(), root.to_owned());
+        let args = self.args.clone();
+        let (program, args) = worker(move || {
+            let mut all = vec!["-cp".to_owned(), class_path, main_class(&jar)?];
+            all.extend(args);
+            let args = crate::platform::said(&[&root], all);
+            Ok((crate::platform::started_as(&java), args))
+        })
+        .await?;
+        let mut command = tokio::process::Command::new(&program);
         command
             .current_dir(folder)
-            .arg("-cp")
-            .arg(class_path)
-            .arg(main)
-            .args(self.args.iter().map(OsString::from))
+            .args(args)
             .env_remove("JAVA_TOOL_OPTIONS")
             .env_remove("_JAVA_OPTIONS")
             .stdin(Stdio::null())
@@ -671,7 +677,7 @@ impl Step {
             command
                 .output()
                 .await
-                .map_err(|error| Error::file(java.console(), error))
+                .map_err(|error| Error::file(&program, error))
         })
         .await?;
         if output.status.success() {
@@ -791,7 +797,7 @@ impl Steps {
                 fs::create_dir_all(folder).map_err(|error| Error::file(folder, error))?;
             }
         }
-        step.run(java, &self.folder, cancel).await?;
+        step.run(java, store.root(), &self.folder, cancel).await?;
         let (libraries, promised, name) = (store.libraries(), step.promised.clone(), step.name());
         worker(move || {
             for (path, checksum) in &promised {

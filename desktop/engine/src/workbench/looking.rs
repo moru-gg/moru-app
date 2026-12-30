@@ -746,6 +746,17 @@ impl Look {
     }
 }
 
+/// The problem of a file whose mods only CurseForge knows.
+fn no_mods(why: NoCurseForge) -> &'static str {
+    match why {
+        NoCurseForge::Closed => "curseforge-closed",
+        NoCurseForge::Busy => "curseforge-busy",
+        NoCurseForge::Silent => "curseforge-silent",
+        NoCurseForge::Gone => "curseforge-gone",
+        NoCurseForge::Offline => "curseforge-offline",
+    }
+}
+
 /// The words for something said in both languages at once.
 pub(super) fn both(say: impl Fn(Language) -> String) -> Both {
     Both {
@@ -813,9 +824,14 @@ impl Engine {
         }
         let pair = (look.pair.0.as_str(), look.pair.1.as_str());
         let mut looked = look.looked.clone();
-        if let Looked::File { comes, .. } = &mut looked {
+        if let Looked::File { comes, problem, .. } = &mut looked {
             let job = look.comes.and_then(|job| self.job(job));
             *comes = job.map(|job| self.far_of(job).percent);
+            if let Some(problem) = problem
+                && problem.code == no_mods(NoCurseForge::Silent)
+            {
+                problem.code = no_mods(self.by_now(NoCurseForge::Silent)).into();
+            }
         }
         Some(check(&look.pack, pair, looked))
     }
@@ -1894,13 +1910,7 @@ impl Engine {
                 Err(error) => {
                     engine.met(&error, cx);
                     // Of what is in a file only the numbers of CurseForge's have to be asked for.
-                    let code = match words::no_curseforge(&error) {
-                        Some(NoCurseForge::Closed) => "curseforge-closed",
-                        Some(NoCurseForge::Busy) => "curseforge-busy",
-                        Some(NoCurseForge::Silent) => "curseforge-silent",
-                        Some(NoCurseForge::Gone) => "curseforge-gone",
-                        None => "failed",
-                    };
+                    let code = words::no_curseforge(&error).map_or("failed", no_mods);
                     let detail = SharedString::from(error.to_string());
                     if let Some(look) = engine.look_at_turn(turn) {
                         look.fail(data::Problem {

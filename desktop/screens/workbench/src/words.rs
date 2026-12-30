@@ -700,6 +700,7 @@ const PROBLEMS: &[(&str, Word)] = &[
     ("curseforge-busy", NoCurseForge::Busy.word()),
     ("curseforge-silent", NoCurseForge::Silent.word()),
     ("curseforge-gone", NoCurseForge::Gone.word()),
+    ("curseforge-offline", NoCurseForge::Offline.word()),
     (
         "network",
         Word(
