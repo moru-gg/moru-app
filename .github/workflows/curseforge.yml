@@ -1,0 +1,20 @@
+name: CurseForge
+
+# CurseForge API 키로 모드팩 파일을 받을 수 있는지 확인
+on:
+  push:
+    branches: [try/curseforge]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check access to CurseForge
+        env:
+          MORU_CURSEFORGE_API_KEY: ${{ secrets.MORU_CURSEFORGE_API_KEY }}
+        run: scripts/check-curseforge.sh
