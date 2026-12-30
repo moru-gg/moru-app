@@ -91,7 +91,7 @@ pub enum State {
     Offline {
         seconds: u32,
     },
-    /// The person gets some of its files, as nobody may hand them out but their own site.
+    /// The person gets some of its files, as nobody gives them to moru.
     ByHand(ByHand),
     /// All of it is here.
     Done,

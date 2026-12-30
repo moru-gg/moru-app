@@ -43,6 +43,7 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::budget::{Attempt, Budget, Meter, Role};
+use crate::elsewhere::Elsewhere;
 use crate::finish::ReviewDepth;
 use crate::finish::pass::{Pass, PassRecord};
 use crate::prompt::{Rendering, SpeechLevel, TermStyle, style_directives};
@@ -350,6 +351,10 @@ pub struct JobOptions {
     /// not changed ([`crate::previous`]). Jobs before desktop 0.1.8 never did.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub reuse_previous: bool,
+    /// Translate also what the game shows in the words of another
+    /// translation, which a job leaves alone otherwise.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub anew: bool,
     /// The term model, `provider/model`, when it is not the translation
     /// model.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -383,6 +388,10 @@ pub struct JobOptions {
     /// What the last scan found in it, kept with every run.
     #[serde(default, skip_serializing_if = "LeftOut::is_empty")]
     pub left_out: LeftOut,
+    /// The lines of the whole pack that only another translation in the game
+    /// has, by the same scan. `None` for a job nobody looked for them in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub elsewhere: Option<Elsewhere>,
     /// The source is a Minecraft map, not a modpack: what comes out of it is
     /// up to [`Scope::way`], and moru.gg gets the translated lines alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -453,6 +462,7 @@ impl Default for JobOptions {
             curate_terms: false,
             term_questions: false,
             reuse_previous: false,
+            anew: false,
             terms_model: None,
             terms_effort: None,
             fallbacks: Vec::new(),
@@ -462,6 +472,7 @@ impl Default for JobOptions {
             slow: false,
             scope: None,
             left_out: LeftOut::default(),
+            elsewhere: None,
             map: false,
             map_pack: None,
             kept_fonts: BTreeSet::new(),

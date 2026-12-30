@@ -9,10 +9,12 @@ mod browse;
 mod by_hand;
 mod connect;
 mod create;
+mod curseforge_key;
 mod downloads;
 mod dressing;
 mod elsewhere;
 mod export;
+mod finding;
 mod first;
 mod games;
 mod ground;
@@ -53,6 +55,7 @@ pub use accounts::{SIGN_OUT, accounts, sign_out_all};
 pub use browse::browse;
 pub use connect::{Ask, Shows, connect};
 pub use create::create;
+pub use curseforge_key::has_curseforge_key;
 pub use downloads::downloads;
 pub use export::export;
 pub use first::first;
@@ -77,7 +80,7 @@ pub use workbench::{
 };
 
 use accounts::Signing;
-use browse::Catalog;
+use browse::Catalogs;
 use create::Making;
 use dressing::Dressing;
 use elsewhere::Elsewhere;
@@ -105,7 +108,7 @@ pub struct Engine {
     ask: Ask,
     packs: Packs,
     pages: Pages,
-    catalog: Catalog,
+    catalogs: Catalogs,
     elsewhere: Elsewhere,
     importing: Importing,
     exports: Exports,
@@ -164,7 +167,7 @@ pub enum Changed {
     Import,
     /// What there is in a pack to give away.
     Export,
-    /// What was found on Modrinth.
+    /// What was found on Modrinth or CurseForge.
     Catalog,
     /// What there is in a pack that somebody looks at.
     Page,
@@ -234,7 +237,7 @@ impl Engine {
             ask,
             packs: Packs::default(),
             pages: Pages::default(),
-            catalog: Catalog::default(),
+            catalogs: Catalogs::default(),
             elsewhere: Elsewhere::default(),
             importing: Importing::default(),
             exports: Exports::default(),

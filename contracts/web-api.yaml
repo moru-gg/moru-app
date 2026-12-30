@@ -106,6 +106,21 @@ info:
     lock answer 404, GET /api/packs/{id} answers 410. Its page, reviews and
     counts stay, and opening it brings everything back as it was. An older
     app has nothing to learn: to it the translation is one that is not there.
+    Contract v15 is additive: a new version of a map translation made of
+    files takes the place of the one before and keeps its id, page, reviews
+    and downloads. POST /api/maps takes `translation_id` and `changelog`, GET
+    /api/maps/{id}/download takes `version_id` for the files of an earlier
+    version. Patches have none: the app's goes on replacing the one before,
+    and to an older app nothing has changed.
+    Contract v16 is additive: an app that leaves out the lines another
+    translation in the game already has says how many
+    (`stats.elsewhere_entries`), and its `coverage_percent` counts all that
+    is missing. With less than 50 a translation is a supplement to another
+    one: it comes after the whole ones wherever the site chooses, is no
+    version of one, and closes no request. /api/translations/compatible has
+    supplements only as long as there is no whole translation in that
+    language. Shapes stay as they were, and an app that doesn't send the
+    field is taken as before.
     Every `source_lang` / `target_lang` / `lang` / `source` locale is one of
     the locales Minecraft ships (any language to any other; the server keeps
     the list from the game's pack.mcmeta, currently 145 codes from 26.3,
@@ -113,8 +128,8 @@ info:
     subtags such as `be_latn`, `zlm_arab`); unknown codes get 400, and the
     source and target of one translation must differ. Before v8 only ko_kr,
     ja_jp, zh_cn and zh_tw were accepted as targets.
-  version: "0.14.0"
-  x-contract-version: 14
+  version: "0.16.0"
+  x-contract-version: 16
 servers:
   - url: "https://moru.gg"
 paths:
@@ -236,6 +251,13 @@ paths:
         v14: a new version leaves closed downloads closed, and the answer is
         the same. An anonymous call without pack_id revises no closed pack; it
         registers one of its own.
+        v16: a supplement (`stats.elsewhere_entries` is there and
+        `coverage_percent` below 50) revises no whole translation, and a whole
+        one no supplement, not even with pack_id. The call registers a pack of
+        its own then, or revises the caller's other one of that release: the
+        answer's `pack_id` is the one to go on with. Without pack_id a
+        supplement revises only one that it still has at least half of, by the
+        files in both. Another part of the modpack gets a pack of its own.
       security: [{ apiToken: [] }]
       requestBody:
         required: true
@@ -317,6 +339,12 @@ paths:
         /24 or IPv6 /48 (only a keyed hash of it is stored). A patch a
         moderator took down answers 403 and is not to be sent again. One with
         closed downloads (v14) is updated and stays closed.
+        v15: with `translation_id` the call brings a new version of that
+        translation, checked like any other upload and published at once.
+        Only its uploader and admins may. It keeps translation_id, page,
+        reviews and downloads, and closed downloads stay closed; the version
+        before stays in its history with its files, words and date. The same
+        call again adds nothing.
         Limits: 10 requests/hour per account (per IP when anonymous).
       security: [{ apiToken: [] }]
       requestBody:
@@ -326,7 +354,7 @@ paths:
             schema: { $ref: "#/components/schemas/MapTranslationCreate" }
       responses:
         "201":
-          description: registered, or the uploader's earlier patch updated
+          description: registered, the uploader's earlier patch updated, or a new version of `translation_id`
           content:
             application/json:
               schema:
@@ -342,8 +370,8 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/RefusedUpload" }
         "401": { description: authentication required }
-        "403": { description: a moderator took this translation down }
-        "404": { description: map_id names no map }
+        "403": { description: "a moderator took this translation down, or `translation_id` is somebody else's (v15)" }
+        "404": { description: "map_id names no map, or `translation_id` no translation (v15)" }
         "429": { description: rate limited }
   /api/maps/lookup:
     get:
@@ -384,15 +412,17 @@ paths:
         Unauthenticated. 307 to a presigned R2 GET, or to the site an
         uploader linked an archive from. `type=patch` (v11) is the app's
         patch, named `<map>-<version>-<lang>.moru-map`; `kind=resource_pack`
-        (the default) and `kind=override` are the website's archives. One
+        (the default) and `kind=override` are the website's archives, those of
+        the newest version unless `version_id` names an earlier one (v15). One
         download is counted per IP and day.
       parameters:
         - { name: id, in: path, required: true, schema: { type: string }, description: translation_id }
         - { name: type, in: query, schema: { type: string, enum: [patch] } }
         - { name: kind, in: query, schema: { type: string, enum: [resource_pack, override] } }
+        - { name: version_id, in: query, schema: { type: string }, description: "an earlier version, as the map's page links it (v15)" }
       responses:
         "307": { description: redirect to the file }
-        "404": { description: "no such published translation, its uploader has closed the downloads (v14), or it has no such file" }
+        "404": { description: "no such published translation or version of it, its uploader has closed the downloads (v14), or it has no such file" }
         "500": { description: signing failed }
   /api/glossary/proposals:
     post:
@@ -415,12 +445,14 @@ paths:
         installation signed out is not another one), and it holds at least
         60 % of its group's positive weight; translations that differ only in
         spaces, case or punctuation count as one, and a settled one stays
-        down to 50 %. A vote against it takes it back unless more people
-        voted or corrected for it themselves. Names of mods and loaders,
-        numbers of something (`12 Attack Damage`), things seen under the
-        game's own keys, another word than the game's own names and short
-        texts use and terms an admin hid a translation of are not settled by
-        model suggestions, only by 2 contributors who voted or corrected
+        down to 50 %. A single English word that nobody saw as the name of a
+        thing (`item.mod.drone`) takes 5 contributors. A vote against a
+        candidate takes it back unless more people voted or corrected for it
+        themselves. Names of mods and loaders, numbers of something
+        (`12 Attack Damage`), things seen under the game's own keys, another
+        word than the game's own names and short texts use and terms an admin
+        hid a translation of are not settled by model suggestions. All of
+        these are settled by 2 signed-in contributors who voted or corrected
         themselves. Only settled winners, vanilla rules and admin-locked
         rules reach the glossary snapshot. Terms overlapping a vanilla rule
         with another translation, and translations holding a listed profanity
@@ -548,7 +580,10 @@ paths:
         and by modpack name otherwise; at least one of the two is
         required. Returns every published pack for that modpack in the
         requested language that still has a downloadable artifact and whose
-        uploader has not closed the downloads (v14).
+        uploader has not closed the downloads (v14). Supplements are left out
+        while there is a whole translation of any version of the modpack in
+        that language; where there is none, the one with the most text comes
+        first (v16).
         Compatibility is NOT decided here - the engine applies every rule
         itself, because only the desktop knows the Minecraft version on
         disk and how much untranslated content the local pack has.
@@ -566,7 +601,8 @@ paths:
           in: query
           description: >
             Only orders the result: an exact match is placed first so the
-            per-modpack cap can never truncate it away.
+            per-modpack cap can never truncate it away. Among supplements the
+            share of the pack goes before it (v16).
           schema: { type: string }
         - name: mc_version
           in: query
@@ -1134,10 +1170,26 @@ components:
     PackStats:
       type: object
       properties:
-        total_entries: { type: integer }
+        total_entries: { type: integer, description: every line the app could read in the pack or mod }
         translated_entries: { type: integer }
-        failed_entries: { type: integer }
-        coverage_percent: { type: number }
+        failed_entries: { type: integer, description: lines it was to translate and couldn't }
+        coverage_percent:
+          type: number
+          description: >-
+            with `elsewhere_entries` (v16) the lines in this upload, out of all
+            that the pack doesn't have in the target language itself; what
+            another translation has, what somebody left out and what failed are
+            missing. Absent when files couldn't be read and it is 90 or more.
+            Without `elsewhere_entries` an older app's count, which says
+            nothing of what was left out
+        elsewhere_entries:
+          type: integer
+          minimum: 0
+          description: >-
+            v16, sent with 0, too - lines that are not in this upload because
+            another translation on moru.gg already shows them in the game.
+            Absent from jobs that an app before 3.0 translated: nobody looked
+            then
         quality_score: { type: number, description: validator pass rate 0-1 }
         tm_hits: { type: integer }
         categories:
@@ -1168,7 +1220,9 @@ components:
         total_entries:
           type: integer
           nullable: true
-          description: entries the pack contains; absent on packs registered without stats
+          description: >-
+            entries the pack contains; of a supplement (v16) the lines that are
+            in it. Absent on packs registered without stats
         categories:
           type: object
           nullable: true
@@ -1603,7 +1657,18 @@ components:
         map_name:
           type: string
           maxLength: 200
-          description: required without map_id; the name players know, not a folder path
+          description: required without map_id and translation_id; the name players know, not a folder path
+        translation_id:
+          type: string
+          maxLength: 100
+          description: >
+            v15, needs an account - brings a new version of this translation
+            of files. target_lang, and map_id and source_lang if sent, are its
+            own. `minecraft_version`, `map_download_link` and each of the two
+            files stay as they were unless the call has another one, or null
+            to leave it out. At least one file or link is sent; it may be the
+            same link, with a newer file behind it.
+        changelog: { type: string, maxLength: 5000, description: "v15, with translation_id - what is new in this version" }
         version:
           type: string
           maxLength: 100
@@ -1611,11 +1676,11 @@ components:
             The map's own release (1.2.0). Required for file packs. Leave it
             out of a patch when the map names none; the fingerprint says
             which text the patch is for.
-        minecraft_version: { type: string, maxLength: 50, description: game version the map was last saved with }
+        minecraft_version: { type: [string, "null"], maxLength: 50, description: game version the map was last saved with }
         author: { type: string, maxLength: 200, description: "the map's maker, stored with a new map only; ignored without an account" }
         summary: { type: string, maxLength: 5000, description: "Markdown, stored with a new map only; ignored without an account" }
         original_link: { type: string, maxLength: 500, description: "http(s) page the original map comes from; ignored without an account" }
-        map_download_link: { type: string, maxLength: 500, description: "http(s); needs an account" }
+        map_download_link: { type: [string, "null"], maxLength: 500, description: "http(s); needs an account" }
         thumbnail_key: { type: string, description: "object_key of a map_thumbnail, stored with a new map only; needs an account" }
         source_lang: { type: string, default: en_us }
         target_lang: { type: string, example: ko_kr }
@@ -1628,8 +1693,8 @@ components:
             properties:
               kind: { type: string, enum: [resource_pack, overrides, map_patch] }
               object_key: { type: string }
-        resource_pack_link: { type: string, maxLength: 500, description: "instead of the file; needs an account" }
-        override_link: { type: string, maxLength: 500, description: "instead of the file; needs an account" }
+        resource_pack_link: { type: [string, "null"], maxLength: 500, description: "instead of the file; needs an account" }
+        override_link: { type: [string, "null"], maxLength: 500, description: "instead of the file; needs an account" }
         fingerprint:
           type: string
           pattern: '^[A-Za-z0-9:_.-]{16,128}$'
@@ -1738,7 +1803,13 @@ components:
             manual_edits: { type: integer }
             skipped: { type: integer }
             failed: { type: integer }
-            pending: { type: integer }
+            pending:
+              type: integer
+              description: >-
+                left out for another reason than PackStats `elsewhere_entries`:
+                by a person, by a job for one mod or for the quests alone,
+                because the pack has got them since, or because a translation
+                that isn't on moru.gg has them
             coverage_percent: { type: number }
         mangchi_only:
           type: object

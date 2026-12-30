@@ -16,7 +16,9 @@ use gpui::{
     ParentElement, Render, ScrollHandle, SharedString, Styled, Subscription, WeakEntity, Window,
     div, point, prelude::FluentBuilder, px,
 };
-use moru_frame::{Desk, Place, Shell, news::heading, say, words as common};
+use moru_frame::{
+    Desk, NoCurseForge, Place, Shell, Site, news::heading, say, sites, words as common,
+};
 use moru_ui::{
     Field, FieldEvent, Icon, Room, blank, button, form, is_short, page, page_button, reading,
     select, single, stuck, waits,
@@ -113,14 +115,22 @@ impl Browse {
         }
     }
 
+    /// The same on the other site.
+    pub fn look_on(&mut self, site: Site, cx: &mut Context<Self>) {
+        // What is looked at is only there.
+        (self.picked, self.looked_into) = (None, None);
+        self.look(|query| query.site = site, cx);
+    }
+
     /// Everything there is, as one finds it the first time.
     fn show_everything(&mut self, cx: &mut Context<Self>) {
-        let sort = self.desk.read(cx).query().sort;
+        let Query { site, sort, .. } = self.desk.read(cx).query();
         self.search
             .update(cx, |search, cx| search.set_words("", cx));
         self.look(
             |query| {
                 *query = Query {
+                    site,
                     sort,
                     ..Query::default()
                 }
@@ -226,15 +236,25 @@ impl Browse {
             .on_click(self.to(Place::Import, cx));
         // What there is answers the question before this one.
         let looks = found.state == State::Looking && !found.packs.is_empty();
-        heading(common::BROWSE.say(cx), back, cx).child(
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(12.))
-                .when(looks, |end| end.child(waits("looking")))
-                .child(page_button(import, window)),
-        )
+        let desk = self.desk.read(cx);
+        let choice = desk.has_choice().then(|| {
+            let (on, view) = (desk.query().site, cx.entity());
+            sites(on, move |site, _, cx| {
+                view.update(cx, |browse, cx| browse.look_on(site, cx))
+            })
+        });
+        heading(common::BROWSE.say(cx), back, cx)
+            .children(choice)
+            .child(
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .ml_auto()
+                    .gap(px(12.))
+                    .when(looks, |end| end.child(waits("looking")))
+                    .child(page_button(import, window)),
+            )
     }
 
     fn to(
@@ -322,14 +342,16 @@ impl Browse {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         if found.state == State::Failed {
+            let why = found.why.map_or(words::NO_ANSWER, NoCurseForge::word);
+            let stuck = stuck("failed", Icon::Alert, why.say(cx)).in_middle();
+            if !found.why.is_none_or(NoCurseForge::may_answer) {
+                return stuck.into_any_element();
+            }
             let again = button("again", common::RETRY.say(cx))
                 .primary()
                 .icon(Icon::Refresh)
                 .on_click(cx.listener(|browse, _, _, cx| browse.look_again(cx)));
-            return stuck("failed", Icon::Alert, words::NO_ANSWER.say(cx))
-                .in_middle()
-                .action(again)
-                .into_any_element();
+            return stuck.action(again).into_any_element();
         }
         let Some(at) = self.place(&found.packs) else {
             return match found.state {

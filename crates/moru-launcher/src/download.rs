@@ -14,18 +14,19 @@ mod part;
 mod tests;
 
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::StreamExt;
 use rayon::prelude::*;
 use reqwest::header::{
-    ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HeaderMap, HeaderValue, RANGE,
-    RETRY_AFTER,
+    ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION,
+    RANGE, RETRY_AFTER,
 };
 use reqwest::{Client, Response, Url, redirect};
 use tokio_util::sync::CancellationToken;
@@ -37,6 +38,7 @@ pub use pace::Limits;
 
 use crate::error::Error;
 use crate::files;
+use crate::sites::Site;
 use host::{AT_ONCE, Host, Turn};
 use meter::{Meter, Share};
 use pace::Pace;
@@ -61,6 +63,8 @@ const LONGEST_BEATS: u32 = 16;
 /// When nothing has come for so long, it is said.
 const SILENCE: Duration = Duration::from_millis(if cfg!(test) { 40 } else { 5_000 });
 const DOCUMENT_TRIES: u32 = 3;
+/// How often one site may send on to the next.
+const HOPS: usize = 10;
 const NO_SUCH_PART: u16 = 416;
 const LARGEST_DOCUMENT: usize = 32 * 1024 * 1024;
 /// A pause without a length of its own, and the longest anyone sits through.
@@ -259,14 +263,21 @@ struct Inner {
     direct: OnceLock<Client>,
     keyed: Option<Keyed>,
     hosts: Mutex<HashMap<String, Arc<Host>>>,
+    /// How often each site has answered with what.
+    asked: Mutex<BTreeMap<(String, u16), u32>>,
     pace: Arc<Pace>,
     free: fn(&Path) -> io::Result<u64>,
 }
 
-/// What opens a site that only answers who has a key.
+/// What opens CurseForge, which only answers who has a key.
 struct Keyed {
-    origin: String,
+    /// The sites it is for. It goes to nobody else.
+    origins: Vec<String>,
     key: HeaderValue,
+    /// Whoever has refused it once is not asked again as long as moru runs:
+    /// the site that answers questions, and the one with the files.
+    is_refused: AtomicBool,
+    has_no_files: AtomicBool,
 }
 
 fn client(agent: &str, policy: redirect::Policy) -> Result<Client, Error> {
@@ -287,6 +298,13 @@ fn client(agent: &str, policy: redirect::Policy) -> Result<Client, Error> {
 struct Question<'q> {
     url: &'q str,
     wants: Wants<'q>,
+}
+
+/// What came of asking once.
+enum Said {
+    Answer(Answer),
+    /// It is to be had there.
+    Elsewhere(Url),
 }
 
 #[derive(Clone, Copy)]
@@ -324,10 +342,14 @@ impl Downloads {
         Self::with_key(agent, None, Limits::default())
     }
 
-    /// `key` is a site and what opens it.
-    pub fn with_key(agent: &str, key: Option<(&str, &str)>, limits: Limits) -> Result<Self, Error> {
+    /// `key` is what opens CurseForge, and its sites.
+    pub fn with_key(
+        agent: &str,
+        key: Option<(&[&str], &str)>,
+        limits: Limits,
+    ) -> Result<Self, Error> {
         let policy = redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() > 10 {
+            if attempt.previous().len() > HOPS {
                 attempt.error("too many redirects")
             } else if is_safe(attempt.url()) {
                 attempt.follow()
@@ -337,14 +359,19 @@ impl Downloads {
         });
         let http = client(agent, policy)?;
         let keyed = match key {
-            Some((site, key)) => {
+            Some((sites, key)) => {
                 let bad = |what: &str| Error::unreadable(what, "it cannot be used");
                 let mut key = HeaderValue::from_str(key).map_err(|_| bad("a key"))?;
+                // Nobody sees it who has a request printed.
                 key.set_sensitive(true);
-                let site = Url::parse(site).map_err(|_| bad(site))?;
+                let origins = sites
+                    .iter()
+                    .map(|site| site_of(site).ok_or_else(|| bad(site)));
                 Some(Keyed {
-                    origin: site.origin().ascii_serialization(),
+                    origins: origins.collect::<Result<_, _>>()?,
                     key,
+                    is_refused: AtomicBool::new(false),
+                    has_no_files: AtomicBool::new(false),
                 })
             }
             None => None,
@@ -355,6 +382,7 @@ impl Downloads {
             direct: OnceLock::new(),
             keyed,
             hosts: Mutex::default(),
+            asked: Mutex::default(),
             pace: Pace::new(limits),
             free: |folder| fs4::available_space(folder),
         })))
@@ -365,11 +393,27 @@ impl Downloads {
         self.0.pace.change(limits);
     }
 
-    /// Whether there is a key for the site at `url`.
-    pub(crate) fn has_key(&self, url: &str) -> bool {
-        let site = Url::parse(url).map(|url| url.origin().ascii_serialization());
+    /// Whether there is a key for CurseForge, and it hasn't refused it.
+    pub(crate) fn has_key(&self) -> bool {
         let keyed = self.0.keyed.as_ref();
-        keyed.is_some_and(|keyed| site.is_ok_and(|site| site == keyed.origin))
+        keyed.is_some_and(|keyed| !keyed.is_refused.load(Relaxed))
+    }
+
+    /// Whether there is one, and it has.
+    pub(crate) fn is_key_refused(&self) -> bool {
+        self.0.keyed.is_some() && !self.has_key()
+    }
+
+    /// Whether CurseForge gives us files, as far as we know.
+    pub(crate) fn has_files(&self) -> bool {
+        let keyed = self.0.keyed.as_ref();
+        keyed.is_some_and(|keyed| !keyed.has_no_files.load(Relaxed))
+    }
+
+    /// How often each site has answered with what: 0 is no answer.
+    pub(crate) fn asked(&self) -> BTreeMap<(String, u16), u32> {
+        let asked = self.0.asked.lock();
+        asked.unwrap_or_else(PoisonError::into_inner).clone()
     }
 
     /// Has every one of `files` at its place. What is there and right is not
@@ -385,6 +429,21 @@ impl Downloads {
         watch: Watch<'_>,
         cancel: &CancellationToken,
     ) -> Result<Fetched, Error> {
+        let got = self.get_most(files, &|_| false, watch, cancel).await?;
+        Ok(got.0)
+    }
+
+    /// The same, but goes on without those of which `is_elsewhere` says that
+    /// there are other ways to them: when their sites refuse them, or have
+    /// something else under their names. They are told, and nothing is at
+    /// their places.
+    pub(crate) async fn get_most(
+        &self,
+        files: Vec<Fetch>,
+        is_elsewhere: &(dyn Fn(&Fetch) -> bool + Sync),
+        watch: Watch<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<(Fetched, Vec<Arc<Fetch>>), Error> {
         unless_cancelled(cancel, async {
             let (stop, free) = (cancel.clone(), self.0.free);
             let (missing, mut done) = worker(move || {
@@ -398,31 +457,44 @@ impl Downloads {
             })
             .await?;
             let meter = Meter::new(watch, &missing, (done.reused, done.reused_bytes));
+            let mut lacking = Vec::new();
             if missing.is_empty() {
-                return Ok(done);
+                return Ok((done, lacking));
             }
             let before = self.heard();
             let all = missing.iter().map(|(file, have)| {
                 let share = meter.begins(file, *have);
-                self.one(file, share, before)
+                let got = self.one(file, share, before, is_elsewhere(file));
+                async move { got.await.map(|is_here| (file, is_here)) }
             });
             let mut running = futures_util::stream::iter(all).buffer_unordered(AT_ONCE);
             let mut look = tokio::time::interval(SILENCE / 4);
             loop {
                 tokio::select! {
-                    done = running.next() => match done {
-                        Some(done) => done?,
+                    done = running.next() => match done.transpose()? {
+                        Some((file, false)) => lacking.push(file.clone()),
+                        Some(_) => {}
                         None => break,
                     },
                     _ = look.tick() => meter.look(),
                 }
             }
             drop(running);
-            done.files = missing.len() as u32;
+            if !lacking.is_empty() {
+                meter.is_through();
+                let wrong = lacking.clone();
+                worker(move || {
+                    for file in wrong {
+                        let _ = std::fs::remove_file(&file.path);
+                    }
+                })
+                .await;
+            }
+            done.files = (missing.len() - lacking.len()) as u32;
             done.bytes = meter.wire.into_inner();
             done.resumed = meter.resumed.into_inner();
             done.again = meter.again.into_inner();
-            Ok(done)
+            Ok((done, lacking))
         })
         .await
     }
@@ -567,20 +639,26 @@ impl Downloads {
         .await
     }
 
-    /// `before` is what had been heard when its batch began.
+    /// `before` is what had been heard when its batch began. Says no when it
+    /// `is_elsewhere`, and isn't to be had here.
     async fn one(
         &self,
         file: &Arc<Fetch>,
         mut share: Share<'_, '_>,
         before: u64,
-    ) -> Result<(), Error> {
+        is_elsewhere: bool,
+    ) -> Result<bool, Error> {
         let (mut away, mut alone) = (1, 1);
         loop {
             let (had, most) = (self.heard(), share.most());
             let failed = match self.everywhere(file, &mut share).await {
                 Ok(()) => {
                     share.end();
-                    return Ok(());
+                    return Ok(true);
+                }
+                Err(error) if is_elsewhere && error.is_no() => {
+                    share.gives_up();
+                    return Ok(false);
                 }
                 Err(error) => error,
             };
@@ -651,6 +729,7 @@ impl Downloads {
                     error @ (Error::Refused { .. }
                     | Error::Offline { .. }
                     | Error::Busy { .. }
+                    | Error::TooOften { .. }
                     | Error::WrongFile { .. }),
                 ) => {
                     first.get_or_insert(error);
@@ -658,8 +737,8 @@ impl Downloads {
                 Err(error) => return Err(error),
             }
         }
-        Err(first
-            .unwrap_or_else(|| Error::unreadable(file.path.display().to_string(), "no address")))
+        // It has no address at all.
+        Err(first.unwrap_or(Error::Blocked { files: 1 }))
     }
 
     async fn small(
@@ -798,78 +877,145 @@ impl Downloads {
 
     async fn ask(&self, question: Question<'_>) -> Result<Answer, Fail> {
         let Question { url, wants } = question;
-        let url = Url::parse(url)
-            .ok()
-            .filter(is_safe)
-            .ok_or_else(|| Error::unreadable(shown(url), "not an address to download from"))?;
+        let at = Url::parse(url).ok().filter(is_safe);
+        let mut at =
+            at.ok_or_else(|| Error::unreadable(shown(url), "not an address to download from"))?;
+        // The key would go along wherever such a site sends on to, so that is
+        // followed step by step.
+        let is_followed = self.key_for(&at).is_some();
+        for _ in 0..HOPS {
+            match self.ask_once(at, wants, is_followed).await? {
+                Said::Answer(answer) => return Ok(answer),
+                Said::Elsewhere(next) => at = next,
+            }
+        }
+        Err(Error::unreadable(shown(url), "too many redirects").into())
+    }
+
+    /// The key, for a site it opens.
+    fn key_for(&self, url: &Url) -> Option<&Keyed> {
+        let site = url.origin().ascii_serialization();
+        let keyed = self.0.keyed.as_ref();
+        keyed.filter(|keyed| keyed.origins.contains(&site))
+    }
+
+    async fn ask_once(&self, url: Url, wants: Wants<'_>, is_followed: bool) -> Result<Said, Fail> {
+        let keyed = self.key_for(&url);
+        let is_file = matches!(wants, Wants::File(_) | Wants::Size);
+        if let Some(keyed) = keyed {
+            if is_file && keyed.has_no_files.load(Relaxed) {
+                let (url, status) = (shown(url.as_str()), 401);
+                return Err(Error::Refused { url, status }.into());
+            }
+            if !is_file && keyed.is_refused.load(Relaxed) {
+                let site = Site::CurseForge;
+                return Err(Error::KeyRefused { site }.into());
+            }
+        }
         let host: Arc<str> = url.host_str().unwrap_or_default().into();
         let turn = self.host(&url).turn().await;
-        let keyed = self.0.keyed.as_ref();
-        let keyed = keyed.filter(|keyed| url.origin().ascii_serialization() == keyed.origin);
-        let http = match keyed {
-            Some(_) => self.direct()?,
-            None => &self.0.http,
+        let http = match is_followed {
+            true => self.direct()?,
+            false => &self.0.http,
         };
         let mut request = match wants {
             Wants::Answer(question) => http
-                .post(url)
+                .post(url.clone())
                 .header(CONTENT_TYPE, "application/json")
                 .body(question.to_vec()),
-            Wants::Size => http.head(url),
-            Wants::File(_) | Wants::Document => http.get(url),
+            Wants::Size => http.head(url.clone()),
+            Wants::File(_) | Wants::Document => http.get(url.clone()),
         };
         if let Some(keyed) = keyed {
             request = request.header("x-api-key", keyed.key.clone());
         }
-        if matches!(wants, Wants::File(_) | Wants::Size) {
+        if is_file {
             request = request.header(ACCEPT_ENCODING, "identity");
         }
-        let asked_for_part = matches!(wants, Wants::File(1..));
-        if let Wants::File(from @ 1..) = wants {
+        // CurseForge says of a part that there is no such file, and sends on
+        // to a site that knows better.
+        let asked_for_part = keyed.is_none() && matches!(wants, Wants::File(1..));
+        if let Wants::File(from @ 1..) = wants
+            && asked_for_part
+        {
             request = request.header(RANGE, format!("bytes={from}-"));
         }
         let response = match request.send().await {
             Ok(response) => response,
             Err(_) => {
+                self.counts(&url, 0);
                 let host = host.to_string();
                 return Err(Fail::Again(Error::Offline { host }));
             }
         };
         turn.heard(1);
         let status = response.status().as_u16();
+        self.counts(&url, status);
         let refused = || Error::Refused {
             url: shown(response.url().as_str()),
             status,
         };
         if matches!(status, 200 | 206) || status == NO_SUCH_PART && asked_for_part {
-            return Ok(Answer {
+            return Ok(Said::Answer(Answer {
                 response,
                 turn,
                 host,
-            });
+            }));
         }
         match status {
+            301 | 302 | 303 | 307 | 308 if is_followed && !matches!(wants, Wants::Answer(_)) => {
+                turn.went_well();
+                let next = response.headers().get(LOCATION);
+                let next = next.and_then(|next| url.join(next.to_str().ok()?).ok());
+                let next = next.filter(is_safe).ok_or_else(refused)?;
+                Ok(Said::Elsewhere(next))
+            }
+            401 | 403 if let Some(keyed) = keyed => {
+                if !is_file {
+                    keyed.is_refused.store(true, Relaxed);
+                    let site = Site::CurseForge;
+                    return Err(Error::KeyRefused { site }.into());
+                }
+                // It may also keep a single file to itself.
+                if status == 401 {
+                    keyed.has_no_files.store(true, Relaxed);
+                }
+                Err(refused().into())
+            }
             429 | 503 => {
                 let asked = retry_after(response.headers());
                 let pause = asked.unwrap_or(PAUSE).min(LONGEST_PAUSE);
                 turn.slow_down(pause);
                 let until = Instant::now() + pause;
-                match asked {
+                let error = match asked {
+                    _ if keyed.is_some() && status == 429 => Error::TooOften {
+                        site: Site::CurseForge,
+                    },
                     Some(retry_after) => {
                         let host = host.to_string();
-                        let busy = Error::Busy { host, retry_after };
-                        Err(if retry_after > LONGEST_PAUSE {
-                            Fail::Never(busy)
-                        } else {
-                            Fail::Paused(busy, until)
-                        })
+                        Error::Busy { host, retry_after }
                     }
-                    None => Err(Fail::Paused(refused(), until)),
-                }
+                    None => refused(),
+                };
+                Err(match asked.is_some_and(|asked| asked > LONGEST_PAUSE) {
+                    true => Fail::Never(error),
+                    false => Fail::Paused(error, until),
+                })
             }
             408 | 425 | 500..=599 => Err(Fail::Again(refused())),
             _ => Err(Fail::Never(refused())),
         }
+    }
+
+    fn counts(&self, url: &Url, status: u16) {
+        let host = url.host_str().unwrap_or_default();
+        let host = match url.port() {
+            Some(port) => format!("{host}:{port}"),
+            None => host.to_owned(),
+        };
+        let asked = self.0.asked.lock();
+        let mut asked = asked.unwrap_or_else(PoisonError::into_inner);
+        *asked.entry((host, status)).or_default() += 1;
     }
 
     /// For what only the site that is asked may see. It follows no redirects.

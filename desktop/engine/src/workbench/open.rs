@@ -80,6 +80,7 @@ impl Engine {
                 engine.show_translating(cx);
                 cx.emit(Changed::Accounts);
                 engine.count_next(cx);
+                engine.offer_one(cx);
             }
         });
         cx.subscribe_self(|engine: &mut Self, changed: &Changed, cx| {
@@ -123,6 +124,7 @@ impl Engine {
         self.show_translating(cx);
         cx.emit(Changed::Settings);
         self.count_next(cx);
+        self.offer_one(cx);
         // Somebody was here before it.
         let waiting = self.translating.pages.first();
         if let Some(page) = waiting.map(|page| page.id.clone()) {

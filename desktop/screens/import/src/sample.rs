@@ -3,6 +3,7 @@
 use std::{path::Path, sync::Arc};
 
 use gpui::SharedString;
+use moru_frame::NoCurseForge;
 
 use crate::data::{Act, Found, Pack, Refusal, Shelf, Source};
 
@@ -54,6 +55,13 @@ impl Sample {
     pub fn refuse(&mut self) {
         let details = "manifest.json: the mods are named by projectID and fileID";
         self.change(|found| found.refused = Some((Refusal::CurseForgeArchive, details.into())));
+    }
+
+    pub fn go_unanswered(&mut self) {
+        let file = "All the Mods 10-4.14.zip".into();
+        let why = Refusal::NoAnswer(NoCurseForge::Busy, file);
+        let details = "too-often: CurseForge was asked too often";
+        self.change(|found| found.refused = Some((why, details.into())));
     }
 }
 

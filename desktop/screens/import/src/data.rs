@@ -3,6 +3,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::SharedString;
+use moru_frame::NoCurseForge;
 use serde::Deserialize;
 
 pub trait Source: 'static {
@@ -43,13 +44,15 @@ pub struct Pack {
 }
 
 /// Why something that was given can't be brought in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
     /// It only names its mods, by numbers that CurseForge has to answer for.
     CurseForgeArchive,
     NotAPack,
     /// It is one, and couldn't be read.
     Broken,
+    /// CurseForge doesn't say now what is in it. Nothing is wrong with the file.
+    NoAnswer(NoCurseForge, PathBuf),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

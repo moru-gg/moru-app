@@ -138,9 +138,9 @@ impl Open {
                     self.act(act, cx);
                 }
             }
-            Opened::Nowhere(Nowhere::NoAnswer(_)) => self.act(Act::Look, cx),
+            Opened::Nowhere(why) if why.may_answer() => self.act(Act::Look, cx),
             Opened::Nowhere(Nowhere::Later) => self.act(Act::GetMoru, cx),
-            Opened::Nowhere(Nowhere::Gone | Nowhere::NoPack) => self.go(Place::Browse, window, cx),
+            Opened::Nowhere(_) => self.go(Place::Browse, window, cx),
             Opened::Looking | Opened::Offline | Opened::Here(_) => {}
         }
     }
@@ -166,6 +166,11 @@ impl Open {
                 .icon(Icon::Compass)
                 .on_click(Self::goes(Place::Browse, cx))
         };
+        let again = || {
+            button("again", common::RETRY.say(cx))
+                .icon(Icon::Refresh)
+                .on_click(Self::does(Act::Look, cx))
+        };
         let (words, button) = match why {
             Nowhere::Gone => (words::GONE.say(cx), browse()),
             Nowhere::NoPack => (words::NO_PACK.say(cx), browse()),
@@ -175,12 +180,9 @@ impl Open {
                     .icon(Icon::Download)
                     .on_click(Self::does(Act::GetMoru, cx)),
             ),
-            Nowhere::NoAnswer(why) => (
-                why.clone(),
-                button("again", common::RETRY.say(cx))
-                    .icon(Icon::Refresh)
-                    .on_click(Self::does(Act::Look, cx)),
-            ),
+            Nowhere::NoAnswer(why) => (why.clone(), again()),
+            Nowhere::NoCurseForge(why) if why.may_answer() => (why.say(cx), again()),
+            Nowhere::NoCurseForge(why) => (why.say(cx), browse()),
         };
         vec![
             title(words, room, cx).into_any_element(),

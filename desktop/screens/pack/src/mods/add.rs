@@ -1,7 +1,7 @@
-//! The drawer that adds something: what Modrinth has that fits this pack.
+//! The drawer that adds something: what a site has that fits this pack.
 
 use gpui::{Focusable as _, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px};
-use moru_frame::{is_korean, words as common};
+use moru_frame::{NoCurseForge, is_korean, sites, words as common};
 use moru_ui::{
     Colors, Drawer, Icon, Mood, Touch, Type, button, drawer, icon_button, pill, pressable, scroll,
     shortened, text,
@@ -22,6 +22,16 @@ pub fn adding(
 ) -> Drawer {
     let (edge, line) = (cx.colors().line_soft, cx.colors().line);
     let kind = mods.kind();
+    let choice = offers.has_choice.then(|| {
+        let view = cx.entity();
+        sites(offers.site, move |site, _, cx| {
+            view.update(cx, |mods, cx| mods.find_on(site, cx))
+        })
+    });
+    let title = match choice {
+        Some(_) => words::find(kind).say(cx),
+        None => words::find_on(offers.site, Some(kind), cx),
+    };
     let head = div()
         .flex()
         .flex_none()
@@ -35,16 +45,25 @@ pub fn adding(
             div()
                 .flex()
                 .items_center()
+                .when(offers.has_choice, |line| line.items_start())
                 .justify_between()
                 .gap(px(8.))
                 .child(
                     div()
                         .flex()
+                        .when(offers.has_choice, |line| line.flex_wrap().min_w_0())
                         .items_center()
                         .gap(px(8.))
-                        .child(text(words::add(kind).say(cx)).size(15.).bold())
-                        .child(pill(format!("MC {}", pack.minecraft), Mood::Cream))
-                        .child(pill(pack.loader_name.clone(), Mood::Cream)),
+                        .child(text(title).size(15.).bold())
+                        .children(choice)
+                        .child(
+                            div()
+                                .flex()
+                                .flex_none()
+                                .gap(px(8.))
+                                .child(pill(format!("MC {}", pack.minecraft), Mood::Cream))
+                                .child(pill(pack.loader_name.clone(), Mood::Cream)),
+                        ),
                 )
                 .child(
                     icon_button("close-add", Icon::X, common::CLOSE.say(cx))
@@ -61,7 +80,10 @@ pub fn adding(
     let instead = match (cards.is_empty(), offers.state) {
         (false, _) => None,
         (true, State::Looking) => Some(looking(cx)),
-        (true, State::Failed) => Some(unread(words::NO_ANSWER.say(cx), cx)),
+        (true, State::Failed) => {
+            let why = offers.why.map_or(words::NO_ANSWER, NoCurseForge::word);
+            Some(unread(why.say(cx), cx))
+        }
         (true, State::Here) => Some(nothing(Icon::Search, words::NOTHING_FOUND.say(cx), cx)),
     };
     let body = scroll("offers", mods.offers_scroll()).child(

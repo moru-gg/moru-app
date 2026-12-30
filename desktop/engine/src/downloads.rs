@@ -85,7 +85,7 @@ impl Source for Downloads {
                     }
                 }
                 Act::First(id) => engine.put_first(one(&id), cx),
-                Act::OpenPage(id, file) => engine.open_page_of(one(&id), &file, cx),
+                Act::OpenPage(id, file) => engine.open_page_of(&id, &file, cx),
                 Act::UseApp(id) => engine.ask_the_app(one(&id), cx),
                 Act::Mangchi(id, put) => {
                     let pack = engine.job(one(&id)).map(|job| job.pack.to_string());
@@ -172,7 +172,14 @@ fn state(engine: &Engine, job: &Job, now: Instant, cx: &App) -> State {
     };
     match &job.progress {
         Progress::Active | Progress::Leaving => match (job.far.by_hand(), job.far.shown().now) {
-            (Some(files), _) => State::ByHand(by_hand(engine, job, files)),
+            (Some(files), _) => {
+                let app = match (job.is_in_app, engine.has_the_app_for(job)) {
+                    (true, _) => TheApp::AtWork,
+                    (false, true) => TheApp::Ready,
+                    (false, false) => TheApp::Missing,
+                };
+                State::ByHand(by_hand(files, app))
+            }
             (None, Some(Now::ForNetwork)) => offline(),
             (None, _) => State::Active,
         },
@@ -184,7 +191,7 @@ fn state(engine: &Engine, job: &Job, now: Instant, cx: &App) -> State {
     }
 }
 
-fn by_hand(engine: &Engine, job: &Job, files: &[launcher::ByHand]) -> ByHand {
+fn by_hand(files: &[launcher::ByHand], app: TheApp) -> ByHand {
     let files = files.iter().map(|one| Wanted {
         name: one.file.name.clone().into(),
         bytes: one.file.bytes,
@@ -192,11 +199,7 @@ fn by_hand(engine: &Engine, job: &Job, files: &[launcher::ByHand]) -> ByHand {
     });
     ByHand {
         files: files.collect(),
-        app: match (job.is_in_app, engine.has_the_app_for(job)) {
-            (true, _) => TheApp::AtWork,
-            (false, true) => TheApp::Ready,
-            (false, false) => TheApp::Missing,
-        },
+        app,
     }
 }
 
@@ -252,7 +255,11 @@ fn start(engine: &Engine, pack: &Pack) -> Option<Download> {
         icon: pack.look.icon.clone(),
         what: What::Pack,
         mangchi: None,
-        state: State::Active,
+        // One of its files was damaged or gone, and the person gets it.
+        state: match start.far.by_hand() {
+            Some(files) => State::ByHand(by_hand(files, TheApp::Missing)),
+            None => State::Active,
+        },
         far,
         seconds: start.began.elapsed().as_secs() as u32,
         steps: steps.into(),

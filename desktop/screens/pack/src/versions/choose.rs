@@ -52,7 +52,9 @@ pub fn choose(
     );
     let body = match (all.get(at).cloned(), versions.state) {
         (None, State::Looking) => super::review::looking(words::FETCHING, cx),
-        (None, State::Failed) => super::review::no_answer(Act::FindVersions, cx),
+        (None, State::Failed) => {
+            super::review::no_answer(versions.unanswered, Act::FindVersions, cx)
+        }
         (None, State::Here) => div()
             .child(nothing(Icon::Package, words::NO_VERSIONS.say(cx), cx))
             .child(by_file.mt(px(12.)))
@@ -129,6 +131,25 @@ fn about_file(file: Option<&Dropped>, cx: &mut Cx) -> Option<Div> {
             .in_line()
             .action(pick_file("another-file", cx))
             .into_any_element(),
+        Dropped::NoAnswer { file, why, from } => {
+            let (words, does) = match why.may_answer() {
+                true => {
+                    let again = Act::LookAtFile(from.clone());
+                    let again = button("file-again", common::RETRY.say(cx))
+                        .icon(Icon::Refresh)
+                        .on_click(cx.listener(move |screen, _, _, cx| {
+                            screen.act(again.clone(), cx);
+                        }));
+                    (why.say(cx), again)
+                }
+                false => (words::NO_ZIP.say(cx), pick_file("another-file", cx)),
+            };
+            stuck("no-answer", Icon::Alert, words)
+                .says(file.clone())
+                .in_line()
+                .action(does)
+                .into_any_element()
+        }
         Dropped::Version { .. } | Dropped::Other(_) => return None,
     };
     Some(div().child(about))
@@ -346,9 +367,14 @@ fn details(
             .on_click(cx.listener(|screen, _, window, cx| screen.leave(window, cx))),
         false => {
             let name = version.name.clone();
-            button("go", words::go_to(&version.name, cx))
+            // What another launcher keeps isn't changed: that version gets a pack of its own.
+            let (goes, icon) = match pack.launcher.is_some() {
+                true => (words::copy_do(&version.name, cx), Icon::Copy),
+                false => (words::go_to(&version.name, cx), Icon::Refresh),
+            };
+            button("go", goes)
                 .primary()
-                .icon(Icon::Refresh)
+                .icon(icon)
                 .on_click(cx.listener(move |screen, _, _, cx| screen.review(name.clone(), cx)))
         }
     };

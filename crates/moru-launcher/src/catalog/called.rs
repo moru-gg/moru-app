@@ -13,10 +13,12 @@ struct Numbers {
     tail: String,
 }
 
-/// The first in `text` that is not merely the game's own version.
+/// The first in `text` that is not merely the game's own version. A number
+/// alone may be a part of the name, as in `All the Mods 10-4.14`, so one with
+/// dots goes before it.
 fn numbers(text: &str, games: &[String]) -> Option<Numbers> {
     let is_number = |letter: char| letter.is_ascii_digit() || letter == '.';
-    let mut rest = text;
+    let (mut rest, mut alone) = (text, None);
     while let Some(start) = rest.find(|letter: char| letter.is_ascii_digit()) {
         rest = &rest[start..];
         let end = rest.find(|letter| !is_number(letter));
@@ -26,16 +28,24 @@ fn numbers(text: &str, games: &[String]) -> Option<Numbers> {
         if games.iter().any(|game| game == number) {
             continue;
         }
-        let all = number.split('.').map(|part| part.parse().ok());
-        let mut all: Vec<u64> = all.collect::<Option<_>>()?;
-        while all.len() > 1 && all.last() == Some(&0) {
-            all.pop();
+        if number.contains('.') {
+            return read(number, after);
         }
-        let word = after.find(|letter: char| !letter.is_ascii_alphanumeric());
-        let tail = after[..word.unwrap_or(after.len())].to_ascii_lowercase();
-        return Some(Numbers { all, tail });
+        alone = alone.or(Some((number, after)));
     }
-    None
+    let (number, after) = alone?;
+    read(number, after)
+}
+
+fn read(number: &str, after: &str) -> Option<Numbers> {
+    let all = number.split('.').map(|part| part.parse().ok());
+    let mut all: Vec<u64> = all.collect::<Option<_>>()?;
+    while all.len() > 1 && all.last() == Some(&0) {
+        all.pop();
+    }
+    let word = after.find(|letter: char| !letter.is_ascii_alphanumeric());
+    let tail = after[..word.unwrap_or(after.len())].to_ascii_lowercase();
+    Some(Numbers { all, tail })
 }
 
 /// A version as its maker has written it down.
@@ -141,6 +151,9 @@ mod tests {
             ),
             ("2.0", vec!["2.0.0-alpha", "2.0.0"], "2.0.0"),
             ("7", vec!["7.0.0", "7.0"], "7.0.0"),
+            // As moru.gg calls the versions of All the Mods 10.
+            ("10-4.13", vec!["4.14", "4.13"], "4.13"),
+            ("4.13", vec!["10-4.14", "10-4.13"], "10-4.13"),
         ];
         for (name, all, right) in same {
             assert_eq!(found(name, &all).as_deref(), Some(right), "{name}");

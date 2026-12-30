@@ -156,6 +156,16 @@ pub fn route_for(source_path: &str) -> Route {
     Route::ResourcePack
 }
 
+/// Whether a translation brings every line of the file along as soon as it has
+/// one of them. Of a language table in a resource pack only the new ones go.
+pub fn goes_whole(source_path: &str) -> bool {
+    match route_for(source_path) {
+        Route::Override => true,
+        Route::ResourcePack => handlers::handler_for(source_path) != Some(Handler::Language),
+        _ => false,
+    }
+}
+
 /// The files of a scan by whether their translation can get into the game.
 #[derive(Debug, Default)]
 pub struct Installable<'s> {

@@ -62,6 +62,8 @@ const SHARING: &[&str] = &[
     "done-asking-joins",
     "done-asking-failed",
     "done-asking-based",
+    "done-asking-supplement",
+    "done-asking-part",
     "done-shared-edited",
 ];
 

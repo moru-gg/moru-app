@@ -205,13 +205,13 @@ fn is_quests_and_menus(start: &Start) -> bool {
     files.all(|file| matches!(file.purpose, Purpose::Quests | Purpose::Menus))
 }
 
-/// Whether the lines that an earlier translation has are kept is for whoever starts a new one to say.
+/// Whether the lines that another translation has are kept is for whoever starts a new one to say.
 fn turn_over(
     start: &Start,
     window: &mut Window,
     cx: &mut Context<Workbench>,
 ) -> Option<impl IntoElement + use<>> {
-    let (word, sign, act) = match (start.anew, start.kept) {
+    let (word, sign, act) = match (start.anew, start.kept + start.shown) {
         _ if start.is_rest || start.runs => return None,
         (true, _) => (words::KEEP_TRANSLATED, Icon::Undo, Act::TranslateRest),
         (false, 1..) => (words::ALL_ANEW, Icon::Refresh, Act::TranslateAnyway),
@@ -228,11 +228,11 @@ fn turn_over(
 /// What stays as it is, and where else the pack could get its translation.
 fn under(start: &Start, window: &mut Window, cx: &mut Context<Workbench>) -> Option<Div> {
     // Where nothing is left, the question itself says how many are kept.
-    let is_kept = start.kept > 0 && start.lines > 0 && !start.anew;
+    let kept = start.mended + if start.anew { 0 } else { start.kept };
     let words = if start.is_rest {
         Some(words::STAYS_FROM_BEFORE.say(cx))
-    } else if is_kept {
-        Some(words::counted(words::REUSED, "n", start.kept, cx))
+    } else if kept > 0 && start.lines > 0 {
+        Some(words::counted(words::REUSED, "n", kept, cx))
     } else if start.pack.missing_mods.is_some() && is_quests_and_menus(start) {
         None
     } else if is_a_choice(&start.scope) && wants_pictures(start) && !is_blind(start) {

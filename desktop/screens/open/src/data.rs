@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use gpui::SharedString;
 use moru_frame::{
-    Answer, Far,
+    Answer, Far, NoCurseForge,
     stage::{Art, Mark},
 };
 
@@ -39,6 +39,19 @@ pub enum Nowhere {
     Later,
     /// Somebody who was asked doesn't answer, in words for the person.
     NoAnswer(SharedString),
+    /// The pack is on CurseForge, and there is nothing to be had from there.
+    NoCurseForge(NoCurseForge),
+}
+
+impl Nowhere {
+    /// Whether it helps to ask once more.
+    pub fn may_answer(&self) -> bool {
+        match self {
+            Self::NoAnswer(_) => true,
+            Self::NoCurseForge(why) => why.may_answer(),
+            Self::Gone | Self::NoPack | Self::Later => false,
+        }
+    }
 }
 
 /// A pack, and the translation that was meant.

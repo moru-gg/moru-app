@@ -178,10 +178,16 @@ impl Shell {
         .detach();
     }
 
+    /// Whether something on its way has waited for one of these, and takes it. A screen asks before it does anything else with
+    /// files that are dropped on it.
+    pub fn takes(&self, files: &[PathBuf], cx: &mut App) -> bool {
+        self.router().takes(files, cx)
+    }
+
     /// Opens the screen that brings packs in, with these files, unless a download has waited for them. Whoever translates
     /// comes to where the one he gave is translated.
     pub fn import(&mut self, files: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
-        if self.router().takes(&files, cx) {
+        if self.takes(&files, cx) {
             return;
         }
         if let ([file], Side::Translate) = (&files[..], self.side())

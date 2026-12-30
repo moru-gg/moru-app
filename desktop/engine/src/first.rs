@@ -132,7 +132,7 @@ impl Engine {
     /// Looks for a popular pack that people have translated, once somebody needs one and nobody has found it yet.
     pub(crate) fn offer_one(&mut self, cx: &mut Context<Self>) {
         let is_open = matches!(self.begins.offer, Offering::Unknown | Offering::Missed);
-        if !self.begins.needs_one || !is_open {
+        if !self.begins.needs_one || !is_open || !self.translating.is_settled() {
             return;
         }
         // This goes on when they are known.
@@ -143,6 +143,7 @@ impl Engine {
         cx.emit(Changed::Projects);
         let (launcher, site) = (self.launcher.clone(), self.site.clone());
         let into = self.languages(cx).map(|languages| languages.to);
+        let into = into.filter(|_| self.translating.finds_shared());
         let find = async move || find(&launcher, &site, &popular, into.as_deref()).await;
         self.work(find, cx, |engine, found, cx| {
             engine.begins.offer = match found {

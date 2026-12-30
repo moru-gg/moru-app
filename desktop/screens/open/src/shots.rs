@@ -2,7 +2,7 @@
 
 use gpui::{AnyView, App, AppContext as _, WeakEntity, Window};
 use moru_frame::{
-    Bar, Desk, Place, Shell,
+    Bar, Desk, NoCurseForge, Place, Shell,
     shots::{Shot, shot},
 };
 
@@ -83,6 +83,12 @@ pub fn all() -> Vec<Shot<Sample>> {
         state("open-later", |sample| sample.become_nowhere(Nowhere::Later)),
         state("open-no-answer", |sample| {
             sample.become_nowhere(Nowhere::NoAnswer("moru.gg가 답하지 않아요".into()))
+        }),
+        state("open-curseforge-closed", |sample| {
+            sample.become_nowhere(Nowhere::NoCurseForge(NoCurseForge::Closed))
+        }),
+        state("open-curseforge-busy", |sample| {
+            sample.become_nowhere(Nowhere::NoCurseForge(NoCurseForge::Busy))
         }),
         state("open-offline", |sample| {
             sample.become_opened(Opened::Offline)

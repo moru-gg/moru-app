@@ -19,6 +19,8 @@ use crate::handlers::handler_for;
 use crate::parsers::Entries;
 
 #[cfg(feature = "native")]
+pub(crate) use guide::plain::ended;
+#[cfg(feature = "native")]
 pub(crate) use inline::said;
 #[cfg(feature = "native")]
 pub use rules::RowRule;

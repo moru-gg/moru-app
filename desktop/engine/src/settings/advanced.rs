@@ -164,6 +164,18 @@ impl Engine {
                     .any(|ai| ai.provider == provider && ai.state == AiState::Ready))
     }
 
+    pub(crate) fn roles_need_refresh(&self, settings: &Settings) -> bool {
+        let Some(before) = self.translator_settings() else {
+            return false;
+        };
+        self.advanced.wanted
+            && (before.ai != settings.ai
+                || before.preset != settings.preset
+                || Role::ALL
+                    .into_iter()
+                    .any(|role| named(before, role) != named(settings, role)))
+    }
+
     pub(crate) fn look_at_roles(&mut self, cx: &mut Context<Self>) {
         self.advanced.wanted = true;
         let (Some(bench), Some(settings)) = (self.bench(), self.translator_settings()) else {
@@ -213,12 +225,23 @@ impl Engine {
                         }
                     }
                 }
-                let missing: Vec<_> = wanted
+                let details: Vec<_> = wanted
                     .into_iter()
-                    .filter(|id| !rows.iter().any(|row| row.id == *id))
+                    .filter(|id| {
+                        rows.iter()
+                            .find(|row| row.id == *id)
+                            .is_none_or(|row| id.starts_with("ollama/") && row.efforts.is_empty())
+                    })
                     .collect();
-                for missing in missing.chunks(12) {
-                    rows.extend(bench.model_facts(missing.to_vec()).await?);
+                for ids in details.chunks(12) {
+                    for fact in bench.model_facts(ids.to_vec()).await? {
+                        if let Some(row) = rows.iter_mut().find(|row| row.id == fact.id) {
+                            // Ollama lists names separately from its reasoning controls.
+                            row.efforts = fact.efforts;
+                        } else {
+                            rows.push(fact);
+                        }
+                    }
                 }
                 Ok::<_, String>((rows, failed))
             },

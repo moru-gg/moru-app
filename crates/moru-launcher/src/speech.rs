@@ -37,7 +37,7 @@ use crate::{CancellationToken, Launcher};
 pub use choices::{Choice, Maker, Reviews};
 use judge::{Had, judged};
 use kept::{Counted, Of};
-pub use kept::{Stayed, Wording};
+pub use kept::{Shown, Stayed, Wording};
 use look::{How, Seen};
 pub use moru_core::purpose::{Purpose, What};
 use shelf::Listed;
@@ -303,6 +303,7 @@ impl Launcher {
         cancel: &CancellationToken,
     ) -> Result<Speech, Error> {
         let home = self.home(&instance.id)?;
+        let _one = self.0.counting.lock().await;
         let shows = self.shows_words(instance).await;
         // Without Mangchi in the pack nobody shows what is in the index.
         let index = if shows {
@@ -422,6 +423,13 @@ impl Launcher {
         why: Stays,
     ) -> Result<Vec<Stayed>, Error> {
         self.kept(id, languages, Of::Stays(why)).await
+    }
+
+    /// The lines that only Mangchi showed when they were counted. None of them
+    /// is in the pack's files, so whoever translates those finds them there
+    /// untranslated.
+    pub async fn shown(&self, id: &str, languages: &Languages) -> Result<Vec<Shown>, Error> {
+        self.kept(id, languages, Of::Shown).await
     }
 
     async fn kept<T: DeserializeOwned + Send + 'static>(
@@ -566,4 +574,4 @@ fn stamp(
 
 /// Another moru may see other lines in the same files. The number goes up when
 /// this one does.
-const RULES: &str = concat!(env!("CARGO_PKG_VERSION"), " 9");
+const RULES: &str = concat!(env!("CARGO_PKG_VERSION"), " 10");

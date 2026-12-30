@@ -6,23 +6,27 @@ mod called;
 mod curseforge;
 mod ftb;
 mod inside;
+mod label;
 mod modrinth;
 
 use std::collections::HashMap;
 
 use futures_util::{StreamExt, stream};
 
+use crate::download::Fetch;
 use crate::error::Error;
 use crate::instance::Source;
 use crate::loader::LoaderKind;
-use crate::pack::{Item, Pack};
+use crate::pack::{Item, Pack, Piece, sums};
 use crate::progress::{Lot, Stage, Tell, Together};
 use crate::setup::{absent, left};
 use crate::sites::Site;
+use crate::store::Store;
 use crate::{CancellationToken, Launcher};
 
 pub use called::{Written, version_called, version_order};
 pub use curseforge::Blocked;
+pub(crate) use curseforge::{Answers, FILES, file_at, numbered, page_of};
 pub use inside::{Difference, Inside};
 pub(crate) use modrinth::Known;
 
@@ -146,7 +150,38 @@ pub(crate) struct File {
     pub url: Option<String>,
     pub sha1: String,
     pub sha512: Option<String>,
+    /// [`Piece::other`].
+    pub other: Option<String>,
     pub size: u64,
+}
+
+impl File {
+    /// The same as a file of a pack.
+    pub(crate) fn piece(&self, item: Item) -> Piece {
+        Piece {
+            sha1: self.sha1.clone(),
+            size: self.size,
+            sha512: self.sha512.clone(),
+            other: self.other.clone(),
+            urls: self.url.iter().cloned().collect(),
+            item: Some(item),
+            ..Piece::default()
+        }
+    }
+
+    pub(crate) fn fetch(&self, store: &Store) -> Result<Fetch, Error> {
+        let sums = sums(&self.name, &self.sha1, &self.sha512, &self.other)?;
+        Ok(Fetch {
+            urls: self.url.iter().cloned().collect(),
+            path: store.file(&self.sha1),
+            size: Some(self.size),
+            checksums: sums,
+            packed: None,
+            executable: false,
+            called: Some(self.name.as_str().into()),
+            is_counted: true,
+        })
+    }
 }
 
 impl Launcher {
@@ -155,7 +190,7 @@ impl Launcher {
         let inner = &self.0;
         match site {
             Site::Modrinth | Site::Ftb => true,
-            Site::CurseForge => inner.downloads.has_key(&inner.sites.curseforge),
+            Site::CurseForge => inner.downloads.has_key(),
             Site::File => false,
         }
     }
@@ -164,7 +199,16 @@ impl Launcher {
         if self.is_open(site) {
             return Ok(());
         }
-        Err(Error::NoAccess { site })
+        Err(match site == Site::CurseForge && self.refuses_key() {
+            true => Error::KeyRefused { site },
+            false => Error::NoAccess { site },
+        })
+    }
+
+    /// Whether CurseForge has refused the key moru came with. It is closed
+    /// then as long as moru runs, as if there were none.
+    pub fn refuses_key(&self) -> bool {
+        self.0.downloads.is_key_refused()
     }
 
     pub async fn search(
@@ -219,15 +263,26 @@ impl Launcher {
         projects: &[Project],
         cancel: &CancellationToken,
     ) -> Result<HashMap<String, Release>, Error> {
-        let known: Vec<String> = projects
-            .iter()
-            .filter(|project| project.site == Site::Modrinth)
-            .filter_map(|project| project.newest.clone())
-            .collect();
+        let of = |site| {
+            let its = projects.iter().filter(move |project| project.site == site);
+            its.filter_map(|project| project.newest.clone())
+        };
+        let known: Vec<String> = of(Site::Modrinth).collect();
         let mut all = self.modrinth_versions(&known, cancel).await?;
-        let rest = projects
-            .iter()
-            .filter(|project| !all.contains_key(&project.id));
+        let known: Vec<u32> = of(Site::CurseForge)
+            .filter_map(|id| id.parse().ok())
+            .collect();
+        if !known.is_empty() {
+            match self.curseforge_newest(&known, cancel).await {
+                Ok(newest) => all.extend(newest),
+                Err(Error::Cancelled) => return Err(Error::Cancelled),
+                Err(_) => {}
+            }
+        }
+        let rest = projects.iter().filter(|project| {
+            let is_asked = project.site == Site::CurseForge && project.newest.is_some();
+            !is_asked && !all.contains_key(&project.id)
+        });
         let asked = rest.map(|project| async move {
             let releases = self.releases(project.site, &project.id, cancel).await;
             (project.id.clone(), releases)

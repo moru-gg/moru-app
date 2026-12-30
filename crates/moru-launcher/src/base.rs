@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -11,8 +11,9 @@ use serde::{Deserialize, Serialize};
 use crate::archive::Zip;
 use crate::error::Error;
 use crate::files;
-use crate::instance::BASE;
+use crate::instance::{BASE, Instance};
 use crate::jar::ModInfo;
+use crate::launcher::Launcher;
 use crate::pack::{OFF, Piece, Pieces, sha1_of};
 use crate::setup::Version;
 use crate::store::{Store, place};
@@ -161,8 +162,40 @@ impl Base {
     }
 }
 
+/// What a pack brought into its game folder, to tell it from what somebody
+/// has put there since.
+pub struct Brought {
+    base: Base,
+    game: PathBuf,
+}
+
+impl Brought {
+    /// Whether the file, or anything in the folder, at `name` is the pack's
+    /// and as it was.
+    pub fn has(&self, name: &str) -> bool {
+        let folder = format!("{name}/");
+        let inside = self.base.pieces.range(folder.clone()..).next();
+        inside.is_some_and(|(name, _)| name.starts_with(&folder))
+            || self.base.pieces.contains_key(name)
+                && self.base.state(&self.game, name).now == Now::AsItWas
+    }
+}
+
+impl Launcher {
+    /// `None` where nobody has written down all of what the pack brought: it
+    /// is the person's own, or from another launcher.
+    pub fn brought(&self, instance: &Instance) -> Option<Brought> {
+        let base = Base::read(&self.home(&instance.id).ok()?).ok()?;
+        let is_known = !base.is_partial && !base.pieces.is_empty();
+        is_known.then(|| Brought {
+            base,
+            game: self.game_folder(instance),
+        })
+    }
+}
+
 /// Where a file is, switched on or off.
-pub(crate) fn whereabouts(game: &Path, name: &str) -> Option<(std::path::PathBuf, bool)> {
+pub(crate) fn whereabouts(game: &Path, name: &str) -> Option<(PathBuf, bool)> {
     let on = game.join(name);
     if on.is_file() {
         return Some((on, true));
@@ -285,5 +318,33 @@ mod tests {
         base.write(game).unwrap();
         assert_eq!(Base::read(game).unwrap(), base);
         assert_eq!(Base::read(&game.join("nowhere")).unwrap(), Base::default());
+    }
+
+    #[test]
+    fn what_a_pack_brought_is_told_from_what_came_since() {
+        let folder = tempfile::tempdir().unwrap();
+        let game = folder.path();
+        let piece = Piece {
+            sha1: crate::download::Checksum::sha1_of(b"own").to_string(),
+            size: 3,
+            ..Piece::default()
+        };
+        let names = ["packs/own.zip", "packs/folder/pack.mcmeta", "quests/one"];
+        let pieces = names.map(|name| (name.to_owned(), piece.clone()));
+        for (name, text) in [
+            (names[0], "own"),
+            (names[2], "somebody's"),
+            ("packs/theirs.zip", "own"),
+        ] {
+            files::write(&game.join(name), text.as_bytes()).unwrap();
+        }
+        let brought = Brought {
+            base: Base::new(None, pieces.into(), Pieces::new()),
+            game: game.to_owned(),
+        };
+        assert!(brought.has("packs/own.zip") && brought.has("packs/folder"));
+        for other in ["packs/theirs.zip", "packs/fold", "quests/one"] {
+            assert!(!brought.has(other), "{other}");
+        }
     }
 }

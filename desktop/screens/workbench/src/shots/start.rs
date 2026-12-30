@@ -128,6 +128,7 @@ pub(super) fn all() -> Vec<Shot<Sample>> {
         shown("workbench-start-kept-older", "start-kept-older"),
         shown("workbench-start-all-kept", "start-all-kept"),
         shown("workbench-start-anew", "start-anew"),
+        shown("workbench-start-shown", "start-shown"),
         shown("workbench-start-behind", "start-behind"),
         shown("workbench-start-running", "start-running"),
         shown("workbench-start-limit", "start-limit"),
@@ -165,6 +166,7 @@ pub(super) fn all() -> Vec<Shot<Sample>> {
         shown("workbench-check-map-taking", "check-map-taking"),
         shown("workbench-check-done", "check-done"),
         shown("workbench-check-nothing", "check-nothing"),
+        shown("workbench-check-shown", "check-shown"),
         shown("workbench-check-failed", "check-failed"),
     ]);
     shots

@@ -3,6 +3,7 @@
 
 mod art;
 mod by_name;
+pub mod curseforge;
 mod desk;
 mod far;
 mod folder;
@@ -25,6 +26,7 @@ mod seen;
 mod shell;
 #[cfg(feature = "shots")]
 pub mod shots;
+mod sites;
 pub mod stage;
 pub mod starting;
 mod translating;
@@ -35,6 +37,7 @@ use moru_ui::Tone;
 
 pub use art::Art;
 pub use by_name::{ByName, by_name};
+pub use curseforge::NoCurseForge;
 pub use desk::{Desk, Said, Undo, say};
 pub use far::{Far, Now, clock, lasting, size, speed};
 pub use folder::Folder;
@@ -48,6 +51,7 @@ pub use shell::{
     Account, Again, Bar, Newest, OnItsWay, Place, Renew, Router, Shell, Side, Tab, downloads_width,
     margin_of_packs,
 };
+pub use sites::{Site, sites};
 pub use translating::{Going, Need, Translating, Wait};
 pub use words::{Both, Language, Word, ago, follow, is_korean};
 

@@ -642,8 +642,10 @@ mod tests {
     use moru_core::archive::{NewMember, write_zip};
     use moru_launcher::{Config, LoaderKind, LoaderVersion, Mangchi, Source, Version, WithMangchi};
     use serde_json::json;
+    use translator::Came;
 
     use super::*;
+    use crate::showing::ByMod;
 
     fn offer(version: &str, downloads: u64) -> Offer {
         Offer {
@@ -934,6 +936,20 @@ mod tests {
             assert_eq!(world.ways().await, (false, true));
             assert!(!read(&world.launcher, &world.id).unwrap().meant.by_mod);
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn the_translator_hears_which_files_are_of_a_translation_from_there() {
+        let world = World::new(false).await;
+        let game = world.launcher.game_folder(&world.pack().await);
+        let by_mod = ByMod::new(world.launcher.clone());
+        // It asks where it may wait.
+        let told = tokio::task::spawn_blocking(move || {
+            let who = by_mod.who_put(&game);
+            [QUEST, "resourcepacks/Pack ko_kr.zip", "options.txt"].map(who)
+        });
+        let from_site = Some(Came::FromSite);
+        assert_eq!(told.await.unwrap(), [from_site, from_site, None]);
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -72,9 +72,13 @@ pub struct Done {
     /// It can be shared on moru.gg.
     pub shares: bool,
     pub share: Follow,
-    /// New ones are shared without a question, but not this one: somebody has to read first whom its page names.
+    /// New ones are shared without a question, but not this one: somebody has to see first how much of the pack it is, or whom
+    /// its page names.
     #[serde(default)]
     pub asks_first: bool,
+    /// Said before it is shared. None for a translation of the whole pack.
+    #[serde(default)]
+    pub brings: Option<Brings>,
     /// It has a name to be shared by.
     pub named: bool,
     /// Whose name it is shared under: who is signed in to moru.gg.
@@ -141,6 +145,21 @@ pub struct Done {
     pub spent: f64,
     pub payer: Payer,
     pub problem: Option<Problem>,
+}
+
+/// How much of a pack a translation has, and what becomes of the other lines.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Brings {
+    pub lines: usize,
+    /// moru.gg has it as something that goes with a translation of the pack, not as one.
+    pub is_supplement: bool,
+    /// They are of another translation, which moru.gg has.
+    pub on_site: usize,
+    /// Of another one that nobody knows.
+    pub elsewhere: usize,
+    /// The person didn't want them translated.
+    pub left_out: usize,
+    pub failed: usize,
 }
 
 #[derive(Clone, Debug, Deserialize)]

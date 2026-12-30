@@ -1,12 +1,13 @@
 //! What each launcher writes down of a pack, in the pack's own folder.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
 use super::{Other, Theirs, loader_of_id, source};
+use crate::base::whereabouts;
 use crate::error::Error;
 use crate::files;
 use crate::loader::{LoaderKind, LoaderVersion};
@@ -28,7 +29,7 @@ const THEIRS: [&str; 6] = [
     ".ftbapp/",
 ];
 
-pub(super) fn is_theirs(name: &str) -> bool {
+pub(crate) fn is_theirs(name: &str) -> bool {
     THEIRS.iter().any(|start| name.starts_with(start))
 }
 
@@ -196,16 +197,26 @@ fn curseforge_pieces(folder: &Path, record: &Value) -> Pieces {
         let piece = Piece {
             sha1: curseforge_sha1(file).unwrap_or_default(),
             size: file["fileLength"].as_u64().unwrap_or(0),
+            urls: text(&file["downloadUrl"]).into_iter().collect(),
             item: Some(Item {
                 site: Site::CurseForge,
                 project: id(&addon["addonID"])?,
                 version: number.map(|number| number.to_string()),
             }),
+            page: page(&addon["webSiteURL"], file),
             ..Piece::default()
         };
         Some((path.unwrap_or_else(|| format!("mods/{name}")), piece))
     });
     pieces.collect()
+}
+
+/// The page to get a file of CurseForge's from, after that of its project.
+fn page(project: &Value, file: &Value) -> Option<String> {
+    let project = text(project)?;
+    let is_its = project.starts_with("https://www.curseforge.com/");
+    let file = id(&file["id"]).filter(|_| is_its)?;
+    Some(format!("{project}/download/{file}"))
 }
 
 /// Its other checksum is an MD5.
@@ -302,9 +313,12 @@ fn group(packs: &Path, folder: &Path) -> Option<String> {
     Some(group.clone())
 }
 
-/// What a pack of Modrinth's listed, which Prism keeps, and what each mod is
-/// at its site.
+/// What a pack listed, which Prism keeps, and what each mod is at its site.
 fn prism_pieces(folder: &Path, game: &Path) -> Pieces {
+    let list = files::read_json::<Value>(&folder.join("flame/manifest.json"));
+    if let Ok(list) = list {
+        return flame_pieces(&list, game);
+    }
     let index = files::read_json::<mrpack::Index>(&folder.join("mrpack").join(mrpack::INDEX));
     let listed = index.map(|index| index.files).unwrap_or_default();
     let items = prism::items(&game.join("mods/.index"));
@@ -325,6 +339,37 @@ fn prism_pieces(folder: &Path, game: &Path) -> Pieces {
         (file.path, piece)
     });
     pieces.collect()
+}
+
+/// The list of a pack of CurseForge's has only numbers. Prism has written down
+/// beside the files which has which.
+fn flame_pieces(list: &Value, game: &Path) -> Pieces {
+    let listed = list["files"].as_array().into_iter().flatten();
+    let listed: HashSet<String> = listed.filter_map(|file| id(&file["fileID"])).collect();
+    let mut pieces = Pieces::new();
+    for folder in ["mods", "resourcepacks", "shaderpacks"] {
+        for note in prism::notes(&game.join(folder).join(".index")) {
+            let is_listed = note.item.site == Site::CurseForge
+                && note
+                    .item
+                    .version
+                    .as_ref()
+                    .is_some_and(|file| listed.contains(file));
+            let path = format!("{folder}/{}", note.name);
+            // Only the file itself says how long it is.
+            let size = whereabouts(game, &path).and_then(|(file, _)| file.metadata().ok());
+            if let (true, Some(sha1), Some(size)) = (is_listed, note.sha1, size) {
+                let piece = Piece {
+                    sha1,
+                    size: size.len(),
+                    item: Some(note.item),
+                    ..Piece::default()
+                };
+                pieces.insert(path, piece);
+            }
+        }
+    }
+    pieces
 }
 
 fn ftb(folder: &Path, record: &Value) -> Option<Theirs> {
@@ -389,7 +434,10 @@ fn ftb(folder: &Path, record: &Value) -> Option<Theirs> {
         let piece = Piece {
             sha1: text(&file["sha1"])?.to_lowercase(),
             size: file["size"].as_u64()?,
-            urls: text(&file["url"]).into_iter().collect(),
+            urls: std::iter::once(&file["url"])
+                .chain(file["mirrors"].as_array().into_iter().flatten())
+                .filter_map(text)
+                .collect(),
             item: id(&number["project"]).map(|project| Item {
                 site: Site::CurseForge,
                 project,
@@ -477,6 +525,7 @@ fn atlauncher_pieces(folder: &Path, about: &Value) -> Pieces {
                     project: id(&one["curseForgeProjectId"])?,
                     version: id(&file["id"]),
                 }),
+                page: page(&one["curseForgeProject"]["links"]["websiteUrl"], file),
                 ..Piece::default()
             }
         };

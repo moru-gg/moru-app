@@ -42,7 +42,7 @@ pub enum Now {
     /// Its turn has not come.
     Queued,
     Paused,
-    /// So many files the person has to get himself, as nobody may hand them out but their own site.
+    /// So many files the person has to get himself, as nobody gives them to moru.
     ByHand(u32),
     /// The CurseForge app gets those.
     InApp,

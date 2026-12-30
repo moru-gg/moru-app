@@ -1,13 +1,13 @@
 //! How a translation comes into a game: the mod shows it, or its files go in, and never both. Whenever the mod comes into a pack
 //! or goes from it, what is in there goes in the other way.
 
-use std::{env, path::Path, sync::Arc};
+use std::{collections::HashSet, env, path::Path, sync::Arc};
 
 use gpui::Context;
 use moru_frame::Seen;
-use moru_launcher::{CancellationToken, Error, Instance, Launcher, Speaks};
+use moru_launcher::{CancellationToken, Error, Instance, Languages, Launcher, Speaks};
 use moru_web_client::WebClient;
-use translator::Workbench;
+use translator::{Came, Shown, WhoPut, Workbench};
 
 use crate::{Changed, Engine, ground::threads, shared};
 
@@ -45,6 +45,54 @@ impl ByMod {
             folder.is_ok_and(|folder| folder == game)
         };
         all.into_iter().find(is_it)
+    }
+
+    /// What a translation from moru.gg has put there is known, and what came along with the pack.
+    pub fn who_put(&self, game: &Path) -> WhoPut {
+        let Some(pack) = self.pack_in(game) else {
+            return Box::new(|_| None);
+        };
+        let shared: HashSet<_> = shared::files_in(&self.launcher, &pack)
+            .into_iter()
+            .collect();
+        let brought = self.launcher.brought(&pack);
+        Box::new(move |name| match shared.contains(name) {
+            true => Some(Came::FromSite),
+            false => brought.as_ref().map(|brought| match brought.has(name) {
+                true => Came::WithPack,
+                false => Came::Added,
+            }),
+        })
+    }
+
+    /// What the mod shows of moru.gg's translations, as it was when the pack was counted the last time. None where that never
+    /// was, or for a folder that is no pack of the launcher's.
+    pub fn shown(&self, game: &Path, from: &str, to: &str) -> Option<Vec<Shown>> {
+        let pack = self.pack_in(game)?;
+        let languages = Languages {
+            from: from.to_owned(),
+            to: to.to_owned(),
+        };
+        let files = async {
+            match self.launcher.shows_words(&pack).await {
+                true => self.launcher.shown(&pack.id, &languages).await,
+                false => Ok(Vec::new()),
+            }
+        };
+        let files = threads().block_on(files);
+        let files = files.inspect_err(|error| {
+            log::info!("{}: what the mod shows isn't known: {error}", pack.id);
+        });
+        let lines = files.ok()?.into_iter().flat_map(|of| {
+            let file = of.file;
+            of.lines.into_iter().map(move |(key, source, words)| Shown {
+                file: file.clone(),
+                key,
+                source,
+                words,
+            })
+        });
+        Some(lines.collect())
     }
 
     pub fn lay_options(&self, game: &Path) -> Result<(), String> {

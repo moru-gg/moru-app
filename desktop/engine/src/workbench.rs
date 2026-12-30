@@ -321,6 +321,11 @@ impl Translating {
         skips.iter().cloned().collect()
     }
 
+    /// Whether moru looks by itself for what people have shared on moru.gg. As long as nobody knows, it doesn't.
+    pub(crate) fn finds_shared(&self) -> bool {
+        self.bench.is_some() && self.settings.check_existing
+    }
+
     /// Whether it is open, or can't be.
     pub(crate) fn is_settled(&self) -> bool {
         self.bench.is_some() || self.trouble.is_some()

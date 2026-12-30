@@ -1326,6 +1326,8 @@ fn ranking_cap_and_determinism() {
     assert!(miner::is_name_key("item.mymod.text_scroll"));
     assert!(!miner::is_name_key("item.mymod.orb.tooltip"));
     assert!(!miner::is_name_key("effect.mymod.chill.desc_2"));
+    let affix = "affix.mymod:armor/attribute/blessed.suffix";
+    assert!(!miner::is_name_key(affix));
 }
 
 // --- store and CSV ----------------------------------------------------------

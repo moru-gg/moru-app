@@ -3,8 +3,11 @@
 use std::sync::Arc;
 
 use gpui::SharedString;
+use moru_frame::{NoCurseForge, Site};
 
 pub trait Source: 'static {
+    /// Whether there is another site to look at.
+    fn has_choice(&self) -> bool;
     /// What was asked for last. It stays when one comes back.
     fn query(&self) -> Query;
     fn found(&self) -> Arc<Found>;
@@ -26,6 +29,7 @@ pub enum Sort {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Query {
+    pub site: Site,
     pub words: SharedString,
     pub minecraft: Option<SharedString>,
     pub loader: Option<SharedString>,
@@ -50,6 +54,8 @@ pub struct Found {
     /// How many there are.
     pub total: usize,
     pub state: State,
+    /// Once it has failed, and wasn't Modrinth.
+    pub why: Option<NoCurseForge>,
 }
 
 /// What comes beside the pack itself: what it runs on, and nothing of that is on this computer yet.
@@ -60,7 +66,7 @@ pub struct Besides {
     pub with_game: bool,
 }
 
-/// What Modrinth and moru.gg know about a pack. What takes a look into its files comes later, once somebody looks at it.
+/// What its site and moru.gg know about a pack. What takes a look into its files comes later, once somebody looks at it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pack {
     pub id: SharedString,

@@ -3,6 +3,7 @@
 use gpui::{
     AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::FluentBuilder, px,
 };
+use moru_frame::words as common;
 use moru_ui::{Colors, Icon, Type, button, icon, text};
 
 use crate::{
@@ -52,7 +53,7 @@ pub fn parts(
         .children(rows);
     let mut parts = Vec::new();
     if asks {
-        parts.push(says(words::ONLY_THERE.say(cx), cx));
+        parts.push(says(words::not_by_moru(by_hand).say(cx), cx));
     }
     parts.push(rows.into_any_element());
     if asks {
@@ -65,10 +66,16 @@ pub fn parts(
             .into_any_element()
     });
     let one = download.clone();
-    let stop = fit
-        .button(button("give-up", words::STOP.say(cx)))
-        .ghost()
-        .on_click(cx.listener(move |drawer, _, window, cx| drawer.ask_to_stop(&one, window, cx)));
+    let stop = match download.is_start() {
+        // The pack has come long ago.
+        true => fit
+            .button(button("stop-start", common::CANCEL.say(cx)))
+            .on_click(ask(Act::Cancel(one.id), cx)),
+        false => fit.button(button("give-up", words::STOP.say(cx))).on_click(
+            cx.listener(move |drawer, _, window, cx| drawer.ask_to_stop(&one, window, cx)),
+        ),
+    };
+    let stop = stop.ghost();
     parts.push(buttons(app, stop, 24.));
     parts
 }

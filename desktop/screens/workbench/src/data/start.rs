@@ -64,6 +64,8 @@ pub enum Why {
     Translated,
     /// It came like that.
     Existing,
+    /// 망치 shows what the pack doesn't have, and it could be translated anew.
+    Shown,
     /// Nobody would have anything to read in it.
     Empty,
 }
@@ -128,6 +130,12 @@ pub struct Start {
     pub anew: bool,
     /// Lines that are in the language already.
     pub existing: usize,
+    /// Those of them that only 망치 shows, and that could be translated anew.
+    #[serde(default)]
+    pub shown: usize,
+    /// Lines that are translated where the game can't read them. They are put in along with the others.
+    #[serde(default)]
+    pub mended: usize,
     /// Pictures that may have words.
     pub pictures: usize,
     /// Where somebody has counted all the pack has.

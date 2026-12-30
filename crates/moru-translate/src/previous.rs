@@ -10,8 +10,12 @@
 //! translation installed (v1's old-folder comparison). The rows are decided
 //! once, before the job asks to spend anything, and kept with the job, so a
 //! resumed run takes exactly the same rows.
+//!
+//! What none of them has, the game may still show: the launcher's mod has the
+//! translations of moru.gg. Those rows nobody translates again either, and
+//! they stay out of what the job makes.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -52,6 +56,20 @@ pub enum Kind {
     Shared,
     /// An older version's folder and the translation installed in it.
     Folder,
+    /// The game shows them already, though none of its files has them.
+    Shown,
+}
+
+/// A line that the game shows in the words of a translation on moru.gg.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shown {
+    /// As a scan calls it.
+    pub file: String,
+    pub key: String,
+    /// [`lock::hash`] of its text.
+    pub source: u64,
+    /// `None` where somebody only knows that there are some.
+    pub words: Option<String>,
 }
 
 /// One earlier translation, as a lock.
@@ -166,8 +184,8 @@ pub struct Taken {
 
 /// The sources as `previous.json` keeps them. An older moru on the same machine
 /// opens no job with a word it doesn't know there, and 2.2 has none for
-/// [`Kind::Part`] and [`Kind::Shared`]: it reads of a job or of the site, and
-/// beside it stands the exact word.
+/// [`Kind::Part`], [`Kind::Shared`] and [`Kind::Shown`]: it reads of a job or of
+/// the site, and beside it stands the exact word.
 mod kept_sources {
     use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -185,7 +203,7 @@ mod kept_sources {
         out.collect_seq(sources.iter().cloned().map(|mut source| {
             let known = match source.kind {
                 Kind::Part => Kind::Job,
-                Kind::Shared => Kind::Site,
+                Kind::Shared | Kind::Shown => Kind::Site,
                 kind => kind,
             };
             let exact = (known != source.kind).then(|| serde_json::json!(source.kind));
@@ -466,6 +484,98 @@ impl Previous {
         previous
     }
 
+    /// Those of `lines` that a job would translate, as rows to leave alone.
+    /// `None` when there is none.
+    pub fn of_shown<'a>(
+        lines: &[Shown],
+        files: impl IntoIterator<Item = &'a LaneFile>,
+        target: &str,
+    ) -> Option<Previous> {
+        let mut known: HashMap<&str, HashMap<&str, &Shown>> = HashMap::new();
+        for line in lines {
+            let of_file = known.entry(&line.file).or_default();
+            of_file.insert(&line.key, line);
+        }
+        let mut rows = BTreeMap::new();
+        for file in files {
+            let Some(lines) = known.get(file.path.as_str()) else {
+                continue;
+            };
+            let shown = file.source.iter().filter_map(|(key, text)| {
+                let line = lines.get(key.as_str())?;
+                let existing = file.existing.get(key).map(String::as_str);
+                let is_it = line.source == lock::hash(text.as_bytes())
+                    && classify_entry(target, key, text, existing) == EntryAction::Translate;
+                is_it.then(|| {
+                    let row = Row {
+                        source: source_digest(text),
+                        text: line.words.as_ref().unwrap_or(text).clone(),
+                        origin: Origin::Tm,
+                        model: None,
+                        from: 0,
+                    };
+                    (key.clone(), row)
+                })
+            });
+            let shown: BTreeMap<String, Row> = shown.collect();
+            if !shown.is_empty() {
+                rows.insert(file.path.clone(), shown);
+            }
+        }
+        let count = rows.values().map(BTreeMap::len).sum();
+        let source = Taken {
+            kind: Kind::Shown,
+            version: None,
+            pack: None,
+            rows: count,
+        };
+        (count > 0).then(|| Previous {
+            sources: vec![source],
+            rows,
+            ..Previous::default()
+        })
+    }
+
+    /// The same, with what the game shows by now in place of what it showed
+    /// when this was decided. `shown` is of [`Previous::of_shown`].
+    pub fn showing(mut self, shown: Option<&Previous>) -> Previous {
+        let mut sources = self.sources.iter();
+        if let Some(at) = sources.position(|source| source.kind == Kind::Shown) {
+            // They were added last.
+            self.sources.truncate(at);
+            self.rows.retain(|_, rows| {
+                rows.retain(|_, row| row.from < at);
+                !rows.is_empty()
+            });
+        }
+        match shown {
+            Some(shown) => self.and(shown),
+            None => self,
+        }
+    }
+
+    /// With the rows of `others` that this one doesn't have.
+    pub fn and(mut self, others: &Previous) -> Previous {
+        let first = self.sources.len();
+        let sources = others.sources.iter().cloned();
+        self.sources
+            .extend(sources.map(|source| Taken { rows: 0, ..source }));
+        for (file, rows) in &others.rows {
+            let own = self.rows.entry(file.clone()).or_default();
+            for (key, row) in rows {
+                own.entry(key.clone()).or_insert_with(|| {
+                    let from = first + row.from;
+                    self.sources[from].rows += 1;
+                    Row {
+                        from,
+                        ..row.clone()
+                    }
+                });
+            }
+        }
+        self
+    }
+
     /// `files` as a job's term work sees them: a kept row counts as a
     /// translation the pack has installed, so its names bind new rows the
     /// way the pack's own do (one rendering per name) and it is not mined
@@ -476,11 +586,14 @@ impl Previous {
             .map(|file| {
                 let mut file = file.clone();
                 for (key, row) in self.rows.get(&file.path).into_iter().flatten() {
-                    if file
-                        .source
-                        .get(key)
-                        .is_some_and(|text| source_digest(text) == row.source)
-                    {
+                    let text = file.source.get(key);
+                    let Some(text) = text.filter(|text| source_digest(text) == row.source) else {
+                        continue;
+                    };
+                    // One that stays as it is tells nothing of any name.
+                    if *text == row.text {
+                        file.source.shift_remove(key);
+                    } else {
                         file.existing.insert(key.clone(), row.text.clone());
                     }
                 }
@@ -490,10 +603,23 @@ impl Previous {
     }
 
     /// The translation to keep for `row` while its source is still the same:
-    /// of a text, when there is one of every line.
-    pub(crate) fn text(&self, row: texts::Row<'_>) -> Option<String> {
+    /// of a text, when there is one of every line. And whether the game shows
+    /// that already, so that it is only to be left alone.
+    pub(crate) fn text(&self, row: texts::Row<'_>) -> Option<(String, bool)> {
         self.rows.get(row.file)?;
-        row.whole(|key, source| Some(&self.get(row.file, key, source)?.text))
+        let mut shown = 0;
+        let text = row.whole(|key, source| {
+            let kept = self.get(row.file, key, source)?;
+            shown += usize::from(self.is_shown(kept));
+            Some(&kept.text)
+        })?;
+        (shown == 0 || shown == row.count()).then_some((text, shown > 0))
+    }
+
+    /// Whether the game shows a row of this decision already.
+    pub fn is_shown(&self, row: &Row) -> bool {
+        let source = self.sources.get(row.from);
+        source.is_some_and(|source| source.kind == Kind::Shown)
     }
 
     /// Rows kept, over every file.
@@ -582,7 +708,14 @@ pub fn finish(job: &mut JobDir, files: &[LaneFile], previous: &Previous) -> Resu
             });
         }
     }
-    let stats = Stats::of(&entries, files.len(), 0, UsageTotals::default(), started);
+    let options = &job.record.options;
+    let stats = Stats::of(
+        &entries,
+        files.len(),
+        options,
+        UsageTotals::default(),
+        started,
+    );
     let outcome = LaneOutcome {
         entries,
         stats,

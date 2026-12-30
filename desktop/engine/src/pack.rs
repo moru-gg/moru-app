@@ -12,7 +12,7 @@ mod words;
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{App, Context, Entity, SharedString};
-use moru_frame::{Both, Desk, Far, Word};
+use moru_frame::{Both, Desk, Far, Site, Word};
 use moru_launcher::{Error, Instance, Launcher, Lines, Purpose, Speaker, Speech, Whose};
 use moru_pack::data::{
     Act, Backdrop, Behind, Can, Choices, Counted, Game, Kind, Language, Languages, Numbers, Offers,
@@ -54,6 +54,7 @@ pub fn pack(engine: &Entity<Engine>, cx: &mut App) -> Entity<Desk<dyn Source>> {
         Changed::Games,
         Changed::Pictures,
         Changed::Translating,
+        Changed::Network,
     ];
     connect::<dyn Source, _>(engine, cx, of, shown, |shows, ask| {
         Box::new(Screen { shows, ask })
@@ -145,7 +146,10 @@ pub(crate) struct Pages {
 pub(crate) struct Page {
     id: String,
     contents: [Contents; 4],
-    searches: [Search; 4],
+    /// Where somebody looks for more, once he has.
+    site: Option<Site>,
+    /// By the site.
+    searches: [[Search; 4]; 2],
     /// What is being done to the mods.
     bench: Bench,
     places: Places,
@@ -173,6 +177,7 @@ impl Page {
         Self {
             id: id.to_owned(),
             contents: Default::default(),
+            site: None,
             searches: Default::default(),
             bench: Bench::default(),
             places: Places::default(),
@@ -199,7 +204,7 @@ fn shown(engine: &Engine, cx: &App) -> Shown {
             offers: Kind::ALL.map(|kind| Arc::new(engine.offers(page, kind))),
             choices: Arc::new(engine.choices(pack)),
             versions: Arc::new(page.releases.shown(engine, pack, cx)),
-            plans: page.releases.plans(),
+            plans: page.releases.plans(engine),
         });
         (id, Arc::new(show(engine, pack, page, cx)), sheets)
     });
@@ -545,7 +550,8 @@ impl Engine {
             Act::Enable(kind, paths, on) => self.switch(id, kind, &paths, on, cx),
             Act::Remove(kind, paths) => self.remove_contents(id, kind, &paths, cx),
             Act::Move(path, up) => self.move_pack(id, &path, up, cx),
-            Act::FindOffers(kind, words) => self.find_offers(id, kind, &words, cx),
+            Act::FindOffers(kind, words) => self.find_offers(id, None, kind, &words, cx),
+            Act::FindOn(site, kind, words) => self.find_offers(id, Some(site), kind, &words, cx),
             Act::Add(kind, project) => self.add(id, kind, project, cx),
             Act::AddFiles(kind, files) => self.add_files(id, kind, files, cx),
             Act::Update(path) => self.update(id, Some(&path), cx),
@@ -684,7 +690,7 @@ impl Engine {
         self.count_first(&id, cx);
         self.find_versions(&id, cx);
         for (kind, words) in searches {
-            self.find_offers(&id, kind, &words, cx);
+            self.find_offers(&id, None, kind, &words, cx);
         }
         for version in unread {
             self.look_into_version(&id, version, cx);

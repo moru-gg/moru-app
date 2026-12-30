@@ -1,6 +1,6 @@
-//! Files that only their own site may hand out. moru does not download them:
-//! it finds them on this computer, lets the CurseForge app get them, or waits
-//! while the person gets them from their pages.
+//! Files that CurseForge hasn't given us. Modrinth may have the very same;
+//! else moru finds them on this computer, lets the CurseForge app get them, or
+//! waits while the person gets them from their pages.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -10,11 +10,11 @@ use std::time::{Duration, SystemTime};
 use rayon::prelude::*;
 
 use crate::catalog::Blocked;
-use crate::download::worker;
+use crate::download::{Checksum, Fetch, is_right, worker};
 use crate::elsewhere::{Other, Theirs, app_folders};
 use crate::error::Error;
 use crate::files;
-use crate::pack::{Item, sha1_of};
+use crate::pack::{Item, sha1_of, sums};
 use crate::places::downloads_folder;
 use crate::progress::{Amount, Lot, Stage, Together};
 use crate::sites::Site;
@@ -28,6 +28,28 @@ const LOOK: Duration = Duration::from_millis(500);
 const CALM: u32 = 4;
 /// Where launchers keep what sites have files of.
 const FOLDERS: [&str; 4] = ["mods", "resourcepacks", "shaderpacks", "datapacks"];
+
+impl Blocked {
+    /// Whether `copy` is this file, by what it adds up to. Of one that nobody
+    /// says that of, its name on this computer has to do.
+    fn is(&self, copy: &Path, sha1: &str, called: &Path) -> bool {
+        match self.other.as_deref() {
+            None => self.sha1 == sha1,
+            Some("") => called.file_name().is_some_and(|name| *name == *self.name),
+            Some(other) => {
+                let sum = Checksum::parse(other);
+                sum.is_some_and(|sum| is_right(copy, None, &[sum]))
+            }
+        }
+    }
+
+    fn amount(&self) -> Amount {
+        Amount {
+            count: u32::from(self.is_mod),
+            bytes: self.bytes,
+        }
+    }
+}
 
 /// What is still to be found, by its size: that much is known of a file
 /// without reading it.
@@ -62,9 +84,10 @@ impl Wanted {
         let kept = store.file(&all[0].sha1);
         let part = files::part(&kept);
         let sha1 = files::copy(path, &part).and_then(|()| sha1_of(&part));
-        let found = sha1
-            .ok()
-            .filter(|sha1| all.iter().any(|file| file.sha1 == *sha1));
+        let found = sha1.ok().and_then(|sha1| {
+            let found = all.iter().find(|file| file.is(&part, &sha1, path))?;
+            Some(found.sha1.clone())
+        });
         let is_kept = found.as_ref().is_some_and(|sha1| {
             let kept = store.file(sha1);
             kept.parent()
@@ -143,7 +166,74 @@ fn look(wanted: &Wanted, folders: &[PathBuf], seen: &mut Seen, store: &Store) ->
 }
 
 impl Launcher {
-    /// Waits until all files of a pack are here that nobody may hand out.
+    /// Gets files that CurseForge hasn't given us from whoever has them, the
+    /// person last. They were part of a batch that is over.
+    pub(crate) async fn get_elsewhere(
+        &self,
+        lacking: Vec<Blocked>,
+        together: &Together<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<(), Error> {
+        let rest = self.get_from_modrinth(lacking, together, cancel).await?;
+        self.get_by_hand(rest, together, cancel).await
+    }
+
+    /// Those of them that Modrinth has: it says itself that they may be
+    /// downloaded from there. The others are told.
+    pub(crate) async fn get_from_modrinth(
+        &self,
+        lacking: Vec<Blocked>,
+        together: &Together<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<Blocked>, Error> {
+        if lacking.is_empty() {
+            return Ok(lacking);
+        }
+        together.lacks(Lot::Mods, amount(lacking.iter()));
+        let known = lacking.iter().filter(|file| file.other.is_none());
+        let sha1s: Vec<String> = known.map(|file| file.sha1.clone()).collect();
+        let known = match self.known(&sha1s, cancel).await {
+            Ok(known) => known,
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            // Then the person has a little more to do.
+            Err(_) => return Ok(lacking),
+        };
+        let its = lacking.iter().filter_map(|file| {
+            let url = known.get(&file.sha1)?.url.clone()?;
+            Some((file, url))
+        });
+        let its: Vec<(&Blocked, String)> = its.collect();
+        let fetches = its.iter().map(|(file, url)| {
+            Ok(Fetch {
+                urls: vec![url.clone()],
+                path: self.store().file(&file.sha1),
+                size: Some(file.bytes),
+                checksums: sums(&file.name, &file.sha1, &None, &file.other)?,
+                packed: None,
+                executable: false,
+                called: Some(file.name.as_str().into()),
+                is_counted: file.is_mod,
+            })
+        });
+        let fetches = fetches.collect::<Result<Vec<_>, Error>>()?;
+        let all = amount(its.iter().map(|(file, _)| *file));
+        let heard = together.batch(Lot::Mods, all);
+        let downloads = &self.0.downloads;
+        let got = downloads.get_most(fetches, &|_| true, &heard, cancel);
+        let (_, refused) = got.await?;
+        let is_refused = |file: &Blocked| {
+            let path = self.store().file(&file.sha1);
+            refused.iter().any(|refused| refused.path == path)
+        };
+        let its: HashSet<&str> = its.iter().map(|(file, _)| &*file.sha1).collect();
+        let back = lacking.iter().filter(|file| is_refused(file));
+        together.lacks(Lot::Mods, amount(back));
+        let is_here = |file: &Blocked| its.contains(&*file.sha1) && !is_refused(file);
+        let rest = lacking.iter().filter(|file| !is_here(file));
+        Ok(rest.cloned().collect())
+    }
+
+    /// Waits until all files of a pack are here that nobody else gives us.
     /// They are taken from wherever they turn up: other launchers' packs, the
     /// folder a browser puts them into, what the CurseForge app gets
     /// meanwhile, and what the person gives moru ([`Launcher::take_by_hand`]).
@@ -193,11 +283,7 @@ impl Launcher {
             .await;
             let came = state.0.cross_out(&found);
             for file in &came {
-                let amount = Amount {
-                    count: u32::from(file.is_mod),
-                    bytes: file.bytes,
-                };
-                together.turned_up(Lot::Mods, amount);
+                together.turned_up(Lot::Mods, file.amount());
             }
             let is_first = told.is_empty();
             if is_first {
@@ -224,14 +310,15 @@ impl Launcher {
         }
     }
 
-    /// Takes those of `paths` that a pack on its way waits for, and says how
+    /// Takes those of `paths` that are among the `wanted` ones, and says how
     /// many that were. The person's own stay where they are.
-    pub async fn take_by_hand(&self, id: &str, paths: Vec<PathBuf>) -> Result<usize, Error> {
-        let Some(pack) = self.awaited(id).await? else {
-            return Ok(0);
-        };
+    pub async fn take_by_hand(
+        &self,
+        wanted: Vec<Blocked>,
+        paths: Vec<PathBuf>,
+    ) -> Result<usize, Error> {
         let _hold = self.0.store.hold()?;
-        let (wanted, store) = (Wanted::new(pack.blocked(self)), self.0.store.clone());
+        let (wanted, store) = (Wanted::new(wanted), self.0.store.clone());
         let take = move || {
             paths
                 .iter()
@@ -298,6 +385,10 @@ impl Launcher {
             }
         }
     }
+}
+
+fn amount<'b>(files: impl Iterator<Item = &'b Blocked>) -> Amount {
+    files.fold(Amount::default(), |all, file| all + file.amount())
 }
 
 /// How far the app is with the pack it is at now, which has no name for others

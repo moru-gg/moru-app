@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, ClickEvent, Div, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, Window, div, px,
 };
-use moru_frame::{Far, Place, Section, Tab, starting::Line, words as common};
+use moru_frame::{Far, Now, Place, Section, Tab, starting::Line, words as common};
 use moru_ui::{
     Button, Colors, Icon, Kind, Room, Text, Touch, Type, art, asking, button, dialog, icon,
     icon_button, is_short, pressable, text, waits,
@@ -207,11 +207,15 @@ pub fn said(screen: &PackScreen, pack: &Pack, window: &mut Window, cx: &mut Cx) 
         }
         (None, Game::Off) => None,
         (None, Game::Starting(far)) => {
-            let comes = far.as_ref().is_some_and(|far| far.megabytes.is_some());
-            let words = match (&pack.place, comes) {
-                (_, true) => words::GETS_FILES.say(cx),
-                (Some(place), false) => words::going_into(place, cx),
-                (None, false) => words::READS_MODS.say(cx),
+            let far = far.as_ref();
+            let comes = far.is_some_and(|far| far.megabytes.is_some());
+            // It goes on once somebody has got a file.
+            let waits = far.filter(|far| matches!(far.now, Some(Now::ByHand(_) | Now::InApp)));
+            let words = match (waits, &pack.place) {
+                (Some(far), _) => far.brief(cx),
+                (None, _) if comes => words::GETS_FILES.say(cx),
+                (None, Some(place)) => words::going_into(place, cx),
+                (None, None) => words::READS_MODS.say(cx),
             };
             let more = drawer("show-start", words::SEE_START.say(cx), cx);
             Some(head(words, Some(more), window, cx).into_any_element())

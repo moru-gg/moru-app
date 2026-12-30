@@ -12,6 +12,9 @@
  "check-nothing": {
   "looked": {"state": "nothing", "why": "empty", "job": null}
  },
+ "check-shown": {
+  "looked": {"state": "nothing", "why": "shown", "job": null}
+ },
  "check-done": {
   "looked": {"state": "nothing", "why": "translated", "job": "job-1"}
  },

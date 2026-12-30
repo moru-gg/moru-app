@@ -41,6 +41,8 @@ pub(crate) struct Sites {
     pub modrinth: String,
     pub ftb: String,
     pub curseforge: String,
+    /// CurseForge's files, by their numbers.
+    pub curseforge_files: String,
     /// Translations, laid out for the mod that shows them.
     pub words: String,
     pub sign_in: SignInSites,
@@ -88,6 +90,7 @@ impl Default for Sites {
             modrinth: site("https://api.modrinth.com/v2"),
             ftb: site("https://api.feed-the-beast.com/v1/modpacks"),
             curseforge: site("https://api.curseforge.com/v1"),
+            curseforge_files: site(crate::catalog::FILES),
             words: site("https://files.moru.gg/mod/1"),
             sign_in: SignInSites {
                 microsoft: site("https://login.microsoftonline.com/consumers/oauth2/v2.0"),
@@ -121,6 +124,7 @@ impl Sites {
             modrinth: site("modrinth"),
             ftb: site("ftb"),
             curseforge: site("curseforge"),
+            curseforge_files: site("forgecdn/files"),
             words: site("words"),
             sign_in: SignInSites {
                 microsoft: site("microsoft"),

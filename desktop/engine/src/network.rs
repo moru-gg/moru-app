@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use gpui::Context;
+use moru_frame::NoCurseForge;
 use moru_launcher::{CancellationToken, Error, Query, Site};
 
 use crate::{Changed, Engine};
@@ -19,6 +20,14 @@ pub(crate) struct Network {
 impl Engine {
     pub fn is_offline(&self) -> bool {
         self.network.is_gone
+    }
+
+    /// Why there was nothing from CurseForge, as far as that is known by now: whose fault silence is shows a little later.
+    pub(crate) fn by_now(&self, why: NoCurseForge) -> NoCurseForge {
+        match why {
+            NoCurseForge::Silent if self.is_offline() => NoCurseForge::Offline,
+            why => why,
+        }
     }
 
     /// To be told of errors that may come from there being no network.

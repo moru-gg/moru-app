@@ -1,12 +1,12 @@
-//! Files that nobody may hand out but their own site: the person gets them, or the CurseForge app does.
+//! Files that CurseForge hasn't given us and nobody else has: the person gets them, or the CurseForge app does.
 
 use std::{path::PathBuf, time::Duration};
 
 use gpui::Context;
-use moru_launcher::{Item, has_curseforge_app};
+use moru_launcher::{ByHand, Item, has_curseforge_app};
 use tokio::sync::watch;
 
-use crate::{Changed, Engine, Job, JobId, ground::spawn};
+use crate::{Changed, Engine, Job, JobId, ground::spawn, jobs::Far};
 
 /// How long the app may do nothing before the person is asked for them again: it may have been closed, or nobody has said
 /// yes in it.
@@ -40,7 +40,7 @@ impl Engine {
         self.jobs.has_app && self.known_to_the_app(job).is_some()
     }
 
-    /// Has the app install the whole pack. What nobody else may hand out is taken from there as it comes.
+    /// Has the app install the whole pack. What nobody else gives us is taken from there as it comes.
     pub(crate) fn ask_the_app(&mut self, id: JobId, cx: &mut Context<Self>) {
         let known = self.job(id).and_then(|job| self.known_to_the_app(job));
         let (Some((item, link)), Some(job)) = (known, self.job_mut(id)) else {
@@ -87,9 +87,16 @@ impl Engine {
         .detach();
     }
 
-    pub(crate) fn open_page_of(&self, id: JobId, file: &str, cx: &mut Context<Self>) {
-        let files = self.job(id).and_then(|job| job.far.by_hand());
-        let mut files = files.unwrap_or_default().iter();
+    /// What the person gets himself for the download, or for the start of the pack, that is called `id`.
+    fn by_hand_of(&self, id: &str) -> &[ByHand] {
+        let job = id.parse().ok().and_then(|id| self.job(id));
+        let start = || Some(&self.pack(id)?.start.as_ref()?.far);
+        let far = job.map(|job| &job.far).or_else(start);
+        far.and_then(Far::by_hand).unwrap_or_default()
+    }
+
+    pub(crate) fn open_page_of(&self, id: &str, file: &str, cx: &mut Context<Self>) {
+        let mut files = self.by_hand_of(id).iter();
         let page = files.find(|one| one.file.name == file);
         // It is from outside, and whatever else it may be is not opened.
         if let Some(one) = page.filter(|one| one.file.page.starts_with("https://")) {
@@ -97,26 +104,30 @@ impl Engine {
         }
     }
 
-    /// Takes what a download waits for out of files that were dropped on moru, and says whether there was any such. The
-    /// person keeps his own.
+    /// Takes what a download or a start waits for out of files that were dropped on moru, and says whether there was any
+    /// such. The person keeps his own.
     pub fn take_by_hand(&mut self, paths: &[PathBuf]) -> bool {
         let mut is_any = false;
-        for job in self.jobs() {
-            let files = job.far.by_hand().unwrap_or_default();
+        let starts = self.packs().iter().filter_map(|pack| pack.start.as_ref());
+        let all = self.jobs().map(|job| &job.far);
+        for far in all.chain(starts.map(|start| &start.far)) {
+            let files = far.by_hand().unwrap_or_default();
             let is_wanted = |path: &&PathBuf| {
                 let bytes = path.metadata().map(|about| about.len());
                 let mut missing = files.iter().filter(|one| !one.is_here);
                 bytes.is_ok_and(|bytes| missing.any(|one| one.file.bytes == bytes))
             };
-            let wanted: Vec<PathBuf> = paths.iter().filter(is_wanted).cloned().collect();
-            if wanted.is_empty() {
+            let dropped: Vec<PathBuf> = paths.iter().filter(is_wanted).cloned().collect();
+            if dropped.is_empty() {
                 continue;
             }
             is_any = true;
-            let (launcher, pack) = (self.launcher.clone(), job.pack.to_string());
+            let missing = files.iter().filter(|one| !one.is_here);
+            let wanted = missing.map(|one| one.file.clone()).collect();
+            let launcher = self.launcher.clone();
             spawn(async move || {
-                if let Err(error) = launcher.take_by_hand(&pack, wanted).await {
-                    log::warn!("{pack}: what was dropped isn't taken: {error}");
+                if let Err(error) = launcher.take_by_hand(wanted, dropped).await {
+                    log::warn!("what was dropped isn't taken: {error}");
                 }
             });
         }

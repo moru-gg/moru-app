@@ -5,6 +5,7 @@
 use std::collections::HashSet;
 use std::mem;
 
+use moru_core::entry::{EntryAction, classify_entry};
 use moru_core::scanner::normalize_mod_id;
 use moru_translate::budget::Work;
 use moru_translate::previous::{self, Previous, Source};
@@ -12,6 +13,7 @@ use moru_translate::scope::{self, FileWork, Unit, WayWork};
 use moru_translate::{LeftOut, Scope};
 
 use super::order::Tone;
+use super::previous::Settled;
 use super::ways::WayView;
 use super::*;
 use crate::locations::identity::pack_identity;
@@ -29,7 +31,9 @@ pub(crate) struct Scanned {
     pub(super) scan: Scan,
     pub(super) scope: Scope,
     pub(super) tone: Tone,
-    /// What an earlier translation keeps, over the whole pack.
+    /// What the game shows already of the whole pack, by a mod.
+    pub(super) shown: Option<Previous>,
+    /// The same with what an earlier translation keeps.
     pub(super) previous: Option<Previous>,
     /// Nobody wants any of that kept.
     pub(super) is_anew: bool,
@@ -43,11 +47,16 @@ impl Scanned {
         self.folder == source.save && self.pack.as_deref() == source.pack && self.pair == *pair
     }
 
-    /// What an earlier translation keeps of it, as somebody wants it. For a map
-    /// it is chosen each time, whatever the settings say.
+    /// What nobody translates again of it, as somebody wants it. For a map it
+    /// is chosen each time, whatever the settings say. They have no word in
+    /// what the game shows either.
     pub(super) fn kept(&self) -> Option<&Previous> {
-        let is_wanted = !self.is_anew && (self.reuses || self.scan.map.is_some());
-        self.previous.as_ref().filter(|_| is_wanted)
+        if self.is_anew {
+            return None;
+        }
+        let reuses = self.reuses || self.scan.map.is_some();
+        let previous = self.previous.as_ref().filter(|_| reuses);
+        previous.or(self.shown.as_ref())
     }
 }
 
@@ -85,12 +94,22 @@ pub struct ScopePreview {
     pub scope: Scope,
     pub files: usize,
     pub entries: usize,
+    /// Lines that are in the target language already.
     pub existing: usize,
+    /// Those of them that only a mod shows in it.
+    pub shown: usize,
+    /// Lines that are translated in a file the game can't read, and that come
+    /// along with the translation.
+    pub mended: usize,
     /// Lines to translate, those an earlier version keeps included.
     pub pending: usize,
     pub left_out: LeftView,
     /// What an earlier translation keeps of them.
     pub previous: Option<PreviousPreview>,
+    /// The pack by mod and kind without what is kept or shown, whatever is
+    /// left out. Empty where that is nothing.
+    #[serde(skip)]
+    pub units: Vec<Unit>,
     /// What translating the rest comes to with each preset.
     pub offers: Vec<super::quotes::Offer>,
     /// The ways to translate a map, without what else `scope` leaves out.
@@ -149,6 +168,22 @@ impl Scan {
             lines.existing += work.existing;
             lines.pending += work.lines;
         }
+        let pages = self.pages.iter();
+        let pages = pages.filter(|(path, _)| !options.leaves_out(path));
+        let pages: usize = pages.map(|(_, lines)| lines).sum();
+        lines.all += pages;
+        lines.existing += pages;
+        for file in &parted.files {
+            let Some(keys) = self.mended.get(&file.path) else {
+                continue;
+            };
+            let is_there = |(key, text): &(&String, &String)| {
+                let existing = file.existing.get(*key).map(String::as_str);
+                let action = classify_entry(&self.target, key, text, existing);
+                keys.contains(*key) && matches!(action, EntryAction::Reuse(_))
+            };
+            lines.mended += file.source.iter().filter(is_there).count();
+        }
         self.lines = lines;
         self.files = parted.files;
         self.unsupported = parted.unsupported;
@@ -203,6 +238,7 @@ impl Workbench {
         let scope = self.first_scope(&folder, &pair, &scan);
         scan.rescope(Some(&scope));
         Scanned {
+            shown: self.shown_of(&folder, &pair, &scan),
             folder,
             pack: source.pack.map(Path::to_owned),
             pair,
@@ -349,28 +385,41 @@ impl Workbench {
         Ok(read(&self.scanned(&mut kept, source, pair)?.scan))
     }
 
-    fn preview(&self, scanned: &mut Scanned, in_place: bool) -> ScopePreview {
+    pub(super) fn preview(&self, scanned: &mut Scanned, in_place: bool) -> ScopePreview {
         let offers = self.offers(scanned);
         let ways = self.way_views(scanned, &offers, in_place);
-        let scan = &scanned.scan;
+        let (scan, target) = (&scanned.scan, &scanned.pair.target);
         let (files, entries, existing, pending) = scan.counts();
-        let previous = scanned.kept();
+        let kept = scanned.kept();
+        let settled = kept.map(|kept| scan.settled_by(kept, target));
+        let Settled { reused, shown } = settled.unwrap_or_default();
+        let units = kept.filter(|_| scan.map.is_none()).map(|kept| {
+            let is_kept =
+                |file: &LaneFile, key: &str, text: &str| kept.get(&file.path, key, text).is_some();
+            scope::units_without(&scan.units, scan.everything(), target, is_kept)
+        });
+        let previous = kept.filter(|_| reused > 0);
+        // A mod that shows translations reads such a file line by line, too.
+        let mended = match scan.lines.mended {
+            0 => 0,
+            _ if self.0.shell.shows(&scanned.folder) => 0,
+            lines => lines,
+        };
         ScopePreview {
             scope: scanned.scope.clone(),
             files,
             entries,
-            existing,
-            pending,
+            existing: existing - mended + shown,
+            shown,
+            mended,
+            pending: pending - shown,
             left_out: (&scan.left_out).into(),
-            previous: previous.and_then(|previous| {
-                let reused = scan.kept_by(previous, &scanned.pair.target);
-                (reused > 0).then(|| PreviousPreview {
-                    reused,
-                    translate: pending - reused,
-                    sources: previous.sources.clone(),
-                    units: Vec::new(),
-                })
+            previous: previous.map(|previous| PreviousPreview {
+                reused,
+                translate: pending - shown - reused,
+                sources: previous.sources.clone(),
             }),
+            units: units.unwrap_or_default(),
             offers,
             ways,
         }
@@ -416,18 +465,49 @@ impl Workbench {
         let scanned = self.scanned(&mut kept, folder.into(), pair)?;
         let naming = previous::naming(&path_text(folder), pair, scanned.scan.version.as_deref());
         // Over the whole pack, so what is put back later finds its rows too.
-        scanned.previous = Previous::decide(sources, scanned.scan.everything(), &naming, || false);
-        let mut preview = self.preview(scanned, false);
-        let (Some(told), Some(previous)) = (&mut preview.previous, &scanned.previous) else {
-            return Ok(None);
+        let decided = Previous::decide(sources, scanned.scan.everything(), &naming, || false);
+        scanned.previous = decided.map(|decided| match &scanned.shown {
+            Some(shown) => decided.and(shown),
+            None => decided,
+        });
+        let preview = self.preview(scanned, false);
+        Ok(preview.previous.is_some().then_some(preview))
+    }
+
+    /// The lines of `scan` that the game of `folder` shows already, though its
+    /// files don't have them. The job leaves them to the translation they are
+    /// of.
+    pub(super) fn shown_of(&self, folder: &Path, pair: &LangPair, scan: &Scan) -> Option<Previous> {
+        if scan.map.is_some() {
+            return None;
+        }
+        let shown = self.0.shell.shown(folder, &pair.source, &pair.target)?;
+        Previous::of_shown(&shown, scan.everything(), &pair.target)
+    }
+
+    /// What `job` keeps of `scan`, once that is decided. The game may show
+    /// other lines by now than it did then: a pack gets new ones, and mods come
+    /// and go. Where all is translated anew it never mattered.
+    pub(super) fn kept_of(&self, job: &JobDir, scan: &Scan) -> Result<Option<Previous>, String> {
+        let kept = Previous::load(&job.dir).map_err(detail)?;
+        let JobRecord {
+            modpack,
+            source,
+            target,
+            options,
+            ..
+        } = &job.record;
+        if options.anew || scan.map.is_some() {
+            return Ok(kept);
+        }
+        let Some(shown) = self.0.shell.shown(Path::new(modpack), source, target) else {
+            return Ok(kept);
         };
-        told.units = moru_translate::scope::units_without(
-            &scanned.scan.units,
-            scanned.scan.everything(),
-            &pair.target,
-            |file, key, text| previous.get(&file.path, key, text).is_some(),
-        );
-        Ok(Some(preview))
+        let shown = Previous::of_shown(&shown, scan.everything(), target);
+        Ok(match kept {
+            Some(kept) => Some(kept.showing(shown.as_ref())),
+            None => shown,
+        })
     }
 
     /// The pack of a job that is not running, by mod and kind.
@@ -438,7 +518,7 @@ impl Workbench {
             let job = this.open_job(&id)?;
             let scan = this.scan_job(&job, job.record.options.scope.as_ref())?;
             Ok(JobScope {
-                pending: lines_left(&job, &scan)?,
+                pending: this.lines_left(&job, &scan)?,
                 ways: scan.ways(job.record.options.scope.as_ref()),
                 scope: job.record.options.scope.unwrap_or_default(),
                 left_out: (&scan.left_out).into(),
@@ -467,7 +547,7 @@ impl Workbench {
             }
             let scan = this.scan_job(&job, Some(&scope))?;
             require_files(&scan, Some(&scope))?;
-            if job.record.state == JobState::Completed && lines_left(&job, &scan)? > 0 {
+            if job.record.state == JobState::Completed && this.lines_left(&job, &scan)? > 0 {
                 return Err(NEEDS_RUN.into());
             }
             job.record.options.scope = Some(scope);
@@ -487,13 +567,15 @@ impl Workbench {
             .scan_current(source, &pair, scope, None, &|_| {})?
             .expect("uninterrupted scan"))
     }
-}
 
-/// Lines of `scan` that `job` has no translation of. The memory may have some,
-/// but the job only gets them in a run.
-pub(super) fn lines_left(job: &JobDir, scan: &Scan) -> Result<usize, String> {
-    let work = Work::left(job, &scan.files, &scan.scenes, None, false).map_err(detail)?;
-    Ok(work.rows)
+    /// Lines of `scan` that `job` has no translation of. The memory may have
+    /// some, but the job only gets them in a run.
+    pub(super) fn lines_left(&self, job: &JobDir, scan: &Scan) -> Result<usize, String> {
+        let kept = self.kept_of(job, scan)?;
+        let (files, scenes) = (&scan.files, &scan.scenes);
+        let work = Work::left_beside(kept.as_ref(), job, files, scenes, None, false);
+        Ok(work.map_err(detail)?.rows)
+    }
 }
 
 #[cfg(test)]

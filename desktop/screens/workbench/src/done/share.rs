@@ -12,7 +12,7 @@ use moru_ui::{
 
 use crate::{
     Workbench,
-    data::{Act, Done, Follow, Hold, Stage},
+    data::{Act, Brings, Done, Follow, Hold, Stage},
     parts, words,
 };
 
@@ -142,23 +142,68 @@ fn what(done: &Done, window: &Window, cx: &App) -> Div {
     let known = known.map(|part| &**part).collect::<Vec<_>>().join(" / ");
     let name = text(done.pack.name.clone()).style(Type::of(15., 700, 22.));
     let known = text(known).style(Type::of(14., 400, 18.));
-    div()
+    let (above, around) = match is_short(window) {
+        true if done.brings.is_some() => (8., 8.),
+        true => (14., 16.),
+        false => (24., 16.),
+    };
+    let pack = div()
         .flex()
         .items_center()
         .gap(px(14.))
-        .mt(px(if is_short(window) { 14. } else { 24. }))
         .px(px(18.))
-        .py(px(16.))
-        .rounded(px(10.))
-        .bg(p.surface)
-        .border_1()
-        .border_color(p.line)
+        .py(px(around))
         .child(parts::emblem(&done.pack, 38., cx))
         .child(
             div()
                 .min_w_0()
                 .child(name.ellipsis().color(p.fg))
                 .child(div().mt(px(3.)).child(known.ellipsis().color(p.fg_muted))),
+        );
+    div()
+        .mt(px(above))
+        .rounded(px(10.))
+        .bg(p.surface)
+        .border_1()
+        .border_color(p.line)
+        .child(pack)
+        .children(done.brings.as_ref().map(|of| brings(of, around, cx)))
+}
+
+/// It isn't all of the pack, and whoever gets it is to know what it is without the rest.
+fn brings(of: &Brings, around: f32, cx: &App) -> Div {
+    let p = cx.colors();
+    let has = match of.is_supplement {
+        true => words::SUPPLEMENT,
+        false => words::PART,
+    };
+    let has = words::counted(has, "n", of.lines, cx);
+    let rest = [
+        (words::REST_IS_ON_SITE, of.on_site),
+        (words::REST_IS_ELSEWHERE, of.elsewhere),
+        (words::REST_WAS_LEFT_OUT, of.left_out),
+        (words::REST_FAILED, of.failed),
+    ];
+    let rest = rest.into_iter().filter(|(_, lines)| *lines > 0);
+    let rest = rest.map(|(word, lines)| words::counted(word, "n", lines, cx));
+    let rest = rest.collect::<Vec<_>>().join(" · ");
+    div()
+        .px(px(18.))
+        .py(px(around - 4.))
+        .border_t_1()
+        .border_color(p.line)
+        .child(
+            text(has)
+                .style(Type::of(14., 600, 21.))
+                .tabular()
+                .color(p.fg),
+        )
+        .child(
+            text(rest)
+                .style(Type::of(14., 400, 20.))
+                .tabular()
+                .wrap()
+                .color(p.fg_muted),
         )
 }
 
@@ -190,10 +235,10 @@ fn terms(done: &Done, window: &Window, cx: &App) -> Div {
                     .child(text(word.say(cx)).style(Type::BODY).wrap().color(p.fg_2)),
             )
     };
-    let (around, gap) = if is_short(window) {
-        (14., 6.)
-    } else {
-        (22., 10.)
+    let (around, gap) = match is_short(window) {
+        true if done.brings.is_some() => (10., 6.),
+        true => (14., 6.),
+        false => (22., 10.),
     };
     div()
         .flex()
@@ -528,6 +573,7 @@ mod tests {
             ("done", Stands::Asks),
             ("done-asking-failed", Stands::Asks),
             ("done-asking-based", Stands::Asks),
+            ("done-asking-supplement", Stands::Asks),
             ("done-name", Stands::Unnamed),
             ("done-sending", Stands::Goes),
             ("done-waiting", Stands::Waits(Hold::Network)),

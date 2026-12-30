@@ -9,7 +9,8 @@ use crate::fake::zipped;
 use crate::loader::LoaderVersion;
 use crate::pack::{Piece, Pieces};
 use crate::setup::Version;
-use crate::sites::Site;
+use crate::sites::{Site, Sites};
+use crate::{Config, Launcher};
 
 /// A mod that says who it is and what it needs.
 fn jar(id: &str, version: &str, needs: &[&str]) -> Vec<u8> {
@@ -493,6 +494,41 @@ async fn another_loader_leaves_mods_behind_that_worlds_would_miss() {
     modded.play().await;
     assert_eq!(change(LoaderKind::Fabric, "0.16.10").await, 1);
     assert!(mods.iter().all(|one| one.is_on));
+}
+
+#[tokio::test]
+async fn what_a_mod_needs_is_there_by_the_number_of_either_site() {
+    let mut shelf = world_with(JAVA, |_, _| {});
+    let lib = jar("lib", "5", &[]);
+    let known = release(&mut shelf, "lib", "5", 9, &[], &lib);
+    let known = json!({sha1(&lib): known});
+    put_json(&mut shelf, "/modrinth/version_files", &known);
+    let new = json!({"id": 70, "modId": 7, "fileName": "new.jar", "fileLength": 9,
+        "fileDate": "2026-12-01T00:00:00Z", "gameVersions": ["1.21.1", "Fabric"],
+        "dependencies": [{"modId": 5, "relationType": 3}]});
+    let new = json!({"data": [new], "pagination": {"totalCount": 1}});
+    put_json(&mut shelf, "/curseforge/mods/7/files", &new);
+    let modded = modded(shelf, &[("mods/lib.jar", &lib)], &[]).await;
+    let (world, instance) = (&modded.world, &modded.instance);
+    let config = Config {
+        curseforge_key: Some("key".to_owned()),
+        ..Config::new(world.folder.path().join("moru"), "test")
+    };
+    let platform = world.launcher.0.platform.clone();
+    let launcher = Launcher::with(config, platform, Sites::at(&world.site.origin)).unwrap();
+    let of = |project: &str| Item {
+        site: Site::CurseForge,
+        project: project.to_owned(),
+        version: None,
+    };
+    let home = launcher.home(&instance.id).unwrap();
+    let mut base = Base::read(&home).unwrap();
+    base.pieces.get_mut("mods/lib.jar").unwrap().item = Some(of("5"));
+    base.write(&home).unwrap();
+    let cancel = CancellationToken::new();
+    let offer = launcher.offer(instance, Kind::Mod, &of("7"), &cancel).await;
+    // Modrinth calls it something else, and CurseForge isn't asked for it.
+    assert!(offer.unwrap().unwrap().needs.is_empty());
 }
 
 #[tokio::test]

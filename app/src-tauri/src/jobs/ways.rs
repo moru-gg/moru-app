@@ -6,7 +6,7 @@ use moru_core::world::{MadeKind, MapInfo};
 use moru_runtime::is_played;
 use moru_translate::scope::{DISK_SHORT, NO_ROOM, WayWork};
 
-use super::scope::{Scanned, lines_left};
+use super::scope::Scanned;
 use super::*;
 use crate::maps::{Place, goes_into_world};
 
@@ -212,7 +212,7 @@ impl Workbench {
                     ..own.clone()
                 };
                 scan.rescope(Some(&scope));
-                let lines = lines_left(&job, &scan)?;
+                let lines = this.lines_left(&job, &scan)?;
                 let pictures = this.unread(Some(&job), job.record.pictures_reader(), &scan);
                 let quote = match lines + pictures {
                     0 => None,

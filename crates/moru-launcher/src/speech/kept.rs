@@ -43,12 +43,24 @@ pub struct Stayed {
     pub source: String,
 }
 
+/// Lines of a file that Mangchi shows in the words of a translation on
+/// moru.gg, which nobody has put into the pack.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Shown {
+    /// As a scan calls it.
+    pub file: String,
+    /// Each by its key, with the hash of its text and the words. None where
+    /// they are only known to be there.
+    pub lines: Vec<(String, u64, Option<String>)>,
+}
+
 /// Which lines those are.
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Of {
     Whose(Whose),
     Stays(Stays),
+    Shown,
 }
 
 /// Lines, packed, and where each list of them is.

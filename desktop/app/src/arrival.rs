@@ -91,7 +91,12 @@ impl Render for Trial {
                 Some(version) => format!("with Mangchi {version}"),
                 None => "without Mangchi".to_owned(),
             };
-            println!("moru {} runs here, {mangchi}", moru_engine::this_moru());
+            let curseforge = match moru_engine::has_curseforge_key() {
+                true => ", with a key for CurseForge",
+                false => "",
+            };
+            let moru = moru_engine::this_moru();
+            println!("moru {moru} runs here, {mangchi}{curseforge}");
             process::exit(0)
         });
         let ground = div().size_full().bg(cx.colors().bg);

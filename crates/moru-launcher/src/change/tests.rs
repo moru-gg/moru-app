@@ -1,3 +1,5 @@
+use std::path::Path;
+
 use moru_core::archive::Archive;
 use serde_json::{Value, json};
 
@@ -143,11 +145,7 @@ impl Played {
     }
 
     fn sums(&self) -> BTreeMap<String, String> {
-        let sum = |name: String| {
-            let sum = crate::pack::sha1_of(&self.game.join(&name)).unwrap();
-            (name, sum)
-        };
-        files::all_in(&self.game).into_iter().map(sum).collect()
+        sums(&self.game)
     }
 
     async fn preview(&self, pack: &Pack) -> Preview {
@@ -173,6 +171,14 @@ impl Played {
             .undo_change(&self.id, worlds, &|_| {}, &cancel);
         undo.await.unwrap();
     }
+}
+
+fn sums(folder: &Path) -> BTreeMap<String, String> {
+    let sum = |name: String| {
+        let sum = crate::pack::sha1_of(&folder.join(&name)).unwrap();
+        (name, sum)
+    };
+    files::all_in(folder).into_iter().map(sum).collect()
 }
 
 fn names(all: &[Named]) -> Vec<&str> {
@@ -623,6 +629,7 @@ fn published(world: &World, listed: &[(String, Vec<u8>)]) -> Release {
         url: Some(format!("{origin}/pack.mrpack")),
         sha1: sha1(&archive),
         sha512: None,
+        other: None,
         size: archive.len() as u64,
     };
     shelf.insert("/pack.mrpack".to_owned(), archive);
@@ -715,7 +722,7 @@ async fn one_number_counts_all_of_it_from_the_first_byte_to_the_last() {
 }
 
 #[tokio::test]
-async fn all_else_comes_while_the_person_gets_what_nobody_may_hand_out() {
+async fn all_else_comes_while_the_person_gets_what_nobody_gives_us() {
     let closed = noise(2);
     let shelf = world_with(JAVA, |shelf, _| {
         let listed = [
@@ -726,7 +733,7 @@ async fn all_else_comes_while_the_person_gets_what_nobody_may_hand_out() {
     });
     let world = open(shelf).await;
     let mut listed = opened(&world, "1.0").await;
-    // As CurseForge lists one whose maker lets nobody else hand it out.
+    // One without an address.
     let piece = listed.pieces.get_mut("mods/closed-1.jar").unwrap();
     piece.urls.clear();
     piece.page = Some("https://www.curseforge.com/p/1/download/2".to_owned());
@@ -748,17 +755,23 @@ async fn all_else_comes_while_the_person_gets_what_nobody_may_hand_out() {
         while last().is_none_or(|getting| getting.left() != closed.len() as u64) {
             a_moment().await;
         }
-        let missing = |stage: &Stage| match stage {
-            Stage::ByHand(files) => files.iter().any(|one| !one.is_here),
-            _ => false,
+        let missing = || {
+            let told = told.lock().unwrap();
+            told.iter().find_map(|stage| match stage {
+                Stage::ByHand(files) => Some(files.iter().map(|one| one.file.clone()).collect()),
+                _ => None,
+            })
         };
-        while !told.lock().unwrap().iter().any(missing) {
-            a_moment().await;
-        }
+        let wanted = loop {
+            match missing() {
+                Some(wanted) => break wanted,
+                None => a_moment().await,
+            }
+        };
         let (other, own) = ("1.0.mrpack", "closed-1 (1).jar");
         let [other, own] = [other, own].map(|name| world.folder.path().join(name));
         files::write(&own, &closed).unwrap();
-        let taken = launcher.take_by_hand(&id, vec![other, own]).await;
+        let taken = launcher.take_by_hand(wanted, vec![other, own]).await;
         assert_eq!(taken.unwrap(), 1);
     };
     let went = futures_util::future::join(launcher.go_on(&id, &tell, &cancel), give);
@@ -914,6 +927,48 @@ async fn an_older_version_is_made_beside_the_one_there_is() {
     assert_eq!(launcher.last_change(&beside.id).await.unwrap(), None);
     assert!(!game.join("backups").exists());
     assert_eq!(played.sums(), before);
+}
+
+#[tokio::test]
+async fn a_newer_version_beside_another_launchers_pack_leaves_that_as_it_is() {
+    let played = installed(world_with(JAVA, |shelf, _| two_versions(shelf)), "1.0").await;
+    let app = played.world.folder.path().join("app");
+    let theirs = app.join("Instances/Pack");
+    files::copy_folder(&played.game, &theirs, &|_| true).unwrap();
+    let addon = |name: &String| {
+        let sha1 = crate::pack::sha1_of(&theirs.join("mods").join(name)).unwrap();
+        json!({"addonID": 1, "installedFile": {"id": 1, "fileName": name,
+            "hashes": [{"type": 1, "value": sha1}]}})
+    };
+    let addons: Vec<_> = played.mods().iter().map(addon).collect();
+    let record = json!({"name": "Pack", "gameVersion": GAME_VERSION, "installedAddons": addons});
+    let write = |name: &str, bytes: &[u8]| files::write(&theirs.join(name), bytes).unwrap();
+    write("minecraftinstance.json", record.to_string().as_bytes());
+    write("mods/mine.jar", &jar("mine", "1"));
+    write("saves/World/level.dat", b"played there");
+    let before = sums(&theirs);
+
+    let launcher = &played.world.launcher;
+    let found = launcher.look_for_theirs(vec![app]).await.unwrap();
+    let linked = launcher.link(&found.packs[0]).await.unwrap();
+    let new = opened(&played.world, "2.0").await;
+    let cancel = CancellationToken::new();
+    let preview = launcher.preview(&linked.id, &new, &cancel);
+    assert!(names(&preview.await.unwrap().adds).contains(&"The fresh"));
+    let beside = launcher
+        .begin_beside(&linked.id, "Pack 2.0", &new)
+        .await
+        .unwrap();
+    launcher.go_on(&beside.id, &|_| {}, &cancel).await.unwrap();
+
+    let beside = launcher.instance(&beside.id).await.unwrap();
+    assert_eq!(beside.place, None);
+    let game = launcher.game_folder(&beside);
+    let mods = files::all_in(&game.join("mods"));
+    assert!(mods.contains(&"mine.jar".to_owned()) && mods.contains(&"newer-1.10.jar".to_owned()));
+    assert!(!mods.contains(&"newer-1.9.jar".to_owned()));
+    assert!(!game.join("saves/World").exists() && !game.join("minecraftinstance.json").exists());
+    assert_eq!(sums(&theirs), before);
 }
 
 #[tokio::test]

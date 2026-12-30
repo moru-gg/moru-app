@@ -15,6 +15,7 @@ use sha2::{Digest, Sha256};
 
 use crate::job::{JobDir, JobError, JobOptions, RESULT_FILE, UsageTotals, source_digest};
 use crate::lane::{EntryResult, EntryStatus, LaneFile, LaneOutcome, Stats, Stop};
+use crate::previous::Previous;
 
 /// How the file starts: enough to know what the job delivers without
 /// reading its rows ([`digest`]).
@@ -107,8 +108,13 @@ pub(crate) fn write(job: &JobDir, outcome: &LaneOutcome) -> Result<(), JobError>
 }
 
 /// The last run's rows for `files`, when it translated every one of them as
-/// they are now: nothing is left for a translator.
-pub(crate) fn settled(job: &JobDir, files: &[LaneFile]) -> Result<Option<LaneOutcome>, JobError> {
+/// they are now: nothing is left for a translator. Those it left alone, as the
+/// game showed them, are still shown according to `previous`.
+pub(crate) fn settled(
+    job: &JobDir,
+    files: &[LaneFile],
+    previous: Option<&Previous>,
+) -> Result<Option<LaneOutcome>, JobError> {
     let started = Instant::now();
     let Some(stored) = read(job)? else {
         return Ok(None);
@@ -130,9 +136,15 @@ pub(crate) fn settled(job: &JobDir, files: &[LaneFile]) -> Result<Option<LaneOut
             return Ok(None);
         };
         for (key, source) in &file.source {
+            let is_shown = || {
+                let row = previous.and_then(|all| Some((all, all.get(&file.path, key, source)?)));
+                row.is_some_and(|(all, row)| all.is_shown(row))
+            };
             let index = keys.get(key.as_str()).copied().filter(|&index| {
                 let entry = &stored.entries[index];
-                entry.source_text == *source && entry.status != EntryStatus::Pending
+                entry.source_text == *source
+                    && entry.status != EntryStatus::Pending
+                    && (!entry.is_shown() || is_shown())
             });
             let Some(index) = index else {
                 return Ok(None);
@@ -146,8 +158,8 @@ pub(crate) fn settled(job: &JobDir, files: &[LaneFile]) -> Result<Option<LaneOut
         .into_iter()
         .filter_map(|index| entries[index].take())
         .collect();
-    let left_out = job.record.options.left_out.lines;
-    let stats = Stats::of(&entries, count, left_out, UsageTotals::default(), started);
+    let options = &job.record.options;
+    let stats = Stats::of(&entries, count, options, UsageTotals::default(), started);
     Ok(Some(LaneOutcome {
         entries,
         stats,
@@ -339,24 +351,24 @@ mod tests {
         assert_ne!(less, whole);
         write(&job, &outcome(vec![row(a, "one", "하나")])).unwrap();
         assert_eq!(digest(&job).unwrap().unwrap(), less);
-        assert!(settled(&job, &[file(a, &["one"])]).unwrap().is_some());
+        assert!(settled(&job, &[file(a, &["one"])], None).unwrap().is_some());
 
         // Back again, nothing is left to translate and nothing changed.
         job.record.options.scope = None;
         let files = [file(b, &["two"]), file(a, &["one"])];
-        let back = settled(&job, &files).unwrap().unwrap();
+        let back = settled(&job, &files, None).unwrap().unwrap();
         assert_eq!(back.entries, [row(b, "two", "둘"), row(a, "one", "하나")]);
         assert_eq!(digest(&job).unwrap().unwrap(), whole);
 
         // A row the result does not have, or not with this source, is work.
         assert!(
-            settled(&job, &[file(a, &["one", "three"])])
+            settled(&job, &[file(a, &["one", "three"])], None)
                 .unwrap()
                 .is_none()
         );
         let mut changed = file(a, &["one"]);
         changed.source["one"] = "another".into();
-        assert!(settled(&job, &[changed]).unwrap().is_none());
+        assert!(settled(&job, &[changed], None).unwrap().is_none());
     }
 
     #[test]
@@ -381,7 +393,7 @@ mod tests {
 
         job.record.options.scope = None;
         assert_eq!(digest(&job).unwrap().unwrap(), whole);
-        let back = settled(&job, &[file(path, &["item.a.sword", &code])]);
+        let back = settled(&job, &[file(path, &["item.a.sword", &code])], None);
         assert_eq!(back.unwrap().unwrap().entries, [name, said]);
     }
 

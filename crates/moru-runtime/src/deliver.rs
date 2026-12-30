@@ -18,9 +18,10 @@ use moru_core::scanner::{Scanner, minecraft_version, mod_category};
 use moru_core::text::{one_line, prefix};
 use moru_core::world;
 use moru_recipe::Recipe;
+use moru_translate::elsewhere::Lines;
 use moru_translate::job::{ModelUsage, RESULT_FILE};
 use moru_translate::pictures::Readings;
-use moru_translate::review::{NewLines, Review, ReviewFilter, Withheld};
+use moru_translate::review::{NewLines, Review, ReviewFilter, ReviewRow, Withheld};
 use moru_translate::scope::{self, FileWork};
 use moru_translate::{
     EntryStatus, JobDir, JobRecord, LaneFile, Quality, Role, Stats, UsageTotals, glossary_version,
@@ -543,30 +544,36 @@ fn prepare(
             File::open(job.dir.join(RESULT_FILE)).map_err(err)?,
         ))
         .map_err(err)?;
-        let mut translated = 0;
-        let mut memory = 0;
-        let mut manual = 0;
-        let mut count = |origin: Origin| match origin {
-            Origin::Model => translated += 1,
-            Origin::Tm => memory += 1,
-            Origin::Hand | Origin::Review => manual += 1,
-        };
         let mut folders = BTreeSet::new();
-        for (path, file) in lock.into_iter().flat_map(|lock| lock.files()) {
+        for path in lock.into_iter().flat_map(|lock| lock.files().keys()) {
             if let Some((folder, _)) = path
                 .strip_prefix("overrides/")
                 .and_then(|rest| rest.split_once('/'))
             {
                 folders.insert(folder.to_owned());
             }
-            file.entries()
-                .values()
-                .for_each(|entry| count(entry.origin()));
         }
-        for file in &described {
-            let origin = |key| file.origins.get(key).map_or(Origin::Model, |(by, _)| *by);
-            file.fresh.keys().for_each(|key| count(origin(key)));
+        // By their rows, as all the other numbers: in the lock a text of
+        // several lines is one.
+        let delivered = withheld.delivered(&rows).filter(|(file, _)| {
+            // Without a name in the lock there is no place for it.
+            output::file_id(&config, &file.source_path, &file.namespace).is_some()
+        });
+        let of_pictures = described.iter();
+        let of_pictures =
+            of_pictures.flat_map(|file| file.fresh.keys().map(move |key| (file, &**key)));
+        let mut brought = HashSet::new();
+        let (mut translated, mut memory, mut manual) = (0, 0, 0);
+        for (file, key) in delivered.chain(of_pictures) {
+            brought.insert(file.source_path.as_str());
+            match file.origins.get(key).map_or(Origin::Model, |(by, _)| *by) {
+                Origin::Model => translated += 1,
+                Origin::Tm => memory += 1,
+                Origin::Hand | Origin::Review => manual += 1,
+            }
         }
+        let of_job = review.list(ReviewFilter::All).map_err(err)?;
+        let elsewhere = elsewhere(job, &of_job, &brought);
         // Rows kept from an earlier version carry its maker into the lock; they
         // are 이전 버전 here, not this run's model, memory or hand work.
         let decided = moru_translate::previous::Previous::load(&job.dir).map_err(err)?;
@@ -577,7 +584,7 @@ fn prepare(
                 .iter()
                 .map(|file| file.file.as_str())
                 .collect();
-            for row in review.list(ReviewFilter::All).map_err(err)? {
+            for row in &of_job {
                 if row.status != EntryStatus::Previous || left_out.contains(row.id.file.as_str()) {
                     continue;
                 }
@@ -595,13 +602,18 @@ fn prepare(
         }
         let new = withheld.new_lines();
         let total = (summary.stats.total_entries + left_out.entries + new) as u64;
+        let elsewhere = elsewhere.map(|files| files.map(|(_, lines)| lines).sum::<Lines>());
+        let on_site = elsewhere.map(|lines| lines.on_site as u64);
+        let elsewhere = elsewhere.unwrap_or_default();
         let skipped = (summary.stats.skipped_entries + left_out.entries - left_out.lines) as u64;
+        // What another translation in this game says the pack doesn't.
+        let skipped = skipped.saturating_sub(elsewhere.all as u64);
         let covered = translated + memory + manual + previous;
-        // Unreadable files have no known string count: this denominator is
-        // meaningful for the whole pack only when nothing was excluded.
-        let coverage = (excluded_source_files == 0).then(|| {
-            (covered as f64 * 100.0 / total.saturating_sub(skipped).max(1) as f64).min(100.0)
-        });
+        let share = covered as f64 * 100.0 / total.saturating_sub(skipped).max(1) as f64;
+        // Nobody knows how many lines there are in files that can't be read:
+        // with them it is no more than this.
+        let is_told = excluded_source_files == 0 || share < Stats::WHOLE;
+        let coverage = is_told.then_some(share.min(100.0));
         metadata.source_lang.clone_from(&record.source);
         metadata.target_lang.clone_from(&record.target);
         metadata.artifact_id.clone_from(&summary.artifact);
@@ -609,6 +621,7 @@ fn prepare(
             total_entries: Some(total),
             translated_entries: Some(translated + manual),
             failed_entries: Some(withheld.failed() as u64),
+            elsewhere_entries: on_site,
             tm_hits: Some(memory),
             coverage_percent: coverage,
             model,
@@ -652,7 +665,10 @@ fn prepare(
                 previous_version: Some(previous),
                 skipped: Some(skipped),
                 failed: Some(withheld.failed() as u64),
-                pending: Some((withheld.pending() + left_out.lines + new) as u64),
+                pending: Some(
+                    (withheld.pending() + left_out.lines + new + elsewhere.all - elsewhere.on_site)
+                        as u64,
+                ),
                 coverage_percent: coverage,
                 ..Default::default()
             }),
@@ -1033,23 +1049,48 @@ fn may_have_registered(error: &WebError) -> bool {
     }
 }
 
-#[derive(Default)]
+/// The lines a job's translation goes without, by their files, as the game has
+/// them from another one: in its own files, or shown by the launcher's mod.
+/// `brought` are the files it has something for. `None` for a job nobody
+/// looked for them in.
+fn elsewhere<'j>(
+    job: &'j JobDir,
+    rows: &'j [ReviewRow],
+    brought: &HashSet<&str>,
+) -> Option<impl Iterator<Item = (&'j str, Lines)>> {
+    let found = job.record.options.elsewhere.as_ref()?;
+    let found = found.missing_in(|path| brought.contains(path));
+    let shown = rows.iter().filter(|row| row.is_shown());
+    let shown = shown.map(|row| (row.id.file.as_str(), Lines::on_site(1)));
+    Some(found.collect::<Vec<_>>().into_iter().chain(shown))
+}
+
+#[derive(Clone, Copy, Default)]
 struct JarCounts {
     total: u64,
     translated: u64,
     failed: u64,
     skipped: u64,
+    /// Those of the skipped that only another translation in the game has.
+    elsewhere: Lines,
 }
 
-/// Review rows by the mod jar they come from, with what the job leaves out
-/// of the jar and the `new` lines it has no rows for.
-fn jar_counts(
-    review: &Review,
+/// The `rows` of a job by the mod jar they come from, with what it leaves out
+/// of the jar, the `new` lines it has no rows for and those `elsewhere` by
+/// their files.
+fn jar_counts<'f>(
+    rows: &[ReviewRow],
     left: &[LaneFile],
     new: &[NewLines],
+    elsewhere: impl Iterator<Item = (&'f str, Lines)>,
     target: &str,
-) -> Result<HashMap<String, JarCounts>, String> {
+) -> HashMap<String, JarCounts> {
     let mut counts: HashMap<String, JarCounts> = HashMap::new();
+    for (path, lines) in elsewhere {
+        if let Some((jar, _)) = archive::split_member(path) {
+            counts.entry(jar.to_owned()).or_default().elsewhere += lines;
+        }
+    }
     for file in left {
         if let Some((jar, _)) = archive::split_member(&file.path) {
             let work = FileWork::of(file, target);
@@ -1063,7 +1104,7 @@ fn jar_counts(
             counts.entry(jar.to_owned()).or_default().total += file.rows as u64;
         }
     }
-    for row in review.list(ReviewFilter::All).map_err(err)? {
+    for row in rows {
         let Some((jar, _)) = archive::split_member(&row.id.file) else {
             continue;
         };
@@ -1077,7 +1118,7 @@ fn jar_counts(
             _ => {}
         }
     }
-    Ok(counts)
+    counts
 }
 
 /// The mod jar the file at the scan path `path` lies in.
@@ -1139,7 +1180,13 @@ fn mod_packs(
     if by_jar.is_empty() {
         return Ok((Vec::new(), 0, 0));
     }
-    let counts = jar_counts(review, left, new, &job.record.target)?;
+    let brought = rows.iter().filter(|row| !row.fresh.is_empty());
+    let brought: HashSet<&str> = brought.map(|row| row.source_path.as_str()).collect();
+    let of_job = review.list(ReviewFilter::All).map_err(err)?;
+    let elsewhere = elsewhere(job, &of_job, &brought);
+    let is_told = elsewhere.is_some();
+    let elsewhere = elsewhere.into_iter().flatten();
+    let counts = jar_counts(&of_job, left, new, elsewhere, &job.record.target);
     let (mut packs, mut skipped, mut failed) = (Vec::new(), 0, 0);
     for (index, (jar, mut jar_rows)) in by_jar.into_iter().enumerate() {
         let Some(identity) = share.identities.get(jar) else {
@@ -1197,13 +1244,16 @@ fn mod_packs(
             continue;
         };
         let file = jar.rsplit('/').next().unwrap_or(jar);
-        let count = counts.get(jar);
-        let (total, translated, failed_rows, skipped_rows) = count.map_or((0, 0, 0, 0), |c| {
-            (c.total, c.translated, c.failed, c.skipped)
-        });
-        let coverage = (translated as f64 * 100.0
-            / total.saturating_sub(skipped_rows).max(1) as f64)
-            .min(100.0);
+        let JarCounts {
+            total,
+            translated,
+            failed: failed_rows,
+            skipped,
+            elsewhere,
+        } = counts.get(jar).copied().unwrap_or_default();
+        let own = skipped.saturating_sub(elsewhere.all as u64);
+        let coverage =
+            (translated as f64 * 100.0 / total.saturating_sub(own).max(1) as f64).min(100.0);
         let name = mod_category(file);
         let name = name.trim_start_matches("Mod: ").trim();
         let version = identity
@@ -1222,6 +1272,7 @@ fn mod_packs(
                 total_entries: Some(total),
                 translated_entries: Some(translated),
                 failed_entries: Some(failed_rows),
+                elsewhere_entries: is_told.then_some(elsewhere.on_site as u64),
                 coverage_percent: Some((coverage * 100.0).round() / 100.0),
                 ..Default::default()
             },
@@ -1798,10 +1849,11 @@ mod tests {
     }
 
     use moru_core::archive::{Archive, NewMember, write_zip};
-    use moru_translate::JobState;
     use moru_translate::budget::{Attempt, Outcome};
+    use moru_translate::elsewhere::Came;
     use moru_translate::job::Fallback;
     use moru_translate::model::fallback::{ChainRole, ModelSwitch, SwitchCause};
+    use moru_translate::{Elsewhere, JobState};
     use serde_json::{Value, json};
 
     const EXCLUDED_BOOK: NewMember<'static> = NewMember {
@@ -3393,6 +3445,125 @@ mod tests {
         };
         assert_eq!(module.stats.total_entries, Some(2));
         covered(module.stats.coverage_percent, 50.0);
+    }
+
+    /// Whoever gets this one alone reads them in the source language, also
+    /// where nobody knows how many lines there are in all.
+    #[test]
+    fn lines_of_another_translation_in_the_game_count_as_missing() {
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path().join("pack");
+        let jar = "mods/alpha.jar";
+        let source = br#"{"item.alpha.one":"Copper hammer","item.alpha.two":"Iron hammer","item.alpha.three":"Golden hammer","item.alpha.four":"Wooden hammer"}"#;
+        let own = r#"{"item.alpha.one":"구리 망치"}"#;
+        let theirs = r#"{"item.alpha.two":"철 망치","item.alpha.three":"금 망치"}"#;
+        let member = |name, data| NewMember {
+            name,
+            data,
+            deflate: false,
+        };
+        let (english, korean) = (
+            "assets/alpha/lang/en_us.json",
+            "assets/alpha/lang/ko_kr.json",
+        );
+        let mods = [
+            member(english, source),
+            member(korean, own.as_bytes()),
+            EXCLUDED_BOOK,
+        ];
+        let resource_pack = [member(korean, theirs.as_bytes())];
+        for (path, bytes) in [
+            (jar, write_zip(&mods).unwrap()),
+            (
+                "resourcepacks/Theirs.zip",
+                write_zip(&resource_pack).unwrap(),
+            ),
+            (
+                "options.txt",
+                br#"resourcePacks:["vanilla","file/Theirs.zip"]"#.to_vec(),
+            ),
+        ] {
+            let path = pack.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        let row = |key, source, text, status| {
+            json!({
+                "file": format!("{jar}!/{english}"), "key": key, "source_text": source,
+                "translated_text": text, "errors": [], "status": status,
+            })
+        };
+        let rows = [
+            row("item.alpha.one", "Copper hammer", "구리 망치", "skipped"),
+            row("item.alpha.two", "Iron hammer", "철 망치", "skipped"),
+            row("item.alpha.three", "Golden hammer", "금 망치", "skipped"),
+            row("item.alpha.four", "Wooden hammer", "나무 망치", "passed"),
+        ];
+        let mut job = finished_job(&temp, &pack, &rows);
+        let mut result: Value =
+            serde_json::from_slice(&fs::read(job.dir.join(RESULT_FILE)).unwrap()).unwrap();
+        result["stats"]["skipped_entries"] = json!(3);
+        job.write_result(&result).unwrap();
+        let identity = ModIdentity {
+            project_id: 1,
+            file_id: 2,
+            game_versions: vec!["1.20.1".into()],
+            file_name: None,
+            source: crate::mods::IdentitySource::Fingerprint,
+        };
+        let share = ModShare {
+            identities: BTreeMap::from([(jar.to_owned(), identity)]),
+            loader: None,
+        };
+        let told = |job: &JobDir, stage: &str| {
+            let mut metadata = PackMetadata {
+                modpack_name: "Fixture".into(),
+                ..Default::default()
+            };
+            let stage = temp.path().join(stage);
+            fs::create_dir_all(&stage).unwrap();
+            let prepared = prepare(
+                job,
+                &stage,
+                Some(&mut metadata),
+                Default::default(),
+                &names(),
+                Some(&share),
+                no_fonts(),
+            );
+            let prepared = prepared.unwrap();
+            assert_eq!(prepared.excluded_source_files, 1);
+            let percent = |stats: &PackStats| stats.coverage_percent.map(f64::round);
+            let of_mod = &prepared.mod_packs[0].stats;
+            let strings = metadata.stats_v2.unwrap().strings.unwrap();
+            assert_eq!(strings.total, Some(4));
+            (
+                (percent(&metadata.stats), percent(of_mod)),
+                (metadata.stats.elsewhere_entries, of_mod.elsewhere_entries),
+                (strings.skipped, strings.pending),
+            )
+        };
+        let part = (Some(33.0), Some(33.0));
+        for (came, on_site, others) in [(Came::FromSite, 2, 0), (Came::Added, 0, 2)] {
+            let scan = Scanner::new("en_us", "ko_kr", &[]).scan(&pack).unwrap();
+            let (lanes, _) = lane_files(&scan, None, None);
+            let found = Elsewhere::find(&scan, &lanes, |_| Some(came));
+            job.record.options.elsewhere = Some(found);
+            assert_eq!(
+                told(&job, &format!("{came:?}")),
+                (
+                    part,
+                    (Some(on_site), Some(on_site)),
+                    (Some(1), Some(others))
+                )
+            );
+        }
+        // Nobody looked for them when an earlier moru made it.
+        job.record.options.elsewhere = None;
+        assert_eq!(
+            told(&job, "earlier"),
+            ((None, Some(100.0)), (None, None), (Some(3), Some(0)))
+        );
     }
 
     #[test]

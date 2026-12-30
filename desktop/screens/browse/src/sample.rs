@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use gpui::SharedString;
+use moru_frame::{NoCurseForge, Site};
 use serde::Deserialize;
 
 use crate::data::{Act, Besides, Found, Pack, Query, Source, State};
@@ -50,6 +51,7 @@ impl From<Drawn> for Pack {
 
 pub struct Sample {
     all: Vec<Pack>,
+    has_choice: bool,
     query: Query,
     found: Arc<Found>,
     /// Whoever is asked says nothing.
@@ -62,6 +64,7 @@ impl Default for Sample {
         let all: Vec<Drawn> = serde_json::from_str(all).expect("the fixture is checked in");
         let mut sample = Self {
             all: all.into_iter().map(Pack::from).collect(),
+            has_choice: false,
             query: Query::default(),
             found: Arc::default(),
             is_silent: false,
@@ -80,6 +83,18 @@ impl Sample {
     pub fn become_state(&mut self, state: State) {
         self.is_silent = true;
         Arc::make_mut(&mut self.found).state = state;
+    }
+
+    /// CurseForge is open, and looked at.
+    pub fn at_curseforge(&mut self) {
+        (self.has_choice, self.query.site) = (true, Site::CurseForge);
+    }
+
+    /// The same, and it gives nothing.
+    pub fn without_curseforge(&mut self, why: NoCurseForge) {
+        self.at_curseforge();
+        self.become_state(State::Failed);
+        Arc::make_mut(&mut self.found).why = Some(why);
     }
 
     /// Nothing has come yet.
@@ -139,12 +154,16 @@ impl Sample {
         self.found = Arc::new(Found {
             total: packs.len(),
             packs,
-            state: State::Here,
+            ..Found::default()
         });
     }
 }
 
 impl Source for Sample {
+    fn has_choice(&self) -> bool {
+        self.has_choice
+    }
+
     fn query(&self) -> Query {
         self.query.clone()
     }

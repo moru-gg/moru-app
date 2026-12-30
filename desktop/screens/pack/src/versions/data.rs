@@ -1,8 +1,9 @@
 //! The versions a pack has, what going to another one changes, and how far that is.
 
-use std::sync::Arc;
+use std::{path::PathBuf, sync::Arc};
 
 use gpui::SharedString;
+use moru_frame::NoCurseForge;
 use serde::Deserialize;
 
 use crate::data::{Estimate, Played, World};
@@ -63,6 +64,8 @@ pub struct Versions {
     /// The newest first, betas among them.
     pub list: Vec<Version>,
     pub state: State,
+    /// Why nobody says which there are, where it is known.
+    pub unanswered: Option<NoCurseForge>,
     /// Where they are from: 「Modrinth」.
     pub from: SharedString,
     pub change: Change,
@@ -184,8 +187,8 @@ pub struct Plan {
 pub enum Planned {
     #[default]
     Looking,
-    /// It couldn't be found out.
-    Failed,
+    /// It couldn't be found out, and why, where that is known.
+    Failed(Option<NoCurseForge>),
     Here(Arc<Plan>),
 }
 
@@ -307,6 +310,12 @@ pub enum Dropped {
     /// Nothing that holds a pack.
     Unknown {
         file: SharedString,
+    },
+    /// A pack whose mods only CurseForge knows, and it doesn't say. `from` is where the file is.
+    NoAnswer {
+        file: SharedString,
+        why: NoCurseForge,
+        from: PathBuf,
     },
 }
 

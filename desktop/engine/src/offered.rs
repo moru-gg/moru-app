@@ -7,7 +7,7 @@ use gpui::Context;
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    Engine, ground,
+    Changed, Engine, ground,
     play::now,
     shared::{self, Offer},
 };
@@ -58,7 +58,7 @@ impl Engine {
     /// Finds out about every pack of which moru.gg hasn't said anything for a day.
     pub(crate) fn find_all_shared(&mut self, cx: &mut Context<Self>) {
         // Before that nobody knows about which packs, and in which language.
-        let is_known = self.knows_packs() && self.translating.is_settled();
+        let is_known = self.knows_packs() && self.translating.finds_shared();
         if !is_known || self.languages(cx).is_none() {
             return;
         }
@@ -76,6 +76,9 @@ impl Engine {
                     .unwrap_or_default(),
             };
             let recall = |engine: &mut Self, cx: &mut Context<Self>| {
+                if !engine.translating.finds_shared() {
+                    return;
+                }
                 let of = engine.languages(cx).map(|languages| languages.to);
                 for (id, answer) in known {
                     let is_it = engine.version_of(&id) == Some(&answer.version);
@@ -122,6 +125,22 @@ impl Engine {
         .detach();
     }
 
+    /// Somebody wants moru to look for them by itself, or not any more. Then nothing stays of what was said.
+    pub(crate) fn turn_finding(&mut self, cx: &mut Context<Self>) {
+        if self.translating.finds_shared() {
+            self.find_all_shared(cx);
+        } else {
+            self.shares.forget_offers();
+            self.offered.at.clear();
+            self.forget_free(cx);
+            let file = self.launcher.root().join(FILE);
+            self.work(async move || fs::remove_file(file), cx, |_, _, _| {});
+            cx.emit(Changed::Packs);
+            cx.emit(Changed::Page);
+        }
+        cx.emit(Changed::Catalog);
+    }
+
     /// Packs are translated into another language now, and nothing that was said is about that.
     pub(crate) fn ask_anew(&mut self, cx: &mut Context<Self>) {
         self.shares.forget_offers();
@@ -136,9 +155,10 @@ impl Engine {
         Some(source.map_or(&record.game, |source| &source.version_name))
     }
 
-    /// Asks about the first one of which nothing is known. None when there is none, or when nothing is translated any more.
+    /// Asks about the first one of which nothing is known. None when there is none, or when nobody wants to know any more.
     fn ask_about_next(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        let language = self.languages(cx)?.to;
+        let languages = self.languages(cx);
+        let language = languages.filter(|_| self.translating.finds_shared())?.to;
         let mut packs = self.packs().iter().filter(|pack| !pack.is_new());
         let next = packs.find(|pack| {
             let id = pack.id();

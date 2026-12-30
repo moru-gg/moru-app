@@ -392,7 +392,7 @@ pub(crate) fn into_rows(entry: EntryResult, keys: &[String]) -> Vec<EntryResult>
     let text = entry.translated_text.as_deref();
     let text = text.and_then(|text| lines::split(text, keys.len()));
     debug_assert!(
-        text.is_some() || matches!(entry.status, EntryStatus::Failed | EntryStatus::Pending)
+        text.is_some() || entry.translated_text.is_none() || entry.status == EntryStatus::Failed
     );
     let rows = keys.iter().zip(entry.source_text.split('\n')).enumerate();
     rows.map(|(at, (key, source))| EntryResult {

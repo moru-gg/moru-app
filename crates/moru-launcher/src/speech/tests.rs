@@ -298,8 +298,30 @@ async fn a_line_is_there_when_the_game_shows_it() {
     let quests = &speech.speakers[1].lines[&Purpose::Quests];
     assert_eq!((quests.here, quests.site, quests.left()), (1, 1, 0));
 
-    // Each line can be read beside its translation.
+    // A translator can be told which of them are only there because of Mangchi.
     let korean = languages();
+    let shown = launcher.shown(&instance.id, &korean).await.unwrap();
+    let shown = shown.iter().flat_map(|of| {
+        let lines = of.lines.iter();
+        lines.map(|(_, source, words)| (of.file.as_str(), *source, words.as_deref().unwrap()))
+    });
+    let sum = |text: &str| moru_core::lock::hash(text.as_bytes());
+    let line = |file, source, words| (file, sum(source), words);
+    let (of_a, quests) = (
+        "mods/a.jar!/assets/a/lang/en_us.json",
+        "config/ftbquests/quests/chapters/one.snbt",
+    );
+    assert_eq!(
+        shown.collect::<Vec<_>>(),
+        [
+            line(of_a, "Two birds", "새 두 마리"),
+            line(of_a, "Three stones", "돌 셋"),
+            line(of_a, "Six lakes", "여섯 바다"),
+            line(quests, "First steps", "첫걸음"),
+        ]
+    );
+
+    // Each line can be read beside its translation.
     let wording = launcher.wording(&instance.id, &korean, &a).await.unwrap();
     let read: Vec<_> = wording
         .iter()

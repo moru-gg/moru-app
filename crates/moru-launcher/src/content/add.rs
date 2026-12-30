@@ -12,13 +12,13 @@ use super::{
     Content, Origin, Problem, change_packs, choose_shader, chosen_shader, pack_id, shader_file,
 };
 use crate::base::{Base, Stock, whereabouts};
-use crate::catalog::{Kind, Known, Release};
+use crate::catalog::{Blocked, Kind, Known, Release};
 use crate::download::{Fetch, worker};
 use crate::error::Error;
 use crate::files;
 use crate::instance::Instance;
 use crate::jar::ModInfo;
-use crate::pack::{Item, OFF, Piece, is_mod, sha1_of};
+use crate::pack::{Item, OFF, Piece, is_mod, sha1_of, stem};
 use crate::progress::{Amount, Lot, Tell, Together};
 use crate::setup::Version;
 use crate::sites::Site;
@@ -82,8 +82,22 @@ enum From {
     Here(PathBuf),
 }
 
+impl Wanted {
+    /// A mod of the pack's own, for its old place.
+    fn again(path: String, piece: Piece) -> Self {
+        Self {
+            kind: Kind::Mod,
+            path,
+            piece: Some(piece),
+            from: From::Store,
+            is_needed: true,
+            instead: None,
+        }
+    }
+}
+
 /// A mod the pack has itself, and that is not on.
-struct Own {
+pub(crate) struct Own {
     /// All it answers to. What it calls itself comes first.
     ids: Vec<String>,
     name: String,
@@ -196,12 +210,19 @@ impl Launcher {
             let more = self.modrinth_updates(&rest, game, loader, false, cancel);
             newest.extend(more.await?);
         }
+        let nameless = contents.iter().filter(|one| one.item.is_none());
+        let nameless = nameless.filter_map(|one| Some((&one.path, sums.get(&one.path)?)));
+        let found = self.known_of_rest(instance, nameless, &known, cancel);
+        let found = found.await?;
         let mut others = Vec::new();
         for (place, content) in contents.iter_mut().enumerate() {
             let Some(sha1) = sums.get(&content.path) else {
                 continue;
             };
             let Some(known) = known.get(sha1) else {
+                if let Some(found) = found.get(sha1) {
+                    content.item = Some(found.item.clone());
+                }
                 let item = content.item.clone();
                 others.extend(
                     item.filter(|item| self.is_open(item.site))
@@ -216,28 +237,38 @@ impl Launcher {
             });
             content.update = newer;
         }
-        let asked = others.into_iter().map(|(place, item)| {
-            let kind = contents[place].kind;
-            async move {
-                let best = self.best(&item, kind, game, loader, cancel).await;
-                (place, item, best)
-            }
-        });
-        let answers: Vec<_> = stream::iter(asked)
-            .buffer_unordered(AT_ONCE)
-            .collect()
-            .await;
-        for (place, item, best) in answers {
-            contents[place].update = match best {
-                Err(Error::Cancelled) => return Err(Error::Cancelled),
-                // CurseForge counts its files upwards.
-                best => best.ok().flatten().filter(|release| {
-                    let number = |item: &Item| item.version.as_ref()?.parse::<u64>().ok();
-                    number(&release.item) > number(&item)
-                }),
-            };
+        others.retain(|(_, item)| item.site == Site::CurseForge);
+        let items: Vec<Item> = others.iter().map(|(_, item)| item.clone()).collect();
+        let newest = self.curseforge_updates(&items, game, loader, cancel);
+        let newest = match newest.await {
+            Err(Error::Cancelled) => return Err(Error::Cancelled),
+            newest => newest.unwrap_or_default(),
+        };
+        for (place, item) in others {
+            let number = |item: &Item| item.version.as_ref()?.parse::<u64>().ok();
+            let newer = newest.get(&item.project);
+            let newer = newer.filter(|release| number(&release.item) > number(&item));
+            contents[place].update = newer.cloned();
         }
         Ok(())
+    }
+
+    /// What CurseForge says of those files of a pack that are not in `known`,
+    /// by their SHA-1. Without an answer they have no name.
+    pub(crate) async fn known_of_rest(
+        &self,
+        instance: &Instance,
+        files: impl Iterator<Item = (&String, &String)>,
+        known: &HashMap<String, Known>,
+        cancel: &CancellationToken,
+    ) -> Result<HashMap<String, Known>, Error> {
+        let files = files.filter(|(_, sha1)| !known.contains_key(*sha1));
+        let files = files.map(|(path, sha1)| (path.clone(), sha1.clone()));
+        let (game, files) = (self.game_folder(instance), files.collect());
+        match self.curseforge_known(&game, files, cancel).await {
+            Err(Error::Cancelled) => Err(Error::Cancelled),
+            found => Ok(found.unwrap_or_default()),
+        }
     }
 
     /// Brings some of what is in a pack to the versions [`Launcher::look_up`]
@@ -367,16 +398,28 @@ impl Launcher {
     }
 
     /// Switches those of these on that the pack has itself, and puts back the
-    /// files of those that somebody took out of its folder.
+    /// files of those that somebody took out of its folder. Says whether there
+    /// were any, and which nobody gives us.
     pub(crate) async fn put_own_back(
         &self,
         instance: &Instance,
         missing: &[MissingMod],
         tell: Tell<'_>,
         cancel: &CancellationToken,
-    ) -> Result<bool, Error> {
+    ) -> Result<(bool, Vec<Own>), Error> {
         let _hold = self.0.store.hold()?;
-        let (own, archive) = self.own_of(instance, missing).await?;
+        let (mut own, archive) = self.own_of(instance, missing).await?;
+        let listed = own.iter().filter_map(|own| {
+            let piece = own.piece.as_ref().filter(|piece| piece.member.is_none())?;
+            Some((&*own.path, piece))
+        });
+        let together = Together::new(tell);
+        let rest = self.get_most(listed.collect(), &together, cancel).await?;
+        let is_left = |own: &mut Own| {
+            let piece = own.piece.as_ref();
+            piece.is_some_and(|piece| rest.iter().any(|one| one.sha1 == piece.sha1))
+        };
+        let left: Vec<Own> = own.extract_if(.., is_left).collect();
         let is_any = !own.is_empty();
         let (mut off, mut gone) = (Vec::new(), Vec::new());
         for own in own {
@@ -384,17 +427,12 @@ impl Launcher {
                 off.push(own.path);
                 continue;
             };
-            let archive = archive.clone();
-            self.stock_up(&own.path, &piece, archive, tell, cancel)
-                .await?;
-            gone.push(Wanted {
-                kind: Kind::Mod,
-                path: own.path,
-                piece: Some(piece),
-                from: From::Store,
-                is_needed: true,
-                instead: None,
-            });
+            if piece.member.is_some() {
+                let archive = archive.clone();
+                self.stock_up(&own.path, &piece, archive, tell, cancel)
+                    .await?;
+            }
+            gone.push(Wanted::again(own.path, piece));
         }
         if !off.is_empty() {
             let switch = self.switch(instance, Kind::Mod, &off, true, tell, cancel);
@@ -403,7 +441,40 @@ impl Launcher {
         if !gone.is_empty() {
             self.place(instance, gone).await?;
         }
-        Ok(is_any)
+        Ok((is_any, left))
+    }
+
+    /// Has the person get those that nobody gives us, as far as they are still
+    /// missing. Says whether there were any.
+    pub(crate) async fn have_own_got(
+        &self,
+        instance: &Instance,
+        mut own: Vec<Own>,
+        tell: Tell<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<bool, Error> {
+        if own.is_empty() {
+            return Ok(false);
+        }
+        let _hold = self.0.store.hold()?;
+        let there = self.contents(instance, Kind::Mod).await?;
+        own.retain(|own| {
+            let is_it = |one: &Content| one.is_on && one.ids.contains(&own.ids[0]);
+            !there.iter().any(is_it)
+        });
+        let own = own.into_iter();
+        let gone: Vec<_> = own
+            .filter_map(|own| Some(Wanted::again(own.path, own.piece?)))
+            .collect();
+        if gone.is_empty() {
+            return Ok(false);
+        }
+        let files = gone.iter();
+        let files = files.filter_map(|one| Some(one.piece.as_ref()?.blocked(&one.path)));
+        self.get_by_hand(files.collect(), &Together::new(tell), cancel)
+            .await?;
+        self.place(instance, gone).await?;
+        Ok(true)
     }
 
     /// Which of these the pack has itself, and its archive.
@@ -417,6 +488,7 @@ impl Launcher {
         let contents = self.contents(instance, Kind::Mod).await?;
         let (home, game) = (self.home(&instance.id)?, self.game_folder(instance));
         let (store, version) = (self.0.store.clone(), instance.version());
+        let launcher = self.clone();
         worker(move || {
             let base = Base::read(&home)?;
             // What moru switched off does not run in this version.
@@ -433,12 +505,24 @@ impl Launcher {
                 if !is_mod(path) || whereabouts(&game, path).is_some() {
                     continue;
                 }
-                let Some(info) = stock.info(piece, &version) else {
-                    continue;
+                let (ids, name) = match stock.info(piece, &version) {
+                    Some(info) => {
+                        let ids = std::iter::once(info.id).chain(info.also);
+                        (ids.collect(), info.name)
+                    }
+                    // Another launcher has put it there: all that is known of
+                    // it is what it was called.
+                    None if base.is_partial && launcher.can_get(path, piece) => {
+                        let Some(id) = ids.iter().find(|id| is_called(path, id)) else {
+                            continue;
+                        };
+                        (vec![id.clone()], id.clone())
+                    }
+                    None => continue,
                 };
                 all.push(Own {
-                    ids: std::iter::once(info.id).chain(info.also).collect(),
-                    name: info.name,
+                    ids,
+                    name,
                     path: path.clone(),
                     piece: Some(piece.clone()),
                 });
@@ -467,8 +551,7 @@ impl Launcher {
         cancel: &CancellationToken,
     ) -> Result<(), Error> {
         if piece.member.is_none() {
-            let fetch = piece.fetch(path, self.store())?;
-            return self.get_mods(vec![fetch], tell, cancel).await;
+            return self.get_mods(vec![(path, piece)], tell, cancel).await;
         }
         let (store, piece) = (self.0.store.clone(), piece.clone());
         worker(move || {
@@ -530,13 +613,14 @@ impl Launcher {
     /// The name and the origin of a file moru has put into a pack.
     pub(crate) async fn laid(&self, instance: &Instance, path: &Path) -> Option<(String, Piece)> {
         let (home, game) = (self.home(&instance.id).ok()?, self.game_folder(instance));
-        let path = path.to_owned();
+        let (launcher, path) = (self.clone(), path.to_owned());
         worker(move || {
             let name = path.strip_prefix(&game).ok()?.to_str()?.replace('\\', "/");
             let base = Base::read(&home).ok()?;
             let piece = base.added.get(&name).or_else(|| base.pieces.get(&name))?;
-            let is_to_be_had = piece.member.is_some() || !piece.urls.is_empty();
-            is_to_be_had.then(|| (name.clone(), piece.clone()))
+            launcher
+                .can_get(&name, piece)
+                .then(|| (name.clone(), piece.clone()))
         })
         .await
     }
@@ -555,8 +639,9 @@ impl Launcher {
         };
         if piece.member.is_none() {
             // What is in the store is held against its checksum here.
-            let fetch = piece.fetch(&name, self.store())?;
-            self.get_mods(vec![fetch], tell, cancel).await?;
+            let (files, together) = (vec![(&*name, &piece)], Together::new(tell));
+            let rest = self.get_most(files, &together, cancel).await?;
+            self.get_by_hand(rest, &together, cancel).await?;
         }
         let _held = self.quiet(instance).await?;
         let (home, store, to) = (
@@ -618,6 +703,8 @@ impl Launcher {
             return Ok(Vec::new());
         }
         let mut there = self.contents(instance, Kind::Mod).await?;
+        // A pack of CurseForge's has its mods by the numbers they have there.
+        let mut seen: HashSet<String> = projects_on(&there).collect();
         // What came with a pack's file is not known by any name yet.
         let unknown: Vec<Content> = there
             .iter()
@@ -635,11 +722,7 @@ impl Launcher {
                 content.item = Some(known.item.clone());
             }
         }
-        let mut seen: HashSet<String> = there
-            .iter()
-            .filter(|content| content.is_on)
-            .filter_map(|content| Some(content.item.as_ref()?.project.clone()))
-            .collect();
+        seen.extend(projects_on(&there));
         seen.extend(releases.iter().map(|release| release.item.project.clone()));
         let loader = instance.loader.as_ref().map(|loader| loader.kind);
         let mut next: Vec<Item> = releases.iter().flat_map(|one| one.needs.clone()).collect();
@@ -672,7 +755,9 @@ impl Launcher {
     ) -> Result<HashMap<String, Known>, Error> {
         let sums = self.sums(instance, contents).await?;
         let all: Vec<String> = sums.values().cloned().collect();
-        let known = self.known(&all, cancel).await?;
+        let mut known = self.known(&all, cancel).await?;
+        let found = self.known_of_rest(instance, sums.iter(), &known, cancel);
+        known.extend(found.await?);
         let of = |(path, sha1): (String, String)| Some((path, known.get(&sha1)?.clone()));
         Ok(sums.into_iter().filter_map(of).collect())
     }
@@ -705,24 +790,55 @@ impl Launcher {
         tell: Tell<'_>,
         cancel: &CancellationToken,
     ) -> Result<(), Error> {
-        let files = releases.iter().filter_map(|release| release.file.as_ref());
-        let files = files.map(|file| file.fetch(self.store()));
-        let files = files.collect::<Result<Vec<_>, _>>()?;
-        self.get_mods(files, tell, cancel).await
+        let files = releases.iter().filter_map(|release| {
+            let file = release.file.as_ref()?;
+            Some((&*file.name, file.piece(release.item.clone())))
+        });
+        let files: Vec<(&str, Piece)> = files.collect();
+        let files = files.iter().map(|(name, piece)| (*name, piece));
+        self.get_mods(files.collect(), tell, cancel).await
     }
 
-    /// Whatever kind they are of, all of these are counted.
     async fn get_mods(
         &self,
-        mut files: Vec<Fetch>,
+        files: Vec<(&str, &Piece)>,
         tell: Tell<'_>,
         cancel: &CancellationToken,
     ) -> Result<(), Error> {
-        files.iter_mut().for_each(|file| file.is_counted = true);
-        let together = Together::new(tell);
+        let rest = self.get_most(files, &Together::new(tell), cancel).await?;
+        match rest.len() {
+            0 => Ok(()),
+            files => Err(Error::Blocked { files }),
+        }
+    }
+
+    /// Says which of them nobody gives us. Whatever kind they are of, all of
+    /// these are counted.
+    async fn get_most(
+        &self,
+        files: Vec<(&str, &Piece)>,
+        together: &Together<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<Vec<Blocked>, Error> {
+        let (mut fetches, mut its) = (Vec::with_capacity(files.len()), HashMap::new());
+        for (name, piece) in files {
+            let mut fetch = piece.fetch(name, self)?;
+            fetch.is_counted = true;
+            if fetch.urls.is_empty() || self.is_from_curseforge(name, piece) {
+                its.insert(fetch.path.clone(), piece.blocked(name));
+            }
+            fetches.push(fetch);
+        }
         let heard = together.batch(Lot::Mods, Amount::default());
-        self.0.downloads.get(files, &heard, cancel).await?;
-        Ok(())
+        let has_ways = |file: &Fetch| its.contains_key(&file.path);
+        let got = self
+            .0
+            .downloads
+            .get_most(fetches, &has_ways, &heard, cancel);
+        let (_, lacking) = got.await?;
+        let lacking = lacking.iter().filter_map(|file| its.get(&file.path));
+        self.get_from_modrinth(lacking.cloned().collect(), together, cancel)
+            .await
     }
 
     async fn put(
@@ -735,10 +851,8 @@ impl Launcher {
         let _hold = self.0.store.hold()?;
         let pieces = wanted
             .iter()
-            .filter_map(|one| Some((&one.path, one.piece.as_ref()?)));
-        let fetches = pieces.map(|(path, piece)| piece.fetch(path, self.store()));
-        let fetches = fetches.collect::<Result<Vec<_>, _>>()?;
-        self.get_mods(fetches, tell, cancel).await?;
+            .filter_map(|one| Some((&*one.path, one.piece.as_ref()?)));
+        self.get_mods(pieces.collect(), tell, cancel).await?;
         self.place(instance, wanted).await
     }
 
@@ -917,6 +1031,28 @@ fn rename_choice(
     }
 }
 
+/// The projects of those that are switched on.
+fn projects_on(contents: &[Content]) -> impl Iterator<Item = String> {
+    let on = contents.iter().filter(|content| content.is_on);
+    on.filter_map(|content| Some(content.item.as_ref()?.project.clone()))
+}
+
+/// Whether a file is named after the mod others call `id`:
+/// `mods/cloth-config-forge-11.1.136.jar` after `cloth_config`.
+fn is_called(path: &str, id: &str) -> bool {
+    let called = stem(path.rsplit('/').next().unwrap_or(path));
+    let id = id.chars().filter(|letter| letter.is_alphanumeric());
+    let id = id.collect::<String>().to_lowercase();
+    let Some(rest) = called.strip_prefix(&*id) else {
+        return false;
+    };
+    let loaders = ["neoforge", "forge", "fabric", "quilt"];
+    let after = loaders.iter().find_map(|name| rest.strip_prefix(name));
+    let rest = after.unwrap_or(rest);
+    let game = rest.strip_prefix("mc").unwrap_or_default();
+    rest.is_empty() || game.starts_with(|letter: char| letter.is_ascii_digit())
+}
+
 /// The folder for something new, with a slash at its end.
 fn folder(kind: Kind, world: Option<&str>) -> Result<String, Error> {
     match world.filter(|_| kind == Kind::DataPack) {
@@ -940,14 +1076,7 @@ fn wanted(
     Ok(Wanted {
         kind,
         path: folder(kind, world)? + files::single(&file.name)?,
-        piece: Some(Piece {
-            sha1: file.sha1.clone(),
-            size: file.size,
-            sha512: file.sha512.clone(),
-            urls: file.url.iter().cloned().collect(),
-            item: Some(release.item.clone()),
-            ..Piece::default()
-        }),
+        piece: Some(file.piece(release.item.clone())),
         from: From::Store,
         is_needed,
         instead: None,
@@ -976,4 +1105,24 @@ fn kind_of(path: &Path) -> Option<Option<Kind>> {
     } else {
         None
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_called;
+
+    #[test]
+    fn a_file_goes_by_the_name_of_its_mod_and_not_by_a_part_of_it() {
+        for (file, id, is_it) in [
+            ("cloth-config-11.1.136-forge.jar", "cloth_config", true),
+            ("curios-forge-5.14.1+1.20.1.jar", "curios", true),
+            ("sodium-fabric-mc1.20.1-0.5.8.jar", "sodium", true),
+            ("kotlinforforge-4.11.0-all.jar", "kotlinforforge", true),
+            ("fabric-api-0.92.6+1.20.1.jar", "fabric-api", true),
+            ("fabric-api-0.92.6+1.20.1.jar", "fabric", false),
+            ("create-stuff-additions-2.0.5.jar", "create", false),
+        ] {
+            assert_eq!(is_called(&format!("mods/{file}"), id), is_it, "{file} {id}");
+        }
+    }
 }

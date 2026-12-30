@@ -202,6 +202,11 @@ try {
 
     Install $Installer '/S'
     Assert-Version $Version
+    # Prints what the app includes: Mangchi, the key for CurseForge.
+    $said = Join-Path (Resolve-Path $Out) 'check.log'
+    $check = Start-Process (Get-Program) -ArgumentList '--check' -PassThru -Wait -RedirectStandardOutput $said
+    Get-Content $said | Write-Host
+    if ($check.ExitCode -ne 0) { throw "check: ended with $($check.ExitCode)" }
     $app = Start-Process (Get-Program) -PassThru
     Watch-App $app 'installed' $Seconds
     Assert-Links $app 'installed'

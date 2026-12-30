@@ -16,8 +16,7 @@ use moru_core::glossary::LangPair;
 use moru_core::lock::{self, Lock};
 use moru_core::scanner::ScanProgress;
 use moru_translate::previous::{self, Kind, Previous, Source, Taken};
-use moru_translate::scope::Unit;
-use moru_translate::{JobControl, JobDir, JobRecord, JobState, LaneFile, Scope};
+use moru_translate::{JobControl, JobDir, JobRecord, JobState, Scope};
 use moru_web_client::CancellationToken;
 use serde::Serialize;
 use tokio::runtime::Handle;
@@ -64,29 +63,36 @@ pub struct PreviousPreview {
     pub translate: usize,
     /// Where the kept lines come from, in the order tried.
     pub sources: Vec<Taken>,
-    /// The pack by mod and kind without them, whatever is left out. Empty
-    /// where they were known already.
-    #[serde(skip)]
-    pub units: Vec<Unit>,
+}
+
+/// Lines to translate that nobody translates again.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Settled {
+    /// An earlier translation has them.
+    pub(crate) reused: usize,
+    /// The game shows them already.
+    pub(crate) shown: usize,
 }
 
 impl Scan {
-    /// Lines to translate that `previous` keeps.
-    pub(crate) fn kept_by(&self, previous: &Previous, target: &str) -> usize {
-        let kept = |file: &LaneFile, key: &str, text: &str| {
-            previous.get(&file.path, key, text).is_some()
-                && classify_entry(
-                    target,
-                    key,
-                    text,
-                    file.existing.get(key).map(String::as_str),
-                ) == EntryAction::Translate
-        };
-        self.files
-            .iter()
-            .flat_map(|file| file.source.iter().map(move |(key, text)| (file, key, text)))
-            .filter(|(file, key, text)| kept(file, key, text))
-            .count()
+    pub(crate) fn settled_by(&self, previous: &Previous, target: &str) -> Settled {
+        let mut settled = Settled::default();
+        for file in &self.files {
+            for (key, text) in &file.source {
+                let Some(row) = previous.get(&file.path, key, text) else {
+                    continue;
+                };
+                let existing = file.existing.get(key).map(String::as_str);
+                if classify_entry(target, key, text, existing) != EntryAction::Translate {
+                    continue;
+                }
+                match previous.is_shown(row) {
+                    true => settled.shown += 1,
+                    false => settled.reused += 1,
+                }
+            }
+        }
+        settled
     }
 }
 

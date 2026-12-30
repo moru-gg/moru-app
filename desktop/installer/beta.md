@@ -11,9 +11,10 @@
 ## 2.2.0에서 달라진 점
 
 ### 모드팩
-- CurseForge, Modrinth App, Prism Launcher, FTB App, ATLauncher, GDLauncher의 모드팩을 자동으로 표시합니다. MultiMC는 폴더를 한 번 지정합니다. 모드팩의 파일은 원래 폴더에 유지됩니다.
-- Modrinth의 모드팩을 검색하고 받습니다. moru.gg에 버전이 맞는 번역이 있으면 버튼을 한 번 눌러 무료로 적용합니다.
-- 모드팩을 만들고 가져오고 내보냅니다. 형식은 `.mrpack`과 Prism Launcher, MultiMC의 ZIP입니다.
+- CurseForge 앱, Modrinth App, Prism Launcher, FTB App, ATLauncher, GDLauncher의 모드팩을 자동으로 표시합니다. MultiMC는 폴더를 한 번 지정합니다. 모드팩의 파일은 원래 폴더에 유지됩니다.
+- CurseForge와 Modrinth의 모드팩을 검색하고 받습니다. moru.gg에 버전이 맞는 번역이 있으면 버튼을 한 번 눌러 무료로 적용합니다.
+- CurseForge의 파일은 CurseForge에서 직접 받으며 CurseForge가 제공하는 해시로 확인합니다.
+- 모드팩을 만들고 가져오고 내보냅니다. 형식은 `.mrpack`과 Prism Launcher, MultiMC의 ZIP입니다. CurseForge ZIP도 가져옵니다.
 
 ### 실행
 - Microsoft 계정으로 로그인하면 모루에서 게임을 바로 실행합니다. 비밀번호는 브라우저의 Microsoft 페이지에서 입력합니다. 모루는 Microsoft 로그인 토큰을 Windows 자격 증명 관리자에만 저장합니다.
@@ -21,15 +22,17 @@
 - Forge, NeoForge, Fabric, Quilt와 Java를 자동으로 설치합니다. 공식 런처로 실행할 때는 공식 런처의 Java를 사용합니다.
 
 ### 관리
-- Modrinth의 모드를 추가하고 업데이트합니다. 모드를 끄거나 뺄 수 있습니다.
+- CurseForge와 Modrinth의 모드를 추가하고 업데이트합니다. 모드를 끄거나 뺄 수 있습니다.
 - 모루에서 받은 모드팩의 버전을 변경하고 되돌립니다.
 - 모드팩의 버전을 변경하거나 블록, 아이템이 있는 모드를 빼기 전에 월드를 백업합니다.
 
 ### 번역
 - 모드 코드에 하드코딩된 텍스트를 번역합니다. [망치 모드](https://github.com/moru-gg/mangchi)를 추가한 모드팩에 표시됩니다.
 - 망치 모드가 포함되어 있습니다. 모드팩을 처음 실행할 때 추가할지 선택합니다. 기본 동작은 설정 → 게임 → "망치 모드"에서 변경합니다.
+- 모드가 화면에 표시하는 텍스트 파일(할 일 목록, 로딩 팁)과 모드 전용 데이터 파일을 번역합니다.
+- moru.gg에 번역이 있으면 원문이 같은 줄은 그대로 사용하고 나머지만 번역합니다. 모루 2.0 이상에서 등록한 번역만 사용합니다.
 - 맵의 번역은 사본에 저장됩니다. 원본 월드를 선택하면 월드에 직접 적용하며 되돌릴 수 있습니다.
-- moru.gg에 번역을 등록하기 전에 확인합니다.
+- moru.gg에 번역을 등록하기 전에 확인합니다. 모드팩의 90% 미만을 번역한 경우 번역한 줄 수와 빠지는 줄 수를 표시하고, 50% 미만인 번역은 "보충"으로 등록합니다.
 
 ## 지원하지 않는 기능
 
@@ -37,12 +40,13 @@
 - 앱 언어: 일본어, 중국어
 - 대화로 번역 실행, 1.x 번역 메모리 가져오기
 - xAI, Mistral, Groq 등의 API 키 추가. 2.2.0에 저장한 키는 계속 사용합니다.
-- CurseForge에서 모드팩 다운로드, CurseForge ZIP 가져오기. CurseForge 앱에서 받은 모드팩은 모루에 표시되며 실행할 수 있습니다.
+- 모드팩을 CurseForge ZIP으로 내보내기
 
 ## 알려진 문제
 
 - 자녀 계정과 나이를 확인하지 않은 계정은 모루에서 로그인하지 못할 수 있습니다. 이 경우 공식 런처로 실행합니다.
 - 게임 이름이 없는 계정은 공식 런처에서 이름을 먼저 정합니다.
+- Windows 사용자 이름에 Windows 언어에 없는 글자가 있으면(예: 영어 Windows의 한글 이름) 게임을 실행할 수 없습니다. 설정 → 파일과 받기 → "모드팩 폴더"에서 "옮기기"를 누르고 `C:\`를 선택합니다.
 
 ## 2.2.0으로 되돌리기
 
@@ -60,10 +64,12 @@
 
 The first beta of moru 3. Windows only.
 
-- Lists modpacks of other launchers, downloads modpacks from Modrinth and starts them
+- Lists modpacks of other launchers, downloads modpacks from CurseForge and Modrinth and starts them
 - Starts the game directly after signing in with a Microsoft account. Without signing in, the official launcher opens
 - Translates text hardcoded in mods. The [Mangchi mod](https://github.com/moru-gg/mangchi) is included and displays it in the game
+- Uses the matching lines of a translation on moru.gg and translates only the rest. Requires a translation published with moru 2.0 or later
 - Installed in place of moru 2. Translation jobs, settings and sign-ins are kept
-- Not supported: macOS, Linux, Japanese and Chinese as app languages, downloading modpacks from CurseForge
+- Not supported: macOS, Linux, Japanese and Chinese as app languages, exporting modpacks as CurseForge ZIPs
+- Known issue: games don't start if the Windows user name has characters outside the language of Windows. Choose `C:\` in Settings → Files & downloads → "Modpack folder" → "Move"
 
 To return to 2.2.0, run the [2.2.0 installer](https://github.com/moru-gg/moru-app/releases/download/v2.2.0/moru_2.2.0_x64-setup.exe) and leave "Delete translations and settings too" unchecked in the uninstaller of moru 3. Microsoft accounts are signed out.

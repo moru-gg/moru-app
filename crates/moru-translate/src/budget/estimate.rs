@@ -222,11 +222,24 @@ impl Work {
         memory: Option<&TmMemory>,
         again: bool,
     ) -> Result<Work, JobError> {
+        let previous = Previous::load(&job.dir)?;
+        Self::left_beside(previous.as_ref(), job, files, scenes, memory, again)
+    }
+
+    /// The same where the job would keep `previous` by now, and not what was
+    /// decided when it began.
+    pub fn left_beside(
+        previous: Option<&Previous>,
+        job: &JobDir,
+        files: &[LaneFile],
+        scenes: &[Scene],
+        memory: Option<&TmMemory>,
+        again: bool,
+    ) -> Result<Work, JobError> {
         let pair = LangPair::new(&job.record.source, &job.record.target);
         let state = job.checkpoint.load().unwrap_or_default();
-        let previous = Previous::load(&job.dir)?;
         let held = Review::new(job).held().unwrap_or_default();
-        let finished = crate::result::settled(job, files)?.is_some();
+        let finished = crate::result::settled(job, files, previous)?.is_some();
         let pass = state.pass.as_ref().filter(|_| !again);
         let order = QuestOrder::read(Path::new(&job.record.modpack), files);
         let asking = Asking {
@@ -240,19 +253,19 @@ impl Work {
             (scenes, &order),
             &asking,
             |file, key, source| {
-                let kept = previous
-                    .as_ref()
-                    .is_some_and(|previous| previous.get(file, key, source).is_some());
-                if kept && !again {
-                    Found::Settled
-                } else if finished
-                    || kept
-                    || held.contains(file, key, source)
-                    || state.matches(file, key, &source_digest(source)).is_some()
-                {
-                    Found::Translated
-                } else {
-                    Found::Open
+                let is_done = || {
+                    held.contains(file, key, source)
+                        || state.matches(file, key, &source_digest(source)).is_some()
+                };
+                let kept = previous.and_then(|all| Some((all, all.get(file, key, source)?)));
+                let kept = kept.map(|(all, row)| all.is_shown(row));
+                match kept {
+                    Some(false) if !again => Found::Settled,
+                    // Nobody reads what the game shows of another translation.
+                    Some(true) if !is_done() => Found::Settled,
+                    Some(_) => Found::Translated,
+                    None if finished || is_done() => Found::Translated,
+                    None => Found::Open,
                 }
             },
             // Once a review is through with the job, only new rows are left.

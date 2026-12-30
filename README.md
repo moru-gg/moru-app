@@ -65,13 +65,13 @@
 </p>
 
 ### Launcher (런처, 3.0 베타)
-- Modrinth 모드팩 검색, 다운로드
-- CurseForge, Modrinth App, Prism Launcher, FTB App, ATLauncher, GDLauncher의 모드팩을 자동으로 찾아 원래 폴더에서 실행. MultiMC는 폴더를 한 번 지정
+- CurseForge, Modrinth의 모드팩과 모드 검색, 다운로드
+- CurseForge 앱, Modrinth App, Prism Launcher, FTB App, ATLauncher, GDLauncher의 모드팩을 자동으로 찾아 원래 폴더에서 실행. MultiMC는 폴더를 한 번 지정
 - Microsoft 계정으로 로그인하여 바로 실행. 로그인하지 않으면 공식 런처로 실행
 - Forge, NeoForge, Fabric, Quilt, Java 자동 설치
-- 모드 추가, 업데이트, 끄기
+- 모드 업데이트, 끄기
 - 모루에서 받은 모드팩의 버전 변경, 되돌리기. 변경 전 월드 백업
-- 모드팩 만들기, 가져오기, 내보내기 (`.mrpack`, Prism Launcher와 MultiMC의 ZIP)
+- 모드팩 만들기, 가져오기, 내보내기 (`.mrpack`, Prism Launcher와 MultiMC의 ZIP). CurseForge ZIP은 가져오기만 지원
 
 ## 설치
 
@@ -138,7 +138,6 @@
 
 ## 알려진 문제
 
-- 3.0 베타는 CurseForge에서 모드팩을 직접 받을 수 없습니다. CurseForge 앱에서 받은 모드팩은 실행할 수 있습니다.
 - 스크립트가 실행 중에 조합하는 텍스트는 번역하지 않고 목록에 표시합니다.
 - 이미 생성된 구조물의 텍스트는 번역되지 않습니다.
 - 베드락 에디션 월드와 마인크래프트 1.2보다 이전 버전에서 저장한 월드는 지원하지 않습니다.
@@ -156,7 +155,7 @@ cargo build --release -p moru-cli             # target/release/moru 생성
 (cd app && bun install && bun x tauri dev)    # 모루 2 실행
 ```
 
-직접 빌드한 앱은 번역을 moru.gg에 등록하지 않습니다.
+직접 빌드한 앱은 CurseForge에 연결하지 않으며 번역을 moru.gg에 등록하지 않습니다.
 
 ## Project Structure
 

@@ -58,7 +58,9 @@ pub fn view(screen: &Workbench, check: &Check, window: &mut Window, cx: &mut Cx)
                 ))
                 .child(identity(file, window, cx))
                 .children(problem.as_ref().map(|problem| trouble(problem, cx)));
-            page.child(install(*mods, *comes, cx))
+            // What the mods are may have to be asked for first.
+            let comes = comes.or(screen.installs().then_some(0));
+            page.child(install(*mods, comes, cx))
         }
         Looked::SharedMap {
             shared,
@@ -67,7 +69,7 @@ pub fn view(screen: &Workbench, check: &Check, window: &mut Window, cx: &mut Cx)
         } => shared_map(page, shared, *taking, problem.as_ref(), window, cx),
         Looked::Nothing { why, job } => {
             let title = match why {
-                Why::Translated | Why::Existing => {
+                Why::Translated | Why::Existing | Why::Shown => {
                     let to = words::game_language(&check.target, cx);
                     words::fill(words::ALL_THERE, &[("to", &to)], cx)
                 }
@@ -97,7 +99,17 @@ pub fn view(screen: &Workbench, check: &Check, window: &mut Window, cx: &mut Cx)
                     let menu = parts::pack_menu(screen, window, cx).child(choose);
                     row.child(menu).child(back.large())
                 }
-                None => row.child(back.primary().large()),
+                None => {
+                    let anew = || {
+                        let anew = button("anew", words::ALL_ANEW.say(cx)).icon(Icon::Refresh);
+                        anew.on_click(
+                            cx.listener(|screen, _, _, cx| screen.act(Act::TranslateAnyway, cx)),
+                        )
+                    };
+                    let anew = (*why == Why::Shown).then(anew);
+                    row.child(back.primary().large())
+                        .children(anew.map(|anew| anew.large()))
+                }
             };
             page.child(question(title, window)).child(row)
         }
@@ -240,7 +252,7 @@ fn install(mods: usize, comes: Option<u8>, cx: &mut Cx) -> Div {
     let whole = button("install", words::INSTALL_FIRST.say(cx))
         .icon(Icon::Download)
         .submit()
-        .on_click(cx.listener(|screen, _, window, cx| screen.install(window, cx)));
+        .on_click(cx.listener(|screen, _, _, cx| screen.install(cx)));
     let alone = button("file-only", words::ONLY_THE_FILE.say(cx))
         .ghost()
         .on_click(cx.listener(|screen, _, _, cx| screen.act(Act::TranslateFile, cx)));

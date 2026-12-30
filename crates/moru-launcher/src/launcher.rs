@@ -1,13 +1,15 @@
 //! What everything else works with: one folder, and the way to the network.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, RwLock};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
 use moru_login::secret::{KeyringBackend, SecretBackend};
 use serde::de::DeserializeOwned;
 use tokio_util::sync::CancellationToken;
 
+use crate::catalog::Answers;
 use crate::defaults::Defaults;
 use crate::download::{Downloads, Limits};
 use crate::error::Error;
@@ -33,7 +35,8 @@ pub struct Config {
     pub mangchi: Option<Mangchi>,
     /// What opens CurseForge; without it moru does as if there were none.
     pub curseforge_key: Option<String>,
-    /// Somebody who answers as CurseForge does, to try what needs its key.
+    /// Somebody who answers as CurseForge does, to try what needs its key. Its
+    /// files are in `files/` there.
     pub curseforge: Option<String>,
     /// Where a scan keeps what it read of each archive, the translator's as
     /// well as ours.
@@ -82,9 +85,12 @@ pub(crate) struct Inner {
     pub scans: Option<PathBuf>,
     pub defaults: RwLock<Arc<Defaults>>,
     pub secrets: Arc<dyn SecretBackend>,
+    pub curseforge: Mutex<Answers>,
     /// Two packs may want the same loader, and its installer writes where
     /// both look.
     pub building: tokio::sync::Mutex<()>,
+    /// What one count has found, the next one need not look for.
+    pub counting: tokio::sync::Mutex<()>,
 }
 
 impl Launcher {
@@ -103,13 +109,15 @@ impl Launcher {
             sites.words = words;
         }
         if let Some(curseforge) = config.curseforge {
+            sites.curseforge_files = format!("{curseforge}/files");
             sites.curseforge = curseforge;
         }
         // Java runs in other folders than moru, so the way there is a whole one.
         let first = files::absolute(&config.root)?;
         let root = crate::moving::follow(first.clone())?;
         let key = config.curseforge_key.as_deref();
-        let key = key.map(|key| (sites.curseforge.as_str(), key));
+        let curseforge = [&*sites.curseforge, &*sites.curseforge_files];
+        let key = key.map(|key| (&curseforge[..], key));
         Ok(Self(Arc::new(Inner {
             first,
             store: Store::new(root.join("store")),
@@ -121,8 +129,16 @@ impl Launcher {
             scans: config.scans,
             defaults: RwLock::new(Arc::new(config.defaults)),
             secrets: config.secrets,
+            curseforge: Mutex::default(),
             building: tokio::sync::Mutex::new(()),
+            counting: tokio::sync::Mutex::new(()),
         })))
+    }
+
+    /// How often each host has answered with which status since moru was
+    /// opened. 0 is no answer.
+    pub fn asked(&self) -> BTreeMap<(String, u16), u32> {
+        self.0.downloads.asked()
     }
 
     /// Where the packs are unless the person moves them. Not in the app's own

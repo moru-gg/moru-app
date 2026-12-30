@@ -10,8 +10,8 @@ use std::{
 
 use gpui::{App, Context, SharedString};
 use moru_core::{purpose::Purpose, scanner::normalize_mod_id, world::MapWay};
-use moru_frame::{Both, ByName, Language, is_korean};
-use moru_launcher::{Instance, Launcher};
+use moru_frame::{Both, ByName, Language, NoCurseForge, is_korean};
+use moru_launcher::{CancellationToken, Instance, Languages, Launcher, Offered, Sources};
 use moru_pack::data::{Estimate, Gift};
 use moru_rate::data::Of;
 use moru_translate::{JobOptions, Scope, TextKind, previous, scope};
@@ -37,7 +37,7 @@ use super::{
     maps::{self, Lies, With},
     say, working,
 };
-use crate::{Changed, Engine, JobId, accounts, import};
+use crate::{Changed, Engine, JobId, accounts, import, rate, words};
 
 /// How often it is shown how far the mods of a file are.
 const FAR: Duration = Duration::from_millis(500);
@@ -131,8 +131,10 @@ pub(super) struct Found {
     usual: Scope,
     /// Nothing shows the text in the code of its mods, so nobody is asked about that.
     hides_code: bool,
-    /// What is left of its mods and places without the lines that an earlier translation has.
+    /// What is left of its mods and places without the lines that a translation has already.
     left: Option<Vec<scope::Unit>>,
+    /// Some of those lines only 망치 shows, whoever wants them kept or not.
+    shows_some: bool,
     /// Those of them that somebody would see translated, for the screen.
     units: Arc<[data::Unit]>,
     kept: Kept,
@@ -177,6 +179,8 @@ struct Asked {
     takes_file: bool,
     /// Who can say whether 망치 is in the pack: without it nobody sees the text in the code of mods.
     of: Option<(Launcher, Instance)>,
+    /// What moru.gg has for that pack in these languages, as far as it is known.
+    offer: Option<Offered>,
 }
 
 /// What is left out unless somebody says otherwise. Whether pictures are translated and how a map comes out stay as they
@@ -252,11 +256,41 @@ async fn written(bench: &Bench, pair: &(String, String)) -> Option<String> {
     (language != pair.0 && language != pair.1).then_some(language)
 }
 
+/// Has the launcher count the lines of a pack that has 망치 in it, unless it has already: what that shows of moru.gg's
+/// translations is known from there, and nobody should pay for it.
+async fn count_shown(bench: &Bench, asked: &Asked) {
+    let Some((launcher, record)) = &asked.of else {
+        return;
+    };
+    if !launcher.shows_words(record).await {
+        return;
+    }
+    let sources = Sources {
+        offer: asked.offer.clone(),
+        ..rate::sources(
+            launcher,
+            record,
+            Some(bench),
+            asked.skips.iter().cloned().collect(),
+        )
+    };
+    let languages = Languages {
+        from: asked.pair.0.clone(),
+        to: asked.pair.1.clone(),
+    };
+    let never = CancellationToken::new();
+    let counted = launcher.speech(record, &languages, &sources, &never);
+    if let Err(error) = counted.await {
+        log::info!("{}: what the mod shows isn't known: {error}", record.id);
+    }
+}
+
 async fn see(
     bench: &Bench,
     asked: Asked,
     tell: UnboundedSender<ScanEvent>,
 ) -> Result<Seen, String> {
+    count_shown(bench, &asked).await;
     let (folder, lies) = match asked.of {
         Some(_) => (bench.open(asked.folder).await?, None),
         None => maps::open(bench, asked.folder, asked.with, &asked.pictures).await?,
@@ -347,11 +381,13 @@ async fn see(
         };
         // Without moru.gg it is translated here.
         let (map, rest) = join!(map, rest);
+        let left = left(std::mem::take(&mut scan.units_left));
         let mut found = Found {
             folder,
             is_map,
-            left: None,
-            units: say::units(&scan.units, hides_code),
+            units: say::units(left.as_deref().unwrap_or(&scan.units), hides_code),
+            left,
+            shows_some: scan.shown > 0,
             kept: Kept::default(),
             keep: Keep::Usual,
             shared: map.ok().flatten(),
@@ -434,7 +470,8 @@ struct Kept {
 fn recount(scan: &mut ScanSummary, counted: ScopePreview) -> Kept {
     (scan.scope, scan.left_out) = (counted.scope, counted.left_out);
     (scan.files, scan.entries) = (counted.files, counted.entries);
-    (scan.existing, scan.pending) = (counted.existing, counted.pending);
+    (scan.existing, scan.shown) = (counted.existing, counted.shown);
+    (scan.mended, scan.pending) = (counted.mended, counted.pending);
     (scan.offers, scan.ways) = (counted.offers, counted.ways);
     let Some(previous) = counted.previous else {
         return Kept::default();
@@ -447,36 +484,24 @@ fn recount(scan: &mut ScanSummary, counted: ScopePreview) -> Kept {
     }
 }
 
-impl Found {
-    /// Remembers what an earlier translation leaves of its mods and places.
-    fn learn(&mut self, counted: &mut ScopePreview) {
-        let units = counted.previous.as_mut();
-        let units = units.map(|previous| std::mem::take(&mut previous.units));
-        if let Some(units) = units.filter(|units| !units.is_empty()) {
-            self.left = Some(units);
-        }
-    }
+/// The translator says nothing of them where all of them are work.
+fn left(units: Vec<scope::Unit>) -> Option<Vec<scope::Unit>> {
+    (!units.is_empty()).then_some(units)
+}
 
+impl Found {
     fn recount(&mut self, mut counted: ScopePreview) {
-        self.learn(&mut counted);
+        let had_left = self.left.is_some();
+        self.left = left(std::mem::take(&mut counted.units));
         self.kept = recount(&mut self.scan, counted);
-        if self.left.is_some() {
+        if had_left || self.left.is_some() {
             self.units = say::units(self.work(), self.hides_code);
         }
     }
 
-    /// The settings keep nothing any more, so all of its mods and places are work again. Once they do, it is compared anew.
-    fn forget_left(&mut self) {
-        if self.left.take().is_some() {
-            self.units = say::units(&self.scan.units, self.hides_code);
-        }
-    }
-
-    /// Its mods and places. Of those too only what an earlier translation doesn't have is work, where that is kept.
+    /// Its mods and places. Of those too only what nobody has translated yet is work, as long as that is kept.
     fn work(&self) -> &[scope::Unit] {
-        let left = self.left.as_deref();
-        left.filter(|_| self.keep != Keep::Nothing)
-            .unwrap_or(&self.scan.units)
+        self.left.as_deref().unwrap_or(&self.scan.units)
     }
 
     fn has_pictures(&self) -> bool {
@@ -538,9 +563,10 @@ impl Found {
         }
         if scan.pending == 0 && !self.has_pictures() {
             return Some(Looked::Nothing {
-                why: match scan.existing {
-                    0 => Why::Empty,
-                    _ => Why::Existing,
+                why: match (scan.existing, scan.shown) {
+                    (0, _) => Why::Empty,
+                    (_, 0) => Why::Existing,
+                    _ => Why::Shown,
                 },
                 job: None,
             });
@@ -720,6 +746,17 @@ impl Look {
     }
 }
 
+/// The problem of a file whose mods only CurseForge knows.
+fn no_mods(why: NoCurseForge) -> &'static str {
+    match why {
+        NoCurseForge::Closed => "curseforge-closed",
+        NoCurseForge::Busy => "curseforge-busy",
+        NoCurseForge::Silent => "curseforge-silent",
+        NoCurseForge::Gone => "curseforge-gone",
+        NoCurseForge::Offline => "curseforge-offline",
+    }
+}
+
 /// The words for something said in both languages at once.
 pub(super) fn both(say: impl Fn(Language) -> String) -> Both {
     Both {
@@ -787,9 +824,14 @@ impl Engine {
         }
         let pair = (look.pair.0.as_str(), look.pair.1.as_str());
         let mut looked = look.looked.clone();
-        if let Looked::File { comes, .. } = &mut looked {
+        if let Looked::File { comes, problem, .. } = &mut looked {
             let job = look.comes.and_then(|job| self.job(job));
             *comes = job.map(|job| self.far_of(job).percent);
+            if let Some(problem) = problem
+                && problem.code == no_mods(NoCurseForge::Silent)
+            {
+                problem.code = no_mods(self.by_now(NoCurseForge::Silent)).into();
+            }
         }
         Some(check(&look.pack, pair, looked))
     }
@@ -887,6 +929,11 @@ impl Engine {
         let pair = self.languages_of_look(page, cx);
         let of = self.pack(page).filter(|_| !pack.map && instead.is_none());
         let of = of.map(|pack| (self.launcher.clone(), pack.record.clone()));
+        let is_usual = |languages: &Languages| {
+            (languages.from.as_str(), languages.to.as_str()) == (pair.0.as_str(), pair.1.as_str())
+        };
+        let offer = self.counted_for().filter(|languages| is_usual(languages));
+        let offer = offer.and_then(|_| self.known_offer(page)).cloned();
         // What moru.gg has goes into a pack as files. Only of a map it is a job like those that are made here.
         let takes_taken = pack.map || of.is_none();
         let translating = &mut self.translating;
@@ -907,6 +954,7 @@ impl Engine {
             pictures: self.launcher.root().join(looks::SHOWN),
             pair: pair.clone(),
             asks_site: settings.check_existing && translating.site.is_some(),
+            offer: of.as_ref().and(offer),
             of,
             skips: settings.translation.skip_mods.clone(),
             before: through
@@ -1151,10 +1199,9 @@ impl Engine {
                 let is_counted = look.counting.is_none();
                 let mut recount = false;
                 // Whoever has turned it off in the settings meanwhile wants none of it.
-                if let (Ok(Some(mut kept)), Some(found)) = (kept, &mut look.found)
+                if let (Ok(Some(kept)), Some(found)) = (kept, &mut look.found)
                     && reuses
                 {
-                    found.learn(&mut kept);
                     match is_counted {
                         true => found.recount(kept),
                         // A count that is under way may have begun before this was known.
@@ -1307,6 +1354,8 @@ impl Engine {
             kept_part: false,
             anew: false,
             existing: 0,
+            shown: 0,
+            mended: 0,
             pictures: 0,
             all_pictures: None,
             lost: Vec::new(),
@@ -1400,11 +1449,13 @@ impl Engine {
             lines,
             kept,
             kept_part: found.kept.was_part,
-            // Where the settings keep nothing there is nothing to go back to.
+            // Where nothing is kept there is nothing to go back to.
             anew: found.keep == Keep::Nothing
                 && found.rest.is_none()
-                && settings.translation.reuse_previous,
+                && (settings.translation.reuse_previous || found.shows_some),
             existing: scan.existing,
+            shown: scan.shown,
+            mended: scan.mended,
             pictures: found.pictures(),
             lost: found.lost(),
             units: found.units.clone(),
@@ -1592,7 +1643,6 @@ impl Engine {
         let Some(bench) = self.bench() else { return };
         self.translating.turn += 1;
         let counting = self.translating.turn;
-        let reuses = self.translating.settings.translation.reuse_previous;
         let Some(look) = &mut self.translating.look else {
             return;
         };
@@ -1600,9 +1650,6 @@ impl Engine {
         let ((source, target), tone) = (look.pair.clone(), look.tone);
         let in_place = look.in_place();
         let Some(found) = &mut look.found else { return };
-        if !reuses {
-            found.forget_left();
-        }
         let keep = found.keep.clone();
         // The switch is over at once, and its numbers follow.
         let before = std::mem::replace(&mut found.scan.scope, scope.clone());
@@ -1668,7 +1715,15 @@ impl Engine {
                 engine.advanced.saving -= 1;
                 match kept {
                     Ok(settings) => {
+                        let refresh_roles = engine.roles_need_refresh(&settings);
+                        let found_shared = engine.translating.finds_shared();
                         engine.translating.settings = settings;
+                        if engine.translating.finds_shared() != found_shared {
+                            engine.turn_finding(cx);
+                        }
+                        if refresh_roles {
+                            engine.look_at_roles(cx);
+                        }
                         if prices_change {
                             engine.count_again(cx);
                         }
@@ -1743,7 +1798,8 @@ impl Engine {
                         Some(shared) => Keep::OfMap(shared.id.clone()),
                         None => Keep::Usual,
                     };
-                    look.is_ready = true;
+                    // There may be nothing to begin with, as at first.
+                    look.is_ready = !matches!(look.looked, Looked::Nothing { .. });
                     self.count_again(cx);
                 }
             }
@@ -1827,11 +1883,15 @@ impl Engine {
 
     /// Has the mods of a pack's file come. What it becomes is translated from there on like any other pack.
     fn take_in_file(&mut self, cx: &mut Context<Self>) {
-        let look = self.translating.look.as_ref();
+        let look = self.translating.look.as_mut();
         let Some(look) = look.filter(|look| look.comes.is_none()) else {
             return;
         };
+        if let Looked::File { problem, .. } = &mut look.looked {
+            *problem = None;
+        }
         let (turn, file) = (look.turn, PathBuf::from(&*look.page));
+        self.show_translating(cx);
         let launcher = self.launcher.clone();
         let open = async move || import::open_file(&launcher, &file).await;
         self.work(open, cx, move |engine, opened, cx| {
@@ -1852,10 +1912,15 @@ impl Engine {
                     engine.follow_file(turn, job, cx);
                 }
                 Err(error) => {
-                    let code = "failed".into();
+                    engine.met(&error, cx);
+                    // Of what is in a file only the numbers of CurseForge's have to be asked for.
+                    let code = words::no_curseforge(&error).map_or("failed", no_mods);
                     let detail = SharedString::from(error.to_string());
                     if let Some(look) = engine.look_at_turn(turn) {
-                        look.fail(data::Problem { code, detail });
+                        look.fail(data::Problem {
+                            code: code.into(),
+                            detail,
+                        });
                     }
                 }
             }
@@ -2086,6 +2151,7 @@ impl Engine {
                     folder: scan.folder.clone(),
                     is_map: true,
                     left: None,
+                    shows_some: false,
                     units: say::units(&scan.units, false),
                     kept: Kept::default(),
                     keep: Keep::Usual,
@@ -2387,7 +2453,13 @@ fn with_metadata(pack: &Pack, metadata: &InstanceMetadata) -> Pack {
 
 #[cfg(test)]
 mod tests {
-    use std::{fs, path::Path};
+    use std::{
+        fs,
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        path::Path,
+        thread,
+    };
 
     use moru_core::archive::{Archive, NewMember, write_zip};
     use moru_launcher::{
@@ -2398,7 +2470,7 @@ mod tests {
     use url::Url;
 
     use super::*;
-    use crate::ground::threads;
+    use crate::{ground::threads, showing::ByMod, workbench::shell::Window};
 
     fn offer(preset: data::Preset) -> Offer {
         Offer {
@@ -2541,12 +2613,16 @@ mod tests {
     }
 
     fn alone(root: &Path) -> Bench {
+        asking(root, Arc::new(Nobody))
+    }
+
+    fn asking(root: &Path, shell: Arc<dyn Shell>) -> Bench {
         let place = Environment::Portable {
             fixture: root.to_owned(),
             model_origin: None,
             web_origin: None,
         };
-        Bench::new(root.join("translations"), place, Arc::new(Nobody)).unwrap()
+        Bench::new(root.join("translations"), place, shell).unwrap()
     }
 
     /// A pack as the launcher counts it, which its page says, and as the translator finds it.
@@ -2567,6 +2643,7 @@ mod tests {
             before: Vec::new(),
             takes_file: false,
             of: Some((launcher.clone(), pack.clone())),
+            offer: None,
         };
         let (sources, cancel) = (Sources::default(), CancellationToken::new());
         let speech = launcher.speech(pack, &languages, &sources, &cancel).await;
@@ -2589,6 +2666,11 @@ mod tests {
 
     /// It has 망치 for the games that runs in.
     fn with_mangchi(root: &Path) -> Launcher {
+        with_words(root, None)
+    }
+
+    /// The same with what moru.gg has for that at `words`.
+    fn with_words(root: &Path, words: Option<String>) -> Launcher {
         let jar = root.join("mangchi-0.1.0.jar");
         write(&jar, "");
         let mangchi = moru_launcher::Mangchi {
@@ -2598,9 +2680,39 @@ mod tests {
         };
         let config = Config {
             mangchi: Some(mangchi),
+            words,
             ..Config::new(root, "test")
         };
         Launcher::new(config).unwrap()
+    }
+
+    /// moru.gg on this computer, which has a word for the sword of the mod `ours`. Says where.
+    fn a_sword() -> String {
+        const WORDS: &str = r#"{"lang":{"item.ours.sword":[["오래된 검"]]}}"#;
+        const SHA256: &str = "62fcce7550333b665e5ca31f8e8d26fcb0e93085364aa54ead4567e465d3fa4d";
+        let index = json!({"format": 1, "made": "2026-12-26T03:00:00Z", "packs": [], "modpacks": [],
+            "files": {"ours": [SHA256, WORDS.len(), [0]]}});
+        let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+        let words = format!("http://{}/words", socket.local_addr().unwrap());
+        thread::spawn(move || {
+            for stream in socket.incoming() {
+                let mut stream = stream.unwrap();
+                let mut lines = BufReader::new(stream.try_clone().unwrap()).lines();
+                let asked = lines.next().unwrap().unwrap();
+                lines.find(|line| line.as_ref().unwrap().is_empty());
+                let (status, body) = match asked.split(' ').nth(1).unwrap() {
+                    "/words/1.20.1/forge/ko_kr.json.gz" => (200, index.to_string()),
+                    file if file.contains(SHA256) => (200, WORDS.to_owned()),
+                    _ => (404, String::new()),
+                };
+                let size = body.len();
+                let head = format!(
+                    "HTTP/1.1 {status} x\r\ncontent-length: {size}\r\nconnection: close\r\n\r\n"
+                );
+                stream.write_all((head + &body).as_bytes()).unwrap();
+            }
+        });
+        words
     }
 
     fn under(kind: LoaderKind, game: &str) -> Version {
@@ -2757,8 +2869,8 @@ mod tests {
                     pack: Some("a-number".to_owned()),
                     rows: 2,
                 }],
-                units,
             });
+            kept.units = units;
             found.recount(kept);
             assert_eq!((found.kept.lines, found.kept.was_part), (2, true));
             assert_eq!(shown(&found), 1);
@@ -2771,7 +2883,6 @@ mod tests {
 
             // The same without a word of his, once the settings keep nothing.
             found.keep = Keep::Usual;
-            found.forget_left();
             found.recount(turned_off);
             assert_eq!((found.kept.lines, shown(&found)), (0, 3));
             assert!(found.only(&Only::Kind(Purpose::Quests)).is_some());
@@ -2798,6 +2909,98 @@ mod tests {
             // With its quests done the rest is still there to be translated.
             write(&chapter, &quests("첫째 날", "나무가 먼저예요."));
             assert_eq!(left(&launcher, &bench, &pack).await, (1, 1));
+        });
+    }
+
+    /// The game can't read a Korean file that lacks a comma. The page says that its lines are left, and they come along with the
+    /// rest. 망치 reads them as they are.
+    #[test]
+    fn lines_the_game_cannot_read_are_kept_and_not_there() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let launcher = with_mangchi(&root);
+        let (shell, _asks) = Window::new(ByMod::new(launcher.clone()));
+        let bench = asking(&root, Arc::new(shell));
+        let members = [
+            ("META-INF/mods.toml", "[[mods]]\nmodId=\"ours\"\n"),
+            (
+                "assets/ours/lang/en_us.json",
+                r#"{"item.ours.sword": "Old sword", "item.ours.bow": "Long bow", "gui.ours.title": "All weapons"}"#,
+            ),
+            (
+                "assets/ours/lang/ko_kr.json",
+                "{\n\"item.ours.sword\": \"오래된 검\"\n\"item.ours.bow\": \"긴 활\"\n}",
+            ),
+        ];
+        let members = members.map(|(name, data)| NewMember {
+            name,
+            data: data.as_bytes(),
+            deflate: false,
+        });
+        let jar = write_zip(&members).unwrap();
+        threads().block_on(async {
+            for (name, there, mended) in [("With", 2, 0), ("Without", 0, 2)] {
+                let mut pack = Instance::new(name, &under(LoaderKind::Forge, "1.20.1")).unwrap();
+                pack.wants_mangchi = Some(mended == 0);
+                launcher.save(&pack).await.unwrap();
+                let mods = launcher.game_folder(&pack).join("mods");
+                fs::create_dir_all(&mods).unwrap();
+                fs::write(mods.join("ours.jar"), &jar).unwrap();
+                let (speech, found) = seen(&launcher, &bench, &pack).await;
+                let (page, scan) = (speech.all(), &found.scan);
+                assert_eq!((page.own, page.left()), (there, 1 + mended));
+                assert_eq!((scan.existing, scan.mended), (there, mended));
+                assert_eq!(scan.pending, 1);
+            }
+        });
+    }
+
+    /// What 망치 has from moru.gg by itself is neither left on the page of a pack nor paid for, unless all is wanted anew.
+    #[test]
+    fn a_line_from_moru_gg_is_no_work_where_mangchi_shows_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap();
+        let launcher = with_words(&root, Some(a_sword()));
+        let (shell, _asks) = Window::new(ByMod::new(launcher.clone()));
+        let bench = asking(&root, Arc::new(shell));
+        threads().block_on(async {
+            let mut pack = Instance::new("Ours", &under(LoaderKind::Forge, "1.20.1")).unwrap();
+            pack.wants_mangchi = Some(true);
+            launcher.save(&pack).await.unwrap();
+            let words = json!({
+                "item.ours.sword": "Old sword",
+                "item.ours.bow": "Long bow",
+                "gui.ours.title": "All weapons",
+            });
+            let members = [
+                ("META-INF/mods.toml", "[[mods]]\nmodId=\"ours\"\n"),
+                ("assets/ours/lang/en_us.json", &words.to_string()),
+            ];
+            let members = members.map(|(name, data)| NewMember {
+                name,
+                data: data.as_bytes(),
+                deflate: false,
+            });
+            let mods = launcher.game_folder(&pack).join("mods");
+            fs::create_dir_all(&mods).unwrap();
+            fs::write(mods.join("ours.jar"), write_zip(&members).unwrap()).unwrap();
+
+            let (speech, mut found) = seen(&launcher, &bench, &pack).await;
+            let page = speech.all();
+            assert_eq!((page.all, page.site, page.left()), (3, 1, 2));
+            let start = |found: &Found| {
+                let files = found.units.iter().flat_map(|unit| &unit.files);
+                let of_mods = files.map(|file| file.lines).sum::<usize>();
+                (found.scan.existing, found.scan.pending, of_mods)
+            };
+            assert_eq!(start(&found), (1, 2, 2));
+            assert_eq!((found.scan.shown, found.shows_some), (1, true));
+            let (from, to) = ("en_us".to_owned(), "ko_kr".to_owned());
+            let scope = found.scan.scope.clone();
+            let anew =
+                bench.scope_preview_in(from, to, scope, Tone::default(), Keep::Nothing, None);
+            found.recount(anew.await.unwrap());
+            assert_eq!(start(&found), (0, 3, 3));
         });
     }
 
@@ -2868,6 +3071,7 @@ mod tests {
                 before: vec![before],
                 takes_file: false,
                 of: None,
+                offer: None,
             };
             let seen = see(&bench, asked, unbounded_channel().0).await.unwrap();
             let There::Text(found) = seen.there else {
@@ -2925,6 +3129,7 @@ mod tests {
                 before: Vec::new(),
                 takes_file: false,
                 of: None,
+                offer: None,
             };
             let seen = see(&bench, asked, unbounded_channel().0).await.unwrap();
             let There::Text(found) = seen.there else {

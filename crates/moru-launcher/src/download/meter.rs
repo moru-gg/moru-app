@@ -148,6 +148,7 @@ impl Why {
             (_, Some(until)) => Self::Busy(until),
             (Error::WrongFile { .. }, _) => Self::Wrong,
             (Error::Refused { status, .. }, _) => Self::Refused(*status),
+            (Error::TooOften { .. }, _) => Self::Refused(429),
             _ => Self::Offline,
         }
     }
@@ -209,6 +210,11 @@ impl<'w> Meter<'w> {
 
     fn since(&self) -> u64 {
         self.began.elapsed().as_millis() as u64
+    }
+
+    /// Nothing more comes, though not all of it is here.
+    pub(super) fn is_through(&self) {
+        self.tell(true);
     }
 
     /// Says so when nothing comes any more, though something should, and goes
@@ -393,6 +399,14 @@ impl Share<'_, '_> {
         if failed.len() > LAST {
             failed.remove(0);
         }
+    }
+
+    /// It doesn't come from here after all. What came of it was in vain, and
+    /// it is still missing.
+    pub(super) fn gives_up(self) {
+        let meter = self.meter;
+        meter.bytes.fetch_sub(self.most, Relaxed);
+        meter.twice.fetch_sub(self.most - self.bytes, Relaxed);
     }
 
     /// All of it is here.

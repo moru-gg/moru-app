@@ -4031,6 +4031,7 @@ dependencies = [
  "jiff",
  "json5",
  "lzma-rust2",
+ "md-5",
  "minisign-verify",
  "moru-core",
  "moru-login",

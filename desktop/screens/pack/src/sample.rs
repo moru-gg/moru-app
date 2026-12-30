@@ -7,7 +7,7 @@ mod translation;
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::SharedString;
-use moru_frame::{Both, Far, Now};
+use moru_frame::{Both, Far, NoCurseForge, Now, Site};
 use serde::Deserialize;
 
 use self::{game::change_game, settings::Written};
@@ -73,6 +73,10 @@ struct Counted {
 pub struct Sample {
     packs: Vec<Arc<Pack>>,
     offers: AllOffers,
+    /// Where it is looked for, once CurseForge is open.
+    site: Option<Site>,
+    /// Why CurseForge gives nothing.
+    why: Option<NoCurseForge>,
     /// What is looked for to add.
     words: String,
     choices: Arc<Choices>,
@@ -141,6 +145,8 @@ impl Default for Sample {
         Self {
             packs: packs.collect(),
             offers: read(include_str!("../fixtures/offers.json")),
+            site: None,
+            why: None,
             words: String::new(),
             choices: Arc::new(read(include_str!("../fixtures/choices.json"))),
             versions: VersionSample::default(),
@@ -167,6 +173,11 @@ impl Sample {
         let accounts = [("anvil", "AnvilWalker"), ("dalbit", "dalbit_kr")];
         let accounts = accounts.map(|(id, name)| (id.into(), name.into()));
         Arc::make_mut(&mut self.choices).accounts = accounts.into();
+    }
+
+    /// CurseForge is open, and more is looked for there. `why`: it gives nothing.
+    pub fn open_curseforge(&mut self, why: Option<NoCurseForge>) {
+        (self.site, self.why) = (Some(Site::CurseForge), why);
     }
 
     pub fn empty(&mut self) {
@@ -513,12 +524,17 @@ impl Source for Sample {
             Kind::DataPacks => &self.offers.data_packs,
         };
         let has = |name: &str| name.to_lowercase().contains(&self.words);
+        let site = self.site.unwrap_or_default();
+        let why = self.why.filter(|_| site == Site::CurseForge);
         let found = all
             .iter()
-            .filter(|offer| has(&offer.name) || has(&offer.author));
+            .filter(|offer| why.is_none() && (has(&offer.name) || has(&offer.author)));
         Arc::new(Offers {
+            site,
+            has_choice: self.site.is_some(),
             list: found.cloned().collect(),
-            state: State::Here,
+            state: why.map_or(State::Here, |_| State::Failed),
+            why,
         })
     }
 
@@ -553,6 +569,10 @@ impl Source for Sample {
             Act::Add(kind, offer) => self.add(id, kind, &offer),
             Act::FindOffers(_, words) => {
                 self.words = words.trim().to_lowercase();
+                None
+            }
+            Act::FindOn(site, _, words) => {
+                (self.site, self.words) = (Some(site), words.trim().to_lowercase());
                 None
             }
             Act::FindVersions

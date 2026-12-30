@@ -88,6 +88,8 @@ struct Verdict {
     /// Its lines as they are kept, and those that stay by why.
     page: Vec<u8>,
     stayed: BTreeMap<Stays, (usize, Vec<u8>)>,
+    /// What Mangchi shows of it, as [`Shown`](super::Shown).
+    shown: Option<Vec<u8>>,
 }
 
 /// What the files of one that speaks come to.
@@ -112,10 +114,12 @@ pub(super) fn judged(seen: &Seen, had: &Had) -> Judged {
         ..Speech::default()
     };
     let mut open = Vec::new();
+    let mut shown = Vec::new();
     let mut speakers: BTreeMap<&Whose, Spoken> = BTreeMap::new();
     let mut stayed: BTreeMap<Stays, Vec<Vec<u8>>> = BTreeMap::new();
     for (table, verdict) in seen.tables.iter().zip(verdicts) {
         open.extend(verdict.open);
+        shown.extend(verdict.shown);
         for (why, (count, page)) in verdict.stayed {
             *speech.stays.entry(why).or_default() += count;
             stayed.entry(why).or_default().push(page);
@@ -154,6 +158,9 @@ pub(super) fn judged(seen: &Seen, had: &Had) -> Judged {
         pages.push((Of::Whose(whose.clone()), spoken.pages));
     }
     pages.extend(stayed.into_iter().map(|(why, page)| (Of::Stays(why), page)));
+    if !shown.is_empty() {
+        pages.push((Of::Shown, shown));
+    }
     Judged {
         speech,
         open,
@@ -176,10 +183,18 @@ fn judge(table: &Table, had: &Had, plans: &BTreeMap<String, FilePlan>) -> Verdic
         .filter(|rows| rows.iter().any(is_open));
     let plan = plans.get(&table.source);
     let page = table.page();
+    let mut of_site = Vec::new();
     for rows in together.cloned().chain(alone.map(|at| vec![at])) {
         let text = Text::of(table, page.as_deref(), &rows);
         let shown = had.shown(&text);
         let is_shown = shown.is_some();
+        if let Some((words, By::Site)) = &shown {
+            let lines = rows.iter().zip(words).filter(|(at, _)| is_open(at));
+            of_site.extend(lines.map(|(at, words)| {
+                let row = &table.rows[*at];
+                (&row.key, lock::hash(row.source.as_bytes()), *words)
+            }));
+        }
         let (stands, words) = match shown {
             Some((words, by)) => (Stands::In(by), Some(words)),
             None => match had.offered(&text, plan) {
@@ -217,6 +232,10 @@ fn judge(table: &Table, had: &Had, plans: &BTreeMap<String, FilePlan>) -> Verdic
         }
         let kept = (row.purpose, &row.key, &row.source, words, stands);
         add(&mut verdict.page, &kept);
+    }
+    if !of_site.is_empty() {
+        let page = verdict.shown.insert(Vec::new());
+        add(page, &(&table.source, &of_site));
     }
     verdict
 }
