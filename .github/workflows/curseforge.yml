@@ -1,6 +1,6 @@
 name: CurseForge
 
-# 빌드한 설치 파일을 설치하고 앱에서 CurseForge 모드팩 열기
+# 빌드한 설치 파일의 앱에서 CurseForge 모드팩 설치, 검색
 on:
   push:
     branches: [try/curseforge]
@@ -10,23 +10,114 @@ permissions:
   actions: read
 
 jobs:
-  installed:
+  pressed:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
       - name: Download installer
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 52683388490 -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
-      - name: Test installed app
+      - name: Install and search modpacks
         shell: pwsh
         run: |
-          scripts/try-windows.ps1 -Version 3.0.0-beta.1 -Out pictures -Seconds 15 `
-            -Installer (Get-Item new/*_x64-setup.exe).FullName
+          Set-StrictMode -Version Latest
+          New-Item -ItemType Directory pictures | Out-Null
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          public static class Window {
+              [StructLayout(LayoutKind.Sequential)] public struct Box { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Box box);
+              [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr canvas, uint how);
+              [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint how);
+              [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+              [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+              [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
+          }
+          '@
+          $number = 0
+          function Save-Picture([string] $Name) {
+              $box = New-Object Window+Box
+              [void] [Window]::GetWindowRect($app.MainWindowHandle, [ref] $box)
+              $picture = New-Object Drawing.Bitmap ($box.Right - $box.Left), ($box.Bottom - $box.Top)
+              $canvas = [Drawing.Graphics]::FromImage($picture)
+              $device = $canvas.GetHdc()
+              [void] [Window]::PrintWindow($app.MainWindowHandle, $device, 2)
+              $canvas.ReleaseHdc($device)
+              $script:number++
+              $picture.Save("$PWD\pictures\$number-$Name.png")
+              Write-Host "$number-$Name`: $($picture.Width)x$($picture.Height) at $($box.Left),$($box.Top)"
+          }
+          # 창 안쪽 900x600 기준 위치
+          function Press([int] $X, [int] $Y) {
+              [void] [Window]::SetCursorPos($X + 8, $Y + 31)
+              Start-Sleep -Milliseconds 300
+              [Window]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 80
+              [Window]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 300
+          }
+
+          $setup = Start-Process (Get-Item new/*_x64-setup.exe).FullName -ArgumentList '/S' -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "the installer ended with $($setup.ExitCode)" }
+          $folder = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\moru 2').InstallLocation.Trim('"')
+          $root = Join-Path $env:USERPROFILE 'moru'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          '{"language":"ko","side":"play"}' | Set-Content "$root\settings.json"
+          $app = Start-Process "$folder\moru2.exe" -ArgumentList '--open', 'moru://pack/curseforge/396246' -PassThru
+          Start-Sleep 15
+          $app.Refresh()
+          [void] [Window]::SetWindowPos($app.MainWindowHandle, [IntPtr]::Zero, 0, 0, 916, 639, 0)
+          [void] [Window]::SetForegroundWindow($app.MainWindowHandle)
+          Start-Sleep 2
+          Save-Picture 'pack'
+
+          # "바로 플레이" 끄고 설치
+          Press 289 382
+          Save-Picture 'without-play'
+          Press 80 382
+          Start-Sleep 4
+          Save-Picture 'installing'
+          $began = Get-Date
+          $files = $same = 0
+          while ($same -lt 5 -and ((Get-Date) - $began).TotalSeconds -lt 420) {
+              Start-Sleep 5
+              $now = @(Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue).Count
+              if ($now -eq $files -and $now -gt 3000) { $same++ } else { $same = 0 }
+              $files = $now
+          }
+          Write-Host "$files files after $([int] ((Get-Date) - $began).TotalSeconds) s"
+          foreach ($pack in Get-ChildItem "$root\i" -Directory) {
+              $mods = @(Get-ChildItem "$pack\game\mods" -Filter *.jar -ErrorAction SilentlyContinue)
+              Write-Host "$($pack.Name): $($mods.Count) mods, $([int] (($mods | Measure-Object Length -Sum).Sum / 1MB)) MB"
+          }
+          Save-Picture 'installed'
+
+          Press 368 24
+          Start-Sleep 6
+          Save-Picture 'browse'
+          Press 269 84
+          Start-Sleep 8
+          Save-Picture 'curseforge'
+          Press 280 130
+          [Windows.Forms.SendKeys]::SendWait('better mc')
+          Start-Sleep 8
+          Save-Picture 'search'
+          Press 722 568
+          Start-Sleep 12
+          Save-Picture 'download'
+
+          $app.Refresh()
+          if ($app.HasExited) { throw 'the app has ended' }
+          Stop-Process $app
+          Copy-Item "$folder\moru2.log" pictures
+          Get-Content "$folder\moru2.log" -Tail 30 | Write-Host
+          if (Select-String "$folder\moru2.log" -Pattern 'panicked at' -Quiet) { throw 'panicked' }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed
+          name: pressed
           path: pictures
