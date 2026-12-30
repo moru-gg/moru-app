@@ -115,6 +115,14 @@ impl Launcher {
         if let Some(inside) = self.look_from_afar(of, cancel).await? {
             return Ok(inside);
         }
+        if of.site == Site::CurseForge {
+            let release = self.curseforge_release(of, cancel).await?;
+            if release.bytes > SMALL {
+                return Err(Error::NoVersion {
+                    what: "list from afar".to_owned(),
+                });
+            }
+        }
         let pack = self.open_release(of, &|_| {}, cancel).await?;
         let launcher = self.clone();
         worker(move || Inside::of(&pack, 0, &launcher)).await

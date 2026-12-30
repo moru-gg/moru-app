@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use sha1::{Digest, Sha1};
 
 use crate::archive::{Member, Zip};
-use crate::catalog::{Blocked, file_at, page_of};
+use crate::catalog::{Blocked, file_at, numbered, page_of};
 use crate::download::{Checksum, Fetch, worker};
 use crate::error::Error;
 use crate::files;
@@ -252,9 +252,10 @@ pub(crate) fn sums(
 }
 
 impl Launcher {
-    /// Where a file of a pack may be asked for, the best first. CurseForge
-    /// wants a key with each of its own, so without one it is left alone.
-    pub(crate) fn addresses(&self, piece: &Piece) -> Vec<String> {
+    /// Where the file at `path` in a pack may be asked for, the best first.
+    /// CurseForge wants a key with each of its own, so without one it is left
+    /// alone. Who gives no address for it may still give it by its number.
+    pub(crate) fn addresses(&self, path: &str, piece: &Piece) -> Vec<String> {
         // Nobody could say whether it is the right one.
         if piece.other.as_deref() == Some("") {
             return Vec::new();
@@ -267,37 +268,52 @@ impl Launcher {
             };
             has_files.then(|| format!("{files}/{file}"))
         });
-        open.collect()
+        let item = piece
+            .curseforge()
+            .filter(|_| piece.urls.is_empty() && has_files);
+        let number = item.and_then(|item| item.version.as_ref()?.parse().ok());
+        let by_number = number.map(|number| numbered(files, number, file_of(path)));
+        open.chain(by_number).collect()
     }
 
-    /// Whether it is asked for at CurseForge.
-    pub(crate) fn is_from_curseforge(&self, piece: &Piece) -> bool {
+    /// Whether CurseForge is asked for it.
+    pub(crate) fn is_from_curseforge(&self, path: &str, piece: &Piece) -> bool {
         let files = &self.0.sites.curseforge_files;
-        let addresses = self.addresses(piece);
-        piece.member.is_none() && addresses.iter().any(|url| file_at(url, files).is_some())
+        let is_its = |url: &String| file_at(url, files).is_some();
+        piece.member.is_none() && self.addresses(path, piece).iter().any(is_its)
     }
 
     /// Whether there is any way to it, be it by a person.
-    pub(crate) fn can_get(&self, piece: &Piece) -> bool {
+    pub(crate) fn can_get(&self, path: &str, piece: &Piece) -> bool {
         let is_known = !piece.sha1.is_empty();
-        let has_way = || !self.addresses(piece).is_empty() || piece.page().is_some();
+        let has_way = || !self.addresses(path, piece).is_empty() || piece.page().is_some();
         piece.member.is_some() || is_known && has_way()
     }
 }
 
+/// What a file is called, on or off.
+fn file_of(path: &str) -> &str {
+    let file = path.rsplit('/').next().unwrap_or(path);
+    file.strip_suffix(OFF).unwrap_or(file)
+}
+
 impl Piece {
+    /// What it is at CurseForge.
+    fn curseforge(&self) -> Option<&Item> {
+        let item = self.item.as_ref();
+        item.filter(|item| item.site == Site::CurseForge)
+    }
+
     /// Its page, or that of its project.
     fn page(&self) -> Option<String> {
-        let item = self.item.as_ref();
-        let item = item.filter(|item| item.site == Site::CurseForge);
-        self.page.clone().or_else(|| Some(page_of(&item?.project)))
+        let of = || Some(page_of(&self.curseforge()?.project));
+        self.page.clone().or_else(of)
     }
 
     /// The same as a file that somebody has to get.
     pub(crate) fn blocked(&self, path: &str) -> Blocked {
-        let file = path.rsplit('/').next().unwrap_or(path);
         Blocked {
-            name: file.trim_end_matches(OFF).to_owned(),
+            name: file_of(path).to_owned(),
             bytes: self.size,
             page: self.page().unwrap_or_default(),
             sha1: self.sha1.clone(),
@@ -308,7 +324,7 @@ impl Piece {
 
     pub(crate) fn fetch(&self, name: &str, launcher: &Launcher) -> Result<Fetch, Error> {
         Ok(Fetch {
-            urls: launcher.addresses(self),
+            urls: launcher.addresses(name, self),
             path: launcher.store().file(&self.sha1),
             size: Some(self.size),
             checksums: sums(name, &self.sha1, &self.sha512, &self.other)?,

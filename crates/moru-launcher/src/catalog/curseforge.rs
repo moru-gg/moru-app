@@ -38,7 +38,7 @@ const PAGE: usize = 50;
 const MOST: usize = 10_000;
 /// How many numbers go into one question.
 const AT_ONCE: usize = 500;
-/// For how long a list is the same, and how many of them are kept.
+/// For how long lists and projects are the same, and how many lists are kept.
 const FRESH: Duration = Duration::from_secs(60 * 60);
 const LISTS: usize = 100;
 /// A dependency that has to be there.
@@ -47,6 +47,12 @@ const REQUIRED: u32 = 3;
 const KNOWN: &str = "curseforge-files.json";
 /// After so many milliseconds it may know one that it did not.
 const AGAIN: u64 = 7 * 24 * 60 * 60 * 1000;
+
+/// For one trial: the files a pack names that are not listed, those without
+/// a `downloadUrl`, and how many files there were.
+pub static GONE: std::sync::Mutex<Vec<(u32, u32)>> = std::sync::Mutex::new(Vec::new());
+pub static CLOSED: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Vec::new());
+pub static ALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// What it calls each kind of project.
 const KINDS: [(u32, Kind); 5] = [
@@ -189,8 +195,9 @@ struct Answered {
 #[derive(Default)]
 pub(crate) struct Answers {
     files: HashMap<u32, Arc<Listed>>,
-    projects: HashMap<u32, Arc<Whole>>,
-    /// An [`Answer`] each, by their addresses, with the time they came.
+    /// These two with the time they came.
+    projects: HashMap<u32, (Instant, Arc<Whole>)>,
+    /// An [`Answer`] each, by their addresses.
     lists: HashMap<String, (Instant, Arc<dyn Any + Send + Sync>)>,
 }
 
@@ -417,12 +424,8 @@ impl Launcher {
         cancel: &CancellationToken,
     ) -> Result<Arc<Answer<T>>, Error> {
         let url = self.curseforge(path);
-        let kept = {
-            let mut said = self.said();
-            said.lists.retain(|_, (came, _)| came.elapsed() < FRESH);
-            said.lists.get(path).map(|(_, answer)| answer.clone())
-        };
-        if let Some(answer) = kept.and_then(|kept| kept.downcast().ok()) {
+        let kept = self.said().lists.get(path).cloned();
+        if let Some(answer) = kept.and_then(|(_, answer)| answer.downcast().ok()) {
             return Ok(answer);
         }
         let bytes = self.0.downloads.text(&url, cancel).await?;
@@ -438,7 +441,10 @@ impl Launcher {
 
     fn said(&self) -> MutexGuard<'_, Answers> {
         let said = self.0.curseforge.lock();
-        said.unwrap_or_else(PoisonError::into_inner)
+        let mut said = said.unwrap_or_else(PoisonError::into_inner);
+        said.lists.retain(|_, (came, _)| came.elapsed() < FRESH);
+        said.projects.retain(|_, (came, _)| came.elapsed() < FRESH);
+        said
     }
 
     /// The files with these numbers. Those it doesn't have are not among them.
@@ -467,12 +473,12 @@ impl Launcher {
         for some in unknown.chunks(AT_ONCE) {
             let question = json!({"modIds": some});
             let found: Vec<Whole> = self.curseforge_ask("mods", &question, cancel).await?;
-            let found = found
-                .into_iter()
-                .map(|project| (project.id, Arc::new(project)));
+            let found = found.into_iter();
+            let found = found.map(|project| (project.id, (Instant::now(), Arc::new(project))));
             self.said().projects.extend(found);
         }
-        Ok(those(ids, &self.said().projects))
+        let known = those(ids, &self.said().projects).into_iter();
+        Ok(known.map(|(id, (_, project))| (id, project)).collect())
     }
 
     /// What files are that only CurseForge may know, by their SHA-1. It goes by
@@ -640,7 +646,7 @@ impl Launcher {
         let path = format!("mods/{}", single(id)?);
         let known = id.parse().ok();
         let known = known.and_then(|id: u32| self.said().projects.get(&id).cloned());
-        if let Some(known) = known {
+        if let Some((_, known)) = known {
             return Ok(known.project());
         }
         let answer = self.curseforge_get::<Whole>(&path, cancel).await?;
@@ -771,9 +777,15 @@ impl Launcher {
             is_off,
         } in numbers
         {
-            let listed = files.get(&file).ok_or_else(|| Error::NoVersion {
-                what: format!("file {file} at CurseForge"),
-            })?;
+            ALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let Some(listed) = files.get(&file) else {
+                GONE.lock().unwrap().push((project, file));
+                continue;
+            };
+            if listed.download_url.is_none() {
+                let name = listed.file_name.clone();
+                CLOSED.lock().unwrap().push((file, name));
+            }
             let of = projects.get(&project);
             let kind = of.and_then(|project| project.kind());
             let folder = kind.unwrap_or(Kind::Mod).folder();
@@ -803,8 +815,8 @@ impl Pack {
         let store = launcher.store();
         let pieces = self.pieces.iter();
         let mut known = HashSet::new();
-        let missing = pieces.filter(|(_, piece)| {
-            let is_blocked = piece.member.is_none() && launcher.addresses(piece).is_empty();
+        let missing = pieces.filter(|(path, piece)| {
+            let is_blocked = piece.member.is_none() && launcher.addresses(path, piece).is_empty();
             // One in two folders is one to get.
             is_blocked && known.insert(&piece.sha1) && !store.file(&piece.sha1).is_file()
         });
@@ -814,7 +826,7 @@ impl Pack {
     /// Its files that CurseForge is asked for, by their places in the store.
     pub(crate) fn curseforge_files(&self, launcher: &Launcher) -> HashMap<PathBuf, Blocked> {
         let pieces = self.pieces.iter();
-        let its = pieces.filter(|(_, piece)| launcher.is_from_curseforge(piece));
+        let its = pieces.filter(|(path, piece)| launcher.is_from_curseforge(path, piece));
         let store = launcher.store();
         its.map(|(path, piece)| (store.file(&piece.sha1), piece.blocked(path)))
             .collect()

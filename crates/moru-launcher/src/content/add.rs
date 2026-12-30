@@ -512,7 +512,7 @@ impl Launcher {
                     }
                     // Another launcher has put it there: all that is known of
                     // it is what it was called.
-                    None if base.is_partial && launcher.can_get(piece) => {
+                    None if base.is_partial && launcher.can_get(path, piece) => {
                         let Some(id) = ids.iter().find(|id| is_called(path, id)) else {
                             continue;
                         };
@@ -619,7 +619,7 @@ impl Launcher {
             let base = Base::read(&home).ok()?;
             let piece = base.added.get(&name).or_else(|| base.pieces.get(&name))?;
             launcher
-                .can_get(piece)
+                .can_get(&name, piece)
                 .then(|| (name.clone(), piece.clone()))
         })
         .await
@@ -826,7 +826,7 @@ impl Launcher {
         for (name, piece) in files {
             let mut fetch = piece.fetch(name, self)?;
             fetch.is_counted = true;
-            if fetch.urls.is_empty() || self.is_from_curseforge(piece) {
+            if fetch.urls.is_empty() || self.is_from_curseforge(name, piece) {
                 its.insert(fetch.path.clone(), piece.blocked(name));
             }
             fetches.push(fetch);

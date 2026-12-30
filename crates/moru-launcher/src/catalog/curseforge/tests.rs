@@ -331,22 +331,29 @@ async fn without_a_key_curseforge_is_never_asked() {
     let no = launcher.search(Site::CurseForge, &query, &cancel);
     assert!(matches!(no.await, Err(Error::NoAccess { .. })));
 
-    // A pack of another launcher's may still have an address of its.
-    let piece = Piece {
-        sha1: sha1(&one.bytes),
-        urls: vec![format!("https://edge.forgecdn.net{}", one.place())],
-        item: Some(Item {
-            site: Site::CurseForge,
-            project: "10001".to_owned(),
-            version: None,
-        }),
-        ..Piece::default()
-    };
-    assert!(launcher.addresses(&piece).is_empty() && launcher.can_get(&piece));
-    let page = piece.blocked("mods/open.jar").page;
-    assert_eq!(page, "https://www.curseforge.com/projects/10001");
-    let there = curse.launcher(Some(KEY)).addresses(&piece);
-    assert_eq!(there, [curse.door.url(&one.place())]);
+    // A pack of another launcher's has the address of a file, or its number.
+    let path = "mods/open.jar.disabled";
+    let address = format!("https://edge.forgecdn.net{}", one.place());
+    for urls in [vec![address], Vec::new()] {
+        let piece = Piece {
+            sha1: sha1(&one.bytes),
+            urls,
+            item: Some(Item {
+                site: Site::CurseForge,
+                project: "10001".to_owned(),
+                version: Some("10001".to_owned()),
+            }),
+            ..Piece::default()
+        };
+        assert!(launcher.addresses(path, &piece).is_empty());
+        assert!(launcher.can_get(path, &piece));
+        let by_hand = piece.blocked(path);
+        assert_eq!(by_hand.name, "open.jar");
+        let page = "https://www.curseforge.com/projects/10001";
+        assert_eq!(by_hand.page, page);
+        let there = curse.launcher(Some(KEY)).addresses(path, &piece);
+        assert_eq!(there, [curse.door.url(&one.place())]);
+    }
     assert!(curse.api.asked().is_empty() && curse.door.asked().is_empty());
 }
 

@@ -64,6 +64,7 @@ pub use account::{AccountError, Accounts, Later, Player, Refusal};
 pub use asks::{Asked, Asks};
 pub use base::Brought;
 pub use blocked::{ByHand, has_curseforge_app};
+pub use catalog::{ALL, CLOSED, GONE};
 pub use catalog::{
     Blocked, Channel, Difference, Found, Inside, Kind, Project, Query, Release, Sort, Written,
     runs_with, version_called, version_order,

@@ -595,7 +595,7 @@ impl Launcher {
             let piece = file.piece(release.item.clone());
             let path = format!("mods/{}", file.name);
             let fetch = piece.fetch(&path, self)?;
-            if self.is_from_curseforge(&piece) {
+            if self.is_from_curseforge(&path, &piece) {
                 curseforge.insert(fetch.path.clone(), piece.blocked(&path));
             }
             files.push(fetch);

@@ -24,7 +24,7 @@ use crate::store::Store;
 use crate::{CancellationToken, Launcher};
 
 pub use called::{Written, version_called, version_order};
-pub use curseforge::Blocked;
+pub use curseforge::{ALL, Blocked, CLOSED, GONE};
 pub(crate) use curseforge::{Answers, FILES, file_at, numbered, page_of};
 pub use inside::{Difference, Inside};
 pub(crate) use modrinth::Known;

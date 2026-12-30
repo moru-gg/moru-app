@@ -128,12 +128,55 @@ async fn a_pack_of_prisms_is_read_played_there_and_copied() {
 }
 
 #[tokio::test]
+async fn prism_has_the_list_of_a_curseforge_pack_in_two_halves() {
+    let computer = computer();
+    let folder = "prism/instances/Craft";
+    let parts = json!({"components": [{"uid": "net.minecraft", "version": "1.20.1"}]});
+    computer.write(&format!("{folder}/mmc-pack.json"), parts.to_string());
+    computer.write(
+        &format!("{folder}/instance.cfg"),
+        "name=Craft\nManagedPack=true\nManagedPackType=flame\nManagedPackID=1155431\nManagedPackVersionID=77\n",
+    );
+    let list = json!({"files": [{"projectID": 1, "fileID": 11, "required": true},
+        {"projectID": 2, "fileID": 22, "required": false}, {"projectID": 3, "fileID": 33}]});
+    let list = list.to_string();
+    computer.write(&format!("{folder}/flame/manifest.json"), list);
+    // Two of the pack's, one of which is off, one that is gone, and one that
+    // the person has added.
+    for (file, name) in [
+        (11, "a.jar"),
+        (22, "b.jar"),
+        (33, "gone.jar"),
+        (44, "mine.jar"),
+    ] {
+        let note = format!(
+            "filename = '{name}'\nname = 'A'\nside = 'both'\n[download]\nhash = 'ABCD'\nhash-format = 'sha1'\n\
+             mode = 'metadata:curseforge'\nurl = ''\n[update.curseforge]\nfile-id = {file}\nproject-id = 1\n"
+        );
+        computer.write(
+            &format!("{folder}/minecraft/mods/.index/{file}.pw.toml"),
+            note,
+        );
+    }
+    for name in ["a.jar", "b.jar.disabled", "mine.jar"] {
+        computer.write(&format!("{folder}/minecraft/mods/{name}"), b"abc");
+    }
+    let found = computer.find(&["prism"]).await;
+    let pieces = &found.packs[0].pieces;
+    let names: Vec<_> = pieces.keys().collect();
+    assert_eq!(names, ["mods/a.jar", "mods/b.jar"]);
+    let piece = &pieces["mods/b.jar"];
+    assert_eq!((piece.sha1.as_str(), piece.size), ("abcd", 3));
+    assert_eq!(piece.item.as_ref().unwrap().version.as_deref(), Some("22"));
+}
+
+#[tokio::test]
 async fn a_pack_of_the_curseforge_app_has_a_list_of_its_mods() {
     let computer = computer();
     let folder = "curseforge/minecraft/Instances/Craft";
     let addon = |project: u32, file: u32, name: &str| {
         json!({"addonID": project, "fileNameOnDisk": name, "webSiteURL": "https://www.curseforge.com/m/a",
-            "installedFile": {"id": file, "fileName": name, "fileLength": 3, "downloadUrl": null,
+            "installedFile": {"id": file, "fileName": name, "fileLength": 3,
             "hashes": [{"type": 1, "value": "ABCD"}, {"type": 2, "value": "x"}]}})
     };
     let record = json!({
@@ -169,8 +212,6 @@ async fn a_pack_of_the_curseforge_app_has_a_list_of_its_mods() {
     assert_eq!(names, ["mods/a.jar"]);
     let piece = &pack.pieces["mods/a.jar"];
     assert_eq!(piece.sha1, "abcd");
-    // Its maker lets nobody hand it out, so the record has no address.
-    assert_eq!(piece.urls, ["https://edge.forgecdn.net/files/0/11/a.jar"]);
     assert_eq!(
         piece.page.as_deref(),
         Some("https://www.curseforge.com/m/a/download/11")

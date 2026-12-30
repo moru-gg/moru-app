@@ -535,7 +535,7 @@ impl Launcher {
             })
             .collect();
         let asked = missing.iter().map(|(name, piece)| async move {
-            let jar = self.words_of(piece, &how.languages, cancel).await;
+            let jar = self.words_of(name, piece, &how.languages, cancel).await;
             (name.clone(), jar)
         });
         let mut words = Vec::with_capacity(missing.len());
@@ -595,11 +595,12 @@ impl Launcher {
     /// A jar with nothing but the words of the one at the first address.
     async fn words_of(
         &self,
+        path: &str,
         piece: &Piece,
         languages: &Languages,
         cancel: &CancellationToken,
     ) -> Result<Option<Vec<u8>>, Error> {
-        let addresses = self.addresses(piece);
+        let addresses = self.addresses(path, piece);
         let Some(url) = addresses.first() else {
             return Ok(None);
         };

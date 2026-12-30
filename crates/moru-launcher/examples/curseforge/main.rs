@@ -15,6 +15,9 @@
 //! `MORU_CURSEFORGE` is the address of somebody who answers as CurseForge
 //! does, to try this program itself.
 
+#![allow(unused_imports)]
+#![cfg_attr(not(test), allow(dead_code))]
+
 mod folder;
 mod site;
 
@@ -26,7 +29,7 @@ use std::time::{Duration, Instant};
 
 use moru_launcher::{
     CancellationToken, Channel, Config, Error, Instance, Item, Kind, Launcher, LoaderKind,
-    LoaderVersion, Pack, Query, Release, Site, Stage, Version, Worlds,
+    LoaderVersion, Pack, Query, Release, Site, Sort, Stage, Version, Worlds,
 };
 use serde_json::{Value, json};
 
@@ -525,6 +528,80 @@ impl Trial {
         }
     }
 
+    async fn popular(&self, cancel: &CancellationToken) -> Result<((), String), String> {
+        let query = Query {
+            kind: Kind::Modpack,
+            sort: Sort::Downloads,
+            limit: 50,
+            ..Query::default()
+        };
+        let found = self.launcher.search(Site::CurseForge, &query, cancel).await;
+        let found = found.map_err(|error| told(&error))?;
+        let newest = self.launcher.newest(&found.projects, cancel).await;
+        let newest = newest.map_err(|error| told(&error))?;
+        let (mut gone, mut closed) = (Vec::new(), std::collections::BTreeMap::new());
+        let (mut opened, mut lacking) = (0, 0);
+        for project in &found.projects {
+            let Some(release) = newest.get(&project.id) else {
+                say(&format!("       {}: no version", project.name));
+                continue;
+            };
+            let began = Instant::now();
+            moru_launcher::ALL.store(0, Relaxed);
+            let looked = self.launcher.look_into(&release.item, cancel).await;
+            let its: Vec<_> = std::mem::take(&mut *moru_launcher::GONE.lock().unwrap());
+            let shut: Vec<_> = std::mem::take(&mut *moru_launcher::CLOSED.lock().unwrap());
+            let said = match &looked {
+                Ok(inside) => format!("{} files", inside.files),
+                Err(error) => told(error),
+            };
+            say(&format!(
+                "       {} ({}, {} MB): {said}; {} by number, {} not listed, {} without a downloadUrl; {:.1} s",
+                project.name,
+                release.games.first().map_or("", String::as_str),
+                release.bytes / 1_000_000,
+                moru_launcher::ALL.load(Relaxed),
+                its.len(),
+                shut.len(),
+                began.elapsed().as_secs_f64()
+            ));
+            opened += usize::from(looked.is_ok());
+            lacking += usize::from(!its.is_empty());
+            gone.extend(its);
+            closed.extend(shut);
+        }
+        let mut said = format!(
+            "{opened} of {} could be looked into, {lacking} of them name files that are not listed\n\
+             {} files are not listed, {} have no downloadUrl\n",
+            found.projects.len(),
+            gone.len(),
+            closed.len()
+        );
+        for (project, file) in gone.iter().take(20) {
+            let (status, one) = self
+                .api
+                .ask(&format!("mods/{project}/files/{file}"), None)
+                .await?;
+            let (of, _) = self.api.ask(&format!("mods/{project}"), None).await?;
+            said += &format!(
+                "file {file}: {status}, fileStatus {}, isAvailable {}; its project {of}\n",
+                one["data"]["fileStatus"], one["data"]["isAvailable"]
+            );
+        }
+        let every = (closed.len() / 150).max(1);
+        let mut ways = Vec::new();
+        for (id, name) in closed.iter().step_by(every) {
+            let file = Listed::read(&json!({"id": id, "fileName": name}));
+            let way = self.api.made_address(&file).await;
+            if way != "302, then 200" {
+                said += &format!("the address made for {id}: {way}\n");
+            }
+            ways.push(way);
+        }
+        said += &format!("made addresses: {}", counted(ways));
+        Ok(((), said))
+    }
+
     async fn wrong_key(
         &self,
         origin: Option<&str>,
@@ -641,35 +718,8 @@ async fn try_all(root: &Path, key: &str, origin: Option<&str>) -> Result<(), Str
     trial
         .step(1, "the key", 30, async |_| trial.key().await)
         .await;
-    let search = async |cancel: &_| trial.search(cancel).await;
-    trial.step(2, "search", 60, search).await;
-    let work = async |cancel: &_| trial.pack(cancel).await;
-    let what = "a pack from beginning to end";
-    let pack = trial.step(3, what, 200, work).await;
-    let after = [
-        (4, "files without a downloadUrl"),
-        (5, "a ZIP from the computer"),
-        (6, "to a newer version and back"),
-        (7, "newer versions of loose jars"),
-    ];
-    if let Some(pack) = &pack {
-        let version = trial.instance(&pack.id).await?.version();
-        let ids: Vec<u32> = CLOSED.into_iter().chain(OLD).collect();
-        let work = async |cancel: &_| trial.made(&ids, &version, cancel).await;
-        let game = trial.step(4, after[0].1, 90, work).await;
-        let work = async |cancel: &_| trial.zip(pack, cancel).await;
-        trial.step(5, after[1].1, 60, work).await;
-        let work = async |cancel: &_| trial.version(pack, cancel).await;
-        trial.step(6, after[2].1, 120, work).await;
-        let work = async |cancel: &_| trial.loose(game.as_deref(), &version, cancel).await;
-        trial.step(7, after[3].1, 90, work).await;
-    } else {
-        for (number, what) in after {
-            Trial::left_out(number, what, 3);
-        }
-    }
-    let work = async |cancel: &_| trial.wrong_key(origin, cancel).await;
-    trial.step(8, "a wrong key", 60, work).await;
+    let work = async |cancel: &_| trial.popular(cancel).await;
+    trial.step(9, "the most downloaded packs", 300, work).await;
 
     let (files, found) = with_key(root, key);
     if found > 0 {

@@ -128,17 +128,32 @@ pub(crate) fn java_args(settings: &HashMap<String, String>) -> Vec<String> {
         .collect()
 }
 
-/// What the mods with a note in `index` are at their sites, by file name.
-/// Prism keeps the notes as packwiz has them.
-pub(crate) fn items(index: &std::path::Path) -> HashMap<String, Item> {
-    let notes = std::fs::read_dir(index).into_iter().flatten().flatten();
-    let notes = notes.filter_map(|entry| std::fs::read_to_string(entry.path()).ok());
-    notes.filter_map(|note| item(&note)).collect()
+/// What is written down of a file that came from a site.
+pub(crate) struct Note {
+    pub name: String,
+    pub item: Item,
+    pub sha1: Option<String>,
 }
 
-fn item(note: &str) -> Option<(String, Item)> {
-    let note: toml::Table = note.parse().ok()?;
+/// What the mods with a note in `index` are at their sites, by file name.
+pub(crate) fn items(index: &std::path::Path) -> HashMap<String, Item> {
+    let notes = notes(index).map(|note| (note.name, note.item));
+    notes.collect()
+}
+
+/// The notes in `index`. Prism keeps them as packwiz has them.
+pub(crate) fn notes(index: &std::path::Path) -> impl Iterator<Item = Note> {
+    let notes = std::fs::read_dir(index).into_iter().flatten().flatten();
+    let notes = notes.filter_map(|entry| std::fs::read_to_string(entry.path()).ok());
+    notes.filter_map(|text| note(&text))
+}
+
+fn note(text: &str) -> Option<Note> {
+    let note: toml::Table = text.parse().ok()?;
     let name = note.get("filename")?.as_str()?.to_owned();
+    let of = |key: &str| note.get("download")?.get(key)?.as_str();
+    let sha1 = of("hash").filter(|_| of("hash-format") == Some("sha1"));
+    let sha1 = sha1.map(str::to_lowercase);
     let site = note.get("update")?;
     let item = if let Some(modrinth) = site.get("modrinth") {
         Item {
@@ -158,7 +173,7 @@ fn item(note: &str) -> Option<(String, Item)> {
                 .and_then(|file| Some(file.as_integer()?.to_string())),
         }
     };
-    Some((name, item))
+    Some(Note { name, item, sha1 })
 }
 
 pub(super) fn read(zip: &mut Zip, members: &[Member]) -> Result<Option<Told>, Error> {
