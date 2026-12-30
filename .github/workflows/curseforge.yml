@@ -41,6 +41,7 @@ jobs:
           Add-Type @'
           using System;
           using System.Runtime.InteropServices;
+          using System.Text;
           public static class Window {
               [StructLayout(LayoutKind.Sequential)] public struct Box { public int Left, Top, Right, Bottom; }
               [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Box box);
@@ -49,6 +50,31 @@ jobs:
               [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
               [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
               [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
+              delegate bool Each(IntPtr window, IntPtr extra);
+              [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr extra);
+              [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+              [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int id);
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
+              [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint what, IntPtr a, IntPtr b);
+              public static string Question = "";
+              public static IntPtr Asks = IntPtr.Zero;
+              // The OK button of a message box of this process. Its text is the item with the number 0xFFFF.
+              public static IntPtr Ok(int process) {
+                  var found = IntPtr.Zero;
+                  EnumWindows((window, _) => {
+                      GetWindowThreadProcessId(window, out var of);
+                      var text = of == process ? GetDlgItem(window, 0xFFFF) : IntPtr.Zero;
+                      if (text == IntPtr.Zero) return true;
+                      var words = new StringBuilder(300);
+                      GetWindowText(text, words, 300);
+                      Question = words.ToString();
+                      Asks = window;
+                      found = GetDlgItem(window, 1);
+                      if (found == IntPtr.Zero) found = GetDlgItem(window, 2);
+                      return found == IntPtr.Zero;
+                  }, IntPtr.Zero);
+                  return found;
+              }
           }
           '@
           $script:number = 10
@@ -173,22 +199,26 @@ jobs:
 
           # 앱을 켜 둔 채 새 설치 파일을 직접 실행
           $setup = Start-Process (Get-Item new/*_x64-setup.exe).FullName -PassThru
+          [void] $setup.Handle # Keeps the exit code.
           # 켜져 있으면 닫을지 묻는 창의 "OK"
-          Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
-          $of = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ProcessIdProperty, $setup.Id)
-          $is = [Windows.Automation.PropertyCondition]::new([Windows.Automation.AutomationElement]::ControlTypeProperty, [Windows.Automation.ControlType]::Button)
-          $both = [Windows.Automation.AndCondition]::new([Windows.Automation.Condition[]] @($of, $is))
-          $yes = $null
-          for ($second = 0; $second -lt 60 -and -not $yes -and -not $setup.HasExited; $second++) {
+          $yes = [IntPtr]::Zero
+          for ($second = 0; $second -lt 60 -and $yes -eq 0 -and -not $setup.HasExited; $second++) {
               Start-Sleep 1
-              $buttons = @([Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants, $both))
-              $yes = $buttons | Where-Object { $_.Current.Name -in 'OK', '확인' } | Select-Object -First 1
+              $yes = [Window]::Ok($setup.Id)
           }
           Save-Screen 'over-asks'
-          if ($yes) {
-              Write-Host "asked after $second s"
-              $yes.GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke()
-          } else { Write-Host 'it asked nothing' }
+          if ($yes -ne 0) {
+              Write-Host "asked after $second s: $([Window]::Question)"
+              # WM_COMMAND, IDOK: 창이 활성화되어 있지 않아도 됨
+              [void] [Window]::PostMessage([Window]::Asks, 0x111, 1, $yes)
+          } else {
+              Write-Host 'the question was not found, a press where it is on the screen'
+              [void] [Window]::SetCursorPos(513, 436)
+              Start-Sleep -Milliseconds 300
+              [Window]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 80
+              [Window]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+          }
           Start-Sleep 1
           Save-Screen 'over-runs'
           if (-not $setup.WaitForExit(120000)) { throw 'the installer did not end' }
