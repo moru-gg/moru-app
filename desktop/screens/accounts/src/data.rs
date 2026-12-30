@@ -24,6 +24,9 @@ pub struct Accounts {
     /// How often somebody got through that since the program began.
     #[serde(skip)]
     pub signed_in: usize,
+    /// How often he didn't while a pack waited that nobody could play. Its page says why, and has another way.
+    #[serde(skip)]
+    pub turned_back: usize,
     /// Who shares translations.
     pub moru: Option<Member>,
     /// The page that connects moru.gg is open in the browser.

@@ -65,13 +65,13 @@ pub fn packs(first: &First, window: &mut Window, cx: &mut Context<First>) -> Any
     }
     let packs = in_order(&library);
     let seen = on_leaf(first.leaf, packs.len());
-    let about = match first.plays_officially(cx) {
+    let here = first.here(cx);
+    let about = match here.has_official && first.plays_officially(cx) {
         true => words::STAY_OFFICIAL,
         false => words::STAY,
     };
     let short = is_short(window);
     let (above, height) = if short { (10., 230.) } else { (20., 322.) };
-    let here = first.here(cx);
     let language = here.language.as_ref();
     let rows = packs[seen.clone()].iter().enumerate();
     let rows: Vec<_> = rows

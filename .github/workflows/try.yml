@@ -147,7 +147,7 @@ jobs:
           rm -rf "$data"
           install new/*_aarch64.dmg
           stays installed 60
-          stays linked 20 moru://modpack/modrinth/1KVo5zza
+          stays linked 20 moru://pack/modrinth/1KVo5zza
 
           log="$HOME/Library/Logs/moru.log"
           cp "$log" pictures/

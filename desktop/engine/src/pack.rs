@@ -31,6 +31,8 @@ use voices::Voices;
 
 /// How many pages are kept: the one that is looked at, and the last ones before it.
 const KEPT: usize = 4;
+/// How soon somebody is on a page who was led there because of what it says.
+const LED: Duration = Duration::from_secs(2);
 const MB: u64 = 1024 * 1024;
 
 pub fn pack(engine: &Entity<Engine>, cx: &mut App) -> Entity<Desk<dyn Source>> {
@@ -654,12 +656,19 @@ impl Engine {
         };
         pages.insert(0, page);
         pages.truncate(KEPT);
-        // What was done in the official launcher the last time is done.
-        if let Some(pack) = self.pack_mut(id)
-            && matches!(pack.phase, Phase::HandedOver | Phase::NoLauncher)
-        {
-            pack.phase = Phase::Off;
-            cx.emit(Changed::Packs);
+        let signs_in = self.signing.is_for(id);
+        if let Some(pack) = self.pack_mut(id) {
+            let is_over = match &pack.phase {
+                // What was done in the official launcher the last time is done.
+                Phase::HandedOver | Phase::NoLauncher => true,
+                // Whoever comes back another time may want something else than to play.
+                Phase::Nobody { told, .. } => !signs_in && told.elapsed() > LED,
+                _ => false,
+            };
+            if is_over {
+                pack.phase = Phase::Off;
+                cx.emit(Changed::Packs);
+            }
         }
         self.has_seen_shared(id);
         cx.emit(Changed::Page);

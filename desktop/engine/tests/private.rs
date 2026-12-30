@@ -1,4 +1,5 @@
-//! What moru.gg hears of the packs on this computer without anybody having asked it for something.
+//! What moru.gg hears of the packs on this computer without anybody having asked it for something, and what of its answers is
+//! offered.
 
 mod apart;
 
@@ -9,6 +10,7 @@ use std::{
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
     thread,
+    time::Duration,
 };
 
 use gpui::{AppContext as _, Entity, TestAppContext};
@@ -30,6 +32,10 @@ const PACKS: [&str; 2] = ["own", "known"];
 
 /// What was asked, a line each.
 const ASKED: &str = "asked.txt";
+/// Where moru.gg would say what is in the translation, which nobody can read here.
+const IN_IT: &str = "/api/packs/1/lock";
+/// As long as this lies there it doesn't even answer that.
+const HELD: &str = "held";
 
 /// Somebody who stands in for every site, and writes down what he is asked. All he has is a translation of the pack with the
 /// number.
@@ -49,10 +55,16 @@ fn answer(mut stream: TcpStream, asked: &Path) {
     let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
     let question = lines.next().unwrap_or_default();
     lines.find(String::is_empty);
+    let held = asked.with_file_name(HELD);
     let asked = OpenOptions::new().create(true).append(true).open(asked);
     writeln!(asked.unwrap(), "{question}").unwrap();
+    while question.contains(IN_IT) && held.exists() {
+        thread::sleep(Duration::from_millis(10));
+    }
     let found = match question.contains(&by_number()) {
-        true => r#"{"pack_id":"1","modpack_version":"7.0","url":"","download_url":""}"#,
+        true => {
+            r#"{"pack_id":"1","modpack_version":"7.0","url":"","download_url":"","has_lock":true}"#
+        }
         false => "",
     };
     let found = format!(r#"{{"candidates":[{found}]}}"#);
@@ -83,6 +95,14 @@ fn nobody_is_asked_by_itself_once_somebody_has_turned_that_off() {
     apart::start("a_start_where_it_is_off", folder.path(), &site);
 }
 
+#[test]
+fn a_pack_with_mangchi_is_offered_nothing_before_it_is_known_what_that_brings() {
+    let folder = tempfile::tempdir().unwrap();
+    let site = stand_in(folder.path());
+    fs::write(folder.path().join(HELD), "").unwrap();
+    apart::start("a_start_with_mangchi", folder.path(), &site);
+}
+
 /// moru with both packs.
 struct Trial {
     folder: PathBuf,
@@ -94,8 +114,8 @@ struct Trial {
 }
 
 impl Trial {
-    /// None when the test wasn't started with a folder of its own.
-    fn new(cx: &TestAppContext) -> Option<Self> {
+    /// `mangchi`: the file of it in the one with the number. None when the test wasn't started with a folder of its own.
+    fn new(cx: &TestAppContext, mangchi: Option<&str>) -> Option<Self> {
         let folder = apart::folder(cx)?;
         let (root, site) = (folder.join("moru"), env::var("MORU_SITE").unwrap());
         let launcher = Launcher::new(Config {
@@ -115,6 +135,7 @@ impl Trial {
             version_name: "1.0".to_owned(),
         });
         let mut known = Instance::new("All the Mods 10", &Version::vanilla("1.21.1")).unwrap();
+        known.mangchi = mangchi.map(str::to_owned);
         known.source = Some(Source {
             site: Site::CurseForge,
             project: Some(NUMBER.to_owned()),
@@ -218,7 +239,7 @@ impl Trial {
 #[gpui::test]
 #[ignore = "started by the test above"]
 fn a_start_with_two_packs(cx: &mut TestAppContext) {
-    let Some(trial) = Trial::new(cx) else {
+    let Some(trial) = Trial::new(cx, None) else {
         return;
     };
     // The start, and the cards.
@@ -233,7 +254,7 @@ fn a_start_with_two_packs(cx: &mut TestAppContext) {
 #[gpui::test]
 #[ignore = "started by the test above"]
 fn a_start_where_it_is_turned_off(cx: &mut TestAppContext) {
-    let Some(trial) = Trial::new(cx) else {
+    let Some(trial) = Trial::new(cx, None) else {
         return;
     };
     trial.until_asked_for(&by_number());
@@ -251,7 +272,7 @@ fn a_start_where_it_is_turned_off(cx: &mut TestAppContext) {
 #[gpui::test]
 #[ignore = "started by the test above"]
 fn a_start_where_it_is_off(cx: &mut TestAppContext) {
-    let Some(trial) = Trial::new(cx) else {
+    let Some(trial) = Trial::new(cx, None) else {
         return;
     };
     trial.until("it is still off", || trial.finds() == Some(false));
@@ -267,4 +288,23 @@ fn a_start_where_it_is_off(cx: &mut TestAppContext) {
     trial.turn(true);
     trial.until_asked_for(&by_number());
     trial.until("it is offered again", || trial.offered() == [true; 2]);
+}
+
+#[gpui::test]
+#[ignore = "started by the test above"]
+fn a_start_with_mangchi(cx: &mut TestAppContext) {
+    let Some(trial) = Trial::new(cx, Some("mangchi.jar")) else {
+        return;
+    };
+    let is_offered = || trial.offered()[0];
+    let is_counted = |engine: &Engine, _: &_| engine.tally(PACKS[1]).is_some();
+    trial.until_asked_for(IN_IT);
+    trial.until("it is counted", || {
+        trial.engine.read_with(&trial.cx, is_counted)
+    });
+    assert!(!is_offered());
+
+    // Nobody can tell, and somebody may want it.
+    fs::remove_file(trial.folder.join(HELD)).unwrap();
+    trial.until("it is offered", is_offered);
 }

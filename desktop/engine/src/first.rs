@@ -6,7 +6,8 @@ use gpui::{App, Context, Entity, SharedString};
 use moru_first::data::{Act, Here, Offered, Popular, Source};
 use moru_frame::Desk;
 use moru_launcher::{
-    self as launcher, CancellationToken, Error, Instance, Launcher, Project, Release, Version,
+    self as launcher, CancellationToken, Error, Instance, Launcher, Official, Project, Release,
+    Version,
 };
 use moru_web_client::WebClient;
 
@@ -33,7 +34,8 @@ pub fn first(engine: &Entity<Engine>, cx: &mut App) -> Entity<Desk<dyn Source>> 
     // Nobody else is asked, and needs to have his disk looked at for it.
     let is_new = asked.settings.now().side.is_none();
     let has_translated = is_new && has_translated(&asked.launcher);
-    let here = move |engine: &Engine, cx: &App| here(engine, has_translated, cx);
+    let has_official = is_new && Official::find().is_some();
+    let here = move |engine: &Engine, cx: &App| here(engine, has_translated, has_official, cx);
     connect::<dyn Source, _>(engine, cx, of, here, |shows, ask| {
         Box::new(First { shows, ask })
     })
@@ -103,7 +105,7 @@ struct One {
     meant: Option<Meant>,
 }
 
-fn here(engine: &Engine, has_translated: bool, cx: &App) -> Here {
+fn here(engine: &Engine, has_translated: bool, has_official: bool, cx: &App) -> Here {
     let languages = engine.languages(cx);
     let popular = match engine.begins.shows_popular {
         true => engine.popular().unwrap_or_default(),
@@ -113,6 +115,7 @@ fn here(engine: &Engine, has_translated: bool, cx: &App) -> Here {
     Here {
         language: languages.map(|languages| language_name(&languages.to)),
         has_translated,
+        has_official,
         is_dressed: engine.has_pictures(),
         popular: covers.flatten().map(|cover| art(&cover)).collect(),
         offered: match &engine.begins.offer {

@@ -188,7 +188,17 @@ fn judge(table: &Table, had: &Had, plans: &BTreeMap<String, FilePlan>) -> Verdic
         let text = Text::of(table, page.as_deref(), &rows);
         let shown = had.shown(&text);
         let is_shown = shown.is_some();
-        if let Some((words, By::Site)) = &shown {
+        // The person's own words for another line may fit this one, too. Who
+        // translates the rest is to leave it alone all the same.
+        let behind = match &shown {
+            Some((_, By::Site)) | None => None,
+            Some(_) => had.on_site(&text),
+        };
+        let on_site = match &shown {
+            Some((words, By::Site)) => Some(words),
+            _ => behind.as_ref(),
+        };
+        if let Some(words) = on_site {
             let lines = rows.iter().zip(words).filter(|(at, _)| is_open(at));
             of_site.extend(lines.map(|(at, words)| {
                 let row = &table.rows[*at];
@@ -303,6 +313,13 @@ impl Had {
         given
             .find_map(|(given, by)| Some((given.find(text)?, *by)))
             .or_else(|| Some((self.shelf.find(text)?, By::Site)))
+    }
+
+    /// The words moru.gg has for it, though the person's own come first.
+    fn on_site(&self, text: &Text) -> Option<Words<'_>> {
+        let given = self.given.iter().filter(|(_, by)| *by == By::Site);
+        let mut words = given.filter_map(|(given, _)| given.find(text));
+        words.next().or_else(|| self.shelf.find(text))
     }
 
     fn offered<'o>(&'o self, text: &Text, plan: Option<&'o FilePlan>) -> Option<Words<'o>> {

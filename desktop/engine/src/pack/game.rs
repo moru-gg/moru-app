@@ -77,6 +77,15 @@ impl Page {
             Phase::Off => Game::Off,
             Phase::HandedOver => Game::HandedOver,
             Phase::NoLauncher => Game::NoLauncher,
+            Phase::Nobody { missed, .. } if engine.players().is_empty() => {
+                let (why, then) = missed.as_ref().map(words::no_player).unzip();
+                Game::Nobody {
+                    why: why.map(Into::into),
+                    then: then.flatten().map(Into::into),
+                }
+            }
+            // Somebody has signed in since, for something else.
+            Phase::Nobody { .. } => Game::Off,
             Phase::Starting(_) | Phase::Running { .. } => {
                 let far = pack.starting();
                 let comes = far.as_ref().is_some_and(|far| far.megabytes.is_some());

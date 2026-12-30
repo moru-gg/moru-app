@@ -34,7 +34,7 @@ pub struct Accounts {
     desk: Entity<Desk<dyn Source>>,
     shell: WeakEntity<Shell>,
     scroll: ScrollHandle,
-    /// How often somebody had signed in when this was looked at last.
+    /// How often a sign-in was over when this was looked at last, as [`sign_ins`] counts them.
     signed_in: usize,
     _watch: [Subscription; 2],
 }
@@ -87,7 +87,7 @@ impl Accounts {
             say(&desk, &shell, cx),
         ];
         Self {
-            signed_in: desk.read(cx).accounts().signed_in,
+            signed_in: sign_ins(&desk.read(cx).accounts()),
             desk,
             shell,
             scroll: ScrollHandle::new(),
@@ -96,7 +96,7 @@ impl Accounts {
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Cx) {
-        let now = self.desk.read(cx).accounts().signed_in;
+        let now = sign_ins(&self.desk.read(cx).accounts());
         if std::mem::replace(&mut self.signed_in, now) != now {
             let shell = self.shell.clone();
             // The desk is still in the middle of telling everybody. Whoever came only for this goes on where it was needed.
@@ -121,6 +121,11 @@ impl Accounts {
             .update(cx, |shell, cx| shell.say(words::COPIED.say(cx), cx))
             .ok();
     }
+}
+
+/// How many came to something, or to nothing that is said better where somebody came from.
+fn sign_ins(known: &Known) -> usize {
+    known.signed_in + known.turned_back
 }
 
 fn ask(act: Act, cx: &mut Cx) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {

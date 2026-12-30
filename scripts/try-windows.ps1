@@ -18,6 +18,8 @@ Set-StrictMode -Version Latest
 $Entry = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\moru 2'
 $Links = 'HKCU:\Software\Classes\moru'
 $Data = Join-Path $env:LOCALAPPDATA 'gg.moru.workbench'
+# Fabulously Optimized
+$Packs = @{ modrinth = '1KVo5zza'; curseforge = '396246' }
 New-Item -ItemType Directory -Force $Out | Out-Null
 
 Add-Type -AssemblyName System.Drawing
@@ -97,16 +99,30 @@ function Get-Shortcuts([string] $Place) {
     @(Get-ChildItem ([Environment]::GetFolderPath($Place)) -Filter 'moru*.lnk' -Name)
 }
 
-# moru:// links must open in the running window.
-function Assert-Links([Diagnostics.Process] $App, [string] $Name) {
+# moru:// links must open the modpack in the running window.
+function Assert-Links([string[]] $Sites) {
     $opens = (Get-ItemProperty "$Links\shell\open\command").'(default)'
     $expected = '"{0}" --open "%1"' -f (Get-Program)
-    if ($opens -ne $expected) { throw "$Name`: links open $opens" }
-    Start-Process 'moru://modpack/modrinth/1KVo5zza'
-    Start-Sleep 10
-    $running = @(Get-Process moru2 -ErrorAction SilentlyContinue)
-    if ($running.Count -ne 1 -or $running[0].Id -ne $App.Id) { throw "$Name`: $($running.Count) instances after opening a link" }
-    Save-Picture $App "$Name-link"
+    if ($opens -ne $expected) { throw "links open $opens" }
+    # The app must be past its first question to show a modpack.
+    $file = Join-Path $env:USERPROFILE 'moru\settings.json'
+    $settings = Get-Content $file -Raw | ConvertFrom-Json -AsHashtable
+    $settings.side = 'play'
+    $settings.language = 'ko'
+    $settings | ConvertTo-Json -Depth 32 | Set-Content $file
+
+    $app = Start-Process (Get-Program) -PassThru
+    Watch-App $app 'opened' 10
+    foreach ($site in $Sites) {
+        Start-Process "moru://pack/$site/$($Packs[$site])"
+        Start-Sleep 10
+        $running = @(Get-Process moru2 -ErrorAction SilentlyContinue)
+        if ($running.Count -ne 1 -or $running[0].Id -ne $app.Id) { throw "$site`: $($running.Count) instances after opening a link" }
+        Save-Picture $app "link-$site"
+    }
+    Close-App $app
+    Assert-Log 'opened'
+    if (Select-String -Path (Join-Path $Out 'opened.log') -Pattern 'a link leads nowhere' -Quiet) { throw 'a link did not find its modpack' }
 }
 
 # No files of an older version. One entry, named moru.
@@ -209,9 +225,11 @@ try {
     if ($check.ExitCode -ne 0) { throw "check: ended with $($check.ExitCode)" }
     $app = Start-Process (Get-Program) -PassThru
     Watch-App $app 'installed' $Seconds
-    Assert-Links $app 'installed'
     Close-App $app
     Assert-Log 'installed'
+    $sites = @('modrinth')
+    if (Select-String -Path $said -Pattern 'with a key for CurseForge' -Quiet) { $sites += 'curseforge' }
+    Assert-Links $sites
     Assert-Tidy 'installed'
 
     # Something reads the program during an update, as virus scanners do. The installer must wait for it.

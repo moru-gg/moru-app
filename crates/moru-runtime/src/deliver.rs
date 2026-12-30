@@ -403,10 +403,13 @@ fn prepare(
         (review.translated(&lanes).map_err(err)?, 0)
     };
     let mut translation = Translation::of(&config, translated.files());
-    let mangchi_only = match &publish {
-        Some(_) => only_shown_by_mod(&config, translated.files(), &translation, root),
-        None => BTreeMap::new(),
-    };
+    let (mut mangchi_only, mut by_mod) = (BTreeMap::new(), HashMap::new());
+    if publish.is_some() {
+        let files = translated.files();
+        let unused = unused_by_mod(&config, files, &translation, root);
+        mangchi_only = mangchi::only_here(files, &unused);
+        by_mod = without_place(&config, files, &unused);
+    }
     let (mut rows, mut withheld) = translated.packed().map_err(err)?;
     if let Some(metadata) = publish.as_deref() {
         // These labels are embedded verbatim in the downloadable lock (and
@@ -485,7 +488,7 @@ fn prepare(
     )?;
     let override_archive = zip(overrides, config.overrides_dir(), &names.zip(false, true))?;
     // Without it the archives are still all that people had before.
-    let moru_json = translation
+    let moru_json: Option<PathBuf> = translation
         .fit()
         .then(|| {
             let path = destination.join(mangchi::FILE_NAME);
@@ -562,11 +565,18 @@ fn prepare(
         let of_pictures = described.iter();
         let of_pictures =
             of_pictures.flat_map(|file| file.fresh.keys().map(move |key| (file, &**key)));
+        // Nobody gets those without the file for the mod.
+        if moru_json.is_none() {
+            by_mod.clear();
+        }
         let mut brought = HashSet::new();
         let (mut translated, mut memory, mut manual) = (0, 0, 0);
-        for (file, key) in delivered.chain(of_pictures) {
+        let makers = delivered.chain(of_pictures).map(|(file, key)| {
             brought.insert(file.source_path.as_str());
-            match file.origins.get(key).map_or(Origin::Model, |(by, _)| *by) {
+            maker(file, key)
+        });
+        for by in makers.chain(by_mod.values().copied()) {
+            match by {
                 Origin::Model => translated += 1,
                 Origin::Tm => memory += 1,
                 Origin::Hand | Origin::Review => manual += 1,
@@ -585,7 +595,11 @@ fn prepare(
                 .map(|file| file.file.as_str())
                 .collect();
             for row in &of_job {
-                if row.status != EntryStatus::Previous || left_out.contains(row.id.file.as_str()) {
+                let is_left_out = || {
+                    left_out.contains(row.id.file.as_str())
+                        && !by_mod.contains_key(&(row.id.file.clone(), row.id.key.clone()))
+                };
+                if row.status != EntryStatus::Previous || is_left_out() {
                     continue;
                 }
                 let Some(kept) = decided.row(&row.id.file, &row.id.key) else {
@@ -601,6 +615,7 @@ fn prepare(
             }
         }
         let new = withheld.new_lines();
+        let failed = (withheld.failed() - by_mod.len()) as u64;
         let total = (summary.stats.total_entries + left_out.entries + new) as u64;
         let elsewhere = elsewhere.map(|files| files.map(|(_, lines)| lines).sum::<Lines>());
         let on_site = elsewhere.map(|lines| lines.on_site as u64);
@@ -620,7 +635,7 @@ fn prepare(
         metadata.stats = PackStats {
             total_entries: Some(total),
             translated_entries: Some(translated + manual),
-            failed_entries: Some(withheld.failed() as u64),
+            failed_entries: Some(failed),
             elsewhere_entries: on_site,
             tm_hits: Some(memory),
             coverage_percent: coverage,
@@ -664,7 +679,7 @@ fn prepare(
                 manual_edits: Some(manual),
                 previous_version: Some(previous),
                 skipped: Some(skipped),
-                failed: Some(withheld.failed() as u64),
+                failed: Some(failed),
                 pending: Some(
                     (withheld.pending() + left_out.lines + new + elsewhere.all - elsewhere.on_site)
                         as u64,
@@ -1519,16 +1534,18 @@ pub fn only_with_mod(
         // The mod takes none of it.
         return Ok(BTreeMap::new());
     }
-    Ok(only_shown_by_mod(&config, &rows, &translation, game))
+    let unused = unused_by_mod(&config, &rows, &translation, game);
+    Ok(mangchi::only_here(&rows, &unused))
 }
 
-/// The same of the lines in `files`, which the `translation` was made of.
-fn only_shown_by_mod(
+/// The lines in `files`, which the `translation` was made of, that the game mod
+/// doesn't show in `game`.
+fn unused_by_mod(
     config: &OutputConfig,
     files: &[FileOutput],
     translation: &Translation,
     game: &Path,
-) -> BTreeMap<Kind, usize> {
+) -> Vec<Unused> {
     let overlay = config.overlay.as_deref();
     let version = config.minecraft_version.as_deref();
     let installed = Installed::read(game, overlay, version, &config.target_locale);
@@ -1540,7 +1557,32 @@ fn only_shown_by_mod(
         why: Why::NoPlace,
     });
     unused.extend(refused);
-    mangchi::only_here(files, &unused)
+    unused
+}
+
+/// The lines the game mod shows of `files` that no archive has a place for, by
+/// file and key, with who made them.
+fn without_place(
+    config: &OutputConfig,
+    files: &[FileOutput],
+    unused: &[Unused],
+) -> HashMap<(String, String), Origin> {
+    let unused = unused.iter();
+    let unused: HashSet<(&str, &str)> = unused
+        .map(|row| (row.source_path.as_str(), row.key.as_str()))
+        .collect();
+    let has_place =
+        |file: &FileOutput| output::file_id(config, &file.source_path, &file.namespace).is_some();
+    let files = files.iter().filter(|file| !has_place(file));
+    let rows = files.flat_map(|file| file.fresh.keys().map(move |key| (file, key)));
+    rows.filter(|(file, key)| !unused.contains(&(&*file.source_path, key.as_str())))
+        .map(|(file, key)| ((file.source_path.clone(), key.clone()), maker(file, key)))
+        .collect()
+}
+
+fn maker(file: &FileOutput, key: &str) -> Origin {
+    let maker = file.origins.get(key);
+    maker.map_or(Origin::Model, |(by, _)| *by)
 }
 
 /// How to draw the job's pictures, for players who have the originals. `fonts`
@@ -2066,6 +2108,47 @@ mod tests {
             ..Default::default()
         });
         assert!(count(&job, &pack).is_empty());
+    }
+
+    /// No archive has a place for a book in a mod's data, but the file for the
+    /// game mod brings it.
+    #[test]
+    fn a_line_only_the_game_mod_gets_is_no_failure() {
+        let temp = TempDir::new().unwrap();
+        let mut job = installable_job(&temp, true);
+        job.record.options.minecraft_version = Some("1.20.1".into());
+        job.record.options.loader = Some("fabric".into());
+        let mut result: Value =
+            serde_json::from_slice(&fs::read(job.dir.join(RESULT_FILE)).unwrap()).unwrap();
+        result["stats"]["total_entries"] = json!(4);
+        result["entries"].as_array_mut().unwrap().push(json!({
+            "file": format!("mods/both.jar!/{}", EXCLUDED_BOOK.name), "key": "name",
+            "source_text": "Read the NEVER_SEND_PRIVATE_BOOK chapter.",
+            "translated_text": "그 장을 읽어요.", "errors": [], "status": "passed",
+        }));
+        job.write_result(&result).unwrap();
+        let mut metadata = PackMetadata {
+            modpack_name: "Fixture".into(),
+            ..Default::default()
+        };
+        let prepared = prepare(
+            &job,
+            temp.path(),
+            Some(&mut metadata),
+            Default::default(),
+            &names(),
+            None,
+            no_fonts(),
+        )
+        .unwrap();
+        // Whoever downloads the archives doesn't get it.
+        assert_eq!(prepared.withheld.failed(), 1);
+        let stats = metadata.stats;
+        assert_eq!(
+            (stats.translated_entries, stats.failed_entries),
+            (Some(4), Some(0))
+        );
+        assert_eq!(stats.coverage_percent, Some(100.0));
     }
 
     /// A picture nobody can draw into without its font keeps its words, and

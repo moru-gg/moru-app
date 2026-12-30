@@ -130,7 +130,8 @@ pub enum Game {
     },
 }
 
-/// A pack goes to the official launcher. What is to be done there is said on its page, wherever that was asked for.
+/// moru doesn't start a pack itself: the official launcher gets it, or nobody can play it yet. What is to be done then is said on
+/// its page, wherever that was asked for.
 #[derive(Clone, Debug)]
 pub struct HandsOver(pub SharedString);
 
@@ -152,6 +153,8 @@ pub(crate) enum NoStart {
     Account(AccountError),
     /// The official launcher isn't on this computer either.
     NoOfficial,
+    /// Nor is it for somebody who hasn't asked for it, and could sign in here to go there.
+    Nobody(Door),
 }
 
 impl From<Error> for NoStart {
@@ -347,6 +350,8 @@ impl Engine {
             .and_then(|pack| pack.record.account.as_deref());
         let who = self.who_plays(own).filter(|_| !officially);
         let hands_over = who.is_none();
+        let could_sign_in = hands_over && !officially && self.players().is_empty();
+        let has_nobody = could_sign_in && Official::find().is_none();
         let place = self.name_behind(id, &door).filter(|_| !hands_over);
         let Some(pack) = self.pack_mut(id).filter(|pack| !pack.phase.is_on()) else {
             return;
@@ -354,7 +359,7 @@ impl Engine {
         let cancel = CancellationToken::new();
         let before = std::mem::replace(&mut pack.phase, Phase::Starting(cancel.clone()));
         (pack.without_mangchi, pack.place) = (None, place);
-        pack.start = Some(Start::new(hands_over));
+        pack.start = Some(Start::new(hands_over && !has_nobody));
         let record = pack.record.clone();
         self.make_way();
         cx.emit(Changed::Packs);
@@ -380,7 +385,13 @@ impl Engine {
                 told.say(Heard::Answered);
             }
             let Some(who) = who else {
-                let official = Official::find().ok_or(NoStart::NoOfficial)?;
+                let without = |door| match could_sign_in {
+                    true => NoStart::Nobody(door),
+                    false => NoStart::NoOfficial,
+                };
+                let Some(official) = Official::find() else {
+                    return Err(without(door));
+                };
                 let tell = told.tell();
                 let handed = launcher.hand_over(&record.id, &official, &tell, &cancel);
                 match handed.await {
@@ -388,7 +399,7 @@ impl Engine {
                     Err(error) => return stopped(&record, error),
                 }
                 if !official.open() {
-                    return Err(NoStart::NoOfficial);
+                    return Err(without(door));
                 }
                 opened(&official).await;
                 return Ok(Went::HandedOver);
@@ -673,6 +684,11 @@ impl Engine {
                 Self::open_official_page(cx);
                 Phase::NoLauncher
             }
+            Err(NoStart::Nobody(door)) => Phase::Nobody {
+                door,
+                missed: None,
+                told: Instant::now(),
+            },
             Err(why) => {
                 // Whoever has looked away in the meantime finds it on the pack's page.
                 let said = words::no_start(&why, cx);

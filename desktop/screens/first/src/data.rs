@@ -18,6 +18,8 @@ pub struct Here {
     pub language: Option<Both>,
     /// Something was translated on this computer before.
     pub has_translated: bool,
+    /// The official launcher is on it, which plays for as long as nobody has signed in.
+    pub has_official: bool,
     /// The packs have all the pictures by now that can be had.
     pub is_dressed: bool,
     /// Wide pictures of packs that many play, for somebody with few of his own.

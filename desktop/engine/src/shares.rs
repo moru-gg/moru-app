@@ -140,6 +140,8 @@ impl Engine {
             }),
             // Where all of it, or nearly, is in there already it doesn't matter who put it there.
             _ if self.tally(pack.id()).is_some_and(Tally::has_offer) => None,
+            // Or it may be.
+            _ if self.weighs_offer(pack.id()) => None,
             _ => offers.first().map(|best| Gift::Offered(given_of(best))),
         }
     }
@@ -192,7 +194,7 @@ impl Engine {
         }
         let share = self.shares.0.get(id);
         Some(match share {
-            Some(share) if share.is_asked => ByName::Asking,
+            Some(share) if share.is_asked || self.weighs_offer(id) => ByName::Asking,
             Some(share) if share.offers.is_some() => ByName::Nothing,
             Some(share) if share.since.is_some() => ByName::Unanswered,
             _ => ByName::Unasked,

@@ -397,6 +397,7 @@ fn read(
         false => found.unreadable_targets(pair),
     };
     let answers = made.of(source, &pair.namespace, &rows);
+    let knows = mangchi::knows(source, from, to);
     let rows = rows.into_iter().map(|(key, source_text)| {
         let their = theirs.next().flatten();
         let words = there.swap_remove(&key);
@@ -406,7 +407,7 @@ fn read(
         let is_alone = || place == Place::Mod || mangchi::without(source, &key).is_none();
         let has_place = || match place {
             Place::Pack => true,
-            Place::Mod => how.runs && mangchi::knows(source, &key, &source_text),
+            Place::Mod => how.runs && knows(&key, &source_text),
             Place::Nowhere => false,
         };
         let now = if matches!(action, EntryAction::Literal(_)) {

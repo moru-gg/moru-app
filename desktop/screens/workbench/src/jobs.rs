@@ -724,7 +724,10 @@ fn standing(
 fn fact(job: &Job, cx: &App) -> Option<(SharedString, Hsla)> {
     let p = cx.colors();
     match job.status {
-        Status::Done if job.left > 0 => Some((words::stayed(job, cx), p.warn)),
+        Status::Done if job.left > 0 => {
+            let stayed = words::stayed(job.left, &job.languages.0, cx);
+            Some((stayed, p.warn))
+        }
         Status::Done if job.shared => Some((words::UPLOADED.say(cx), p.ok)),
         Status::Done if job.way == Some(MapWay::Pack) => {
             Some((words::RESOURCE_PACK.say(cx), p.fg_2))

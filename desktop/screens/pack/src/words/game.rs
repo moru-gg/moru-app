@@ -1,7 +1,7 @@
 //! What it says about the game, its worlds and servers, and the pictures taken in it.
 
 use gpui::{App, SharedString};
-use moru_frame::{Word, is_korean, lasting};
+use moru_frame::{Both, Word, is_korean, lasting};
 use moru_ui::grouped;
 
 use super::{ago, either};
@@ -116,7 +116,19 @@ pub const SIGN_IN_INSTEAD: Word = Word(
     "로그인하고 모루에서 바로 켜기",
     "Sign in to play straight from moru",
 );
+/// Before all that, for somebody who has neither.
+pub const SIGN_IN_TO_PLAY: Word =
+    Word("로그인하면 바로 켤 수 있어요", "Sign in to play right away");
+pub const WITH_MICROSOFT: Word = Word("Microsoft로 로그인", "Sign in with Microsoft");
 pub const PLAY_OFFICIALLY: Word = Word("공식 런처로 켜기", "Use the official launcher");
+
+/// Why the last try came to nothing: 「이 계정에는 마인크래프트 자바 에디션이 없어요. 다른 Microsoft 계정으로 로그인해 보세요.」
+pub fn not_signed_in(why: &Both, then: Option<&Both>, cx: &App) -> SharedString {
+    match then {
+        Some(then) => format!("{}. {}.", why.say(cx), then.say(cx)).into(),
+        None => why.say(cx),
+    }
+}
 
 pub fn is_there(pack: &str, cx: &App) -> SharedString {
     either(

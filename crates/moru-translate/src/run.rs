@@ -92,7 +92,8 @@ pub fn lane_files_controlled(
         };
         let path = pair.source_path.as_str();
         if is_alone {
-            source.retain(|key, text| mangchi::knows(path, key, text));
+            let knows = mangchi::knows(path, &scan.source_locale, &scan.target_locale);
+            source.retain(|key, text| knows(key, text));
             if source.is_empty() {
                 continue;
             }

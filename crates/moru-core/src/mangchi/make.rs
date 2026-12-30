@@ -72,6 +72,15 @@ impl Goes {
     }
 }
 
+/// Whether the file at `path` is a page that has another beside it in the
+/// language it goes into.
+pub(super) fn is_page(path: &str, from: &str, to: &str) -> bool {
+    let mut config = OutputConfig::new("", "");
+    config.source_locale = from.to_owned();
+    config.target_locale = to.to_owned();
+    page(&config, path).is_some()
+}
+
 /// The place of the translation of a page.
 fn page(config: &OutputConfig, path: &str) -> Option<Goes> {
     let there = asset_relative(config, path).or_else(|| {

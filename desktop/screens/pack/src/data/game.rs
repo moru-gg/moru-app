@@ -163,6 +163,11 @@ pub enum Game {
     HandedOver,
     /// The official launcher isn't on this computer.
     NoLauncher,
+    /// The same, and nobody has signed in to play here. `why` nobody has after the last try, and what can be done about it.
+    Nobody {
+        why: Option<Both>,
+        then: Option<Both>,
+    },
     /// It ended by itself, or didn't even begin.
     Crashed {
         trouble: Trouble,

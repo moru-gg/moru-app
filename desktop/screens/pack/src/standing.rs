@@ -159,7 +159,10 @@ impl First {
 
 /// Nothing that is still open keeps the files of a pack.
 pub fn is_closed(pack: &Pack) -> bool {
-    matches!(pack.game, Game::Off | Game::Crashed { .. })
+    matches!(
+        pack.game,
+        Game::Off | Game::NoLauncher | Game::Nobody { .. } | Game::Crashed { .. }
+    )
 }
 
 /// Something goes on with the pack that has to end before the pack itself can go.

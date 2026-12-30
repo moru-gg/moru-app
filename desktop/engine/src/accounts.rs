@@ -2,7 +2,7 @@
 
 mod ais;
 
-use std::{collections::HashMap, fs, path::Path, sync::Arc};
+use std::{collections::HashMap, fs, path::Path, sync::Arc, time::Instant};
 
 use gpui::{App, Context, Entity, SharedString};
 use image::{ImageFormat, ImageReader};
@@ -35,8 +35,18 @@ pub(crate) struct Signing {
     then: Option<String>,
     /// How often somebody got through.
     done: usize,
+    /// How often he didn't while a pack waited that nobody could play.
+    turned_back: usize,
     /// The pictures of their faces, by their ids.
     faces: HashMap<String, SharedString>,
+}
+
+impl Signing {
+    /// Whether somebody is signing in so that he can play this pack.
+    pub(crate) fn is_for(&self, id: &str) -> bool {
+        let is_over = matches!(self.stands, SignIn::None | SignIn::Refused { .. });
+        !is_over && self.then.as_deref() == Some(id)
+    }
 }
 
 pub fn accounts(engine: &Entity<Engine>, cx: &mut App) -> Entity<Desk<dyn Source>> {
@@ -132,6 +142,7 @@ fn known(engine: &Engine, _: &App) -> Accounts {
         officially: engine.plays_officially(),
         sign_in: engine.signing.stands.clone(),
         signed_in: engine.signing.done,
+        turned_back: engine.signing.turned_back,
         moru,
         joins_moru: engine.joins.is_some(),
         ais: ais::ais(engine),
@@ -248,15 +259,42 @@ impl Engine {
     pub(crate) fn sign_in_for(&mut self, id: &str, cx: &mut Context<Self>) {
         self.sign_in_to_play(Way::Browser, cx);
         self.signing.then = Some(id.to_owned());
+        match self.pack_mut(id).map(|pack| &mut pack.phase) {
+            // He would rather do this than get the official launcher, and is asked for that when he comes back.
+            Some(phase @ Phase::NoLauncher) => {
+                *phase = Phase::Nobody {
+                    door: Door::Title,
+                    missed: None,
+                    told: Instant::now(),
+                }
+            }
+            Some(Phase::Nobody { missed, .. }) => *missed = None,
+            _ => return,
+        }
+        cx.emit(Changed::Packs);
     }
 
-    /// Whether the last start of it went no further than to the official launcher or to an account.
-    fn waits_for_player(&self, id: &str) -> bool {
-        let phase = self.pack(id).map(|pack| &pack.phase);
-        matches!(
-            phase,
-            Some(Phase::NoPlayer(_) | Phase::NoLauncher | Phase::HandedOver)
-        )
+    /// Where a pack was to go whose last start went no further than to the official launcher or to an account. None for others.
+    fn waits_for_player(&self, id: &str) -> Option<Door> {
+        match &self.pack(id)?.phase {
+            Phase::Nobody { door, .. } => Some(door.clone()),
+            Phase::NoPlayer(_) | Phase::NoLauncher | Phase::HandedOver => Some(Door::Title),
+            _ => None,
+        }
+    }
+
+    /// Nobody was signed in for the pack that waits for it. Where nobody else could play it, its page says why, and has the other
+    /// way beside it.
+    fn turn_back(&mut self, why: Option<AccountError>, cx: &mut Context<Self>) {
+        let Some(id) = self.signing.then.clone() else {
+            return;
+        };
+        let phase = self.pack_mut(&id).map(|pack| &mut pack.phase);
+        if let Some(Phase::Nobody { missed, told, .. }) = phase {
+            (*missed, *told) = (why, Instant::now());
+            self.signing.turned_back += 1;
+            cx.emit(Changed::Packs);
+        }
     }
 
     /// Signs somebody in with Microsoft, instead of whoever was about to be.
@@ -316,19 +354,22 @@ impl Engine {
                 self.play_officially(false, cx);
                 self.say(words::signed_in(&account.name, cx), cx);
                 self.look_at_faces(cx);
-                let then = self.signing.then.take();
-                if let Some(id) = then.filter(|id| self.waits_for_player(id)) {
-                    self.play(&id, Door::Title, cx);
+                if let Some(id) = self.signing.then.take()
+                    && let Some(door) = self.waits_for_player(&id)
+                {
+                    self.play(&id, door, cx);
                 }
                 SignIn::None
             }
             Err(AccountError::Cancelled) => {
+                self.turn_back(None, cx);
                 self.signing.then = None;
                 SignIn::None
             }
             Err(error) => {
                 log::warn!("nobody was signed in: {error:?}");
                 let (why, details) = refused(&error);
+                self.turn_back(Some(error), cx);
                 SignIn::Refused { why, details }
             }
         };
@@ -340,6 +381,7 @@ impl Engine {
     fn stop_signing_in(&mut self, cx: &mut Context<Self>) {
         self.signing.cancel.cancel();
         self.signing.stands = SignIn::None;
+        self.turn_back(None, cx);
         self.signing.then = None;
         cx.emit(Changed::Accounts);
     }

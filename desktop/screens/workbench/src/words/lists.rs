@@ -105,10 +105,10 @@ pub fn ended(job: &Job, cx: &App) -> SharedString {
 }
 
 /// 「12줄은 영어로 남았어요」
-pub fn stayed(job: &Job, cx: &App) -> SharedString {
-    let from = game_language(&job.languages.0, cx);
+pub fn stayed(left: usize, source: &str, cx: &App) -> SharedString {
+    let from = game_language(source, cx);
     let values = [
-        ("n", count(job.left)),
+        ("n", count(left)),
         ("to", toward(&from).to_owned()),
         ("from", from.to_string()),
     ];
