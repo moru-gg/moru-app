@@ -25,6 +25,8 @@ use moru_launcher::{
 
 /// How long a picture waits for a title screen that never comes.
 const LONGEST: Duration = Duration::from_secs(400);
+/// How long it may take to close.
+const PATIENCE: Duration = Duration::from_secs(20);
 /// The title fades in after the last thing the log says.
 const FADING: u64 = 6;
 
@@ -139,7 +141,10 @@ async fn main() -> Result<(), Error> {
             .status();
         println!("[picture] {picture}: {taken:?}");
         println!("[memory] {:?} MB", control.memory_mb().await);
-        control.stop(Duration::from_secs(20)).await;
+        println!("[close] asked: {}", control.ask_to_close().await);
+        tokio::time::sleep(PATIENCE).await;
+        println!("[close] by force");
+        control.kill().await;
         std::future::pending::<()>().await;
     };
     let end = tokio::select! {

@@ -81,7 +81,7 @@ impl Source for Downloads {
                             engine.say(words::DOWNLOAD_STOPPED.say(cx), cx);
                         }
                         // A pack that is being started.
-                        None => engine.stop(&id),
+                        None => engine.stop(&id, cx),
                     }
                 }
                 Act::First(id) => engine.put_first(one(&id), cx),

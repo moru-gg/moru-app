@@ -1115,7 +1115,7 @@ impl Engine {
             }
             Act::Stop => {
                 if let Some(pack) = pack {
-                    self.stop(&pack);
+                    self.stop(&pack, cx);
                 }
             }
             Act::OpenLog => {

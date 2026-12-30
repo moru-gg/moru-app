@@ -566,7 +566,7 @@ impl Engine {
 
             Act::Play => self.enter(id, None, cx),
             Act::PlayIn(place) => self.enter(id, Some(&place), cx),
-            Act::StopGame => self.stop(id),
+            Act::StopGame => self.stop(id, cx),
             Act::FixAndPlay => self.mend(id, cx),
             Act::GetLauncher => Self::open_official_page(cx),
             Act::PlayOfficially => self.play_there(id, cx),

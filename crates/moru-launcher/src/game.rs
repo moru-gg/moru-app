@@ -36,7 +36,7 @@ use crate::files;
 use crate::games::KEPT;
 use crate::instance::{Instance, Run, add_run};
 use crate::java::Java;
-use crate::process::{Found, Process, computer_mb, run_in, runs_in};
+use crate::process::{AsksWindows, Found, Process, computer_mb, run_in, runs_in};
 use crate::progress::{Stage, Tell};
 use crate::settings::options::First;
 use crate::setup::{How, Setup};
@@ -53,9 +53,8 @@ const LAST_LOG: &str = "log-before.txt";
 const LOOK: Duration = Duration::from_millis(100);
 /// How often a loader's debug log is read, which grows fast.
 const LISTEN: Duration = Duration::from_millis(500);
-/// So long a loader's own window may take to close.
-const CLOSES: Duration = Duration::from_secs(2);
-/// How often a game somebody else started is asked whether it still is.
+/// How often a game somebody else started is asked whether it still is, and a
+/// loader that goes no further whether it closes.
 const ASK: Duration = Duration::from_secs(1);
 /// After so long, in milliseconds, all of it stands in the logs what a game
 /// says of its start, also when nobody has seen its window.
@@ -100,7 +99,7 @@ pub struct End {
 pub enum Ending {
     /// The person closed it.
     Closed,
-    /// Somebody used [`Control::stop`].
+    /// Somebody used [`Control::ask_to_close`] or [`Control::kill`].
     Stopped,
     Crashed(Trouble),
 }
@@ -153,9 +152,10 @@ struct Ready {
 #[derive(Clone, Debug)]
 pub struct Control {
     process: Process,
+    asks_windows: Option<AsksWindows>,
     stopped: Arc<AtomicBool>,
-    /// It was asked to close, and did not.
-    hung: Arc<AtomicBool>,
+    /// Somebody ended it by force, as one does when a game hangs.
+    forced: Arc<AtomicBool>,
 }
 
 impl Launcher {
@@ -341,7 +341,7 @@ impl Launcher {
             started,
             memory_mb,
             log: said,
-            control: note.control(),
+            control: note.control(inner.asks_windows),
             without_mangchi: None,
             after: note.after,
             home,
@@ -353,14 +353,15 @@ impl Launcher {
     /// The game of a pack, if it runs: started by this moru or an earlier one.
     pub async fn running(&self, instance: &Instance) -> Result<Option<Running>, Error> {
         let (id, home) = (instance.id.clone(), self.home(&instance.id)?);
-        let game = self.game_folder(instance);
+        let (game, asks_windows) = (self.game_folder(instance), self.0.asks_windows);
         worker(move || {
             let path = home.join(RUNNING);
             let Ok(note) = files::read_json::<Note>(&path) else {
                 return Ok(None);
             };
-            if note.control().process.is_alive() {
-                return Ok(Some(Running::again(id, note, home, game)));
+            let control = note.control(asks_windows);
+            if control.process.is_alive() {
+                return Ok(Some(Running::again(id, note, control, home, game)));
             }
             // It ended while nobody looked, and its log was the last to know.
             let ended = note.log.metadata().and_then(|found| found.modified());
@@ -394,6 +395,7 @@ impl Launcher {
                 )),
             }
         }
+        let asks_windows = self.0.asks_windows;
         let found = worker(move || {
             let games: Vec<&Path> = others.iter().map(|(.., game)| game.as_path()).collect();
             let found = run_in(&games);
@@ -411,7 +413,8 @@ impl Launcher {
                     after: None,
                 };
                 files::write_json(&home.join(RUNNING), &note)?;
-                all.push(Running::again(id, note, home, game));
+                let control = note.control(asks_windows);
+                all.push(Running::again(id, note, control, home, game));
             }
             Ok::<_, Error>(all)
         });
@@ -471,26 +474,27 @@ pub(crate) fn mods(game: &Path) -> usize {
 }
 
 impl Note {
-    fn control(&self) -> Control {
+    fn control(&self, asks_windows: Option<AsksWindows>) -> Control {
         Control {
             process: Process {
                 pid: self.pid,
                 born: self.born,
             },
+            asks_windows,
             stopped: Arc::default(),
-            hung: Arc::default(),
+            forced: Arc::default(),
         }
     }
 }
 
 impl Running {
-    fn again(instance: String, note: Note, home: PathBuf, game: PathBuf) -> Self {
+    fn again(instance: String, note: Note, control: Control, home: PathBuf, game: PathBuf) -> Self {
         Self {
             instance,
             pid: note.pid,
             started: note.started,
             memory_mb: note.memory_mb,
-            control: note.control(),
+            control,
             log: note.log,
             without_mangchi: None,
             after: note.after,
@@ -516,8 +520,8 @@ impl Running {
         let mut debug = Follower::new(self.game.join(loading::DEBUG_LOG), self.started);
         let mut asked = tokio::time::Instant::now();
         let mut listened = asked;
-        // Since when its loader goes no further.
-        let mut stuck = None;
+        // When a loader that goes no further is asked to close.
+        let mut asks_at = None;
         let mut is_closing = false;
         let mut is_late = false;
         let code = loop {
@@ -560,24 +564,24 @@ impl Running {
             // Whoever started it here hears why from moru, and need not find
             // and close the loader's window first.
             if self.child.is_some() && heard.is_stuck() && !is_closing {
-                let since = *stuck.get_or_insert_with(tokio::time::Instant::now);
-                is_closing = since.elapsed() >= LISTEN;
-                if is_closing {
-                    let control = self.control.clone();
-                    tokio::spawn(async move { control.close(CLOSES).await });
+                let now = tokio::time::Instant::now();
+                if now >= *asks_at.get_or_insert(now + LISTEN) {
+                    is_closing = self.control.ask().await;
+                    // That window may still be on its way.
+                    asks_at = Some(now + ASK);
                 }
             }
         };
         let ended = now();
         let was_stopped = self.control.stopped.load(Relaxed);
-        let has_hung = self.control.hung.load(Relaxed);
+        let was_forced = self.control.forced.load(Relaxed);
         let (started, home, pid) = (self.started, self.home, self.pid);
         let (game, memory_mb, log) = (self.game, self.memory_mb, self.log);
         worker(move || {
             token::conceal(&log, &game, pid, started);
             let report = report(&game, pid, started);
             // Somebody ends a game that hangs, and wants to know why it did.
-            let how = if was_stopped && !(has_hung && heard.serious().is_some()) {
+            let how = if was_stopped && !(was_forced && heard.serious().is_some()) {
                 Ending::Stopped
             } else {
                 heard.ending(code, report.as_deref(), memory_mb)
@@ -611,25 +615,31 @@ impl Control {
         worker(move || process.memory_mb()).await
     }
 
-    /// Asks the game to close, which saves the world, and ends it when it has
-    /// not done so after `patience`: a game that ran out of memory never does.
-    pub async fn stop(&self, patience: Duration) {
-        self.stopped.store(true, Relaxed);
-        self.close(patience).await;
+    pub async fn is_alive(&self) -> bool {
+        let process = self.process;
+        worker(move || process.is_alive()).await
     }
 
-    async fn close(&self, patience: Duration) {
+    /// Asks the game to close, which saves the world. That may take minutes,
+    /// and nothing in here cuts it short. False when nobody could be asked: on
+    /// Windows that is a game without a window.
+    pub async fn ask_to_close(&self) -> bool {
+        self.stopped.store(true, Relaxed);
+        self.ask().await
+    }
+
+    async fn ask(&self) -> bool {
+        let (process, windows) = (self.process, self.asks_windows);
+        worker(move || process.ask_to_close(windows)).await
+    }
+
+    /// Ends the game at once. What it has not saved is lost, and a world that
+    /// is just being saved may break: only for somebody who wants that anyway.
+    pub async fn kill(&self) {
+        self.stopped.store(true, Relaxed);
+        self.forced.store(true, Relaxed);
         let process = self.process;
-        worker(move || process.ask_to_close()).await;
-        let until = tokio::time::Instant::now() + patience;
-        while worker(move || process.is_alive()).await {
-            if tokio::time::Instant::now() >= until {
-                self.hung.store(true, Relaxed);
-                worker(move || process.kill()).await;
-                return;
-            }
-            tokio::time::sleep(LOOK).await;
-        }
+        worker(move || process.kill()).await;
     }
 }
 

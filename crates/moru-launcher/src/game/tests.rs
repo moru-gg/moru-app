@@ -25,9 +25,17 @@ fn running(home: &Path, script: &str) -> Running {
     };
     files::write_json(&home.join(RUNNING), &note).unwrap();
     let (home, game) = (home.to_owned(), home.to_owned());
+    let control = note.control(None);
     Running {
         child: Some(child),
-        ..Running::again("a".to_owned(), note, home, game)
+        ..Running::again("a".to_owned(), note, control, home, game)
+    }
+}
+
+#[cfg(unix)]
+async fn has_said(log: &Path, words: &str) {
+    while !fs::read_to_string(log).unwrap().contains(words) {
+        tokio::time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -176,35 +184,43 @@ async fn a_game_that_hangs_with_an_error_is_told_and_ended() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn stopping_asks_first_and_ends_it_when_nobody_answers() {
+async fn a_game_saves_for_as_long_as_it_needs_and_only_force_ends_it_before() {
     let home = tempfile::tempdir().unwrap();
-    let polite = running(
+    let slow = running(
         home.path(),
-        "trap 'echo saved; exit 0' TERM; echo up; while true; do sleep 0.05; done",
+        "trap 'echo saves; sleep 1; echo saved; exit 0' TERM; echo up; while true; do sleep 0.05; done",
     );
-    let process = polite.control.process;
-    while fs::read_to_string(&polite.log).unwrap().is_empty() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    polite.control.stop(Duration::from_secs(10)).await;
-    assert!(!process.is_alive());
-    assert!(
-        fs::read_to_string(&polite.log)
-            .unwrap()
-            .ends_with("saved\n")
-    );
-    let (_, end) = follow(polite).await;
-    assert_eq!(end.how, Ending::Stopped);
+    let (control, log) = (slow.control.clone(), slow.log.clone());
+    has_said(&log, "up").await;
+    assert!(control.ask_to_close().await);
+    has_said(&log, "saves").await;
+    assert!(control.is_alive().await);
+    let (_, end) = follow(slow).await;
+    assert_eq!((end.how, end.code), (Ending::Stopped, Some(0)));
+    assert!(fs::read_to_string(&log).unwrap().ends_with("saved\n"));
 
-    let rude = running(
+    let deaf = running(
         home.path(),
         "trap '' TERM; echo up; while true; do sleep 0.05; done",
     );
-    while fs::read_to_string(&rude.log).unwrap().is_empty() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    rude.control.stop(Duration::from_millis(300)).await;
-    let (_, end) = follow(rude).await;
+    let control = deaf.control.clone();
+    has_said(&deaf.log, "up").await;
+    assert!(control.ask_to_close().await);
+    let waits = tokio::time::timeout(Duration::from_millis(500), follow(deaf));
+    assert!(waits.await.is_err());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_game_that_was_ended_by_force_is_not_one_that_crashed() {
+    let home = tempfile::tempdir().unwrap();
+    let deaf = running(
+        home.path(),
+        "trap '' TERM; echo up; while true; do sleep 0.05; done",
+    );
+    has_said(&deaf.log, "up").await;
+    deaf.control.kill().await;
+    let (_, end) = follow(deaf).await;
     assert_eq!((end.how, end.code), (Ending::Stopped, Some(128 + 9)));
 }
 
@@ -232,10 +248,8 @@ async fn a_loader_that_goes_no_further_is_closed_and_a_game_that_hung_says_why()
         home.path(),
         "trap '' TERM; echo 'java.lang.OutOfMemoryError: Java heap space'; while true; do sleep 0.05; done",
     );
-    while fs::read_to_string(&hung.log).unwrap().is_empty() {
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    hung.control.stop(Duration::from_millis(300)).await;
+    has_said(&hung.log, "OutOfMemoryError").await;
+    hung.control.kill().await;
     let (_, end) = follow(hung).await;
     assert_eq!(end.how, Ending::Crashed(Trouble::Memory { had_mb: 4096 }));
 }
@@ -288,7 +302,8 @@ async fn another_launchers_game_is_not_blamed_for_the_one_before() {
         log,
         after: None,
     };
-    let running = Running::again("a".to_owned(), note, game.path().into(), game.path().into());
+    let (control, folder) = (note.control(None), game.path().to_owned());
+    let running = Running::again("a".to_owned(), note, control, folder.clone(), folder);
     let ((_, end), _) = futures_util::future::join(follow(running), theirs.wait()).await;
     assert_eq!(end.how, Ending::Closed);
 }

@@ -1,21 +1,34 @@
-name: Stop game
+name: Build
 
-# 월드에서 모루의 버튼으로 게임을 끄고, 월드가 저장되었는지 확인
+# 게임 종료 테스트에 사용할 프로그램 빌드
 on:
   push:
     branches: [try/curseforge]
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
-  stop:
+  app:
     runs-on: windows-2025
-    timeout-minutes: 90
-    defaults:
-      run:
-        shell: bash
+    timeout-minutes: 60
+    steps:
+      - name: Disable line ending conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - name: Build app
+        working-directory: desktop
+        run: cargo build --locked -p moru-window
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app
+          path: desktop/target/debug/moru.exe
+
+  player:
+    runs-on: windows-2025
+    timeout-minutes: 30
     steps:
       - name: Disable line ending conversion
         run: git config --global core.autocrlf false
@@ -27,22 +40,7 @@ jobs:
           # Windows의 첫 스레드는 스택이 1MB
           RUSTFLAGS: -Clink-arg=/STACK:16777216
         run: cargo build --locked -p moru-launcher --features test-player --example play
-      - name: Download installer and graphics driver
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh run download 52715678572 -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
-          # 프로세서로 그리는 그래픽 드라이버
-          gh release download -R pal1000/mesa-dist-win -p '*-release-msvc.7z' -O mesa.7z
-          7z x mesa.7z -omesa -y > /dev/null
-          pip install --quiet pillow
-      - name: Stop games
-        env:
-          PYTHONUTF8: 1
-          GALLIUM_DRIVER: llvmpipe
-        run: python scripts/try-stop/stop.py target/debug/examples/play.exe new/*_x64-setup.exe mesa/x64 pictures
       - uses: actions/upload-artifact@v4
-        if: always()
         with:
-          name: stopped
-          path: pictures
+          name: player
+          path: target/debug/examples/play.exe

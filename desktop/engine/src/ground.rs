@@ -13,7 +13,10 @@ use tokio::{
     task,
 };
 
-use crate::{curseforge_key::curseforge_key, mangchi, settings::Kept, workbench::data_folder};
+use crate::{
+    closes::ASKS_WINDOWS, curseforge_key::curseforge_key, mangchi, settings::Kept,
+    workbench::data_folder,
+};
 
 /// What the sites hear: a name and a way to reach us.
 pub(crate) const AGENT: &str =
@@ -119,6 +122,7 @@ impl Ground {
                 curseforge,
                 // What the translator reads of a mod need not be read again to count it.
                 scans: Some(data.join(translator::SCANS)),
+                asks_windows: ASKS_WINDOWS,
                 ..Config::new(root, AGENT)
             });
             // Whoever has closed the window meanwhile doesn't want it any more.

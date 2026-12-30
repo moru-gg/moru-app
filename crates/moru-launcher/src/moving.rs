@@ -195,6 +195,7 @@ impl Launcher {
             scans: inner.scans.as_ref().map(there),
             defaults: RwLock::new(self.defaults()),
             secrets: inner.secrets.clone(),
+            asks_windows: inner.asks_windows,
             building: tokio::sync::Mutex::new(()),
             counting: tokio::sync::Mutex::new(()),
             root,
