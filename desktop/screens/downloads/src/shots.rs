@@ -2,7 +2,7 @@
 
 use gpui::{AnyView, App, AppContext as _, Entity, Global, WeakEntity, Window};
 use moru_frame::{
-    Desk, Place, Shell,
+    Closing, Desk, Place, Shell,
     shots::{Nothing, Shot, shot},
 };
 
@@ -70,6 +70,8 @@ pub fn all() -> Vec<Shot<Sample>> {
         unfolded("fetch-building", "building"),
         unfolded("fetch-starting", "launching"),
         unfolded("fetch-starting-fetch", "launching_fetch"),
+        state("fetch-closing", "launching").data(|sample| sample.closes(Closing::Asked)),
+        state("fetch-stays", "launching").data(|sample| sample.closes(Closing::Stays)),
         state("fetch-by-hand", "by_hand"),
         state("fetch-by-hand-one", "by_hand_one"),
         state("fetch-by-hand-no-app", "by_hand_no_app"),

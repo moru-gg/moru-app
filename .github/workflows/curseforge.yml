@@ -1,6 +1,6 @@
 name: Stop game
 
-# 월드에서 모루의 버튼으로 게임을 끄고, 월드가 저장되었는지 확인
+# 모루의 버튼으로 게임을 끄고, 월드가 저장되었는지 확인
 on:
   push:
     branches: [try/curseforge]
@@ -10,38 +10,41 @@ permissions:
   actions: read
 
 env:
-  # 이전 실행에서 빌드한 프로그램
-  SEVENTH: "52715678572"
-  MENDED: "52729880884"
-  FINAL: "52736559278"
+  # 이전 실행에서 빌드한 설치 파일
+  INSTALLER: "52715678572"
 
 jobs:
   stop:
     strategy:
       fail-fast: false
       matrix:
-        # seventh: 일곱 번째 연습의 프로그램. 실패해야 하는 것이 있음
-        case: [final-1.20.1-force, final-1.20.1-slow-40, seventh-1.12.2-early, final-1.12.2-early, final-rlcraft]
+        # new: 설치된 앱
+        cases: [new-1.20.1]
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 40
     defaults:
       run:
         shell: bash
-    steps:
+    steps: &steps
       - name: Disable line ending conversion
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - name: Download programs and graphics driver
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - name: Build test player
+        env:
+          # Windows의 첫 스레드는 스택이 1MB
+          RUSTFLAGS: -Clink-arg=/STACK:16777216
+        run: cargo build --locked -p moru-launcher --features test-player --example play
+      - name: Build test app
+        if: startsWith(matrix.cases, 'own-')
+        working-directory: desktop
+        run: cargo build --locked -p moru-window --features test-player
+      - name: Download installer and graphics driver
         env:
           GH_TOKEN: ${{ github.token }}
-          CASE: ${{ matrix.case }}
         run: |
-          gh run download "$SEVENTH" -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
-          gh run download "$MENDED" -R "$GITHUB_REPOSITORY" -n player -D player
-          case $CASE in
-            mended-*) gh run download "$MENDED" -R "$GITHUB_REPOSITORY" -n app -D built ;;
-            final-*) gh run download "$FINAL" -R "$GITHUB_REPOSITORY" -n app -D built ;;
-          esac
+          gh run download "$INSTALLER" -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
           # 프로세서로 그리는 그래픽 드라이버
           gh release download -R pal1000/mesa-dist-win -p '*-release-msvc.7z' -O mesa.7z
           7z x mesa.7z -omesa -y > /dev/null
@@ -55,14 +58,28 @@ jobs:
         env:
           PYTHONUTF8: 1
           GALLIUM_DRIVER: llvmpipe
-          CASE: ${{ matrix.case }}
+          CASES: ${{ matrix.cases }}
         run: |
           app=()
-          if [ -d built ]; then app=(built/moru.exe); fi
-          python scripts/try-stop/stop.py player/play.exe new/*_x64-setup.exe mesa/x64 pictures hold/hold.jar "$CASE" "${app[@]}"
+          case $CASES in
+            own-*) app=(desktop/target/debug/moru.exe) ;;
+          esac
+          python scripts/try-stop/stop.py target/debug/examples/play.exe new/*_x64-setup.exe mesa/x64 pictures hold/hold.jar "$CASES" "${app[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.case }}
+          name: ${{ matrix.cases }}
           path: pictures
 
+  # 앱에서 켠 게임. 공개하지 않는 시험용 앱이라 여기서만 빌드해서 사용
+  own:
+    strategy:
+      fail-fast: false
+      matrix:
+        cases: ['own-1.12.2,own-1.12.2-giveup', 'own-1.20.1,own-1.20.1-giveup']
+    runs-on: windows-2025
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps: *steps

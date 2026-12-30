@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::SharedString;
-use moru_frame::{Far, Offer};
+use moru_frame::{Closing, Far, Offer};
 use serde::Deserialize;
 
 pub trait Source: 'static {
@@ -45,6 +45,9 @@ pub struct Download {
     /// It is a pack that is being started, and these are the last lines of its log.
     #[serde(default)]
     pub says: Option<Vec<SharedString>>,
+    /// How far such a one is with closing, once the person has given it up.
+    #[serde(skip)]
+    pub closing: Option<Closing>,
     /// It is here, and nobody has said yet whether Mangchi goes into it.
     #[serde(default)]
     pub mangchi: Option<Offer>,
@@ -54,6 +57,11 @@ impl Download {
     /// Whether it is a pack that is being started, which has nothing to do with the turns of the others.
     pub fn is_start(&self) -> bool {
         self.says.is_some()
+    }
+
+    /// Whether its game is still there a while after it was given up.
+    pub fn stays(&self) -> bool {
+        self.closing == Some(Closing::Stays)
     }
 
     pub fn is_done(&self) -> bool {
@@ -271,6 +279,8 @@ pub enum Act {
     Retry(SharedString),
     /// Doesn't want it any more; one that is through leaves the list.
     Cancel(SharedString),
+    /// Ends the game of a pack that was being started, with everything in it that isn't saved. Whoever wants that was asked before.
+    ForceStop(SharedString),
     /// Starts the pack that is here now.
     Play(SharedString),
     /// Opens the page where the person gets a file, by its name.

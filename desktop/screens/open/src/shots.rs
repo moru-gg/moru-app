@@ -30,9 +30,9 @@ fn state(name: &'static str, change: fn(&mut Sample)) -> Shot<Sample> {
     shot(name, Place::Open(LINK.into())).data(change)
 }
 
-/// The game runs, and somebody has asked it to close.
-fn closes(sample: &mut Sample, closing: Closing) {
-    sample.become_state(State::Running("01:14".into()));
+/// Somebody has asked the game to close.
+fn closes(sample: &mut Sample, state: State, closing: Closing) {
+    sample.become_state(state);
     sample.change(|found| found.closing = Some(closing));
 }
 
@@ -70,8 +70,15 @@ pub fn all() -> Vec<Shot<Sample>> {
         state("open-running", |sample| {
             sample.become_state(State::Running("01:14".into()))
         }),
-        state("open-closing", |sample| closes(sample, Closing::Asked)),
-        state("open-stays", |sample| closes(sample, Closing::Stays)),
+        state("open-closing", |sample| {
+            closes(sample, State::Running("01:14".into()), Closing::Asked)
+        }),
+        state("open-stays", |sample| {
+            closes(sample, State::Running("01:41".into()), Closing::Stays)
+        }),
+        state("open-starting-stays", |sample| {
+            closes(sample, State::Starting(None), Closing::Stays)
+        }),
         state("open-curseforge", |sample| {
             sample.become_theirs(TheirApp::Ready)
         }),

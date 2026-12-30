@@ -127,10 +127,14 @@ pub fn control(
         }
         Game::Opening => vec![status(words::OPENING.say(cx)).into_any_element()],
         Game::HandedOver | Game::NoLauncher | Game::Nobody { .. } => play(Kind::Cream, cx),
-        Game::Starting(_) if pack.closing == Some(Closing::Asked) => {
-            vec![fitted(closes(cx), sizes).into_any_element()]
+        Game::Starting(far) => {
+            let stop = match pack.closing {
+                Some(Closing::Asked) => closes(cx),
+                Some(Closing::Stays) if !is_said_below => by_force(cx).on_click(force(cx)),
+                _ => return vec![starting(far.as_ref(), window, cx)],
+            };
+            vec![fitted(stop, sizes).into_any_element()]
         }
-        Game::Starting(far) => vec![starting(far.as_ref(), window, cx)],
         Game::Running { since, .. } => {
             let since = status(words::playing(since, cx)).into_any_element();
             let stop = match pack.closing {
@@ -238,7 +242,9 @@ pub fn said(screen: &PackScreen, pack: &Pack, window: &mut Window, cx: &mut Cx) 
             let more = drawer("show-coming", words::SEE_DOWNLOADS.say(cx), cx);
             Some(head(far.brief(cx), Some(more), window, cx).into_any_element())
         }
-        (None, _) if pack.stays() => Some(stays(is_short, cx).into_any_element()),
+        (None, game) if pack.stays() => {
+            Some(stays(!matches!(game, Game::Starting(_)), is_short, cx).into_any_element())
+        }
         (None, Game::Off) => None,
         (None, Game::Starting(far)) => {
             let far = far.as_ref();
@@ -389,12 +395,12 @@ fn nobody(says: Option<SharedString>, is_short: bool, cx: &mut Cx) -> Div {
     next.draw(is_short, cx)
 }
 
-/// It was asked to close a while ago, and is still there.
-fn stays(is_short: bool, cx: &mut Cx) -> Div {
+/// It was asked to close a while ago, and is still there. As long as it loads it has no menu one could leave it from.
+fn stays(is_loaded: bool, is_short: bool, cx: &mut Cx) -> Div {
     let next = Next {
         mark: waits("stays").at_once().into_any_element(),
         title: closing::STAYS.say(cx),
-        says: Some(text(closing::LEAVE_THERE.say(cx)).wrap()),
+        says: is_loaded.then(|| text(closing::LEAVE_THERE.say(cx)).wrap()),
         action: Some(by_force(cx).on_click(force(cx))),
         other: None,
     };

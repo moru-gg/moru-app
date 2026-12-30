@@ -1,22 +1,28 @@
 """stop.py <play.exe> <installer> <mesa> <pictures> <hold.jar> <case> [<another moru.exe>]: somebody is in a world and ends the game with moru's button.
-Was the world saved? A case is named <program>-<version of the game>[-early | -slow-<seconds> | -force].
+Was the world saved? A case is named <program>-<version of the game>[-early | -slow-<seconds> | -force | -giveup].
 
 The world is world.py's: its clock places a block every second and says the number, which stands in the game's log. The game is opened again afterwards, and
 the first number it says then tells what was lost. A slow one waits for that long before it saves, as a large pack may (Hold.java). With `force` it never
 saves, and is ended by force. `early` is the button before 1.12.2 saves by itself, which it does every 45 seconds. <program>-rlcraft gets that pack from CurseForge with the
-installed moru, and ends it once in its menu and once while it is loading."""
+installed moru, and ends it once in its menu and once while it is loading.
+
+The program `own` is a moru built with the feature `test-player`, which starts the games itself. `giveup` starts one, opens the drawer while it is
+loading, and gives it up there: first a game that does nothing any more, so that it has to be ended by force, then one that closes by itself when it is there.
+Several cases with the same program and version go behind each other, with commas between them."""
 import ctypes, json, os, pathlib, re, shutil, subprocess, sys, time
 from ctypes import byref, wintypes
 
 import world
 
 PLAY, SETUP, MESA, OUT, HOLD = (pathlib.Path(word).resolve() for word in sys.argv[1:6])
-CASE = sys.argv[6]
+CASES = sys.argv[6].split(",")
 ANOTHER = pathlib.Path(sys.argv[7]).resolve() if len(sys.argv) > 7 else None
 HOME = pathlib.Path(os.environ["USERPROFILE"])
 ROOT = HOME / "moru"
 COUNT = re.compile(r"\[CHAT\] count (\d+)")
 LONGEST = 100
+
+IS_OWN = CASES[0].startswith("own-")
 
 user = ctypes.WinDLL("user32")
 kernel = ctypes.WinDLL("kernel32")
@@ -88,6 +94,36 @@ def picture(name, which=None):
     ImageGrab.grab().save(OUT / f"{number:02}-{name}.png")
 
 
+def light_block(left, top, right, bottom, side):
+    """The first block of light points of this size in this part of moru's window: the filled mark on a button."""
+    from PIL import ImageGrab
+
+    screen = ImageGrab.grab().convert("RGB")
+    is_light = lambda x, y: all(min(screen.getpixel((x + 8 + i, y + 31 + j))) > 200 for i in range(side) for j in range(side))
+    return next(((x, y) for y in range(top, bottom) for x in range(left, right) if is_light(x, y)), None)
+
+
+def green(left, top, right, bottom):
+    """The points of a green button in this part of moru's window."""
+    from PIL import ImageGrab
+
+    screen = ImageGrab.grab().convert("RGB")
+    is_green = lambda r, g, b: 150 < r < 190 and 185 < g < 215 and 95 < b < 140
+    return [(x, y) for x in range(left, right, 2) for y in range(top, bottom, 2) if is_green(*screen.getpixel((x + 8, y + 31)))]
+
+
+def drawer_button():
+    """How far down the button at the left of the drawer is: its edge is the only long straight line there. It moves with what is said above it."""
+    from PIL import ImageGrab
+
+    screen = ImageGrab.grab().convert("RGB")
+    edge = [max(screen.getpixel((466 + 8, y + 31))) for y in range(110, 420)]
+    for y in range(len(edge) - 18):
+        if edge[y] > 55 and len(set(edge[y:y + 18])) == 1:
+            return 110 + y + 11
+    raise SystemExit("the drawer has no button")
+
+
 def text(file):
     try:
         return file.read_text("utf-8", "replace")
@@ -111,7 +147,8 @@ class Moru:
         # An installed one writes its log beside itself, any other says it.
         self.beside = pathlib.Path(program).parent / "moru2.log"
         self.said = OUT / f"{number:02}-moru.txt"
-        self.run = subprocess.Popen([program], cwd=pathlib.Path(program).parent, stdout=self.said.open("wb"), stderr=subprocess.STDOUT)
+        plays = os.environ | ({"MORU_PLAY_AS": "Moru"} if IS_OWN else {})
+        self.run = subprocess.Popen([program], cwd=pathlib.Path(program).parent, env=plays, stdout=self.said.open("wb"), stderr=subprocess.STDOUT)
         time.sleep(8)
         self.window = window(self.run.pid)
         front(self.window, (0, 0, 916, 639))
@@ -122,26 +159,23 @@ class Moru:
 
     def stop_game(self):
         """The button on the pack's page, and the same in the question it asks: left of the green one."""
-        from PIL import ImageGrab
-
-        x, y = 8, 31
-        screen = ImageGrab.grab().convert("RGB")
         # The square on it: no other light block of this size is in that row, and other buttons move it.
-        is_square = lambda at, down: all(min(screen.getpixel((x + at + i, y + down + j))) > 200 for i in range(7) for j in range(7))
-        squares = [(at, down) for down in range(80, 108) for at in range(390, 880) if is_square(at, down)]
-        if not squares:
+        square = light_block(390, 80, 880, 108, 7)
+        if not square:
             raise SystemExit("the page of the pack has no button that ends the game")
-        press(self.window, squares[0][0] + 3, squares[0][1] + 3)
+        press(self.window, square[0] + 3, square[1] + 3)
         time.sleep(1.2)
         picture("asks")
-        screen = ImageGrab.grab().convert("RGB")
-        green = [(at, down) for at in range(300, 700, 2) for down in range(240, 420, 2)
-                 if (lambda r, g, b: 150 < r < 190 and 185 < g < 215 and 95 < b < 140)(*screen.getpixel((x + at, y + down)))]
-        if not green:
+        stays = green(300, 240, 700, 420)
+        if not stays:
             raise SystemExit("the question before the end did not come")
-        left = min(at for at, _ in green)
-        rows = [down for _, down in green]
-        press(self.window, left - 50, (min(rows) + max(rows)) // 2)
+        rows = [y for _, y in stays]
+        press(self.window, min(x for x, _ in stays) - 50, (min(rows) + max(rows)) // 2)
+
+    def open_page(self):
+        """The only pack there is."""
+        press(self.window, 55, 220)
+        time.sleep(2.5)
 
     def close(self):
         self.run.kill()
@@ -150,18 +184,27 @@ class Moru:
 
 
 class Game:
-    """A pack with the world in it, started by the test player, since nobody is signed in here."""
+    """A pack with the world in it, started by `moru` on its page, or by the test player."""
 
-    def __init__(self, pack, enters=True):
+    def __init__(self, pack, enters=True, moru=None):
         self.home = ROOT / "i" / pack
         self.is_old = json.loads(text(self.home / "instance.json"))["game"].startswith("1.12")
         self.log = self.home / "game/logs/latest.log"
         self.log.unlink(missing_ok=True)
         (self.home / "running.json").unlink(missing_ok=True)
-        words = [PLAY, ROOT, "--pack", pack] + ([] if self.is_old else ["--world", "Test"])
-        self.said = OUT / f"{pack}-{number}.txt"
-        self.player = subprocess.Popen(words, stdout=self.said.open("wb"), stderr=subprocess.STDOUT)
-        note = wait_for(lambda: text(self.home / "running.json"), 90) or sys.exit(f"{pack} did not start: {text(self.said)[-600:]}")
+        self.said, self.player = OUT / f"{pack}-{number}.txt", None
+        if moru:
+            # Into the world right away, where the game can be told to.
+            enter = light_block(726, 194, 767, 390, 6) if enters and not self.is_old else None
+            press(moru.window, *((enter[0] + 20, enter[1] + 3) if enter else (756, 97)))
+        else:
+            words = [PLAY, ROOT, "--pack", pack] + ([] if self.is_old else ["--world", "Test"])
+            self.player = subprocess.Popen(words, stdout=self.said.open("wb"), stderr=subprocess.STDOUT)
+        note = wait_for(lambda: text(self.home / "running.json"), 90)
+        if not note:
+            if moru:
+                picture("not-started", moru.window)
+            raise SystemExit(f"{pack} did not start: {(text(self.said) or (moru.log() if moru else ''))[-600:]}")
         self.pid = json.loads(note)["pid"]
         # May ask how it ended, hold it still and end it.
         self.process = wintypes.HANDLE(kernel.OpenProcess(0x0400 | 0x0800 | 0x0001 | 0x00100000, False, self.pid))
@@ -208,7 +251,8 @@ class Game:
 
     def kill(self):
         kernel.TerminateProcess(self.process, 9)
-        self.player.wait(60)
+        if self.player:
+            self.player.wait(60)
 
 
 def java_args(pack, arguments):
@@ -227,9 +271,16 @@ def prove(name, program, pack, seconds=0, forces=False, replaces=False, at=35):
     say(f"======== {name}")
     java_args(pack, [f"-javaagent:{HOLD.as_posix()}={3000 if forces else seconds}"] if seconds or forces else [])
     saves = ROOT / "i" / pack / "game/saves"
+    shutil.rmtree(saves / "Test", ignore_errors=True)
     shutil.copytree(WORLD, saves / "Test")
-    game = Game(pack)
     wrong = []
+    if IS_OWN:
+        moru = Moru(program)
+        moru.open_page()
+        picture("before", moru.window)
+        game = Game(pack, moru=moru)
+    else:
+        game = Game(pack)
     if replaces:
         # The one who started the game goes, and moru is installed anew while it runs.
         moru = Moru(program)
@@ -244,11 +295,13 @@ def prove(name, program, pack, seconds=0, forces=False, replaces=False, at=35):
         if not game.is_alive() or after <= before:
             wrong.append("the game didn't go on")
         moru.close()
-    moru = Moru(program)
+    if not IS_OWN:
+        moru = Moru(program)
     wait_for(lambda: max(game.counts()) >= at, 90)
     picture("in-the-world", game.window)
-    press(moru.window, 805, 85)
-    time.sleep(2)
+    if not IS_OWN:
+        press(moru.window, 805, 85)
+        time.sleep(2)
     picture("page", moru.window)
     moru.stop_game()
     began, at_press = time.monotonic(), max(game.counts())
@@ -286,7 +339,7 @@ def prove(name, program, pack, seconds=0, forces=False, replaces=False, at=35):
         game.kill()
     elif code != 0 and not forces:
         wrong.append(f"it ended with {code}")
-    shutil.copy(game.log, OUT / "game-1.log")
+    shutil.copy(game.log, OUT / f"{name}-1.log")
     for line in moru.log().splitlines():
         if any(word in line for word in ("asked to close", "still there", "by force", "panicked")):
             say("    moru: " + line[:160])
@@ -302,8 +355,62 @@ def prove(name, program, pack, seconds=0, forces=False, replaces=False, at=35):
     say(f"    {at_press} s in the world when the button was pressed, {last} at its end, {saved} are saved: {lost} s LOST; the last saved block is there: {is_there}")
     if lost > 1 and not forces:
         wrong.append(f"{lost} s are lost")
-    shutil.copy(game.log, OUT / "game-2.log")
+    shutil.copy(game.log, OUT / f"{name}-2.log")
     game.kill()
+    say(f"{name}: {'; '.join(wrong) or 'GOOD'}")
+    return wrong
+
+
+def give_up(name, program, pack):
+    """「그만두기」 in the drawer while the game is loading. Returns what is wrong."""
+    say(f"======== {name}")
+    ntdll = ctypes.WinDLL("ntdll")
+    java_args(pack, [])
+    wrong = []
+    moru = Moru(program)
+    moru.open_page()
+    for answers in (False, True):
+        # The page is free again once the drawer has nothing to show.
+        if not wait_for(lambda: green(712, 80, 800, 114), 10):
+            press(moru.window, 868, 72)
+            if not wait_for(lambda: green(712, 80, 800, 114), 10):
+                picture("no-play", moru.window)
+                raise SystemExit("the page of the pack offers no start")
+        game = Game(pack, enters=False, moru=moru)
+        if not answers:
+            ntdll.NtSuspendProcess(game.process)
+        press(moru.window, 745, 25)
+        time.sleep(1.2)
+        picture("drawer", moru.window)
+        press(moru.window, 500, drawer_button())
+        began = time.monotonic()
+        since = lambda: time.monotonic() - began
+        for after in (2, 23):
+            wait_for(lambda: not game.is_alive(), max(0.1, after - since()))
+            if game.is_alive():
+                picture(f"given-up-{after}", moru.window)
+        if not answers:
+            if not game.is_alive():
+                wrong.append("a game that did nothing was ended before anybody forced it")
+            press(moru.window, 500, drawer_button())
+            time.sleep(1.2)
+            picture("asks-by-force")
+            press(moru.window, 489, 344)
+        is_over = wait_for(lambda: not game.is_alive(), 200)
+        took, code = since(), game.code() if is_over else None
+        say(f"    {'loading' if answers else 'frozen'}: ended {bool(is_over)}, {took:.1f} s after it was given up, code {code}, said Stopping!: {'Stopping!' in text(game.log)}")
+        time.sleep(3)
+        picture("over", moru.window)
+        if not is_over:
+            wrong.append("it never ended")
+            game.kill()
+        elif answers and code != 0:
+            wrong.append(f"it ended with {code}")
+        shutil.copy(game.log, OUT / f"{name}-{'loading' if answers else 'frozen'}.log")
+    for line in moru.log().splitlines():
+        if any(word in line for word in ("asked to close", "still there", "by force", "panicked")):
+            say("    moru: " + line[:160])
+    moru.close()
     say(f"{name}: {'; '.join(wrong) or 'GOOD'}")
     return wrong
 
@@ -387,7 +494,7 @@ OUT.mkdir(parents=True, exist_ok=True)
 subprocess.run([SETUP, "/S"], check=True, timeout=180)
 (ROOT / "i").mkdir(parents=True, exist_ok=True)
 (ROOT / "settings.json").write_text('{"language":"ko","side":"play","keepsWindow":true}')
-if CASE.endswith("-rlcraft"):
+if CASES[0].endswith("-rlcraft"):
     try:
         get_rlcraft()
         add_driver()
@@ -395,13 +502,13 @@ if CASE.endswith("-rlcraft"):
         kept = json.loads(text(file))
         kept.update(window={"size": {"width": 854, "height": 480}}, wantsMangchi=False)
         file.write_text(json.dumps(kept))
-        wrong = [close_rlcraft(f"{CASE}-{when}", ANOTHER or installed(), file.parent.name, when == "loading") for when in ("menu", "loading")]
+        wrong = [close_rlcraft(f"{CASES[0]}-{when}", ANOTHER or installed(), file.parent.name, when == "loading") for when in ("menu", "loading")]
     except (Exception, SystemExit) as error:
         picture("broke-off")
-        say(f"{CASE}: BROKE OFF, {type(error).__name__}: {error}")
+        say(f"{CASES[0]}: BROKE OFF, {type(error).__name__}: {error}")
         wrong = [True]
     sys.exit(any(wrong))
-which, version, *rest = CASE.split("-")
+version = CASES[0].split("-")[1]
 java = "JAVA_HOME_8_X64" if version == "1.12.2" else "JAVA_HOME_17_X64"
 done = subprocess.run([PLAY, ROOT, version, "forge", "--no-start"], capture_output=True, text=True, encoding="utf-8", errors="replace")
 if done.returncode:
@@ -417,11 +524,23 @@ if version != "1.12.2":
 (file.parent / "game/options.txt").write_text(options)
 WORLD = world.make(version, str(pathlib.Path(os.environ[java]) / "bin/java.exe"), pathlib.Path(os.environ["RUNNER_TEMP"]) / "world")
 add_driver()
-try:
-    wrong = prove(CASE, ANOTHER or installed(), file.parent.name, seconds=int(rest[1]) if rest[:1] == ["slow"] else 0,
-                  forces=rest == ["force"], replaces=CASE == "seventh-1.20.1", at=5 if rest == ["early"] else 35)
-except (Exception, SystemExit) as error:
-    picture("broke-off")
-    say(f"{CASE}: BROKE OFF, {type(error).__name__}: {error}")
-    wrong = True
-sys.exit(bool(wrong))
+bad = []
+for case in CASES:
+    how = case.split("-")[2:]
+    program, pack = ANOTHER or installed(), file.parent.name
+    try:
+        if how == ["giveup"]:
+            wrong = give_up(case, program, pack)
+        else:
+            wrong = prove(case, program, pack, seconds=int(how[1]) if how[:1] == ["slow"] else 0, forces=how == ["force"],
+                          replaces=case == "seventh-1.20.1", at=5 if how == ["early"] else 35)
+    except (Exception, SystemExit) as error:
+        picture("broke-off")
+        say(f"{case}: BROKE OFF, {type(error).__name__}: {error}")
+        wrong = [True]
+        # What it left would be in the way of the next one.
+        for name in "java.exe", "javaw.exe", "play.exe", pathlib.Path(program).name:
+            subprocess.run(["taskkill", "/F", "/IM", name], capture_output=True)
+        shown.clear()
+    bad += wrong
+sys.exit(bool(bad))

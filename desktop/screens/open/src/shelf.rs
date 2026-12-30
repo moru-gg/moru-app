@@ -159,11 +159,13 @@ fn line(found: &Found, sizes: Sizes, cx: &App) -> Div {
     let joined = |parts: Vec<SharedString>| detail(parts.join("  ·  ").into());
     let turning = || spinner(12., p.fg_2, cx).into_any_element();
     let parts = match &found.state {
-        _ if found.stays() => vec![
-            turning(),
-            first(closing::STAYS.say(cx), p.fg),
-            detail(closing::LEAVE_THERE.say(cx)),
-        ],
+        _ if found.stays() => {
+            // As long as it loads it has no menu.
+            let is_loaded = !matches!(found.state, State::Starting(_));
+            let leave = is_loaded.then(|| detail(closing::LEAVE_THERE.say(cx)));
+            let stays = first(closing::STAYS.say(cx), p.fg);
+            [turning(), stays].into_iter().chain(leave).collect()
+        }
         State::Before | State::Waiting | State::App(TheirApp::Ready | TheirApp::HasIt) => {
             let what = match found.state {
                 State::Waiting => first(words::IN_LINE.say(cx), p.fg),
