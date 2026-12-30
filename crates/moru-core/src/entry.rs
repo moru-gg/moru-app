@@ -1,12 +1,11 @@
 //! Decide whether an installed entry needs machine translation. These are
 //! conservative reuse rules, not a judgment of a translator's wording.
 
-use std::borrow::Cow;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::placeholder::{Piece, pieces, visible_text};
+use crate::placeholder::visible_text;
 use crate::script::{Script, tells};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,8 +26,7 @@ pub fn classify_entry<'a>(
 ) -> EntryAction<'a> {
     // A file patched in place stands as its own translation.
     let in_place = target == Some(source);
-    let written = source;
-    let source = visible_text(written);
+    let source = visible_text(source);
     let target = target.filter(|text| !text.trim().is_empty());
     let visible_target = target.map(visible_text);
     if let (Some(raw), Some(visible)) = (target, visible_target.as_deref())
@@ -37,9 +35,7 @@ pub fn classify_entry<'a>(
     {
         return EntryAction::Reuse(raw);
     }
-    if literal(key, written, source.trim()).is_some()
-        || in_place && !has_word(&unshortened(&source))
-    {
+    if is_literal(key, source.trim()) {
         // A placeholder-only target may be an intentional formatting change
         // to a placeholder-only source, not a replacement for visible text.
         let literal = target.filter(|_| {
@@ -144,108 +140,29 @@ static HANGUL: LazyLock<Regex> =
 static ALPHANUMERIC_CODE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\A[A-Z]{1,4}[-_]?[0-9]+[A-Z0-9]{0,4}\z").expect("alphanumeric code pattern")
 });
-static WORD: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\p{L}[\p{L}\p{M}]|[\u{3040}-\u{30ff}\u{3400}-\u{9fff}\u{ac00}-\u{d7a3}]")
-        .expect("word pattern")
-});
-static ABBREVIATION: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b[a-zA-Z]{1,3}\.").expect("abbreviation pattern"));
 
-/// Whether there is a word in `text`: two letters side by side, or one of a
-/// language that writes whole words with it. A letter alone is another word in
-/// every place, S for small and for south, and an icon of a font is none.
-pub(crate) fn has_word(text: &str) -> bool {
-    WORD.is_match(text)
-}
-
-/// Whether `text` is a colour in numbers, `e4e6a8`.
-pub(crate) fn is_colour(text: &str) -> bool {
-    let digits = text.strip_prefix('#').unwrap_or(text);
-    digits.len() == 6
-        && digits.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && digits.bytes().any(|byte| byte.is_ascii_digit())
-}
-
-/// `text` without `Lv.` and its kind. Where a mod has nothing but those the
-/// same in another language, that is on purpose: a number may stand right
-/// behind, with no room for a longer word.
-pub(crate) fn unshortened(text: &str) -> Cow<'_, str> {
-    ABBREVIATION.replace_all(text, "")
-}
-
-/// Why a text is the same in every language.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Literal {
-    /// Who painted or composed it, and what that is called.
-    Credit,
-    /// What programs go by: the key of a line, an id, the name of a part, a
-    /// colour.
-    Id,
-    /// Numbers, signs, units and letters by themselves.
-    Wordless,
-    /// Letters that may be pictures of a map's own font.
-    Drawn,
-}
-
-/// Why there is nothing to translate in `source`, for a text that
-/// [`classify_entry`] leaves as it is.
-pub fn why_literal(key: &str, source: &str) -> Option<Literal> {
-    literal(key, source, visible_text(source).trim())
-}
-
-/// `text` is what there is to see of `source`.
-fn literal(key: &str, source: &str, text: &str) -> Option<Literal> {
-    if crate::world::is_drawn(key) {
-        return Some(Literal::Drawn);
-    }
+fn is_literal(key: &str, text: &str) -> bool {
     // Credits and fixed labels documented by the translation prompts. Don't
     // guess whether an arbitrary Title Case phrase is a name or an item label.
-    if key.starts_with("painting.") && key.ends_with(".author")
+    (key.starts_with("painting.") && key.ends_with(".author"))
         || key.starts_with("jukebox_song.minecraft.")
-    {
-        return Some(Literal::Credit);
-    }
-    let is_numbered = || {
-        key.strip_prefix("key.keyboard.world.").is_some_and(|slot| {
+        || key.strip_prefix("key.keyboard.world.").is_some_and(|slot| {
             !slot.is_empty()
                 && slot.bytes().all(|byte| byte.is_ascii_digit())
                 && text.strip_prefix("World ") == Some(slot)
         })
-    };
-    let is_wordless = || {
-        text.split(|c: char| !c.is_alphabetic() && c != '°')
-            .filter(|word| !word.is_empty() && *word != "°")
-            .all(technical_word)
-    };
-    // `%s x%s` says how many of something there are.
-    let is_filled_in = || {
-        let mut pieces = pieces(source).into_iter();
-        pieces.any(|piece| matches!(piece, Piece::Value(_)))
-    };
-    if is_wordless() || !has_word(text) && !is_filled_in() {
-        Some(Literal::Wordless)
-    } else if is_numbered()
         || looks_like_identifier(text)
         || ALPHANUMERIC_CODE.is_match(text)
-        || is_colour(text)
-    {
-        Some(Literal::Id)
-    } else {
-        None
-    }
+        || text
+            .split(|c: char| !c.is_alphabetic() && c != '°')
+            .filter(|word| !word.is_empty() && *word != "°")
+            .all(technical_word)
 }
-
-/// `Mr.Jenkins`, who has no space behind his title.
-static TITLED: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\A(?:Mrs?|Ms|Dr|St|Prof|Capt|Sgt|Lt|Col|Gen|Rev)\.[A-Z][a-z]+\z")
-        .expect("title pattern")
-});
 
 // A lang-key reference or a namespaced ID. The same syntax includes dotted
 // versions, already covered by the nonlinguistic text check above.
 fn looks_like_identifier(text: &str) -> bool {
     (text.contains('.') || text.contains(':'))
-        && !TITLED.is_match(text)
         && text.bytes().all(|byte| {
             byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'.' | b'/' | b':' | b'-')
         })
@@ -370,22 +287,6 @@ mod tests {
     use super::{EntryAction, classify_entry, in_target_language};
 
     #[test]
-    fn someone_without_a_space_behind_his_title_is_no_id() {
-        let action = |text| classify_entry("ko_kr", "entity.1", text, None);
-        for name in ["Mr.Jenkins", "Dr.Brown", "St.Mary"] {
-            assert_eq!(action(name), EntryAction::Translate, "{name}");
-        }
-        for id in [
-            "item.sword",
-            "Config.General",
-            "Mr.jenkins",
-            "minecraft:stone",
-        ] {
-            assert_eq!(action(id), EntryAction::Literal(None), "{id}");
-        }
-    }
-
-    #[test]
     fn text_patched_in_place_is_told_by_the_target_languages_script() {
         for (source, target, text) in [
             ("en_us", "ko_kr", "§6첫 번째 나무§r를 캐세요"),
@@ -502,23 +403,6 @@ mod tests {
     }
 
     #[test]
-    fn a_letter_an_icon_and_a_colour_are_no_words() {
-        let action = |text, own| classify_entry("ko_kr", "size", text, own);
-        for text in ["S", "§f\u{ea01}", "∞", "N / S", "abc123", "#E4E6A8"] {
-            assert_eq!(action(text, None), EntryAction::Literal(None), "{text}");
-        }
-        for text in ["轴", "%s x%s", "Facade", "No", "Lv.", "Lv. 5"] {
-            assert_eq!(action(text, None), EntryAction::Translate, "{text}");
-        }
-        // The mod has it so on purpose.
-        assert_eq!(
-            action("Lv.", Some("Lv.")),
-            EntryAction::Literal(Some("Lv."))
-        );
-        assert_eq!(action("Facade", Some("Facade")), EntryAction::Translate);
-    }
-
-    #[test]
     fn skips_only_clear_literals_not_ordinary_uppercase_words() {
         for literal in [
             "  ",
@@ -530,25 +414,13 @@ mod tests {
             "C418",
             "minecraft:book",
             "1.20.1",
-            "<br>",
-            "<item:sword>",
         ] {
             assert_eq!(
                 classify_entry("ko_kr", "status", literal, None),
                 EntryAction::Literal(None)
             );
         }
-        for label in [
-            "ON",
-            "OFF",
-            "ON/OFF",
-            "IN",
-            "NO",
-            "GOLD",
-            "Options...",
-            "<Missing>",
-            "Mr.Jenkins",
-        ] {
+        for label in ["ON", "OFF", "ON/OFF", "IN", "NO", "GOLD", "Options..."] {
             assert_eq!(
                 classify_entry("ko_kr", "status", label, Some(label)),
                 EntryAction::Translate

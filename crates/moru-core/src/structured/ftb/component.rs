@@ -17,51 +17,24 @@ pub(super) fn parse(text: &str) -> Option<&RawValue> {
 }
 
 // Raw slices keep event payloads immutable, including key order, whitespace,
-// and number spellings. The descendant component fields are `extra` and what
-// shows under the mouse.
+// and number spellings. The only descendant component field is `extra`.
 #[derive(Deserialize)]
 struct Slots<'a> {
     #[serde(borrow)]
     text: Option<&'a RawValue>,
     #[serde(borrow)]
     extra: Option<&'a RawValue>,
-    #[serde(borrow, alias = "hoverEvent")]
-    hover_event: Option<&'a RawValue>,
-}
-
-#[derive(Deserialize)]
-struct Hover<'a> {
-    #[serde(borrow)]
-    action: Option<&'a RawValue>,
-    #[serde(borrow)]
-    contents: Option<&'a RawValue>,
-    #[serde(borrow)]
-    value: Option<&'a RawValue>,
-}
-
-/// Where a text of a component is: among those it reads as, or the ones under
-/// the mouse, each counted by itself.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Segment {
-    Shown(usize),
-    Hover(usize),
 }
 
 pub(super) fn visit<'a>(
     component: &'a RawValue,
-    mut visit: impl FnMut(Segment, Cow<'a, str>, &'a str),
+    mut visit: impl FnMut(usize, Cow<'a, str>, &'a str),
 ) -> Result<(), String> {
-    let (mut shown, mut hover) = (0, 0);
-    walk(component.get(), 0, false, &mut |text, raw, is_hover| {
-        if text.trim().is_empty() {
-            return;
-        }
-        if is_hover {
-            visit(Segment::Hover(hover), text, raw);
-            hover += 1;
-        } else {
-            visit(Segment::Shown(shown), text, raw);
-            shown += 1;
+    let mut index = 0;
+    walk(component.get(), 0, &mut |text, raw| {
+        if !text.trim().is_empty() {
+            visit(index, text, raw);
+            index += 1;
         }
     })
 }
@@ -69,8 +42,7 @@ pub(super) fn visit<'a>(
 fn walk<'a>(
     raw: &'a str,
     depth: usize,
-    is_hover: bool,
-    visit: &mut impl FnMut(Cow<'a, str>, &'a str, bool),
+    visit: &mut impl FnMut(Cow<'a, str>, &'a str),
 ) -> Result<(), String> {
     if depth > MAX_DEPTH {
         return Err("FTB Quests embedded component exceeds 64 levels".into());
@@ -79,31 +51,21 @@ fn walk<'a>(
         Some(b'[') => {
             let items: Vec<&RawValue> = decode(raw)?;
             for item in items {
-                walk(item.get(), depth + 1, is_hover, visit)?;
+                walk(item.get(), depth + 1, visit)?;
             }
         }
         Some(b'{') => {
-            let slots: Slots<'_> = decode(raw)?;
-            if let Some(text) = slots.text.filter(|value| value.get().starts_with('"')) {
-                walk(text.get(), depth + 1, is_hover, visit)?;
+            let Slots { text, extra } = decode(raw)?;
+            if let Some(text) = text.filter(|value| value.get().starts_with('"')) {
+                walk(text.get(), depth + 1, visit)?;
             }
-            if let Some(extra) = slots.extra.filter(|value| value.get().starts_with('[')) {
-                walk(extra.get(), depth + 1, is_hover, visit)?;
-            }
-            let event = slots.hover_event;
-            if let Some(event) = event.filter(|value| value.get().starts_with('{')) {
-                let hover: Hover<'_> = decode(event.get())?;
-                let is_text = hover
-                    .action
-                    .is_some_and(|action| action.get() == r#""show_text""#);
-                if let Some(text) = hover.contents.or(hover.value).filter(|_| is_text) {
-                    walk(text.get(), depth + 1, true, visit)?;
-                }
+            if let Some(extra) = extra.filter(|value| value.get().starts_with('[')) {
+                walk(extra.get(), depth + 1, visit)?;
             }
         }
         Some(b'"') => {
             let BorrowedText(value) = decode(raw)?;
-            visit(value, raw, is_hover);
+            visit(value, raw);
         }
         _ => {}
     }

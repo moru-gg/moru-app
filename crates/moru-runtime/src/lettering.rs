@@ -2,24 +2,21 @@
 //! letters of the language it is translated into. They are fetched when a
 //! picture first needs them and kept for the next one.
 
+mod catalogue;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashMap;
+use std::iter::repeat_n;
 use std::path::Path;
-use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::future::join_all;
-use moru_picture::{Face, Fonts};
-use moru_recipe::{Catalogue, Font, Look, Wanted};
+use moru_picture::{Face, Fonts, Weight};
 use reqwest::Client;
 use tokio::sync::Mutex;
 
 use super::fetch::{Fetcher, Hash, Remote, read_bounded, remember};
-
-/// Their folder in moru's data, where each is called by its SHA-256.
-pub const FONTS: &str = "fonts";
+use catalogue::{Catalogue, Font};
 
 /// The longest somebody waits for fonts. What came until then is kept, so the
 /// next time goes on from there.
@@ -29,11 +26,20 @@ const PATIENCE: Duration = Duration::from_secs(2 * 60);
 /// same ones.
 static FETCHING: Mutex<()> = Mutex::const_new(());
 
+/// What decides the font of a piece of lettering.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Look {
+    pub(super) face: Face,
+    pub(super) weight: Weight,
+    /// Whether single pixels show in its picture, where small letters of any
+    /// face are set in squares.
+    pub(super) coarse: bool,
+}
+
 /// What lettering in one language is set in.
 pub(super) struct Lettering {
-    pub(super) catalogue: &'static Catalogue,
-    /// The files of its fonts, by their hashes.
-    files: HashMap<&'static str, Arc<Vec<u8>>>,
+    pub(super) fonts: Fonts,
+    catalogue: &'static Catalogue,
     /// The fonts that could not be had, and why.
     missing: Vec<(&'static Font, String)>,
 }
@@ -52,32 +58,29 @@ impl Lettering {
         stop: &dyn Fn() -> bool,
     ) -> Option<Self> {
         let catalogue = Catalogue::of(target);
-        let wanted = Wanted::all(catalogue, looks);
-        let read = files(&wanted, &data.join(FONTS), offline, stop)?;
-        let (mut files, mut missing) = (HashMap::new(), Vec::new());
-        for (Wanted { font, .. }, file) in wanted.into_iter().zip(read) {
+        let wanted = wanted(catalogue, looks);
+        let files = files(&wanted, &data.join("fonts"), offline, stop)?;
+        // The computer's own fonts are for letters none of these has.
+        let mut fonts = Fonts::new(true);
+        let mut missing = Vec::new();
+        for (Wanted { font, uses }, file) in wanted.into_iter().zip(files) {
             match file {
-                Ok(bytes) => _ = files.insert(font.sha256, Arc::new(bytes)),
+                Ok(bytes) => {
+                    let copies = repeat_n(bytes, uses.len());
+                    for ((face, pixel), bytes) in uses.into_iter().zip(copies) {
+                        fonts
+                            .add(bytes, face, pixel)
+                            .expect("what has the hash of a font is that font");
+                    }
+                }
                 Err(why) => missing.push((font, why)),
             }
         }
         Some(Self {
+            fonts,
             catalogue,
-            files,
             missing,
         })
-    }
-
-    /// Those of the fonts `wanted` that are here. With `system` the computer's
-    /// own are behind them, for letters none of these has.
-    pub(super) fn fonts(&self, wanted: &[Wanted], system: bool) -> Fonts {
-        let mut fonts = Fonts::new(system);
-        for one in wanted {
-            if let Some(file) = self.files.get(one.font.sha256) {
-                one.add_to(&mut fonts, file);
-            }
-        }
-        fonts
     }
 
     /// Which font lettering of this look has to do without, and why. In
@@ -90,9 +93,7 @@ impl Lettering {
             missing.find(|(other, _)| other.sha256 == font.sha256)
         };
         let (own, _) = self.catalogue.smooth(look.face, look.weight);
-        let faces = self.catalogue.fonts(look).map(|(_, face, _)| face);
-        let mut faces = faces.filter(|face| *face == own || *face != Face::Sans);
-        let (font, why) = faces.find_map(|face| {
+        let (font, why) = [own, Face::Pixel].into_iter().find_map(|face| {
             let fonts = self.catalogue.fonts(look);
             let mut fonts = fonts.filter(|(_, other, _)| *other == face);
             let (font, ..) = fonts.next()?;
@@ -113,6 +114,31 @@ impl Lettering {
     }
 }
 
+/// A font and what it is for: a face each, and the size to set it in when its
+/// squares are to be pixels.
+struct Wanted {
+    font: &'static Font,
+    uses: Vec<(Face, Option<f32>)>,
+}
+
+fn wanted(catalogue: &'static Catalogue, looks: impl IntoIterator<Item = Look>) -> Vec<Wanted> {
+    let mut wanted: Vec<Wanted> = Vec::new();
+    for (font, face, pixel) in looks.into_iter().flat_map(|look| catalogue.fonts(look)) {
+        let known = wanted
+            .iter_mut()
+            .find(|other| other.font.sha256 == font.sha256);
+        match known {
+            Some(Wanted { uses, .. }) if uses.contains(&(face, pixel)) => {}
+            Some(Wanted { uses, .. }) => uses.push((face, pixel)),
+            None => wanted.push(Wanted {
+                font,
+                uses: vec![(face, pixel)],
+            }),
+        }
+    }
+    wanted
+}
+
 /// The files of these fonts, which stay in `dir`, or why one can't be had.
 /// `None` when it has to stop.
 fn files(
@@ -128,7 +154,7 @@ fn files(
     };
     let mut files: Vec<_> = wanted
         .iter()
-        .map(|Wanted { font, .. }| kept(font, dir).ok_or_else(|| not_here.to_owned()))
+        .map(|Wanted { font, .. }| font.kept(dir).ok_or_else(|| not_here.to_owned()))
         .collect();
     if offline || files.iter().all(Result::is_ok) {
         return Some(files);
@@ -142,7 +168,7 @@ fn files(
             let fetched = async {
                 let _turn = FETCHING.lock().await;
                 join_all(missing.map(async |(Wanted { font, .. }, file)| {
-                    *file = fetch(font, dir, client, stop).await;
+                    *file = font.fetch(dir, client, stop).await;
                 }))
                 .await;
             };
@@ -154,33 +180,35 @@ fn files(
     Some(files)
 }
 
-/// The file of `font` from an earlier time, unless it was damaged since.
-fn kept(font: &Font, dir: &Path) -> Option<Vec<u8>> {
-    read_bounded(&dir.join(font.sha256), font.size)
-        .ok()
-        .filter(|bytes| Hash::Sha256(font.sha256).is_of(bytes))
-}
-
-fn remote(font: &Font) -> Remote<'_> {
-    Remote {
-        addresses: font.addresses().into(),
-        limit: font.size,
-        size: Some(font.size as u64),
-        hash: Some(Hash::Sha256(font.sha256)),
+impl Font {
+    /// The file from an earlier time, unless it was damaged since.
+    fn kept(&self, dir: &Path) -> Option<Vec<u8>> {
+        read_bounded(&dir.join(self.sha256), self.size)
+            .ok()
+            .filter(|bytes| Hash::Sha256(self.sha256).is_of(bytes))
     }
-}
 
-async fn fetch(
-    font: &Font,
-    dir: &Path,
-    client: &Client,
-    stop: &dyn Fn() -> bool,
-) -> Result<Vec<u8>, String> {
-    // Another job may have fetched it while this one waited.
-    if let Some(bytes) = kept(font, dir) {
-        return Ok(bytes);
+    fn remote(&self) -> Remote<'_> {
+        Remote {
+            addresses: self.addresses().into(),
+            limit: self.size,
+            size: Some(self.size as u64),
+            hash: Some(Hash::Sha256(self.sha256)),
+        }
     }
-    let bytes = remote(font).get(client).await?;
-    remember(&dir.join(font.sha256), &bytes, stop);
-    Ok(bytes)
+
+    async fn fetch(
+        &self,
+        dir: &Path,
+        client: &Client,
+        stop: &dyn Fn() -> bool,
+    ) -> Result<Vec<u8>, String> {
+        // Another job may have fetched it while this one waited.
+        if let Some(bytes) = self.kept(dir) {
+            return Ok(bytes);
+        }
+        let bytes = self.remote().get(client).await?;
+        remember(&dir.join(self.sha256), &bytes, stop);
+        Ok(bytes)
+    }
 }

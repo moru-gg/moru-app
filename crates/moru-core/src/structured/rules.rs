@@ -2,7 +2,6 @@
 //! model's answer and the review screen all ask here, so a row can't pass one
 //! of them and stop another.
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -10,9 +9,7 @@ use indexmap::IndexMap;
 
 #[cfg(feature = "native")]
 use super::kubejs;
-#[cfg(feature = "native")]
-use super::other;
-use super::{datapack, emphasis, ftb, menu, narrative};
+use super::{datapack, ftb, menu, narrative};
 use crate::handlers::{self, Handler};
 use crate::lines;
 use crate::parsers::Entries;
@@ -25,29 +22,12 @@ pub struct RowRule(Option<Handler>);
 impl RowRule {
     /// The rule of the file at `path`. A lang file takes any text.
     pub fn of(path: &str) -> Self {
-        let handler = handlers::handler_for(path);
-        let handler = handler.or((!handlers::is_picture(path)).then_some(Handler::Other));
-        RowRule(handler.filter(|&handler| handler != Handler::Language))
+        RowRule(handlers::handler_for(path).filter(|&handler| handler != Handler::Language))
     }
 
     /// Whether the file may refuse anything at all.
     pub fn applies(self) -> bool {
         self.0.is_some()
-    }
-
-    /// `text` for the slot `key`, which holds `source`, with what the game
-    /// would not read put right: a broken `/$`, and Markdown's bold.
-    pub fn repair<'t>(self, key: &str, source: &str, text: &'t str) -> Cow<'t, str> {
-        let text = placeholder::repair(source, text);
-        // Modonomicon's books are Markdown too, in the lines of a lang file.
-        let is_markdown = match self.0 {
-            None => key.starts_with("book."),
-            Some(handler) => handler == Handler::Guide,
-        };
-        match is_markdown.then(|| emphasis::closed(&text)).flatten() {
-            Some(closed) => Cow::Owned(closed),
-            None => text,
-        }
     }
 
     /// Why the writer leaves `target` out of the slot `key`, which holds
@@ -225,12 +205,8 @@ fn refusals(handler: Handler, path: &str, key: &str, source: &str, target: &str)
             let refusal = crate::world::refusal(path, key, source, target);
             reasons.0.extend(refusal.map(|why| why.to_string()));
         }
-        #[cfg(feature = "native")]
-        Handler::Other if other::is_written(path, key) => {
-            other::check(source, target, &mut reasons);
-        }
         // A page is rebuilt from the tags that came back, whatever they are.
-        Handler::Guide | Handler::Language | Handler::Other => {}
+        Handler::Guide | Handler::Language => {}
         _ => narrative::check(handler, key, source, target, &mut reasons),
     }
     reasons.0

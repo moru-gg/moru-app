@@ -1,4 +1,3 @@
-use moru_core::jar::code_text;
 use moru_translate::EntryStatus;
 
 use super::*;
@@ -73,32 +72,4 @@ fn the_lines_it_shows_are_whole_and_of_different_kinds() {
             "잔불 핵을 대장간으로 가져가 잠든 검을 깨우세요.",
         )
     );
-}
-
-#[test]
-fn a_line_from_code_says_so_beside_the_names_of_its_file() {
-    const LANG: &str = "mods/blades-1.0.jar!/assets/blades/lang/en_us.json";
-    const REST: &str = "Put the blade down before you go to sleep.";
-    let rows = [
-        row(
-            LANG,
-            "item.blades.watcher",
-            "Watcher Claymore",
-            Some("감시자의 클레이모어"),
-        ),
-        row(
-            LANG,
-            &code_text::key("blades", REST),
-            REST,
-            Some("자기 전에 검을 내려놓으세요."),
-        ),
-    ];
-    let shown = samples(&rows);
-    let kinds: Vec<_> = shown
-        .iter()
-        .map(|line| (line.key.as_str(), line.kind))
-        .collect();
-    assert_eq!(kinds.len(), 2);
-    assert!(kinds.contains(&("item.blades.watcher", TextKind::Language)));
-    assert!(kinds.contains(&(rows[1].id.key.as_str(), TextKind::Code)));
 }

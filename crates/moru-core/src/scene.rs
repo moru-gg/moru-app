@@ -4,7 +4,6 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::structured::datapack::{DataText, component_of, data_text};
 pub use crate::structured::quest_ids;
 
 /// How a row's note begins when somebody says the row.
@@ -145,33 +144,4 @@ pub struct Scene {
     /// Where a map shows them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shown: Vec<Shown>,
-    /// Rows that are the lines of one text, by their places in `rows`, where
-    /// their keys don't say so.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub texts: Vec<Vec<usize>>,
-}
-
-impl Scene {
-    /// Leave out the rows `keep` says no to, and what is told of them.
-    pub fn retain(&mut self, keep: impl Fn(&RowRef) -> bool) {
-        let kept: Vec<bool> = self.rows.iter().map(keep).collect();
-        if kept.iter().all(|kept| *kept) {
-            return;
-        }
-        let place = |row: usize| kept[..row].iter().filter(|kept| **kept).count();
-        self.shown.retain_mut(|shown| {
-            let stays = kept[shown.row];
-            shown.row = place(shown.row);
-            stays
-        });
-        self.texts.retain_mut(|text| {
-            let stays = text.iter().all(|row| kept[*row]);
-            text.iter_mut().for_each(|row| *row = place(*row));
-            stays
-        });
-        let mut own = kept.iter();
-        self.rows.retain(|_| own.next() == Some(&true));
-        let mut own = kept.iter();
-        self.notes.retain(|_| own.next() == Some(&true));
-    }
 }

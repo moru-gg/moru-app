@@ -7,7 +7,6 @@ use indexmap::IndexMap;
 use moru_core::archive;
 use moru_core::batching::Entries;
 use moru_core::cause::cause;
-use moru_core::entry::{EntryAction, classify_entry};
 use moru_core::handlers::{Handler, handler_for};
 use moru_core::lock::Origin;
 use moru_core::output::{self, FileOutput, GenerationResult, OutputConfig, Route};
@@ -16,8 +15,8 @@ use crate::job::JobState;
 use crate::lane::{EntryResult, EntryStatus, LaneFile};
 use crate::previous::Previous;
 
-use super::storage::{BaseFiles, BaseRow, BaseText, Current, Snapshot, Standing, State};
-use super::{NewLines, ReviewError, Withheld, WithheldFile, WithheldRow};
+use super::storage::{BaseRow, BaseText, Current, Snapshot, Standing, State};
+use super::{ReviewError, Withheld, WithheldFile, WithheldRow};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Purpose {
@@ -28,59 +27,12 @@ pub(super) enum Purpose {
 const SOURCE_CHANGED: &str = "the source text changed after the translation";
 const TORN: &str = "another line of its text has no translation that can be used";
 
-/// What a run would translate in `scanned` that the job has no row for.
-fn new_lines(scanned: &[LaneFile], files: &BaseFiles, target: &str) -> Vec<NewLines> {
-    let new = scanned.iter().map(|file| {
-        let known = files.get(&file.path);
-        let rows = file.source.iter().filter(|&(key, text)| {
-            let existing = file.existing.get(key).map(String::as_str);
-            known.is_none_or(|rows| !rows.contains_key(key))
-                && classify_entry(target, key, text, existing) == EntryAction::Translate
-        });
-        NewLines {
-            file: file.path.clone(),
-            rows: rows.count(),
-        }
-    });
-    new.filter(|file| file.rows > 0).collect()
-}
-
-/// What a job has translated, before anything decides where it goes.
-pub struct Translated {
-    config: OutputConfig,
-    files: Vec<FileOutput>,
-    withheld: Withheld,
-    publishing: bool,
-}
-
-impl Translated {
-    /// Every file with a translation, also those that neither the resource
-    /// pack nor the overrides have a place for.
-    pub fn files(&self) -> &[FileOutput] {
-        &self.files
-    }
-
-    pub fn into_files(self) -> Vec<FileOutput> {
-        self.files
-    }
-
-    /// The files those two carry, and what they go without.
-    pub fn packed(self) -> Result<(Vec<FileOutput>, Withheld), ReviewError> {
-        let mut withheld = self.withheld;
-        let files = routed(&self.config, self.files, self.publishing, &mut withheld);
-        if self.publishing && files.iter().all(|file| file.fresh.is_empty()) {
-            return Err(ReviewError::NothingToDeliver(withheld));
-        }
-        Ok((files, withheld))
-    }
-}
-
-pub(super) fn translated(
+pub(super) fn outputs(
     snapshot: Snapshot,
     scanned: &[LaneFile],
     purpose: Purpose,
     previous: Option<&Previous>,
-) -> Result<Translated, ReviewError> {
+) -> Result<(Vec<FileOutput>, Withheld), ReviewError> {
     let Snapshot {
         record,
         files,
@@ -102,14 +54,23 @@ pub(super) fn translated(
             "the export scan contains duplicate file paths",
         ));
     }
+    if publishing
+        && scanned.iter().any(|file| {
+            !file.source.is_empty()
+                && files
+                    .get(&file.path)
+                    .is_none_or(|rows| rows.len() != file.source.len())
+        })
+    {
+        return Err(ReviewError::NotPublishable(
+            "source files or keys changed; translate the updated pack before publishing",
+        ));
+    }
 
     let mut entries = Vec::new();
     // Whose text a changed row has now, by file and key.
     let mut makers: HashMap<String, HashMap<String, (Origin, Option<String>)>> = HashMap::new();
-    let mut withheld = Withheld {
-        new: new_lines(scanned, &files, &record.target),
-        ..Withheld::default()
-    };
+    let mut withheld = Withheld::default();
     for (file, rows) in files {
         let current_source = by_path.get(file.as_str()).map(|file| &file.source);
         // A map's lists are no files of it: one that is gone had its text changed.
@@ -133,6 +94,16 @@ pub(super) fn translated(
                 left_behind += usize::from(!unfinished && !empty);
                 continue;
             }
+            // A publication checks every saved row against the approved
+            // source inventory, delivered or not; an export checks only what
+            // it writes. A newly unsupported or replaced file is not an exclusion.
+            let changed = current_source.and_then(|source| source.get(&key)) != Some(&base.source);
+            if changed && publishing {
+                return Err(ReviewError::Conflict {
+                    id: base.id(&file, &key),
+                    reason: "the pack's source changed since translation; translate the current pack before exporting",
+                });
+            }
             if unfinished || empty {
                 let status = match status {
                     EntryStatus::Skipped => continue,
@@ -146,7 +117,6 @@ pub(super) fn translated(
                 });
                 continue;
             }
-            let changed = current_source.and_then(|source| source.get(&key)) != Some(&base.source);
             if changed || torn.contains(&key) {
                 let reason = if changed { SOURCE_CHANGED } else { TORN };
                 withheld.rows.push(WithheldRow {
@@ -209,12 +179,11 @@ pub(super) fn translated(
     let mut config = OutputConfig::new(&record.modpack, "");
     config.source_locale = record.source;
     config.target_locale = record.target;
-    Ok(Translated {
-        config,
-        files: result,
-        withheld,
-        publishing,
-    })
+    let result = routed(&config, result, publishing, &mut withheld);
+    if publishing && result.iter().all(|file| file.fresh.is_empty()) {
+        return Err(ReviewError::NothingToDeliver(withheld));
+    }
+    Ok((result, withheld))
 }
 
 /// The lines of texts that can't be delivered whole: half a sentence in
@@ -261,7 +230,7 @@ pub(super) fn generate(
     {
         return Err(ReviewError::WrongJob);
     }
-    let (files, _) = translated(snapshot, scanned, Purpose::Export, previous)?.packed()?;
+    let (files, _) = outputs(snapshot, scanned, Purpose::Export, previous)?;
     output::generate(config, &files).map_err(ReviewError::Output)
 }
 
@@ -276,8 +245,6 @@ fn unreadable(root: &Path, file: &str) -> Option<String> {
 /// The files with a place in the output, one file for each place. Mods can
 /// ship the same path: their lang files merge, each key from one of them, and
 /// only one page or quest book can be there. The file someone reviewed wins.
-/// Which of the server's files the game would read nobody knows, so none of
-/// those can be there.
 fn routed(
     config: &OutputConfig,
     files: Vec<FileOutput>,
@@ -309,18 +276,15 @@ fn routed(
             routed.append(&mut group);
             continue;
         }
-        if handler_for(&group[0].source_path) == Some(Handler::Datapack) {
-            for file in group {
-                leave_out(withheld, file, "several mods or packs have this file");
-            }
-            continue;
-        }
         // Stable: without a reviewed file the first one keeps its place.
         group.sort_by_key(|file| !reviewed(file));
         let mut group = group.into_iter();
         let first = group.next().expect("a place has a file");
         let merges = output::route_for(&first.source_path) == Route::ResourcePack
-            && handler_for(&first.source_path) == Some(Handler::Language);
+            && matches!(
+                handler_for(&first.source_path),
+                None | Some(Handler::Language)
+            );
         let mut taken: HashSet<String> = first.full.keys().cloned().collect();
         routed.push(first);
         for mut file in group {

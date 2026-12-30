@@ -1,78 +1,51 @@
-name: Test installers
+name: Try the installers
 
-# release.yml에서 빌드한 설치 파일을 새 환경에 설치하고 1분간 실행하여 스크린샷 저장
-# 이전 버전에서 업데이트하는 경우와 새로 설치하는 경우를 모두 테스트. 통과해야 릴리스 초안 생성
-# 수동 실행: 게시된 릴리스 테스트
+# Installs a release's files on a clean computer, runs the app for a minute and
+# takes a picture of it. An app that ends right after its start can't fetch a
+# better version by itself, so nothing is published before this went through.
+# By hand it takes any release, drafts too.
 
 on:
   workflow_call:
+    inputs:
+      tag:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       tag:
-        description: Release to test (v3.0.0)
+        description: Release to try (v2.2.0)
         required: true
         type: string
 
+# Drafts are only shown to a token that may write.
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  # 릴리스에 포함된 플랫폼 확인
-  files:
-    runs-on: ubuntu-latest
-    outputs:
-      mac: ${{ steps.look.outputs.mac }}
-    steps:
-      - name: Download build artifacts
-        if: inputs.tag == ''
-        uses: actions/download-artifact@v4
-        with:
-          pattern: moru-*
-          merge-multiple: true
-          path: new
-      - name: Download release
-        if: inputs.tag != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-        run: gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D new
-      - name: Detect platforms
-        id: look
-        run: |
-          ls -l new
-          if compgen -G 'new/*.dmg' > /dev/null; then echo "mac=true" >> "$GITHUB_OUTPUT"; fi
-      - uses: actions/upload-artifact@v4
-        with:
-          name: new
-          path: new
-
   windows:
-    needs: files
     runs-on: windows-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: new
-          path: new
-      - name: Download previous version
+      - name: Fetch it and the version most people have
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
         run: |
-          version=$(basename new/*_x64-setup.exe _x64-setup.exe)
-          version=${version#moru_}
           before=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 \
-            --json tagName -q '.[].tagName' | grep -E '^v[2-9]' | grep -vxF "v$version" | sort -V | tail -1)
-          echo "$version over $before"
+            --json tagName -q '.[].tagName' | grep -E '^v[2-9]' | grep -vxF "$TAG" | sort -V | tail -1)
+          echo "$TAG over $before"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*_x64-setup.exe' -D new
           gh release download "$before" -R "$GITHUB_REPOSITORY" -p '*_x64-setup.exe' -D before
-          echo "VERSION=$version" >> "$GITHUB_ENV"
-      - name: Test installation and update
+      - name: Install, start and update
         shell: pwsh
+        env:
+          TAG: ${{ inputs.tag }}
         run: |
-          scripts/try-windows.ps1 -Version $env:VERSION -Out pictures `
-            -Installer (Get-Item new/*_x64-setup.exe).FullName -Before (Get-Item before/*.exe).FullName
+          scripts/try-windows.ps1 -Version $env:TAG.TrimStart('v') -Out pictures `
+            -Installer (Get-Item new/*.exe).FullName -Before (Get-Item before/*.exe).FullName
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -80,76 +53,29 @@ jobs:
           path: pictures
 
   macos:
-    needs: files
-    if: needs.files.outputs.mac == 'true'
     runs-on: macos-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/download-artifact@v4
-        with:
-          name: new
-          path: new
-      - name: Download previous version
+      - name: Install and start it
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
         run: |
-          version=$(basename new/*_aarch64.dmg _aarch64.dmg)
-          version=${version#moru_}
-          releases=$(gh release list -R "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 \
-            --json tagName -q '.[].tagName' | grep -E '^v[2-9]' | grep -vxF "v$version" | sort -Vr)
-          for before in $releases; do
-            if gh release download "$before" -R "$GITHUB_REPOSITORY" -p '*_aarch64.dmg' -D before; then break; fi
-          done
-          echo "$version over $before"
-      - name: Test installation and update
-        run: |
-          app="/Applications/moru 2.app"
-          data="$HOME/Library/Application Support/gg.moru.workbench"
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '*_aarch64.dmg'
           mkdir pictures
-          install() {
-            rm -rf "$app"
-            hdiutil attach -quiet -nobrowse -mountpoint /tmp/moru "$1"
-            cp -R "/tmp/moru/moru 2.app" /Applications/
-            hdiutil detach -quiet /tmp/moru
-            codesign --verify --deep "$app"
-          }
-          # 앱이나 링크를 열고 지정한 시간(초) 동안 실행되는지 확인
-          stays() {
-            open "${3:-$app}"
-            for second in $(seq "$2"); do
-              sleep 1
-              if [ "$second" -gt 10 ] && ! pgrep -x moru2 > /dev/null; then
-                echo "::error::$1: exited after $second s"
-                exit 1
-              fi
-            done
-            screencapture -x "pictures/$1.png" || true
-            pkill -x moru2
-            while pgrep -x moru2 > /dev/null; do sleep 1; done
-          }
-
-          install before/*.dmg
-          stays before 20
-          # 모루 2가 사용하는 설정. 업데이트 후에도 같아야 함
-          chosen() {
-            jq -S '.later |= with_entries(select(.key | test("^(own[.].*|seen|private_before_ms)$") | not))' \
-              "$data/workbench.json"
-          }
-          chosen > kept
-
-          # 앱의 업데이트와 같은 방식으로 교체
-          rm -rf "$app"
-          tar -xzf new/*_aarch64.app.tar.gz -C /Applications
-          "$app/Contents/MacOS/moru2" --check
-          stays updated 60
-          chosen | diff kept -
-
-          rm -rf "$data"
-          install new/*_aarch64.dmg
-          stays installed 60
-          stays linked 20 moru://pack/modrinth/1KVo5zza
-
-          log="$HOME/Library/Logs/moru.log"
+          hdiutil attach -nobrowse -mountpoint /tmp/moru ./*.dmg
+          cp -R "/tmp/moru/moru 2.app" /Applications/
+          codesign --verify --deep "/Applications/moru 2.app"
+          open "/Applications/moru 2.app"
+          for second in $(seq 60); do
+            sleep 1
+            if [ "$second" -gt 10 ] && ! pgrep -x moru2 > /dev/null; then
+              echo "::error::ended by itself after $second s"
+              exit 1
+            fi
+          done
+          screencapture -x pictures/installed.png || true
+          log="$HOME/Library/Application Support/gg.moru.workbench/logs/moru.log"
           cp "$log" pictures/
           tail -40 "$log"
           ! grep -q "panicked at" "$log"

@@ -17,7 +17,7 @@ use serde_json::json;
 
 use crate::print_json;
 
-const DEFAULT_WEB: &str = moru_web_client::MORU;
+const DEFAULT_WEB: &str = "https://moru.gg";
 
 /// The language pair and where moru keeps its per-user data.
 #[derive(Args)]

@@ -38,15 +38,6 @@ impl<'a> Tag<'a> {
         Ok(root)
     }
 
-    /// How many bytes the root takes, when `bytes` has all of it.
-    pub fn root_len(bytes: &[u8]) -> Option<usize> {
-        let mut input = Cursor { bytes, pos: 0 };
-        input.byte().ok().filter(|ty| *ty == COMPOUND)?;
-        input.string().ok()?;
-        input.skip(COMPOUND, 0).ok()?;
-        Some(input.pos)
-    }
-
     pub fn range(self) -> Range<usize> {
         self.start..self.start + self.bytes.len()
     }

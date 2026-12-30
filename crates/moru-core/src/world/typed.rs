@@ -672,14 +672,12 @@ pub(super) fn spellings(found: &[FoundIn], groups: &[Group], slots: &Slots<'_>) 
 
 // --- commands that each show more -------------------------------------------------------
 
-/// A line that commands type out, or let run through a window.
+/// A line that commands type out.
 pub(super) struct Typing {
     /// Where all of it stands.
     pub whole: SiteRef,
-    /// Where a part of it does. All that a line that runs is seen in, the
-    /// whole of it too, as each has the blanks of its own place.
+    /// Where a part of it does.
     pub steps: Vec<SiteRef>,
-    pub runs: bool,
 }
 
 /// Most that can come at once.
@@ -734,53 +732,6 @@ pub(super) fn typings(
     let mut taken: HashSet<SiteRef> = HashSet::new();
     let mut typings = Vec::new();
     let orders = orders(found, groups, &texts.keys().copied().collect());
-    let alike = |at: SiteRef, whom: bool| {
-        let site = site(at);
-        let last = match site.unit.class {
-            Class::Text | Class::Kept => site.key.rsplit('.').next().unwrap_or_default(),
-            _ => "",
-        };
-        let whom = if whom { whom_of(site) } else { String::new() };
-        (site.unit.class, last, whom)
-    };
-    for order in &orders {
-        let mut same: IndexMap<(Class, &str, String), Vec<SiteRef>> = IndexMap::new();
-        for &at in order.iter().filter(|at| !taken.contains(*at)) {
-            same.entry(alike(at, true)).or_default().push(at);
-        }
-        let mut open: Vec<Vec<SiteRef>> = same.into_values().collect();
-        while let Some(run) = open.pop() {
-            let texts: Vec<&str> = run.iter().map(|at| texts[at].as_str()).collect();
-            let Some((frames, whole)) = running(&texts) else {
-                continue;
-            };
-            open.push(run[..frames.start].to_vec());
-            open.push(run[frames.end..].to_vec());
-            taken.extend(&run[frames.clone()]);
-            typings.push(Typing {
-                whole: run[whole],
-                steps: run[frames].to_vec(),
-                runs: true,
-            });
-        }
-    }
-    // What stands there before it runs is one of its places too.
-    let frames = typings.iter().enumerate().flat_map(|(line, typing)| {
-        let units = typing.steps.iter().map(|at| &site(*at).unit);
-        units.map(move |unit| (unit, line))
-    });
-    let frames: HashMap<&Unit, usize> = frames.collect();
-    if !frames.is_empty() {
-        for at in sites(found).filter(|at| !taken.contains(at)) {
-            let Site { unit, role, .. } = site(at);
-            if let Some(line) = frames.get(unit)
-                && matches!(role, Role::Shown | Role::Loose)
-            {
-                typings[*line].steps.push(at);
-            }
-        }
-        taken.extend(typings.iter().flat_map(|typing| &typing.steps));
-    }
     // Two lines typed at once are told apart by who sees them, which one line
     // needn't say the same way at every step.
     for whom in [true, false] {
@@ -788,7 +739,13 @@ pub(super) fn typings(
             let mut open: IndexMap<(Class, &str, String), Vec<SiteRef>> = IndexMap::new();
             let mut done = Vec::new();
             for at in order.iter().filter(|at| !taken.contains(*at)) {
-                let run = open.entry(alike(*at, whom)).or_default();
+                let site = site(*at);
+                let last = match site.unit.class {
+                    Class::Text | Class::Kept => site.key.rsplit('.').next().unwrap_or_default(),
+                    _ => "",
+                };
+                let whom = if whom { whom_of(site) } else { String::new() };
+                let run = open.entry((site.unit.class, last, whom)).or_default();
                 if run
                     .last()
                     .is_some_and(|last| !grows(&texts[last], &texts[at]))
@@ -929,119 +886,7 @@ fn typing<'f>(
         .copied()
         .filter(|at| site(*at).unit != *unit && reached(&site(*at).unit, unit).is_some())
         .collect();
-    (!steps.is_empty()).then_some(Typing {
-        whole,
-        steps,
-        runs: false,
-    })
-}
-
-// --- commands that let a line run through a window --------------------------------------
-
-/// So many steps are a line on its way, and so many of them show a part of it.
-const LEAST_FRAMES: usize = 5;
-const LEAST_PARTS: usize = 3;
-
-/// Where the first letter of `whole` is in a window that shows `text` of it,
-/// in halves of a pixel: less than nothing once it has left.
-fn place(text: &str, whole: &str) -> Option<i64> {
-    let own = text.trim_start_matches(' ');
-    let blanks = i64::from(width(&text[..text.len() - own.len()]));
-    let seen = own.trim_end_matches(' ');
-    if seen == whole || (blanks > 0 && !seen.is_empty() && whole.starts_with(seen)) {
-        return Some(blanks);
-    }
-    let own = text.trim_end_matches(' ');
-    let leaves = own.len() < text.len() && !own.is_empty();
-    let gone = whole.strip_suffix(own).filter(|_| leaves)?;
-    Some(-i64::from(width(gone)))
-}
-
-/// Which of `texts`, one after the other in one place, are a line that comes
-/// in at one side and leaves at the other, and one that shows all of it.
-fn running(texts: &[&str]) -> Option<(Range<usize>, usize)> {
-    let found = (0..texts.len()).rev().filter_map(|at| {
-        let whole = texts[at].trim_matches(' ');
-        if whole.len() == texts[at].len() || letters_of(whole) < 2 || whole.contains('\n') {
-            return None;
-        }
-        let stretch = |way: i64| {
-            let follows = |one: usize| {
-                let places = place(texts[one], whole).zip(place(texts[one + 1], whole));
-                places.is_some_and(|(one, next)| (next - one).signum() != -way)
-            };
-            let start = (0..at).rev().take_while(|one| follows(*one)).last();
-            let end = (at..texts.len() - 1).take_while(|one| follows(*one)).last();
-            start.unwrap_or(at)..end.map_or(at, |one| one + 1) + 1
-        };
-        let frames = [stretch(-1), stretch(1)];
-        let frames = frames.into_iter().max_by_key(ExactSizeIterator::len)?;
-        let own = texts[frames.clone()].iter();
-        let parts = own.filter(|text| text.trim_matches(' ') != whole).count();
-        (frames.len() >= LEAST_FRAMES && parts >= LEAST_PARTS).then_some((frames, at))
-    });
-    // `LEVEL` is a part of `LEVEL 1`, which comes a longer way.
-    found.max_by_key(|(frames, _)| frames.len())
-}
-
-/// What each step of a line that runs shows when the whole `unit` becomes
-/// `answer`: it comes and goes in as many steps as it did.
-pub(super) fn frames(
-    unit: &Unit,
-    answer: Option<&Answer>,
-    steps: &[(SiteId, Unit)],
-) -> Vec<(SiteId, Option<Answer>)> {
-    let old = unit.single().unwrap_or_default().trim_matches(' ');
-    let new = answer.into_iter().flatten().flat_map(|line| &line.texts);
-    let new: Vec<&str> = new.flatten().map(|text| text.trim()).collect();
-    let new = new.join(" ");
-    let step = |(id, step): &(SiteId, Unit)| {
-        let shown = step.only().filter(|_| !new.trim().is_empty());
-        let shown = shown.and_then(|(line, part)| {
-            let mut own = step.kept();
-            let text = step.lines[line][part].text()?;
-            own[line].texts[part] = Some(frame(text, old, new.trim())?);
-            Some(own)
-        });
-        (*id, shown)
-    };
-    steps.iter().map(step).collect()
-}
-
-/// What the window that shows `text` of `old` shows of `new`, which has the
-/// same way to go.
-fn frame(text: &str, old: &str, new: &str) -> Option<String> {
-    let blank = i64::from(width(" "));
-    let (window, was, is) = (width(text), width(old), width(new));
-    let (window, was, is) = (i64::from(window), i64::from(was), i64::from(is));
-    let gone = window - place(text, old)?;
-    let mut at = window - gone * (window + is) / (window + was);
-    let blanks = (at.max(0) + blank / 2) / blank;
-    let mut frame = " ".repeat(usize::try_from(blanks).ok()?);
-    let mut used = blanks * blank;
-    for c in new.chars() {
-        let own = i64::from(halves(c, false));
-        // Of a letter at the edge more than half is there, or it is not.
-        let left = at + own / 2 < 0;
-        at += own;
-        if left {
-            continue;
-        }
-        if used + own > window && !frame.trim().is_empty() {
-            break;
-        }
-        frame.push(c);
-        used += own;
-    }
-    if frame.trim().is_empty() {
-        frame.extend(new.chars().next_back());
-        used += is;
-    }
-    while used + blank <= window {
-        frame.push(' ');
-        used += blank;
-    }
-    Some(frame)
+    (!steps.is_empty()).then_some(Typing { whole, steps })
 }
 
 /// How far a step has come: the piece of the whole that is being typed, how

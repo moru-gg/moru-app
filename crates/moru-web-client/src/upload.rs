@@ -34,8 +34,6 @@ pub struct PackFiles {
     pub resource_pack_bilingual: Option<PathBuf>,
     pub overrides_bilingual: Option<PathBuf>,
     pub moru_lock: Option<PathBuf>,
-    /// All of them in one file, for the game mod: gzipped JSON.
-    pub moru_json: Option<PathBuf>,
 }
 
 impl PackFiles {
@@ -383,30 +381,31 @@ impl WebClient {
         if artifacts.is_empty() {
             return Err(WebError::NoArtifacts);
         }
-        // The game mod knows modpacks this way, not mods.
-        let json = pack.files.moru_json.as_deref();
-        let json = json.filter(|_| metadata.project_kind == ProjectKind::Modpack);
-        for (kind, path) in [
-            (ArtifactKind::MoruLock, pack.files.moru_lock.as_deref()),
-            (ArtifactKind::MoruJson, json),
-        ] {
-            artifacts.extend(artifact::prepare(kind, None, path, &mut scratch).await?);
+        if let Some(lock) = artifact::prepare(
+            ArtifactKind::MoruLock,
+            None,
+            pack.files.moru_lock.as_deref(),
+            &mut scratch,
+        )
+        .await?
+        {
+            artifacts.push(lock);
         }
         drop(scratch);
-        // A site that doesn't know the lock is v7.
-        let mut legacy = false;
-        let grants = loop {
-            match self.slots(&artifacts).await? {
-                SlotGrants::Ready(grants) => break grants,
-                // It refuses a kind before it signs any URL, so the others are
-                // asked for without it, before any PUT or registration.
-                SlotGrants::Unknown(kind) => {
-                    if kind == ArtifactKind::MoruLock {
-                        metadata.validate_v7_languages()?;
-                        legacy = true;
-                    }
-                    artifacts.retain(|file| file.kind() != kind);
-                }
+        let (grants, legacy) = match self.slots(&artifacts).await? {
+            SlotGrants::Ready(grants) => (grants, false),
+            SlotGrants::Legacy => {
+                // v7 rejects the lock kind before signing any URL. Request
+                // archive slots only, before PUT or a single registration.
+                metadata.validate_v7_languages()?;
+                drop(artifacts.pop());
+                let SlotGrants::Ready(grants) = self.slots(&artifacts).await? else {
+                    return Err(protocol(
+                        Operation::UploadSlots,
+                        "unexpected lock rejection",
+                    ));
+                };
+                (grants, true)
             }
         };
         let stats_v2 = metadata
@@ -429,29 +428,21 @@ impl WebClient {
         {
             return Err(WebError::InvalidInput("stats_v2 exceeds the 64 KiB limit"));
         }
-        let registration = |without: Option<ArtifactKind>| {
-            let files = grants.iter().filter(|grant| Some(grant.kind()) != without);
-            encode(
-                &PackRegistration {
-                    metadata,
-                    engine_version: &self.engine_version,
-                    files: files.map(|grant| grant.registered_file(!legacy)).collect(),
-                    stats_v2: stats_v2.as_deref(),
-                },
-                256 * 1024,
-            )
-        };
-        let body = registration(None)?;
-        let archives_only = registration(Some(ArtifactKind::MoruJson))?;
+        let body = encode(
+            &PackRegistration {
+                metadata,
+                engine_version: &self.engine_version,
+                files: grants
+                    .iter()
+                    .map(|grant| grant.registered_file(!legacy))
+                    .collect(),
+                stats_v2: stats_v2.as_deref(),
+            },
+            256 * 1024,
+        )?;
         self.put_all(artifacts, grants).await?;
-        let register = |body| self.register("/api/translations", body, Operation::RegisterPack);
-        match register(body).await {
-            // Whoever installs by hand has all of it in the archives.
-            Err(WebError::Refused(refusal)) if refusal.kind == "moru_json" => {
-                register(archives_only).await
-            }
-            registered => registered,
-        }
+        self.register("/api/translations", body, Operation::RegisterPack)
+            .await
     }
 
     /// Authenticate, upload all grouped resources, then call the registration

@@ -2616,6 +2616,14 @@
             "handler": "origins",
             "jar_name": "",
             "lang_type": "source",
+            "path": "kubejs/assets/kjs/textures/powers/icon.png"
+          },
+          {
+            "category": "KubeJS",
+            "file_type": "kubejs",
+            "handler": "origins",
+            "jar_name": "",
+            "lang_type": "source",
             "path": "kubejs/data/kjs/origins/powers/fly.json"
           },
           {
@@ -2898,6 +2906,11 @@
             "source": "datapacks/dp/data/dpn/puffish_skills/categories/combat/category.json"
           },
           {
+            "mod_id": "kjs",
+            "namespace": "kjs",
+            "source": "kubejs/assets/kjs/textures/powers/icon.png"
+          },
+          {
             "mod_id": "kubejs",
             "namespace": "kubejs",
             "source": "kubejs/data/kjs/origins/powers/fly.json"
@@ -2972,7 +2985,7 @@
         "target_only": [],
         "totals": {
           "paired": 8,
-          "source_files": 29,
+          "source_files": 30,
           "target_files": 8
         }
       },
@@ -3653,6 +3666,14 @@
             "handler": "origins",
             "jar_name": "",
             "lang_type": "source",
+            "path": "kubejs/assets/kjs/textures/powers/icon.png"
+          },
+          {
+            "category": "KubeJS",
+            "file_type": "kubejs",
+            "handler": "origins",
+            "jar_name": "",
+            "lang_type": "source",
             "path": "kubejs/data/kjs/origins/powers/fly.json"
           },
           {
@@ -3911,6 +3932,11 @@
             "source": "datapacks/dp/data/dpn/puffish_skills/categories/combat/category.json"
           },
           {
+            "mod_id": "kjs",
+            "namespace": "kjs",
+            "source": "kubejs/assets/kjs/textures/powers/icon.png"
+          },
+          {
             "mod_id": "kubejs",
             "namespace": "kubejs",
             "source": "kubejs/data/kjs/origins/powers/fly.json"
@@ -3970,7 +3996,7 @@
         "target_only": [],
         "totals": {
           "paired": 8,
-          "source_files": 26,
+          "source_files": 27,
           "target_files": 8
         }
       },
@@ -4672,6 +4698,14 @@
             "handler": "origins",
             "jar_name": "",
             "lang_type": "source",
+            "path": "kubejs/assets/kjs/textures/powers/icon.png"
+          },
+          {
+            "category": "KubeJS",
+            "file_type": "kubejs",
+            "handler": "origins",
+            "jar_name": "",
+            "lang_type": "source",
             "path": "kubejs/data/kjs/origins/powers/fly.json"
           },
           {
@@ -4922,6 +4956,11 @@
             "source": "datapacks/dp/data/dpn/puffish_skills/categories/combat/category.json"
           },
           {
+            "mod_id": "kjs",
+            "namespace": "kjs",
+            "source": "kubejs/assets/kjs/textures/powers/icon.png"
+          },
+          {
             "mod_id": "kubejs",
             "namespace": "kubejs",
             "source": "kubejs/data/kjs/origins/powers/fly.json"
@@ -5021,7 +5060,7 @@
         "target_only": [],
         "totals": {
           "paired": 1,
-          "source_files": 29,
+          "source_files": 30,
           "target_files": 1
         }
       },
@@ -18734,11 +18773,11 @@
       "path": "/srv/modpack/mods/testmod-1.0.0-forge.jar!/assets/testmod/patchouli_books"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/mods/testmod-1.0.0-forge.jar!/assets/testmod/patchouli_books/b"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/mods/testmod-1.0.0-forge.jar!/assets/testmod/patchouli_books/b/en_us"
     },
     {
@@ -18766,11 +18805,11 @@
       "path": "/srv/modpack/mods/testmod-1.0.0-forge.jar!/data/testmod/patchouli_books"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/mods/testmod-1.0.0-forge.jar!/data/testmod/patchouli_books/b"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/mods/testmod-1.0.0-forge.jar!/data/testmod/patchouli_books/b/en_us"
     },
     {
@@ -19322,7 +19361,7 @@
       "path": "/srv/modpack/kubejs/assets/kjs/textures/powers"
     },
     {
-      "handler": null,
+      "handler": "origins",
       "path": "/srv/modpack/kubejs/assets/kjs/textures/powers/icon.png"
     },
     {
@@ -19370,7 +19409,7 @@
       "path": "/srv/modpack/kubejs/data/kjs/origins"
     },
     {
-      "handler": null,
+      "handler": "origins",
       "path": "/srv/modpack/kubejs/data/kjs/origins/powers"
     },
     {
@@ -19574,7 +19613,7 @@
       "path": "/srv/modpack/patchouli_books"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/patchouli_books/guide"
     },
     {
@@ -19582,11 +19621,11 @@
       "path": "/srv/modpack/patchouli_books/guide/book.json"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/patchouli_books/guide/en_us"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/patchouli_books/guide/en_us/entries"
     },
     {
@@ -19594,11 +19633,11 @@
       "path": "/srv/modpack/patchouli_books/guide/en_us/entries/a.json"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/patchouli_books/guide/ko_kr"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/patchouli_books/guide/ko_kr/entries"
     },
     {
@@ -19606,11 +19645,11 @@
       "path": "/srv/modpack/patchouli_books/guide/ko_kr/entries/a.json"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/patchouli_books/guide/zh_cn"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/patchouli_books/guide/zh_cn/entries"
     },
     {
@@ -19618,19 +19657,19 @@
       "path": "/srv/modpack/patchouli_books/guide/zh_cn/entries/a.json"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/patchouli_books/testbook"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/patchouli_books/testbook/en_us"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/patchouli_books/testbook/en_us/entries"
     },
     {
-      "handler": null,
+      "handler": "patchouli",
       "path": "/srv/modpack/patchouli_books/testbook/en_us/entries/basics"
     },
     {
@@ -19874,11 +19913,11 @@
       "path": "/srv/modpack/x/patchouli_books/b/ko_kr/en_us/a.json"
     },
     {
-      "handler": null,
+      "handler": "origins",
       "path": "/srv/modpack/x/powers/a.png"
     },
     {
-      "handler": null,
+      "handler": "origins",
       "path": "/srv/modpack/x/ORIGINS/a"
     },
     {
@@ -19890,7 +19929,7 @@
       "path": "/srv/modpack/x/puffish_skills/categories/Definitions.json"
     },
     {
-      "handler": null,
+      "handler": "tconstruct",
       "path": "/srv/modpack/x/tconstruct/book/a.txt"
     },
     {

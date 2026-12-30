@@ -862,7 +862,16 @@ fn a_copy_gets_new_cells_and_keeps_everything_else() {
     let before = files_below(&world.root);
     let to = |source: &Path, files: &[FileOutput], tiles: &[MapTile], name: &str| {
         let destination = world.out.join(name);
-        translate(source, changes(files, tiles), &destination, &|_| ()).unwrap()
+        translate(
+            source,
+            files,
+            tiles,
+            &destination,
+            "en_us",
+            "ko_kr",
+            &|_| (),
+        )
+        .unwrap()
     };
     let copy = to(&world.root, &[], &tiles, "folder");
     assert_eq!((copy.changed, copy.translated), (2, 0));
@@ -901,8 +910,15 @@ fn a_copy_gets_new_cells_and_keeps_everything_else() {
         map: 8,
         colors: vec![NEW; CELLS],
     };
-    let copy = world.out.join("gone");
-    let error = translate(&world.root, changes(&[], &[gone]), &copy, &|_| ());
+    let error = translate(
+        &world.root,
+        &[],
+        &[gone],
+        &world.out.join("gone"),
+        "en_us",
+        "ko_kr",
+        &|_| (),
+    );
     assert!(error.unwrap_err().starts_with("world-changed:"));
 }
 
@@ -918,10 +934,18 @@ fn an_old_game_gets_no_colour_it_doesnt_know() {
         };
         world.file(&path, sample::gzip(&item(&painted(0))));
         let copy = world.out.join("copy");
-        let tile = std::slice::from_ref(&tile);
-        translate(&world.root, changes(&[], tile), &copy, &|_| ()).unwrap();
+        translate(
+            &world.root,
+            &[],
+            std::slice::from_ref(&tile),
+            &copy,
+            "en_us",
+            "ko_kr",
+            &|_| (),
+        )
+        .unwrap();
         let written = cells(&std::fs::read(copy.join(&path)).unwrap());
-        for (own, color) in written.iter().zip(&tile[0].colors) {
+        for (own, color) in written.iter().zip(&tile.colors) {
             assert!(usize::from(*own) < 4 * bases, "{version}: {own}");
             if usize::from(*color) < 4 * bases {
                 assert_eq!(own, color);
@@ -1069,9 +1093,16 @@ fn a_patch_brings_pictures_and_reads_as_before_without_them() {
     assert_eq!(over.pictures[0].cells, patch.pictures[0].cells);
     assert_ne!(over.pictures[0].digest, patch.pictures[0].digest);
 
-    let direct = world.out.join("direct");
-    let spoken = spoken(&world);
-    let direct = translate(&world.root, changes(&spoken, &tiles), &direct, &|_| ()).unwrap();
+    let direct = translate(
+        &world.root,
+        &spoken(&world),
+        &tiles,
+        &world.out.join("direct"),
+        "en_us",
+        "ko_kr",
+        &|_| (),
+    )
+    .unwrap();
     let counts = |applied: &Applied| {
         let Applied {
             pictures,

@@ -1,7 +1,6 @@
 //! The translated copy of a save: what changes in it, and the zip of it. The
 //! copies that go to the disk are in [`disk`].
 
-use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::io::{self, Cursor, Read, Seek, Write};
 use std::path::PathBuf;
@@ -16,16 +15,14 @@ use super::lines::{self, Shown};
 use super::pictures::{self, MapTile};
 use super::plan::{self, Left};
 use super::region;
-use super::resources::{Filled, is_own_font};
-use super::rules;
-use super::save::{Reader, Save, unread};
+use super::resources::{is_own_font, letters_behind, with_letters};
+use super::save::{Reader, Save};
 use super::scan::{
     self, Keeps, Kind, Piece, Scanned, Touched, World, beside, external_file, is_nbt,
 };
-use super::text::{Accepts, Answers, Unit};
+use super::text::{Answers, Unit};
 use super::visit::Found;
 use crate::archive::{self, NewMember};
-use crate::handlers::is_picture;
 use crate::parallel::*;
 use crate::progress::{CopyStep, Observer, Tally};
 use crate::structured::datapack::structure;
@@ -43,27 +40,13 @@ const LARGE: u64 = if cfg!(test) { 1 } else { 64 } * 1024 * 1024;
 /// What [`io::copy`] reads of a file at once.
 const FILE_PIECE: usize = 8 * 1024;
 
-/// New files of a map's resource packs, by their whole path as a scan names
-/// it: `resources.zip!/assets/minecraft/textures/gui/title.png`.
-pub type PackFiles = BTreeMap<String, Vec<u8>>;
-
-/// All of `files`, to be passed on without copying them.
-pub(super) fn borrowed(files: &PackFiles) -> impl Iterator<Item = (&str, Cow<'_, [u8]>)> {
-    let files = files.iter();
-    files.map(|(file, bytes)| (file.as_str(), Cow::Borrowed(bytes.as_slice())))
-}
-
-/// What a map and its resource packs have instead of their own.
+/// What a copy has instead of its source's own.
 #[derive(Clone, Copy)]
-pub struct Changes<'c> {
+pub(super) struct Changes<'c> {
     pub files: &'c [FileOutput],
     /// Of two for one map item the later counts.
     pub tiles: &'c [MapTile],
-    pub packs: &'c PackFiles,
-    /// The fonts of the map that stay as they are. Any other gets the game's
-    /// letters behind its own when a translation has some that it doesn't.
-    pub kept_fonts: &'c BTreeSet<String>,
-    /// The source's language and the translation's.
+    /// The source's language and the copy's.
     pub locales: (&'c str, &'c str),
 }
 
@@ -71,9 +54,6 @@ pub struct Changes<'c> {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Copied {
     pub path: PathBuf,
-    /// The resource pack that was chosen for the map, with its part of the
-    /// translation; none when that has none.
-    pub pack: Option<PathBuf>,
     /// Files that differ from the source's.
     pub changed: usize,
     /// Rows whose translation is in it.
@@ -90,7 +70,7 @@ pub struct Copied {
 /// Where changed files wait for the rest of the copy.
 trait Stage: Sync {
     fn store(&self, path: &str, bytes: Vec<u8>) -> Result<()>;
-    fn content(&self, path: &str) -> Content<'static>;
+    fn content(&self, path: &str) -> Content;
     fn clear(&self) -> Result<()>;
 }
 
@@ -107,8 +87,8 @@ impl Stage for InMemory {
         Ok(())
     }
 
-    fn content(&self, path: &str) -> Content<'static> {
-        Content::Bytes(lock(&self.0).remove(path).unwrap_or_default().into())
+    fn content(&self, path: &str) -> Content {
+        Content::Bytes(lock(&self.0).remove(path).unwrap_or_default())
     }
 
     fn clear(&self) -> Result<()> {
@@ -128,71 +108,32 @@ pub(super) fn write_to(
 ) -> Result<Copied> {
     let unwritable = |error: io::Error| format!("world-destination: {error}");
     let stage = InMemory::default();
-    let mut done = translated(save, scanned, changes, Accepts::Fitting, &stage, observer)?;
+    let mut done = translated(save, scanned, changes, &stage, observer)?;
     if save.outer().is_some() {
         let mut inner = Cursor::new(room_for(save.packed()));
         archive_copy(save, &stage, &done.changed, name, &mut inner, observer)
             .map_err(unwritable)?;
-        let inner = Content::Bytes(inner.into_inner().into());
-        let dropped = wrap(save, inner, out).map_err(unwritable)?;
+        let dropped = wrap(save, Content::Bytes(inner.into_inner()), out).map_err(unwritable)?;
         done.dropped.extend(dropped);
     } else {
         archive_copy(save, &stage, &done.changed, name, out, observer).map_err(unwritable)?;
     }
-    Ok(done.copied(PathBuf::from(name), None, save, scanned))
-}
-
-/// The files of the save that differ with `changes`, by their paths in it.
-/// Those say what was there before.
-#[cfg(feature = "native")]
-pub(super) fn in_memory(
-    save: &Save,
-    scanned: &Scanned,
-    changes: Changes<'_>,
-) -> Result<BTreeMap<String, Vec<u8>>> {
-    let stage = InMemory::default();
-    let observer = &crate::progress::Inventory;
-    translated(save, scanned, changes, Accepts::Former, &stage, observer)?;
-    Ok(std::mem::take(&mut *lock(&stage.0)))
+    Ok(done.copied(PathBuf::from(name), save, scanned))
 }
 
 /// What [`translated`] left in its stage.
-struct Done<'c> {
+struct Done {
     changed: HashSet<String>,
-    /// The pack that was chosen for the save, which is no part of it.
-    pack: Option<NewPack<'c>>,
     translated: usize,
     refused: Vec<RefusedRow>,
     dropped: BTreeSet<String>,
 }
 
-/// A resource pack that is to say the translation.
-struct NewPack<'c> {
-    zip: scan::Packed,
-    size: u64,
-    /// Its files that are new or have changed.
-    files: BTreeMap<String, Cow<'c, [u8]>>,
-}
-
-impl NewPack<'_> {
-    /// All of it, and the names of the files it can't keep.
-    fn into_zip(self) -> io::Result<(Vec<u8>, Vec<String>)> {
-        with_members(self.zip, self.size, self.files)
-    }
-}
-
-impl Done<'_> {
-    fn copied(
-        mut self,
-        path: PathBuf,
-        pack: Option<PathBuf>,
-        save: &Save,
-        scanned: &Scanned,
-    ) -> Copied {
+impl Done {
+    fn copied(mut self, path: PathBuf, save: &Save, scanned: &Scanned) -> Copied {
         self.dropped.extend(save.unsafe_names.iter().cloned());
         Copied {
             path,
-            pack,
             changed: self.changed.len(),
             translated: self.translated,
             refused: self.refused,
@@ -202,15 +143,14 @@ impl Done<'_> {
     }
 }
 
-/// Put every file of the save that changes into `stage`.
-fn translated<'c>(
+/// Put every file that changes into `stage`.
+fn translated(
     save: &Save,
     scanned: &Scanned,
-    changes: Changes<'c>,
-    accepts: Accepts,
+    changes: Changes<'_>,
     stage: &dyn Stage,
     observer: &impl Observer,
-) -> Result<Done<'c>> {
+) -> Result<Done> {
     let rows: BTreeMap<&str, &FileOutput> = changes
         .files
         .iter()
@@ -222,7 +162,7 @@ fn translated<'c>(
     // which is only known once the place is written.
     let mut unwritable = HashSet::new();
     loop {
-        let (answers, refused) = scanned.plan.answers(&translated, &unwritable, accepts);
+        let (answers, refused) = scanned.plan.answers(&translated, &unwritable, false);
         let mut written = rewrite(save, scanned, &answers, changes.tiles, stage, observer)?;
         let texts = texts(save, scanned, &answers, &mut written.refused)?;
         let before = unwritable.len();
@@ -231,26 +171,10 @@ fn translated<'c>(
             stage.clear()?;
             continue;
         }
-        let mut named = PackFiles::new();
-        rules::both_names(save, scanned, &answers, &mut named)?;
-        let (resources, kept) = (&scanned.resources, changes.kept_fonts);
-        let filled = Filled::of(save, resources, Some(&answers), changes.files, kept)?;
-        let made = resource_pack(save, changes, (&named, &filled), texts)?;
-        let (mut pack, lines) = made.unzip();
-        if save.chosen_pack().is_none()
-            && let Some(pack) = pack.take()
-        {
-            let path = own_pack(save);
-            let zip = pack.into_zip();
-            let (bytes, names) = zip.map_err(|error| format!("{path}: {error}"))?;
-            let names = names.iter().map(|name| archive::member_path(path, name));
-            written.dropped.extend(names);
-            stage.store(path, bytes)?;
-            written.changed.push(path.to_owned());
-        }
+        let lines = resource_pack(save, changes, texts, stage, &mut written.dropped)?;
+        let (pack, lines) = lines.unzip();
         return Ok(Done {
-            changed: written.changed.into_iter().collect(),
-            pack,
+            changed: written.changed.into_iter().chain(pack).collect(),
             translated: scanned.plan.used(&translated, &refused) + lines.unwrap_or(0),
             refused,
             dropped: written.dropped,
@@ -305,7 +229,9 @@ fn rewrite(
             || save.reader(),
             |reader, (index, (touched, tile))| {
                 let path = &save.files[*index].path;
-                let bytes = reader.read(*index).map_err(unread(path))?;
+                let bytes = reader
+                    .read(*index)
+                    .map_err(|error| format!("world-changed: {path}: {error}"))?;
                 let painted = match tile {
                     Some(tile) => pictures::repainted(&bytes, tile, save.version)
                         .map_err(|error| format!("world-changed: {path}: {error}"))?,
@@ -533,7 +459,7 @@ fn pack(
         let (index, name) = (*index, name.as_str());
         let bytes = scan::read_member(&mut archive, index).map_err(unreadable)?;
         if let Some(new) = document(world, name, &bytes, touched, answers, refuse)? {
-            members.insert(name.to_owned(), new.into());
+            members.insert(name.to_owned(), new);
         }
     }
     if members.is_empty() {
@@ -549,11 +475,11 @@ fn pack(
 fn with_members(
     mut pack: scan::Packed,
     size: u64,
-    mut new: BTreeMap<String, Cow<'_, [u8]>>,
+    mut new: BTreeMap<String, Vec<u8>>,
 ) -> io::Result<(Vec<u8>, Vec<String>)> {
     let mut dropped = Vec::new();
     let mut writer = if (0..pack.len()).all(|index| pack.by_index_raw(index).is_ok()) {
-        let added: usize = new.values().map(|bytes| bytes.len()).sum();
+        let added: usize = new.values().map(Vec::len).sum();
         let mut writer = ZipWriter::new(Cursor::new(room_for(size + added as u64)));
         dropped = copy_members(&mut pack, &mut writer, &mut |_, name| {
             (name.to_owned(), new.remove(name).map(Content::Bytes))
@@ -579,46 +505,43 @@ fn with_members(
     Ok((writer.finish()?.into_inner(), dropped))
 }
 
-enum Content<'c> {
-    Bytes(Cow<'c, [u8]>),
+enum Content {
+    Bytes(Vec<u8>),
     #[cfg(feature = "native")]
     File(PathBuf),
     /// A file of the save, by its index.
     Same(usize),
 }
 
-impl Content<'_> {
+impl Content {
     fn size(&self, save: Option<&Save>) -> io::Result<u64> {
         Ok(match self {
             Content::Bytes(bytes) => bytes.len() as u64,
             #[cfg(feature = "native")]
             Content::File(path) => std::fs::metadata(path)?.len(),
-            Content::Same(index) => {
-                let file = save.and_then(|save| save.own_file(*index));
-                file.map_or(0, |file| file.size)
-            }
+            Content::Same(index) => save.map_or(0, |save| save.files[*index].size),
         })
     }
 }
 
 /// A member still to be compressed.
-struct Fresh<'c> {
+struct Fresh {
     name: String,
-    content: Content<'c>,
+    content: Content,
     options: SimpleFileOptions,
 }
 
-enum Member<'c> {
+enum Member {
     /// One of the source zip's, under a name of its own when it moves.
     Kept {
         index: usize,
         name: Option<String>,
         size: u64,
     },
-    Fresh(Fresh<'c>),
+    Fresh(Fresh),
 }
 
-impl Member<'_> {
+impl Member {
     /// How much there is to copy or to compress.
     fn size(&self, save: &Save) -> io::Result<u64> {
         match self {
@@ -640,16 +563,16 @@ fn room_for(size: u64) -> Vec<u8> {
 
 /// What becomes of a member, by its number and its name: the name it gets,
 /// and its new content.
-type Change<'f, 'c> = dyn FnMut(usize, &str) -> (String, Option<Content<'c>>) + 'f;
+type Change<'c> = dyn FnMut(usize, &str) -> (String, Option<Content>) + 'c;
 
 /// Every member of `archive` as `change` has it, and the names of those no
 /// copy should have: a zip can name a file anywhere on the disk. What is too
 /// damaged to copy is an error, or one of those when it is not `needed`.
-fn members<'c, R: Read + Seek>(
+fn members<R: Read + Seek>(
     archive: &mut zip::ZipArchive<R>,
     needed: bool,
-    change: &mut Change<'_, 'c>,
-) -> io::Result<(Vec<Member<'c>>, Vec<String>)> {
+    change: &mut Change<'_>,
+) -> io::Result<(Vec<Member>, Vec<String>)> {
     let mut members = Vec::with_capacity(archive.len());
     let mut dropped = Vec::new();
     for index in 0..archive.len() {
@@ -705,7 +628,7 @@ fn members<'c, R: Read + Seek>(
 fn copy_members<R: Read + Seek, W: Write + Seek>(
     archive: &mut zip::ZipArchive<R>,
     writer: &mut ZipWriter<W>,
-    change: &mut Change<'_, '_>,
+    change: &mut Change<'_>,
 ) -> io::Result<Vec<String>> {
     let (members, dropped) = members(archive, false, change)?;
     for member in members {
@@ -719,7 +642,7 @@ fn copy_members<R: Read + Seek, W: Write + Seek>(
 
 /// The zip that was chosen, with `inner` in place of the save's own in it. The
 /// answer is what of it has no place in the copy.
-fn wrap(save: &Save, inner: Content<'_>, out: impl Write + Seek) -> io::Result<Vec<String>> {
+fn wrap(save: &Save, inner: Content, out: impl Write + Seek) -> io::Result<Vec<String>> {
     let Some((outer, member)) = save.outer() else {
         return Ok(Vec::new());
     };
@@ -747,7 +670,7 @@ fn keep<R: Read + Seek, W: Write + Seek>(
     Ok(())
 }
 
-impl Fresh<'_> {
+impl Fresh {
     fn write<W: Write + Seek>(
         self,
         writer: &mut ZipWriter<W>,
@@ -773,39 +696,32 @@ impl Fresh<'_> {
     }
 }
 
-/// Where the save's resource pack is, or where its version looks for one.
-fn own_pack(save: &Save) -> &str {
-    match scan::resources(save) {
-        Some(index) => &save.files[index].path,
-        None => scan::resources_path(save.version),
-    }
-}
-
 /// The world's resource pack with the target language's files in it, next to
-/// everything it had, and `texts` and its files of `changes` and `named` in
-/// place of its own. What a pack beside the map has goes into it too, or into
-/// a new one: the game puts the world's above all others. With it comes how
-/// many lines of the language files are translated in it.
-fn resource_pack<'c>(
+/// everything it had, and `texts` in place of its own. What a pack beside the
+/// map has goes into it too, or into a new one: the game puts the world's
+/// above all others. The answer is its path in the save, and how many lines
+/// of the language files are translated in it.
+fn resource_pack(
     save: &Save,
-    changes: Changes<'c>,
-    (named, filled): (&PackFiles, &Filled),
+    changes: Changes<'_>,
     texts: BTreeMap<String, Vec<u8>>,
-) -> Result<Option<(NewPack<'c>, usize)>> {
+    stage: &dyn Stage,
+    dropped: &mut BTreeSet<String>,
+) -> Result<Option<(String, usize)>> {
     let Changes { files, locales, .. } = changes;
-    let drawn: Vec<_> = borrowed(changes.packs).collect();
-    let mut packs: Vec<(&str, Cow<'c, [u8]>)> = drawn;
-    let made = named.iter();
-    packs.extend(made.map(|(file, bytes)| (file.as_str(), Cow::Owned(bytes.clone()))));
     let (source, target) = locales;
+    let letters = letters(files.iter());
     let mut shown = Shown::default();
     let mut added = Vec::new();
     for (path, mut pack) in save.beside() {
-        added.extend(shown.add(save, (&path, &mut pack), files, locales, filled));
-        shown.put(save, (&path, &mut pack), &packs);
+        added.extend(shown.add(save, (&path, &mut pack), files, locales, &letters));
     }
 
-    let (own, path) = (scan::resources(save), own_pack(save));
+    let own = scan::resources(save);
+    let path = match own {
+        Some(index) => save.files[index].path.as_str(),
+        None => scan::resources_path(save.version),
+    };
     let unreadable = |error: io::Error| format!("{path}: {error}");
     let outputs: Vec<(&FileOutput, &str)> = files
         .iter()
@@ -815,15 +731,10 @@ fn resource_pack<'c>(
             (archive == path).then_some((file, member))
         })
         .collect();
-    let texts = texts.into_iter().map(|(name, text)| (name, text.into()));
-    let mut contents: BTreeMap<String, Cow<'c, [u8]>> = texts.collect();
-    contents.extend(packs.into_iter().filter_map(|(file, bytes)| {
-        let (archive, member) = archive::split_member(file)?;
-        (archive == path).then(|| (member.to_owned(), bytes))
-    }));
-    let same = outputs.is_empty() && contents.is_empty() && filled.is_empty();
     let bytes = match own {
-        Some(_) if same && shown.is_empty() => return Ok(None),
+        Some(_) if outputs.is_empty() && texts.is_empty() && letters.is_empty() => {
+            return Ok(None);
+        }
         Some(index) => save.reader().read(index).map_err(unreadable)?,
         None if shown.is_empty() => return Ok(None),
         None => archive::write_zip(&[NewMember {
@@ -845,17 +756,13 @@ fn resource_pack<'c>(
         keys.filter(|key| is_new(file, key) && shown.has(name, key))
     });
     let mut count = new.count();
-    let Shown {
-        mut lines,
-        fonts,
-        files: theirs,
-    } = shown;
-    // What the world's pack has itself hides theirs.
-    let fonts = fonts.into_iter();
-    let fonts = fonts.map(|(name, font)| (name, font.into_bytes().into()));
-    let theirs = theirs.into_iter().chain(fonts);
-    let theirs = theirs.filter(|(name, _)| pack.index_for_name(name).is_none());
-    contents.extend(theirs);
+    let Shown { mut lines, fonts } = shown;
+    let mut contents = texts;
+    if let Some(behind) = letters_behind(save.version) {
+        let fonts = fonts.into_iter();
+        let fonts = fonts.filter(|name| pack.index_for_name(name).is_none());
+        contents.extend(fonts.map(|name| (name, behind.clone().into_bytes())));
+    }
     let fonts: Vec<(usize, String)> = (0..pack.len())
         .filter_map(|index| {
             let name = pack.name_for_index(index)?.ok()?;
@@ -864,13 +771,10 @@ fn resource_pack<'c>(
         .collect();
     // A font or a language file nobody can read is one the game does without.
     for (index, name) in fonts {
-        let font = match contents.get(&name) {
-            Some(new) => Some(new.to_vec()),
-            None => scan::read_member(&mut pack, index).ok(),
-        };
+        let font = scan::read_member(&mut pack, index).ok();
         let font = font.and_then(|font| String::from_utf8(font).ok());
-        let new = font.and_then(|font| filled.font(&name, &font, save.version));
-        contents.extend(new.map(|new| (name, new.into_bytes().into())));
+        let new = font.and_then(|font| with_letters(&font, &letters, save.version));
+        contents.extend(new.map(|new| (name, new.into_bytes())));
     }
     let mut text = |name: &str| {
         let index = pack.index_for_name(name)?;
@@ -891,19 +795,20 @@ fn resource_pack<'c>(
         }
         let written = lines::written(&name, &original, &lines, text(&name).as_deref())
             .ok_or_else(|| format!("{name}: not a language file"))?;
-        contents.insert(name, written.into_bytes().into());
+        contents.insert(name, written.into_bytes());
     }
-    let new = NewPack {
-        zip: pack,
-        size,
-        files: contents,
-    };
-    Ok((!new.files.is_empty()).then_some((new, count)))
+    if contents.is_empty() {
+        return Ok(None);
+    }
+    let (bytes, names) = with_members(pack, size, contents).map_err(unreadable)?;
+    dropped.extend(names.iter().map(|name| archive::member_path(path, name)));
+    stage.store(path, bytes)?;
+    Ok(Some((path.to_owned(), count)))
 }
 
 /// The letters of everything that is translated and written, not painted.
 pub(super) fn letters<'f>(files: impl Iterator<Item = &'f FileOutput>) -> HashSet<char> {
-    let written = |file: &&FileOutput| !is_picture(&file.source_path);
+    let written = |file: &&FileOutput| file.source_path != plan::PICTURES;
     let new = files.filter(written).flat_map(|file| {
         let new = file.full.iter();
         new.filter(|(key, text)| file.source.get(*key) != Some(text))
@@ -957,7 +862,7 @@ fn archive_copy(
             let name = format!("{prefix}{}/", folder.to_string_lossy().replace('\\', "/"));
             writer.add_directory(name, SimpleFileOptions::default())?;
         }
-        all.extend(save.own_files().map(|(index, file)| {
+        all.extend(save.files.iter().enumerate().map(|(index, file)| {
             let content = if changed.contains(&file.path) {
                 written.insert(file.path.clone());
                 stage.content(&file.path)
@@ -1033,11 +938,11 @@ fn archive_copy(
     writer.finish()?.flush()
 }
 
-enum Packed<'c> {
+enum Packed {
     Kept(usize, Option<String>),
     /// A zip of the one member.
     Zipped(Vec<u8>),
-    Large(Fresh<'c>),
+    Large(Fresh),
 }
 
 /// How a member is stored that no zip had before. Chunks are compressed

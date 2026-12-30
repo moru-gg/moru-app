@@ -1,24 +1,20 @@
 //! What a job leaves out: what the scan says about it, and that no run,
 //! review or export of the job touches it until it is put back.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
 use moru_core::archive::{NewMember, write_zip};
-use moru_core::batching::Entries;
-use moru_core::jar::code_text;
-use moru_core::purpose::Purpose;
 use moru_core::scanner::{ScanResult, Scanner};
-use moru_core::world::{AskedFor, MapInfo, MapPack, MapWay, Unreadable};
 use moru_translate::job::{JobDir, JobRecord, JobState, now_ms};
 use moru_translate::model::{echo, messages_of};
 use moru_translate::prompt::{Messages, answer, asked};
 use moru_translate::review::{ManualEdit, Review, ReviewFilter};
-use moru_translate::scope::{self, Existing, FileWork, Origin, Parted, Unit, Why, usual_way, ways};
+use moru_translate::scope::{self, Existing, Origin, Parted, Unit};
 use moru_translate::{
-    EntryStatus, JobControl, JobOptions, JobRun, LaneFile, LaneOutcome, Reply, Scope,
-    ScriptedModel, StaticTerms, Stop, TextKind, TransportPolicy, lane_files, run_job,
+    EntryStatus, JobControl, JobOptions, JobRun, LaneOutcome, Reply, Scope, ScriptedModel,
+    StaticTerms, Stop, TextKind, TransportPolicy, lane_files, run_job,
 };
 
 const MODEL: &str = "test/echo";
@@ -108,7 +104,7 @@ fn scan(root: &Path) -> ScanResult {
 
 fn parted(root: &Path, options: &mut JobOptions) -> Parted {
     let scan = scan(root);
-    let (files, unsupported) = lane_files(&scan, None, None);
+    let (files, unsupported) = lane_files(&scan, None);
     scope::part(&scan.mods, "ko_kr", options, files, unsupported)
 }
 
@@ -207,7 +203,7 @@ fn the_scan_says_what_is_work_and_where_the_rest_comes_from() {
         "resourcePacks:[\"vanilla\",\"file/Patch.zip\"]\n",
     );
     let scan = scan(dir.path());
-    let (files, _) = lane_files(&scan, None, None);
+    let (files, _) = lane_files(&scan, None);
     let units = scope::units(&scan, &files, &|| false).unwrap();
 
     let forest = unit(&units, "mods/twilightforest-1.0.jar!/");
@@ -275,7 +271,7 @@ async fn a_map_is_left_out_list_by_list_and_keeps_the_name_a_person_gave() {
     );
     fs::write(root.join("level.dat"), LEVEL).unwrap();
     let scanned = scan(&root);
-    let (files, _) = lane_files(&scanned, None, None);
+    let (files, _) = lane_files(&scanned, None);
     let units = scope::units(&scanned, &files, &|| false).unwrap();
     let lists: Vec<_> = units
         .iter()
@@ -358,7 +354,7 @@ fn unpacked_packs_are_places_of_their_own() {
         write(&dir.path().join(place).join("en_us.json"), lang);
     }
     let scan = scan(dir.path());
-    let (files, _) = lane_files(&scan, None, None);
+    let (files, _) = lane_files(&scan, None);
     let units = scope::units(&scan, &files, &|| false).unwrap();
     let roots: BTreeSet<&str> = units.iter().map(|unit| unit.root.as_str()).collect();
     assert_eq!(
@@ -427,117 +423,6 @@ fn mods_kinds_files_and_folders_leave_out_what_they_name() {
     assert_eq!(left(path("config/")), (2, 1));
     // A name is not a folder: nothing below it goes.
     assert_eq!(left(path("config")), (0, 0));
-}
-
-/// The text in a mod's code stands in its language file: either is wanted
-/// without the other, and gone only with both.
-#[test]
-fn names_and_the_text_in_code_are_left_out_one_without_the_other() {
-    let name = "item.buttons.sword".to_owned();
-    let code = code_text::key("buttons", "Press the button");
-    let file = || LaneFile {
-        path: "mods/buttons.jar!/assets/buttons/lang/en_us.json".into(),
-        handler: "json".into(),
-        namespace: "buttons".into(),
-        source: [(&name, "Old Sword"), (&code, "Press the button")]
-            .map(|(key, text)| (key.clone(), text.to_owned()))
-            .into(),
-        existing: Entries::new(),
-    };
-    let kept = |kinds: &[TextKind]| {
-        let mut options = JobOptions {
-            scope: Some(Scope {
-                kinds: kinds.iter().copied().collect(),
-                ..Scope::default()
-            }),
-            ..JobOptions::default()
-        };
-        let parted = scope::part(&[], "ko_kr", &mut options, vec![file()], Vec::new());
-        // What is left out is there as it was, to be put back.
-        let whole = parted.left.iter().all(|left| left.source.len() == 2);
-        assert!(whole && parted.left.len() == usize::from(!kinds.is_empty()));
-        // What a run takes is what is delivered of it.
-        let mut delivered = vec![file()];
-        options.take_out(&mut delivered);
-        let keys = |files: &[LaneFile]| -> Vec<String> {
-            files
-                .iter()
-                .flat_map(|file| file.source.keys().cloned())
-                .collect()
-        };
-        assert_eq!(keys(&delivered), keys(&parted.files));
-        assert_eq!(options.left_out.lines, 2 - keys(&delivered).len());
-        keys(&delivered)
-    };
-    assert_eq!(kept(&[]), [name.as_str(), &code]);
-    assert_eq!(kept(&[TextKind::Language]), [code.as_str()]);
-    assert_eq!(kept(&[TextKind::Code]), [name.as_str()]);
-    assert!(kept(&[TextKind::Language, TextKind::Code]).is_empty());
-}
-
-/// A mod has its names and what its windows say in one file. Of its other
-/// files each is for one thing.
-#[test]
-fn lines_are_left_out_by_what_they_are_for() {
-    let dir = tempfile::tempdir().unwrap();
-    let lang =
-        r#"{"item.a.sword":"Old Sword","block.a.forge":"Star Forge","gui.a.title":"Weapons"}"#;
-    write(&dir.path().join("kubejs/assets/a/lang/en_us.json"), lang);
-    let quests = dir.path().join("config/ftbquests/quests/chapters/one.snbt");
-    write(
-        &quests,
-        r#"{ id: "1", title: "First Steps", quests: [{ id: "2", title: "Cut a tree" }] }"#,
-    );
-    let count = |purposes: &[Purpose]| {
-        let mut options = JobOptions {
-            scope: Some(Scope {
-                purposes: purposes.iter().copied().collect(),
-                ..Scope::default()
-            }),
-            ..JobOptions::default()
-        };
-        let parted = parted(dir.path(), &mut options);
-        let taken = |file: &LaneFile| FileWork::of(file, "ko_kr").lines;
-        // What a run takes is what is delivered of it.
-        let scan = scan(dir.path());
-        let (mut delivered, _) = lane_files(&scan, None, None);
-        options.take_out(&mut delivered);
-        let lines: usize = parted.files.iter().map(taken).sum();
-        assert_eq!(delivered.iter().map(taken).sum::<usize>(), lines);
-        (lines, options.left_out.lines)
-    };
-    let scan = scan(dir.path());
-    let (files, _) = lane_files(&scan, None, None);
-    let units = scope::units(&scan, &files, &|| false).unwrap();
-    let mut of: BTreeMap<Purpose, usize> = BTreeMap::new();
-    for (purpose, lines) in units
-        .iter()
-        .flat_map(|unit| &unit.files)
-        .flat_map(|file| &file.purposes)
-    {
-        *of.entry(*purpose).or_default() += lines;
-    }
-    let all = of.values().sum::<usize>();
-    assert_eq!((of[&Purpose::Things], of[&Purpose::Menus]), (2, 1));
-    assert_eq!(count(&[]), (all, 0));
-    for (purpose, lines) in &of {
-        assert_eq!(count(&[*purpose]), (all - lines, *lines), "{purpose:?}");
-    }
-    let every: Vec<_> = of.keys().copied().collect();
-    assert_eq!(count(&every), (0, all));
-
-    // What was translated before is no work in any of them.
-    let sword = |_: &LaneFile, key: &str, _: &str| key == "item.a.sword";
-    let left = scope::units_without(&units, &files, "ko_kr", sword);
-    let names = left.iter().flat_map(|unit| &unit.files);
-    let names = names.filter(|file| file.kind == TextKind::Language);
-    let names: Vec<_> = names
-        .map(|file| (file.work.lines, &file.purposes))
-        .collect();
-    assert_eq!(
-        names,
-        [(2, &vec![(Purpose::Things, 1), (Purpose::Menus, 1)])]
-    );
 }
 
 #[test]
@@ -668,71 +553,25 @@ async fn review_sees_only_the_scope_and_its_fixes_survive_a_later_run() {
     }
 }
 
-/// moru 2.2 on the same computer lists every job, and reads none of them once
-/// one has a way of a map it doesn't know.
 #[test]
-fn an_older_moru_reads_every_way_of_a_map() {
-    for way in MapWay::ALL {
-        let options = JobOptions {
-            scope: Some(Scope {
-                kinds: [TextKind::Pictures].into(),
-                way,
-                ..Scope::default()
-            }),
-            ..JobOptions::default()
+fn a_map_goes_one_way_or_the_other() {
+    use moru_core::world::MapWay;
+    use moru_translate::LaneFile;
+    use moru_translate::scope::{usual_way, ways};
+    let lane = |path: &str, source: &[(&str, &str)], existing: &[(&str, &str)]| {
+        let entries = |rows: &[(&str, &str)]| {
+            let rows = rows.iter();
+            rows.map(|(key, text)| (key.to_string(), text.to_string()))
+                .collect()
         };
-        let kept = serde_json::to_value(&options).unwrap();
-        let known = [None, Some("copy"), Some("pack")];
-        assert!(known.contains(&kept["scope"]["way"].as_str()), "{kept}");
-        assert_eq!(serde_json::from_value::<JobOptions>(kept).unwrap(), options);
-    }
-}
-
-/// A map somebody chose the pack `Castle.zip` for, or not.
-fn map(chosen: bool) -> MapInfo {
-    MapInfo {
-        name: "Castle".to_owned(),
-        release: None,
-        regions: 0,
-        chunks: 0,
-        sources: BTreeMap::new(),
-        pack_rows: 0,
-        map_rows: BTreeMap::new(),
-        pack: chosen.then(|| MapPack {
-            name: "Castle.zip".to_owned(),
-            chosen,
-            fits: true,
-            bytes: 0,
-        }),
-        alone: false,
-        unreadable: Unreadable::default(),
-        left: Vec::new(),
-        looks: BTreeSet::new(),
-        fingerprint: String::new(),
-        job: None,
-        bytes: 0,
-        text_bytes: 0,
-        asks: AskedFor::new(),
-    }
-}
-
-fn lane(path: &str, source: &[(&str, &str)], existing: &[(&str, &str)]) -> LaneFile {
-    let entries = |rows: &[(&str, &str)]| {
-        let rows = rows.iter();
-        rows.map(|(key, text)| (key.to_string(), text.to_string()))
-            .collect()
+        LaneFile {
+            path: path.to_owned(),
+            handler: String::new(),
+            namespace: String::new(),
+            source: entries(source),
+            existing: entries(existing),
+        }
     };
-    LaneFile {
-        path: path.to_owned(),
-        handler: String::new(),
-        namespace: String::new(),
-        source: entries(source),
-        existing: entries(existing),
-    }
-}
-
-#[test]
-fn a_map_goes_one_of_three_ways() {
     let function = lane(
         "level.dat!/functions/p/p",
         &[("f#1.say", "Welcome to the keep")],
@@ -751,51 +590,27 @@ fn a_map_goes_one_of_three_ways() {
     let language = lane("resources.zip!/assets/castle/lang/en_us.json", &lines, &own);
     let files = vec![function.clone(), language.clone()];
     let all = |chosen, pictures: &[&str]| {
-        let ways = ways(&map(chosen), &files, pictures.iter().copied(), "ko_kr");
-        assert_eq!(ways.each_ref().map(|work| work.way), MapWay::ALL);
-        for whole in [&ways[0], &ways[2]] {
-            assert_eq!((whole.lines, whole.pictures), (3, pictures.len()));
-            assert!(whole.stays.is_empty() && whole.blocked.is_none() && !whole.hardly);
-        }
-        let pack = &ways[1];
-        let stays = pack.stays.iter();
-        let stays: Vec<(String, Why, usize)> = stays
-            .map(|stay| (stay.list.clone(), stay.why, stay.count))
-            .collect();
-        (pack.lines, pack.pictures, stays, pack.hardly)
+        let [pack, copy] = ways(&files, pictures.iter().copied(), "ko_kr", chosen);
+        assert_eq!((copy.lines, copy.stays.len(), copy.blocked), (3, 0, None));
+        let stays: Vec<(String, usize)> = pack.stays.into_iter().collect();
+        (pack.lines, stays, pack.blocked)
     };
-    let stays = |lists: &[(&str, Why, usize)]| -> Vec<(String, Why, usize)> {
+    let stays = |lists: &[(&str, usize)]| -> Vec<(String, usize)> {
         let lists = lists.iter();
         lists
-            .map(|(list, why, count)| (list.to_string(), *why, *count))
+            .map(|(list, lines)| (list.to_string(), *lines))
             .collect()
     };
-    let title = "resources.zip!/assets/minecraft/textures/gui/title.png";
     assert_eq!(
-        all(
-            false,
-            &["level.dat!/pictures", "level.dat!/pictures", title]
-        ),
+        all(false, &["level.dat!/pictures", "level.dat!/pictures"]),
         (
             1,
-            0,
-            stays(&[
-                ("pictures", Why::InMap, 2),
-                ("functions", Why::InMap, 1),
-                ("languages", Why::Covered, 1),
-                ("pictures", Why::Covered, 1),
-            ]),
-            false
+            stays(&[("functions", 1), ("languages", 1), ("pictures", 2)]),
+            None
         )
     );
     // Above a pack a player chose there is room for another.
-    assert_eq!(
-        all(true, &[title]),
-        (2, 1, stays(&[("functions", Why::InMap, 1)]), false)
-    );
-    // One line in twelve is next to nothing.
-    let hung = ["level.dat!/pictures"; 9];
-    assert!(all(false, &hung).3);
+    assert_eq!(all(true, &[]), (2, stays(&[("functions", 1)]), None));
 
     let part = |way, map_pack: Option<&str>| {
         let mut options = JobOptions {
@@ -824,52 +639,33 @@ fn a_map_goes_one_of_three_ways() {
     let (parted, left_out) = part(MapWay::Pack, Some("Castle.zip"));
     assert_eq!(parted.files, [language]);
     assert_eq!((left_out.files, left_out.lines), (1, 1));
-    for way in [MapWay::Overwrite, MapWay::Both] {
-        let (parted, left_out) = part(way, None);
-        assert_eq!((parted.files, left_out.is_empty()), (files.clone(), true));
-    }
+    let (parted, left_out) = part(MapWay::Copy, None);
+    assert_eq!((parted.files, left_out.is_empty()), (files.clone(), true));
+
+    // One is within the other, never the other way round.
+    let scope = |way| Scope {
+        way,
+        ..Scope::default()
+    };
+    assert!(scope(MapWay::Pack).within(&scope(MapWay::Copy)));
+    assert!(!scope(MapWay::Copy).within(&scope(MapWay::Pack)));
+    assert_eq!(serde_json::to_string(&scope(MapWay::Copy)).unwrap(), "{}");
+    assert_eq!(
+        serde_json::to_string(&scope(MapWay::Pack)).unwrap(),
+        r#"{"way":"pack"}"#
+    );
 
     // A pack where that is all, and never where it is nothing.
     let usual = |files: &[LaneFile]| {
-        let ways = ways(&map(false), files, [], "ko_kr");
-        let why = scope::check_way(&ways, MapWay::Pack).err();
-        assert_eq!(scope::check_way(&ways, MapWay::Overwrite), Ok(()));
-        assert_eq!(scope::check_way(&ways, MapWay::Both).err(), why);
-        (
-            usual_way(&ways),
-            why.is_some_and(|why| why.starts_with("pack-empty: ")),
-        )
+        let ways = ways(files, [], "ko_kr", false);
+        (usual_way(&ways), ways[0].blocked)
     };
     let gate = lane(
         "resources.zip!/assets/castle/lang/en_us.json",
         &lines[..1],
         &[],
     );
-    assert_eq!(usual(&[gate]), (MapWay::Pack, false));
-    assert_eq!(usual(&files), (MapWay::Overwrite, false));
-    assert_eq!(usual(&files[..1]), (MapWay::Overwrite, true));
-}
-
-#[test]
-fn a_scope_keeps_the_way_and_says_which_is_wider() {
-    let scope = |way| Scope {
-        way,
-        ..Scope::default()
-    };
-    let [overwrite, pack, both] = MapWay::ALL.map(scope);
-    assert!(pack.within(&overwrite) && pack.within(&both));
-    assert!(!overwrite.within(&pack) && !both.within(&pack));
-    // The same lines, whatever they go into.
-    assert!(overwrite.within(&both) && both.within(&overwrite));
-    for (scope, kept) in [
-        (&overwrite, "{}"),
-        (&pack, r#"{"way":"pack"}"#),
-        (&both, r#"{"way":"both"}"#),
-    ] {
-        assert_eq!(serde_json::to_string(scope).unwrap(), kept);
-        assert_eq!(serde_json::from_str::<Scope>(kept).unwrap(), *scope);
-    }
-    // As a job says it that was made before there were three.
-    let copy: Scope = serde_json::from_str(r#"{"way":"copy"}"#).unwrap();
-    assert_eq!(copy, overwrite);
+    assert_eq!(usual(&[gate]), (MapWay::Pack, None));
+    assert_eq!(usual(&files), (MapWay::Copy, None));
+    assert_eq!(usual(&files[..1]), (MapWay::Copy, Some("pack-empty")));
 }

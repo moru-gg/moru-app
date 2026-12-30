@@ -8,7 +8,6 @@ use std::io;
 use std::sync::Mutex;
 
 use indexmap::IndexMap;
-use moru_core::glossary::one_word::{is_word, reach};
 use moru_core::quality::{Mention, mention, says};
 
 use super::waves::{At, Layout};
@@ -72,22 +71,7 @@ impl<'a> Lane<'a> {
                 .map(move |key| (key.as_str(), file.source[key].as_str()))
         });
         let mined = terms::curate::mine(&self.pair().source, rows, known, self.probe("graph"))?;
-        // One word is asked about where it is a name, and not at all where
-        // nobody says whose.
-        let words: Vec<&str> = mined
-            .iter()
-            .map(|candidate| candidate.term.as_str())
-            .filter(|term| is_word(term))
-            .collect();
-        let places = reach(&words, self.said(prepared), self.probe("graph"))?;
-        let mut places = places.into_iter();
-        self.desk.watch(mined.iter().filter_map(|candidate| {
-            if !is_word(&candidate.term) {
-                return Some((candidate, Vec::new()));
-            }
-            let place = places.next()?;
-            (place.everywhere || !place.scope.is_empty()).then_some((candidate, place.scope()))
-        }));
+        self.desk.watch(&mined);
         for (index, file) in prepared.iter().enumerate() {
             let rows: Vec<Row<'_>> = file
                 .translated
@@ -342,9 +326,10 @@ impl<'a> Lane<'a> {
             };
             let next = match reply {
                 Err(CallError::Transport {
-                    throttled: Some(throttle),
+                    rate_limited: true,
+                    retry_after_ms,
                     ..
-                }) => self.readmit(permit, throttle).await,
+                }) => self.readmit(permit, retry_after_ms).await,
                 Err(CallError::Transport { reached, .. }) => {
                     drop(permit);
                     let policy = &self.config.transport;

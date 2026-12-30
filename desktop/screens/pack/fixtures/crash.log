@@ -1,7 +1,0 @@
-[18:41:01] [Render thread/INFO]: Reloading ResourceManager: Default, forge, mangchi:ko_kr (220 mods)
-[18:41:02] [Render thread/WARN]: Memory usage reached 98% (6012 / 6144 MB)
-[18:41:02] [Render thread/FATAL]: Uncaught exception in thread "Render thread"
-java.lang.OutOfMemoryError: Java heap space
-    at java.base/java.util.Arrays.copyOf(Arrays.java:3537)
-    at net.minecraft.client.texture.NativeImage.<init>(NativeImage.java:88)
-    at net.minecraft.client.render.model.BakedModelManager.reload(BakedModelManager.java:104)

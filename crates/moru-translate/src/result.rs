@@ -15,7 +15,6 @@ use sha2::{Digest, Sha256};
 
 use crate::job::{JobDir, JobError, JobOptions, RESULT_FILE, UsageTotals, source_digest};
 use crate::lane::{EntryResult, EntryStatus, LaneFile, LaneOutcome, Stats, Stop};
-use crate::previous::Previous;
 
 /// How the file starts: enough to know what the job delivers without
 /// reading its rows ([`digest`]).
@@ -73,23 +72,22 @@ fn read(job: &JobDir) -> Result<Option<Stored>, JobError> {
     Ok(Some(stored))
 }
 
-/// Keep `outcome` as the job's result. Rows the job leaves out for now stay as
-/// the run before had them: what review made of them still holds when they
-/// come back.
+/// Keep `outcome` as the job's result. Rows of the files the job leaves out
+/// for now stay as the run before had them: what review made of them still
+/// holds when they come back.
 pub(crate) fn write(job: &JobDir, outcome: &LaneOutcome) -> Result<(), JobError> {
     let options = &job.record.options;
-    let covered: HashSet<(&str, &str)> = outcome
+    let covered: HashSet<&str> = outcome
         .entries
         .iter()
-        .map(|entry| (entry.file.as_str(), entry.key.as_str()))
+        .map(|entry| entry.file.as_str())
         .collect();
     let left: Vec<EntryResult> = match read(job) {
         Ok(Some(stored)) => stored
             .entries
             .into_iter()
             .filter(|entry| {
-                options.out_of(&entry.file).has(&entry.key)
-                    && !covered.contains(&(entry.file.as_str(), entry.key.as_str()))
+                options.leaves_out(&entry.file) && !covered.contains(entry.file.as_str())
             })
             .collect(),
         // An unreadable one is what this replaces.
@@ -108,13 +106,8 @@ pub(crate) fn write(job: &JobDir, outcome: &LaneOutcome) -> Result<(), JobError>
 }
 
 /// The last run's rows for `files`, when it translated every one of them as
-/// they are now: nothing is left for a translator. Those it left alone, as the
-/// game showed them, are still shown according to `previous`.
-pub(crate) fn settled(
-    job: &JobDir,
-    files: &[LaneFile],
-    previous: Option<&Previous>,
-) -> Result<Option<LaneOutcome>, JobError> {
+/// they are now: nothing is left for a translator.
+pub(crate) fn settled(job: &JobDir, files: &[LaneFile]) -> Result<Option<LaneOutcome>, JobError> {
     let started = Instant::now();
     let Some(stored) = read(job)? else {
         return Ok(None);
@@ -136,15 +129,9 @@ pub(crate) fn settled(
             return Ok(None);
         };
         for (key, source) in &file.source {
-            let is_shown = || {
-                let row = previous.and_then(|all| Some((all, all.get(&file.path, key, source)?)));
-                row.is_some_and(|(all, row)| all.is_shown(row))
-            };
             let index = keys.get(key.as_str()).copied().filter(|&index| {
                 let entry = &stored.entries[index];
-                entry.source_text == *source
-                    && entry.status != EntryStatus::Pending
-                    && (!entry.is_shown() || is_shown())
+                entry.source_text == *source && entry.status != EntryStatus::Pending
             });
             let Some(index) = index else {
                 return Ok(None);
@@ -158,8 +145,8 @@ pub(crate) fn settled(
         .into_iter()
         .filter_map(|index| entries[index].take())
         .collect();
-    let options = &job.record.options;
-    let stats = Stats::of(&entries, count, options, UsageTotals::default(), started);
+    let left_out = job.record.options.left_out.lines;
+    let stats = Stats::of(&entries, count, left_out, UsageTotals::default(), started);
     Ok(Some(LaneOutcome {
         entries,
         stats,
@@ -208,13 +195,13 @@ pub fn finished_files(job: &JobDir) -> Result<Option<Vec<LaneFile>>, JobError> {
     };
     let mut files: IndexMap<String, LaneFile> = IndexMap::new();
     for entry in stored.entries {
-        if job.record.options.out_of(&entry.file).has(&entry.key) {
+        if job.record.options.leaves_out(&entry.file) {
             continue;
         }
         let file = files.entry(entry.file).or_insert_with_key(|path| LaneFile {
             path: path.clone(),
             handler: handler_for(path)
-                .unwrap_or(Handler::Other)
+                .unwrap_or(Handler::Language)
                 .name()
                 .to_owned(),
             // Only an export asks for it, and reads the pack then.
@@ -248,7 +235,7 @@ pub(crate) fn digest(job: &JobDir) -> Result<Option<String>, JobError> {
             stored
                 .entries
                 .iter()
-                .filter(|entry| !options.out_of(&entry.file).has(&entry.key)),
+                .filter(|entry| !options.leaves_out(&entry.file)),
         )
     }))
 }
@@ -275,11 +262,10 @@ fn front(path: &Path) -> io::Result<Option<Front>> {
 #[cfg(test)]
 mod tests {
     use indexmap::IndexMap;
-    use moru_core::jar::code_text;
 
     use super::*;
     use crate::job::{JobRecord, JobState};
-    use crate::scope::{Scope, TextKind};
+    use crate::scope::Scope;
 
     fn row(file: &str, key: &str, text: &str) -> EntryResult {
         EntryResult {
@@ -351,50 +337,24 @@ mod tests {
         assert_ne!(less, whole);
         write(&job, &outcome(vec![row(a, "one", "하나")])).unwrap();
         assert_eq!(digest(&job).unwrap().unwrap(), less);
-        assert!(settled(&job, &[file(a, &["one"])], None).unwrap().is_some());
+        assert!(settled(&job, &[file(a, &["one"])]).unwrap().is_some());
 
         // Back again, nothing is left to translate and nothing changed.
         job.record.options.scope = None;
         let files = [file(b, &["two"]), file(a, &["one"])];
-        let back = settled(&job, &files, None).unwrap().unwrap();
+        let back = settled(&job, &files).unwrap().unwrap();
         assert_eq!(back.entries, [row(b, "two", "둘"), row(a, "one", "하나")]);
         assert_eq!(digest(&job).unwrap().unwrap(), whole);
 
         // A row the result does not have, or not with this source, is work.
         assert!(
-            settled(&job, &[file(a, &["one", "three"])], None)
+            settled(&job, &[file(a, &["one", "three"])])
                 .unwrap()
                 .is_none()
         );
         let mut changed = file(a, &["one"]);
         changed.source["one"] = "another".into();
-        assert!(settled(&job, &[changed], None).unwrap().is_none());
-    }
-
-    #[test]
-    fn names_wait_while_only_the_text_in_code_is_translated() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut job = job(dir.path());
-        let path = "mods/a.jar!/assets/a/lang/en_us.json";
-        let code = code_text::key("a", "Press the button");
-        let name = row(path, "item.a.sword", "낡은 검");
-        let said = row(path, &code, "단추를 눌러요");
-        write(&job, &outcome(vec![name.clone(), said.clone()])).unwrap();
-        let whole = digest(&job).unwrap().unwrap();
-
-        job.record.options.scope = Some(Scope {
-            kinds: [TextKind::Language].into(),
-            ..Scope::default()
-        });
-        write(&job, &outcome(vec![said.clone()])).unwrap();
-        assert_ne!(digest(&job).unwrap().unwrap(), whole);
-        let finished = finished_files(&job).unwrap().unwrap();
-        assert_eq!(finished[0].source.keys().collect::<Vec<_>>(), [&code]);
-
-        job.record.options.scope = None;
-        assert_eq!(digest(&job).unwrap().unwrap(), whole);
-        let back = settled(&job, &[file(path, &["item.a.sword", &code])], None);
-        assert_eq!(back.unwrap().unwrap().entries, [name, said]);
+        assert!(settled(&job, &[changed]).unwrap().is_none());
     }
 
     #[test]

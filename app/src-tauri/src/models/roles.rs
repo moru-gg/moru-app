@@ -142,6 +142,7 @@ impl Workbench {
             if primary.is_empty() && !chain.is_empty() {
                 return Err("Choose the role's own model before its fallbacks.".into());
             }
+            let changed = fallbacks(current, role) != chain.as_slice();
             for (index, id) in chain.iter().enumerate() {
                 if id == primary || chain[..index].contains(id) {
                     return Err("A fallback must be another model.".into());
@@ -156,9 +157,7 @@ impl Workbench {
                         .into(),
                     );
                 }
-                if !fallbacks(current, role).contains(id)
-                    && let Some(reason) = role.refuses(&self.resolve_model(id)?)
-                {
+                if changed && let Some(reason) = role.refuses(&self.resolve_model(id)?) {
                     return Err(reason.into());
                 }
             }

@@ -1,8 +1,0 @@
-[Desktop Entry]
-Type=Application
-Name=moru
-Exec=moru --open %u
-Icon=moru
-Terminal=false
-NoDisplay=true
-MimeType=x-scheme-handler/moru;

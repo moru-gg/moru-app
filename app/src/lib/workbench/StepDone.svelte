@@ -189,7 +189,7 @@
         {:else if done.place.state === 'waiting' && done.place.hold === 'folder'}
           <p class="fact-line mono">{done.job.pack.path}</p>
         {:else if done.place.state === 'waiting'}
-          <p class="sub-copy">{done.place.hold === 'game_unsure' ? t.placeWaitUnsure : done.place.hold === 'busy' ? t.placeWaitBusy : t.placeWaitGame}</p>
+          <p class="sub-copy">{done.place.hold === 'game_unsure' ? t.placeWaitUnsure : t.placeWaitGame}</p>
         {:else if done.place.state === 'failed' && done.place.problem}
           {@render problem(done.place.problem)}
         {/if}

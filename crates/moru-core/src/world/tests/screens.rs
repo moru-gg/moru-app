@@ -1,14 +1,9 @@
 //! What a player sees of texts that are not on signs or in books: items,
 //! messages, windows, and names.
 
-use std::collections::{BTreeSet, HashMap};
-
 use super::sample::{World, zipped};
-use super::{ENTITIES, cells, small};
-use crate::world::MapSource;
-use crate::world::look::{
-    Align, Entry, Lacking, Line, Look, Looks, Named, PlaceLook, Span, ValueKind,
-};
+use super::{ENTITIES, small};
+use crate::world::look::{Align, Entry, Line, Look, Looks, Named, PlaceLook, Span, ValueKind};
 
 const LANGUAGE: &str = "assets/minecraft/lang/en_us.json";
 
@@ -777,9 +772,18 @@ title @a title {"text":"Unrelated"}"#,
 /// Two cells of eight pixels, three columns of the first drawn on and five of
 /// the second.
 fn letters() -> Vec<u8> {
-    let small = ".#. #.# ### #.# #.#";
-    let large = "####. #...# #...# ####. #...# #...# ####.";
-    cells(&[small, large], [255; 3])
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, 16, 8);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut pixels = vec![0; 16 * 8 * 4];
+    for (x, y) in [(0, 0), (2, 5), (8, 3), (12, 7)] {
+        pixels[(y * 16 + x) * 4 + 3] = 255;
+    }
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&pixels).unwrap();
+    writer.finish().unwrap();
+    file
 }
 
 #[test]
@@ -824,246 +828,7 @@ title @a actionbar {"text":"Fancy","font":"p:fancy"}"#,
     assert_eq!((line.spans[0].width, line.width), (None, None));
 }
 
-/// The game draws a box for each letter a font doesn't have.
-#[test]
-fn letters_a_font_of_the_map_does_not_have_are_told() {
-    let world = runs(
-        r#"tellraw @a ["",{"text":"AB","font":"p:icons"},{"text":" gate"}]
-title @a actionbar {"text":"Fancy","font":"p:fancy"}"#,
-    );
-    let icons = r#"{"providers":[{"type":"reference","id":"p:spaces"},
-  {"type":"bitmap","file":"p:talk.png","ascent":7,"chars":["AB"]}]}"#;
-    let spaces = r#"{"providers":[{"type":"space","advances":{"성":5}}]}"#;
-    let fancy = r#"{"providers":[{"type":"ttf","file":"p:fancy.ttf"}]}"#;
-    world.file(
-        "resources.zip",
-        zipped(&[
-            ("assets/p/font/icons.json", icons.as_bytes()),
-            ("assets/p/font/spaces.json", spaces.as_bytes()),
-            ("assets/p/font/fancy.json", fancy.as_bytes()),
-            ("assets/p/textures/talk.png", &letters()),
-        ]),
-    );
-    let missing = |look: Look| -> Vec<(String, String)> {
-        let line = match look {
-            Look::Chat { mut lines, .. } => lines.remove(0),
-            Look::ActionBar { line } => line,
-            other => panic!("{other:?}"),
-        };
-        let spans = line.spans.into_iter();
-        spans.map(|span| (span.text, span.missing)).collect()
-    };
-    let told = |text: &str, letters: &str| (text.to_owned(), letters.to_owned());
-    assert_eq!(
-        missing(before(&world, "AB<2> gate")),
-        [told("AB", ""), told(" gate", "")]
-    );
-    // It gets the ones it doesn't have from the game, or none at all.
-    assert_eq!(
-        missing(after(&world, "AB<2> gate", "성문문A<2> 앞")),
-        [told("성문문A", ""), told(" 앞", "")]
-    );
-    let mut open = Looks::open(&world.root, "en_us", "ko_kr").unwrap();
-    open.keep_fonts(&["p:icons".to_owned()].into());
-    let row = open.rows().find(|(.., text)| *text == "AB<2> gate");
-    let (file, key) = row
-        .map(|(file, key, _)| (file.to_owned(), key.to_owned()))
-        .unwrap();
-    let look = open.of(&file, &key, &|_, _| Some("성문문A<2> 앞")).unwrap();
-    let after_it = look.unwrap().places.remove(0).after.unwrap();
-    assert_eq!(missing(after_it), [told("성문문A", "문"), told(" 앞", "")]);
-    // Nobody knows what a font has that can't be read here.
-    assert_eq!(missing(after(&world, "Fancy", "멋진")), [told("멋진", "")]);
-}
-
-/// Every row of which the translation has such a letter is known, wherever it
-/// stands. The font gets the game's, unless a person keeps it without.
-#[test]
-fn rows_a_font_has_no_letters_for_are_known_and_filled() {
-    let world = runs(
-        r#"tellraw @a ["",{"text":"AB","font":"p:icons"},{"text":" gate"}]
-tellraw @a {"text":"BA","font":"p:icons"}
-tellraw @a {"text":"B","font":"p:games"}
-tellraw @a {"text":"A?","font":"p:icons"}
-tellraw @a {"text":"Plain"}
-tellraw @a {"translate":"p.door","font":"p:icons"}
-tellraw @a {"text":"Look","hoverEvent":{"action":"show_text","contents":{"text":"ABBA","font":"p:icons"}}}"#,
-    );
-    let icons =
-        r#"{"providers":[{"type":"bitmap","file":"p:talk.png","ascent":7,"chars":["AB"]}]}"#;
-    let default = r#"{"providers":[{"type":"reference","id":"p:games"}]}"#;
-    world.file(
-        "resources.zip",
-        zipped(&[
-            ("assets/p/font/icons.json", icons.as_bytes()),
-            ("assets/p/font/games.json", icons.as_bytes()),
-            ("assets/minecraft/font/default.json", default.as_bytes()),
-            ("assets/p/textures/talk.png", &letters()),
-            ("assets/p/lang/en_us.json", br#"{"p.door":"AB"}"#),
-        ]),
-    );
-    let translations = HashMap::from([
-        ("AB<2> gate", "문A<2> 앞"),
-        ("BA", "AB"),
-        ("B", "문"),
-        ("A?", "문?"),
-        ("Plain", "문"),
-        ("AB", "§4문이 열려요"),
-        ("ABBA", "문"),
-    ]);
-    let mut open = Looks::open(&world.root, "en_us", "ko_kr").unwrap();
-    let rows: HashMap<(String, String), String> = open
-        .rows()
-        .map(|(file, key, text)| ((file.to_owned(), key.to_owned()), text.to_owned()))
-        .collect();
-    let translated = |file: &str, key: &str| {
-        let text = rows.get(&(file.to_owned(), key.to_owned()))?;
-        translations.get(text.as_str()).copied()
-    };
-    let lacking = |open: &mut Looks| -> Vec<(String, String, bool, bool)> {
-        let lacking = open.lacking(&translated).into_iter();
-        lacking
-            .map(
-                |Lacking {
-                     row,
-                     font,
-                     letters,
-                     fills,
-                     filled,
-                 }| {
-                    let text = rows[&(row.file, row.key)].clone();
-                    (format!("{font} {text}"), letters, fills, filled)
-                },
-            )
-            .collect()
-    };
-    let known = |filled: bool| {
-        let row = |text: &str, letters: &str, fills, filled| {
-            (text.to_owned(), letters.to_owned(), fills, filled)
-        };
-        [
-            row("p:icons AB<2> gate", "문", true, filled),
-            // The game's own font is made of it, and would be made of itself.
-            row("p:games B", "문", false, false),
-            // The map's own words have a box for the other one, too.
-            row("p:icons A?", "문", true, filled),
-            row("p:icons ABBA", "문", true, filled),
-            row("p:icons AB", "문이 열려요", true, filled),
-        ]
-    };
-    assert_eq!(lacking(&mut open), known(true));
-    let kept: BTreeSet<String> = ["p:icons".to_owned()].into();
-    open.keep_fonts(&kept);
-    assert_eq!(lacking(&mut open), known(false));
-    open.keep_fonts(&BTreeSet::new());
-
-    let ((file, key), _) = rows.iter().find(|(_, text)| **text == "A?").unwrap();
-    let words = |open: &mut Looks| {
-        let look = open.of(file, key, &translated).unwrap().unwrap();
-        let after = look.places.into_iter().next().unwrap().after;
-        let Some(Look::Chat { mut lines, .. }) = after else {
-            panic!("{after:?}")
-        };
-        let span = lines.remove(0).spans.remove(0);
-        (span.missing, span.width, span.font)
-    };
-    let font = Some("p:icons".to_owned());
-    // What the game's own font draws it with.
-    assert_eq!(words(&mut open), (String::new(), Some(14.0), font.clone()));
-    open.keep_fonts(&kept);
-    assert_eq!(words(&mut open), ("문?".to_owned(), Some(12.0), font));
-    open.in_games_font(true);
-    assert_eq!(words(&mut open), (String::new(), Some(14.0), None));
-}
-
-/// To read all of a big map takes a while, so that is done once.
-#[test]
-fn what_a_map_asks_its_packs_for_is_known_once_it_is_read() {
-    let world = runs(
-        r#"tellraw @a {"text":"BA","font":"p:icons"}
-tellraw @a {"translate":"p.door","font":"p:icons"}"#,
-    );
-    let icons =
-        r#"{"providers":[{"type":"bitmap","file":"p:talk.png","ascent":7,"chars":["AB"]}]}"#;
-    world.file(
-        "resources.zip",
-        zipped(&[
-            ("assets/p/font/icons.json", icons.as_bytes()),
-            ("assets/p/textures/talk.png", &letters()),
-            ("assets/p/lang/en_us.json", br#"{"p.door":"AB"}"#),
-        ]),
-    );
-    let open = Looks::open(&world.root, "en_us", "ko_kr").unwrap();
-    std::fs::remove_dir_all(&world.root).unwrap();
-    let lacking = open.lacking(&|_, _| Some("문"));
-    let found: Vec<_> = lacking
-        .iter()
-        .map(|row| (&*row.font, &*row.letters))
-        .collect();
-    assert_eq!(found, [("p:icons", "문"); 2]);
-}
-
-/// A map may write the game's namespace before a font or leave it out.
-#[test]
-fn a_font_is_one_however_the_map_writes_it() {
-    let world = runs(
-        r#"tellraw @a {"text":"AB","font":"minecraft:icons"}
-tellraw @a {"text":"BA","font":"icons"}"#,
-    );
-    let icons =
-        r#"{"providers":[{"type":"bitmap","file":"p:talk.png","ascent":7,"chars":["AB"]}]}"#;
-    world.file(
-        "resources.zip",
-        zipped(&[
-            ("assets/minecraft/font/icons.json", icons.as_bytes()),
-            ("assets/p/textures/talk.png", &letters()),
-        ]),
-    );
-    let mut open = Looks::open(&world.root, "en_us", "ko_kr").unwrap();
-    for (kept, filled) in [(vec![], true), (vec!["icons".to_owned()], false)] {
-        open.keep_fonts(&kept.into_iter().collect());
-        let lacking = open.lacking(&|_, _| Some("문"));
-        let fonts: Vec<_> = lacking.iter().map(|row| (&*row.font, row.filled)).collect();
-        assert_eq!(fonts, [("icons", filled); 2]);
-    }
-}
-
 // --- the map -----------------------------------------------------------------------
-
-/// The pack a person chose stands in for the map's own between looks as well,
-/// and there may be no more than that.
-#[test]
-fn a_map_is_looked_at_with_the_pack_that_was_chosen_for_it() {
-    let world = runs(r#"tellraw @a {"translate":"p.door"}"#);
-    let pack = world.out.join("Castle.zip");
-    let credits = r#"[{"section":"","disciplines":[{"discipline":"","titles":[{"title":"Built by Ann","names":["Ann"]}]}]}]"#;
-    std::fs::write(
-        &pack,
-        zipped(&[
-            ("pack.mcmeta", br#"{"pack":{"pack_format":22}}"#),
-            ("assets/p/lang/en_us.json", br#"{"p.door":"The door"}"#),
-            ("assets/minecraft/texts/credits.json", credits.as_bytes()),
-        ]),
-    )
-    .unwrap();
-    let with_pack = MapSource {
-        pack: Some(&pack),
-        ..MapSource::from(&world.root)
-    };
-    for source in [with_pack, MapSource::from(&pack)] {
-        let mut open = Looks::open(source, "en_us", "ko_kr").unwrap();
-        let rows: Vec<(String, String)> = open
-            .rows()
-            .map(|(file, key, _)| (file.to_owned(), key.to_owned()))
-            .collect();
-        assert!(rows.len() >= 2, "{rows:?}");
-        for (file, key) in rows {
-            let look = open.of(&file, &key, &|_, _| Some("문")).unwrap();
-            let place = look.unwrap().places.remove(0);
-            assert!(place.after.is_some(), "{file}#{key}");
-        }
-    }
-}
 
 /// Minecraft can't open a world that someone holds, and nothing else here can.
 #[test]

@@ -133,18 +133,13 @@ impl Mask {
     /// With the pixels up to `steps` around it that `may` says yes to, by
     /// their index.
     pub fn grown(&self, steps: usize, may: impl Fn(usize) -> bool) -> Self {
-        self.grown_from(steps, |_, at| may(at))
-    }
-
-    /// The same where it also matters which pixel one is reached from.
-    pub fn grown_from(&self, steps: usize, may: impl Fn(usize, usize) -> bool) -> Self {
         let mut on = self.on.clone();
         let mut edge: Vec<usize> = (0..on.len()).filter(|at| on[*at]).collect();
         for _ in 0..steps {
             let mut next = Vec::new();
             for at in edge {
                 for near in self.around(at) {
-                    if !on[near] && may(at, near) {
+                    if !on[near] && may(near) {
                         on[near] = true;
                         next.push(near);
                     }
@@ -227,86 +222,23 @@ impl Mask {
         2.0 * area as f32 / rim.max(1) as f32
     }
 
-    /// Whether it is made of squares one can see, and not only of the pixels
-    /// that every line has: its edges go straight on for a good part of a
-    /// stroke before they turn. Where strokes are thin, nobody can tell.
-    pub fn is_of_squares(&self) -> bool {
-        let stroke = self.stroke();
-        if stroke < 2.5 {
-            return true;
-        }
-        let rows = (1..self.height).map(|y| (y * self.width, 1, self.width, self.width));
-        let columns = (1..self.width).map(|x| (x, self.width, self.height, 1));
-        let (mut short, mut all) = (0, 0);
-        for (start, step, count, back) in rows.chain(columns) {
-            // On which side of the edge the letter is, if there is one.
-            let side = |at: usize| {
-                let (here, there) = (self.on[at], self.on[at - back]);
-                (here != there).then_some(here)
-            };
-            let sides: Vec<_> = (0..count).map(|at| side(start + at * step)).collect();
-            for edge in sides
-                .chunk_by(|a, b| a == b)
-                .filter(|edge| edge[0].is_some())
-            {
-                all += 1;
-                short += usize::from(edge.len() as f32 * 3.0 < stroke);
-            }
-        }
-        short * 4 <= all
-    }
-
-    /// How long each piece of a line in its rows and columns is, and each gap
-    /// between two of them.
-    fn runs(&self) -> [Vec<usize>; 2] {
+    /// How wide the narrow gaps in its rows and columns are: a quarter of all
+    /// are no wider.
+    pub fn gaps(&self) -> f32 {
         let rows = (0..self.height).map(|y| (y * self.width, 1, self.width));
         let columns = (0..self.width).map(|x| (x, self.width, self.height));
-        let (mut lines, mut gaps) = (Vec::new(), Vec::new());
+        let mut gaps = Vec::new();
         for (start, step, count) in rows.chain(columns) {
-            // Where the last piece began and ended.
-            let mut last: Option<(usize, usize)> = None;
+            let mut last = None;
             for at in (0..count).filter(|at| self.on[start + at * step]) {
-                last = match last {
-                    Some((from, to)) if at == to => Some((from, at + 1)),
-                    Some((from, to)) => {
-                        lines.push(to - from);
-                        gaps.push(at - to);
-                        Some((at, at + 1))
-                    }
-                    None => Some((at, at + 1)),
-                };
+                gaps.extend(last.map(|last| at - last - 1).filter(|gap| *gap > 0));
+                last = Some(at);
             }
-            lines.extend(last.map(|(from, to)| to - from));
         }
-        [lines, gaps]
-    }
-
-    /// The side of the squares letters are made of: what is narrow in them, a
-    /// stroke or a gap, is mostly one square wide.
-    pub fn square(&self) -> f32 {
-        let [mut runs, gaps] = self.runs();
-        runs.extend(gaps);
-        if runs.is_empty() {
-            return 1.0;
-        }
-        let tenth = runs.len() / 10;
-        let small = *runs.select_nth_unstable(tenth).1 as f32;
-        // A square of three pixels and three quarters is now four of them wide
-        // and now three.
-        let ones = runs.iter().map(|run| *run as f32);
-        let ones = ones.filter(|run| (small * 0.7..small * 1.6).contains(run));
-        let (sum, count) = ones.fold((0.0, 0.0), |(sum, count), run| (sum + run, count + 1.0));
-        sum / count
-    }
-
-    /// How wide the narrow gaps in its rows and columns are: of so many, one is
-    /// no wider.
-    pub fn gaps(&self, of: usize) -> f32 {
-        let [_, mut gaps] = self.runs();
-        let narrow = gaps.len() / of;
+        let quarter = gaps.len() / 4;
         match gaps.is_empty() {
             true => f32::MAX,
-            false => *gaps.select_nth_unstable(narrow).1 as f32,
+            false => *gaps.select_nth_unstable(quarter).1 as f32,
         }
     }
 

@@ -13,16 +13,10 @@ use indexmap::IndexMap;
 /// Flat translatable strings in file order.
 pub type Entries = IndexMap<String, String>;
 
-/// A key that starts with `_` is a note to the pack author (`"_comment"`,
-/// `"__fonts"`), never text. Within a key only a comment is one
-/// (`"tooltips._comment"`): other names may start so, too, like
-/// `item.nuclearcraft.curium._243_oxide.name` and `group.__default_wools`.
+/// Any dot segment starting with `_` is a note to the pack author
+/// (`"_comment"`, `"tooltips._comment"`), never text.
 pub fn is_metadata_key(key: &str) -> bool {
-    let is_comment = |segment: &str| {
-        let name = segment.trim_start_matches('_');
-        name.len() < segment.len() && name.to_ascii_lowercase().starts_with("comment")
-    };
-    key.starts_with('_') || key.split('.').any(is_comment)
+    key.split('.').any(|segment| segment.starts_with('_'))
 }
 
 #[derive(Debug)]
@@ -99,14 +93,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn metadata_keys_start_with_an_underscore_or_are_comments() {
+    fn metadata_keys_are_leading_underscore_segments() {
         assert!(is_metadata_key("_comment"));
         assert!(is_metadata_key("tooltips._comment"));
-        assert!(is_metadata_key("clouds.desc.__COMMENT"));
-        assert!(is_metadata_key("_1"));
-        assert!(!is_metadata_key("group.__default_wools"));
-        assert!(!is_metadata_key("display._fe"));
-        assert!(!is_metadata_key("item.nuclearcraft.curium._243_oxide.name"));
         assert!(!is_metadata_key("block.minecraft.oak_log"));
         assert!(!is_metadata_key("tab_all"));
     }

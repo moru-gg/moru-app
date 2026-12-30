@@ -1,8 +1,5 @@
 //! Deleting jobs: one native question for the whole request, then each job
-//! folder leaves the list in one step and is removed behind it. Or a job is
-//! thrown away, and can be had back for a while.
-
-mod thrown;
+//! folder leaves the list in one step and is removed behind it.
 
 use std::collections::HashSet;
 use std::fs;
@@ -22,17 +19,14 @@ use crate::locations::Notes;
 use crate::prompts::{self, Lang};
 use crate::{Held, Lease, Workbench, blocking, detail, safe_id};
 
-pub use thrown::Thrown;
-pub(crate) use thrown::sweep_thrown;
-
 /// A job folder on its way out. The name fails `safe_id`, so the job list
 /// never shows it.
 const TOMBSTONE: &str = ".deleting-";
 
 #[derive(Debug, Serialize)]
 pub struct JobDeletion {
-    pub deleted: Vec<String>,
-    pub refused: Vec<Refusal>,
+    deleted: Vec<String>,
+    refused: Vec<Refusal>,
     /// Deleted jobs whose batches still out could not be cancelled: they
     /// may still run and be billed.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -65,16 +59,16 @@ struct Left {
 
 /// A job left in place, and why.
 #[derive(Debug, Serialize)]
-pub struct Refusal {
-    pub id: String,
-    pub reason: Reason,
+struct Refusal {
+    id: String,
+    reason: Reason,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<String>,
+    detail: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Reason {
+enum Reason {
     /// Not a job folder the app owns: a bad id, a link, a file, a bad record.
     Invalid,
     /// Already gone.
@@ -166,9 +160,37 @@ impl Workbench {
             },
         );
         self.approve(title, message).await?;
+        // Batches still out stop before their journal goes; a job whose
+        // route or key is gone goes anyway, and the result says so.
         let mut remote_left = Vec::new();
-        for target in &targets {
-            remote_left.extend(self.recall(target).await);
+        for target in targets.iter().filter(|job| !job.remote.is_empty()) {
+            // A batch only a lookup by size and time tied to the job may be
+            // someone else's: it is never cancelled.
+            let (unverified, open): (Vec<_>, Vec<_>) = target
+                .remote
+                .iter()
+                .cloned()
+                .partition(|record| record.found);
+            let mut left = Left {
+                unverified: unverified.len(),
+                ..Left::default()
+            };
+            if !open.is_empty() {
+                self.cancel_remote(&target.model, &open, &target.known, &mut left)
+                    .await;
+            }
+            if left.failed.is_some() || left.unverified > 0 {
+                remote_left.push(RemoteLeft {
+                    id: target.id.clone(),
+                    batches: if left.failed.is_some() {
+                        open.len() - (left.unverified - unverified.len())
+                    } else {
+                        0
+                    },
+                    unverified: left.unverified,
+                    detail: left.failed.unwrap_or_default(),
+                });
+            }
         }
         let this = self.clone();
         blocking(move || {
@@ -193,36 +215,6 @@ impl Workbench {
             })
         })
         .await
-    }
-
-    /// Batches still out stop before their journal goes; a job whose route or
-    /// key is gone goes anyway, and what is left of them says so.
-    async fn recall(&self, target: &Deletable) -> Option<RemoteLeft> {
-        // A batch only a lookup by size and time tied to the job may be
-        // someone else's: it is never cancelled.
-        let (unverified, open): (Vec<_>, Vec<_>) = target
-            .remote
-            .iter()
-            .cloned()
-            .partition(|record| record.found);
-        let mut left = Left {
-            unverified: unverified.len(),
-            ..Left::default()
-        };
-        if !open.is_empty() {
-            self.cancel_remote(&target.model, &open, &target.known, &mut left)
-                .await;
-        }
-        (left.failed.is_some() || left.unverified > 0).then(|| RemoteLeft {
-            id: target.id.clone(),
-            batches: if left.failed.is_some() {
-                open.len() - (left.unverified - unverified.len())
-            } else {
-                0
-            },
-            unverified: left.unverified,
-            detail: left.failed.unwrap_or_default(),
-        })
     }
 
     fn deletable(&self, ids: Vec<String>) -> (Vec<Deletable>, Vec<Refusal>) {
@@ -268,9 +260,8 @@ impl Workbench {
             JobState::Running => JobState::Paused,
             state => state,
         };
-        // Under the lease: no apply or undo of this job runs meanwhile. What a
-        // game shows of one that is not through goes with it.
-        if self.has_apply(&job) && !self.shows_a_part(&job) {
+        // Under the lease: no apply or undo of this job runs meanwhile.
+        if self.has_apply(&job) {
             return Err((Reason::Applied, None));
         }
         let published = matches!(self.receipt(&job), Ok(Some(_)));
@@ -363,25 +354,15 @@ impl Workbench {
         }
     }
 
-    /// A game that shows what there is of it is told before it is gone.
-    fn take_from_game(&self, target: &Deletable) -> Result<(), (Reason, Option<String>)> {
+    /// Take the folder out of the list in one step, then remove it, holding
+    /// the job's lock throughout. What cannot be removed now (a file still
+    /// open on Windows) stays hidden and goes at the next start.
+    fn bury(&self, target: &mut Deletable) -> Result<(), (Reason, Option<String>)> {
         let info =
             fs::symlink_metadata(&target.dir).map_err(|e| (Reason::Failed, Some(detail(e))))?;
         if !info.is_dir() || is_link(&info) {
             return Err((Reason::Invalid, None));
         }
-        if let Ok(job) = self.open_job(&target.id) {
-            self.hide(&job)
-                .map_err(|error| (Reason::Failed, Some(error)))?;
-        }
-        Ok(())
-    }
-
-    /// Take the folder out of the list in one step, then remove it, holding
-    /// the job's lock throughout. What cannot be removed now (a file still
-    /// open on Windows) stays hidden and goes at the next start.
-    fn bury(&self, target: &mut Deletable) -> Result<(), (Reason, Option<String>)> {
-        self.take_from_game(target)?;
         let tombstone = self.jobs_dir().join(format!(
             "{TOMBSTONE}{}-{}",
             target.id,

@@ -1,7 +1,6 @@
 use std::collections::BTreeSet;
 
 use moru_translate::TextKind;
-use moru_translate::prompt::SpeechLevel;
 
 use super::*;
 use crate::jobs::fixtures::{ModelServer, go_on, now, open, run, write_pack};
@@ -26,7 +25,7 @@ async fn scan(wb: &Workbench) -> ScanSummary {
 }
 
 async fn preview(wb: &Workbench, scope: Scope) -> ScopePreview {
-    wb.scope_preview("en_us".into(), "ko_kr".into(), scope, None, None)
+    wb.scope_preview("en_us".into(), "ko_kr".into(), scope, None)
         .await
         .unwrap()
 }
@@ -94,84 +93,6 @@ async fn the_start_page_follows_the_settings_then_the_persons_choice_for_the_pac
     // The page still shows the pack once a run took its scan's place.
     run(&wb, leaving(choice)).await;
     assert_eq!(preview(&wb, Scope::default()).await.pending, 5);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_price_changes_nothing_for_the_start_page() {
-    let temp = tempfile::tempdir().unwrap();
-    write_pack(&temp.path().join("pack"));
-    let server = ModelServer::start().await;
-    let wb = open(temp.path(), &server, LOCAL).await;
-    let first = scan(&wb).await;
-
-    let part = leaving_out(&["jade", "Twilight Forest"]);
-    let (source, target) = ("en_us".into(), "ko_kr".into());
-    let price = wb.scope_price(source, target, part.clone()).await.unwrap();
-    assert_eq!(price.scope, part.clone().normalized());
-    assert!(price.pending < first.pending, "{} lines", price.pending);
-
-    let counts = {
-        let kept = crate::lock(&wb.0.scanned);
-        let kept = kept.as_ref().unwrap();
-        assert_eq!(kept.scope, first.scope);
-        kept.scan.counts()
-    };
-    let shown = (first.files, first.entries, first.existing, first.pending);
-    assert_eq!(counts, shown);
-    // The same choice made there comes to the same.
-    assert_eq!(preview(&wb, part).await.pending, price.pending);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn a_tone_for_one_translation_is_counted_with_and_is_no_setting() {
-    let temp = tempfile::tempdir().unwrap();
-    write_pack(&temp.path().join("pack"));
-    let server = ModelServer::start().await;
-    let wb = open(temp.path(), &server, LOCAL).await;
-    run(&wb, leaving(Scope::default())).await;
-
-    let remembered = async |tone: Tone| {
-        let (source, target) = ("en_us".into(), "ko_kr".into());
-        let keep = Keep::Usual;
-        let shown = wb.scope_preview_in(source, target, Scope::default(), tone, keep, None);
-        shown.await.unwrap().offers[0].quote.remembered
-    };
-    let casual = Tone {
-        speech: Some(SpeechLevel::Banmal),
-        ..Tone::default()
-    };
-    // What the memory has is in the usual tone.
-    assert!(remembered(Tone::default()).await > 0);
-    assert_eq!(remembered(casual).await, 0);
-
-    let order = Order {
-        tone: casual,
-        ..leaving(Scope::default())
-    };
-    let done = run(&wb, order).await;
-    let options = wb.open_job(&done.id).unwrap().record.options;
-    assert_eq!(options.speech_level, SpeechLevel::Banmal);
-    assert_eq!(wb.settings().translation.speech_level, SpeechLevel::Auto);
-}
-
-#[tokio::test(flavor = "multi_thread")]
-async fn another_ai_is_priced_for_the_lines_the_start_page_counts() {
-    let temp = tempfile::tempdir().unwrap();
-    write_pack(&temp.path().join("pack"));
-    let server = ModelServer::start().await;
-    let wb = open(temp.path(), &server, LOCAL).await;
-    // Whose model that is has to have been asked once.
-    wb.ai_connections().await.unwrap();
-    let shown = preview(&wb, leaving_out(&["create"])).await;
-    let others = ["custom", "nobody"].map(str::to_owned).to_vec();
-    let priced = wb.offers_of("en_us".into(), "ko_kr".into(), others);
-    let priced = priced.await.unwrap();
-    let who: Vec<_> = priced.iter().map(|other| &*other.provider).collect();
-    assert_eq!(who, ["custom"]);
-    assert_eq!(priced[0].offers[0].crew.translate, "custom/fixture");
-    assert_eq!(priced[0].offers[0].quote.lines, shown.pending);
-    // The one in use is still the one that was chosen.
-    assert_eq!(wb.settings().translate_model, LOCAL);
 }
 
 #[tokio::test(flavor = "multi_thread")]

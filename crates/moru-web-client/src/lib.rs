@@ -7,8 +7,6 @@ mod curseforge;
 mod login;
 mod maps;
 mod privacy;
-mod published;
-mod site;
 mod stats;
 mod stored;
 mod upload;
@@ -30,8 +28,6 @@ pub use curseforge::FingerprintMatch;
 pub use login::{DesktopAccount, DesktopLogin};
 pub use maps::*;
 pub use privacy::PublicModel;
-pub use published::*;
-pub use site::{MORU, Site};
 pub use stats::*;
 pub use stored::PackArchive;
 pub use tokio_util::sync::CancellationToken;
@@ -61,8 +57,6 @@ pub enum Operation {
     DesktopLogin,
     GlossaryCandidates,
     Fingerprints,
-    ReadPack,
-    ReadVersions,
 }
 
 impl fmt::Display for Operation {
@@ -85,8 +79,6 @@ impl fmt::Display for Operation {
             Self::DesktopLogin => "receive desktop sign-in",
             Self::GlossaryCandidates => "look up glossary candidates",
             Self::Fingerprints => "identify mod files on CurseForge",
-            Self::ReadPack => "look up the translation",
-            Self::ReadVersions => "look up the pack's versions",
         })
     }
 }
@@ -115,8 +107,6 @@ pub enum WebError {
         reason: &'static str,
     },
     ArtifactChanged,
-    /// The program isn't built for people, and was told no site to upload to.
-    OnlyTried,
     /// The site is older than what was asked of it.
     NotOffered(Operation),
     /// The site looked into what went up and does not take it.
@@ -127,8 +117,6 @@ pub enum WebError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Refusal {
     pub reason: RefusalReason,
-    /// What it went up as: `resource_pack`.
-    pub kind: String,
     /// The file in the archive, or the archive itself.
     pub file: String,
 }
@@ -182,14 +170,14 @@ struct RefusedFile {
 
 impl From<RefusedFile> for WebError {
     fn from(refused: RefusedFile) -> Self {
-        let readable = |name: &str| {
-            let name = name.chars().filter(|c| !c.is_control());
-            name.take(MAX_REFUSED_NAME).collect()
-        };
+        let file = refused.path.unwrap_or(refused.kind);
         Self::Refused(Refusal {
             reason: refused.reason,
-            file: readable(refused.path.as_deref().unwrap_or(&refused.kind)),
-            kind: readable(&refused.kind),
+            file: file
+                .chars()
+                .filter(|c| !c.is_control())
+                .take(MAX_REFUSED_NAME)
+                .collect(),
         })
     }
 }
@@ -217,11 +205,8 @@ impl fmt::Display for WebError {
             }
             Self::Protocol { operation, reason } => write!(f, "could not {operation}: {reason}"),
             Self::ArtifactChanged => f.write_str("an upload artifact changed while being sent"),
-            Self::OnlyTried => f.write_str(
-                "only-tried: this build uploads nowhere by itself; name the site in MORU_SITE",
-            ),
             Self::NotOffered(op) => write!(f, "the site cannot {op} yet"),
-            Self::Refused(Refusal { reason, file, .. }) => write!(f, "{}: {file}", reason.code()),
+            Self::Refused(Refusal { reason, file }) => write!(f, "{}: {file}", reason.code()),
         }
     }
 }
@@ -265,7 +250,7 @@ impl fmt::Debug for DesktopToken {
 #[derive(Clone)]
 pub struct WebClient {
     http: Client,
-    site: Site,
+    origin: Url,
     local: bool,
     engine_version: String,
     marker: HeaderValue,
@@ -273,21 +258,19 @@ pub struct WebClient {
 }
 
 impl WebClient {
-    /// For [`Site::at`] `base_url`.
+    /// `base_url` is an HTTPS origin, or a loopback HTTP(S) origin for local
+    /// development. API and PUT requests do not follow redirects or proxies.
     pub fn new(
         base_url: &str,
         engine_version: &str,
         token: Option<DesktopToken>,
     ) -> Result<Self, WebError> {
-        Self::of(&Site::at(base_url)?, engine_version, token)
-    }
-
-    /// API and PUT requests do not follow redirects or proxies.
-    pub fn of(
-        site: &Site,
-        engine_version: &str,
-        token: Option<DesktopToken>,
-    ) -> Result<Self, WebError> {
+        let invalid_origin = || WebError::InvalidInput("expected an HTTPS or loopback API origin");
+        let origin = Url::parse(base_url).map_err(|_| invalid_origin())?;
+        let local = is_loopback(&origin);
+        if !safe_url(&origin) || origin.path() != "/" || origin.query().is_some() {
+            return Err(invalid_origin());
+        }
         if engine_version.is_empty()
             || engine_version.len() > 50
             || !engine_version
@@ -309,8 +292,8 @@ impl WebClient {
             .map_err(|_| WebError::InvalidInput("could not initialize the HTTP client"))?;
         Ok(Self {
             http,
-            local: is_loopback(&site.origin),
-            site: site.clone(),
+            origin,
+            local,
             engine_version: engine_version.to_owned(),
             marker,
             token,
@@ -382,7 +365,6 @@ impl WebClient {
         cancel: &CancellationToken,
     ) -> Result<ReportReceipt, WebError> {
         run(cancel, async {
-            self.may_put()?;
             report.validate()?;
             let body = encode(report, 32 * 1024)?;
             self.post("/api/reports", body, Operation::SendReport, &[200, 201])
@@ -397,7 +379,6 @@ impl WebClient {
         cancel: &CancellationToken,
     ) -> Result<GlossaryProposalReceipt, WebError> {
         run(cancel, async {
-            self.may_put()?;
             validate_languages(
                 Some(batch.source_lang.as_deref().unwrap_or("en_us")),
                 Some(&batch.target_lang),
@@ -545,14 +526,6 @@ impl WebClient {
         })
     }
 
-    /// Asked before everything that leaves something on the site.
-    pub(crate) fn may_put(&self) -> Result<(), WebError> {
-        match self.site.takes_uploads() {
-            true => Ok(()),
-            false => Err(WebError::OnlyTried),
-        }
-    }
-
     fn post_request(&self, path: &str, body: Vec<u8>) -> RequestBuilder {
         let request = self
             .http
@@ -569,7 +542,7 @@ impl WebClient {
     }
 
     fn endpoint(&self, path: &str) -> Url {
-        let mut url = self.site.origin.clone();
+        let mut url = self.origin.clone();
         url.set_path(path);
         url
     }

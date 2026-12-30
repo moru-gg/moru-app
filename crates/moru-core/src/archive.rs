@@ -90,7 +90,7 @@ impl Archive<Cursor<Vec<u8>>> {
 }
 
 impl<R: Read + Seek> Archive<R> {
-    pub fn new(reader: R) -> io::Result<Self> {
+    pub(crate) fn new(reader: R) -> io::Result<Self> {
         Ok(Archive {
             zip: ZipArchive::new(reader)?,
         })
@@ -120,11 +120,6 @@ impl<R: Read + Seek> Archive<R> {
                 })
             })
             .collect()
-    }
-
-    /// Whether there is a member with such a name.
-    pub fn any_name(&self, mut is_it: impl FnMut(&str) -> bool) -> bool {
-        (0..self.zip.len()).any(|index| self.member_name(index).is_some_and(|name| is_it(&name)))
     }
 
     /// The names of [`Archive::members`].
@@ -160,10 +155,6 @@ impl<R: Read + Seek> Archive<R> {
             return Err(io::Error::other("archive member exceeds the size limit"));
         }
         Ok(())
-    }
-
-    pub fn has(&self, name: &str) -> bool {
-        self.zip.index_for_name(name).is_some()
     }
 
     /// The member's bytes, or None when the archive has no such member.
@@ -224,18 +215,6 @@ pub(crate) fn confined_path(root: &Path, candidate: &Path) -> io::Result<std::pa
     }
 }
 
-/// A member of the archive, or one of an archive inside it.
-#[cfg(feature = "native")]
-fn read_member<R: Read + Seek>(zip: &mut Archive<R>, member: &str) -> io::Result<Option<Vec<u8>>> {
-    let Some((nested, member)) = split_member(member) else {
-        return zip.read(member);
-    };
-    match zip.read(nested)? {
-        Some(bytes) => read_member(&mut Archive::from_bytes(bytes)?, member),
-        None => Ok(None),
-    }
-}
-
 /// The bytes behind a scan path: a file below `root`, or a member of an
 /// archive below `root`. Absolute paths are taken as they are.
 #[cfg(feature = "native")]
@@ -249,13 +228,16 @@ pub fn read_path(root: &Path, path: &str) -> io::Result<Vec<u8>> {
         }
     };
     match split_member(path) {
-        Some((archive, member)) => read_member(&mut Archive::open(&resolve(archive)?)?, member)?
-            .ok_or_else(|| {
-                io::Error::new(
-                    io::ErrorKind::NotFound,
-                    format!("{archive} has no member {member}"),
-                )
-            }),
+        Some((archive, member)) => {
+            Archive::open(&resolve(archive)?)?
+                .read(member)?
+                .ok_or_else(|| {
+                    io::Error::new(
+                        io::ErrorKind::NotFound,
+                        format!("{archive} has no member {member}"),
+                    )
+                })
+        }
         None => std::fs::read(resolve(path)?),
     }
 }

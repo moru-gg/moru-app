@@ -28,8 +28,16 @@ fn shared_as(world: &World, translation: impl Fn(&str, &str) -> Option<String>) 
     .unwrap();
     let read = Patch::read(&patch.write().unwrap()).unwrap();
     assert_eq!(read, patch);
-    let copy = world.out.join("direct");
-    let copy = translate(&world.root, changes(&files, &[]), &copy, &|_| ()).unwrap();
+    let copy = translate(
+        &world.root,
+        &files,
+        &[],
+        &world.out.join("direct"),
+        PAIR.0,
+        PAIR.1,
+        &|_| (),
+    )
+    .unwrap();
     (read, copy)
 }
 
@@ -214,7 +222,7 @@ fn other_rows_are_another_readers() {
     let digest = crate::world::patch::digest(&rows.join("\n"));
     assert_eq!(
         (json["reader"].as_u64(), digest.as_str()),
-        (Some(2), "c79425c254ebfc05")
+        (Some(1), "c79425c254ebfc05")
     );
 }
 

@@ -1,22 +1,5 @@
 use super::*;
 
-#[test]
-fn a_value_written_out_leaves_the_others_their_places() {
-    for (text, read) in [
-        ("%s point%s", "%s points"),
-        ("%s point%s in %s", "%1$s points in %3$s"),
-        ("%.1f point%s, %d%%", "%1$.1f points, %3$d%%"),
-        ("§a%1$s point%2$s§r", "§a%1$s points§r"),
-        ("%s points", "%s points"),
-    ] {
-        let read_out = written_out(text, |place| (place == 2).then_some("s"));
-        assert_eq!(read_out, read);
-        // The model gives them back where the game counts them.
-        let shown = shield(&read_out);
-        assert_eq!(shown.restore(&shown.protected).unwrap(), read);
-    }
-}
-
 fn tokens_by_literal(protected: &ProtectedText) -> Vec<(&str, &str)> {
     let mut pairs: Vec<(usize, &str, &str)> = protected
         .placeholders
@@ -221,20 +204,10 @@ fn a_word_in_brackets_that_formats_nothing_is_text() {
         "<이름 없음>",
         "対象: <未設定>",
         "Цель: <нет>",
-        "<-Exit->",
-        "Mirror <--Flip--> Turn",
-        "{-----\nTHE MILL\n-----}",
     ] {
         assert!(protect(text).placeholders.is_empty(), "{text}");
     }
-    for text in [
-        "<br>",
-        "<red>",
-        "<gold>Name",
-        "<item:sword>",
-        "</gold>",
-        "<-->",
-    ] {
+    for text in ["<br>", "<red>", "<gold>Name", "<item:sword>", "</gold>"] {
         assert_eq!(protect(text).placeholders.len(), 1, "{text}");
     }
 }
@@ -355,16 +328,6 @@ fn values_turned_round_without_numbers_are_seen() {
     assert_eq!(unreadable_format(source, "%2$s이(가) %1$d일 전"), None);
     // "10%,d" is prose, and a hundred percent of a word too.
     assert_eq!(shield("+10%,decreases").protected, "+10%,decreases");
-}
-
-/// "Adding " is all a mod's code has of "Adding <item>", so a translation that
-/// says where the item goes says it on the screen.
-#[test]
-fn a_value_of_the_translations_own_is_seen() {
-    assert_eq!(added_value("Adding ", "%s을(를) 추가합니다 "), Some("%s"));
-    assert_eq!(added_value("%s of ", "%2$s의 %1$s"), Some("%1$s"));
-    assert_eq!(added_value("%s of %s", "%2$s의 %1$s"), None);
-    assert_eq!(added_value("50% more", "50% 더"), None);
 }
 
 /// Codes as a model sees them in a translation that is there already.

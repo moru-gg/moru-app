@@ -269,8 +269,8 @@ test('a map that moru.gg has is taken as it is, or only its other lines are tran
     }),
     take_map: () => ({
       ...job, state: 'completed', is_map: true, now: { state: 'done' }, taken: { pack_id: 'ruins-1', url: shared.url },
-      after: { files: { state: 'off', hold: null, at_ms: null, since_ms: null, error: null }, place: { state: 'done', hold: null, at_ms: null, since_ms: null, error: null },
-        share: { state: 'off', hold: null, at_ms: null, since_ms: null, error: null }, copy: { directory: '/packs/Alpha 한글패치', path: '/packs/Alpha 한글패치', zip: false } },
+      after: { files: { state: 'off', hold: null, at_ms: null, error: null }, place: { state: 'done', hold: null, at_ms: null, error: null },
+        share: { state: 'off', hold: null, at_ms: null, error: null }, copy: { directory: '/packs/Alpha 한글패치', path: '/packs/Alpha 한글패치', zip: false } },
     }),
   };
   const taking = await opened([], answers);
@@ -334,7 +334,7 @@ test('a job shows what it found out, and a finished one its lines, its share of 
 
 test('the work is over once the translation is in the game, whatever sharing takes', async () => {
   const { flow, send } = await opened([running]);
-  const step = (state: 'waiting' | 'doing' | 'done') => ({ state, hold: null, at_ms: null, since_ms: null, error: null });
+  const step = (state: 'waiting' | 'doing' | 'done') => ({ state, hold: null, at_ms: null, error: null });
   const at = (place: 'waiting' | 'doing' | 'done', share: 'waiting' | 'doing'): Job => ({
     ...job, state: 'completed', now: { state: 'done' }, after: { files: step('done'), place: step(place), share: step(share), copy: null },
   });
@@ -404,18 +404,18 @@ test('a job that ended while the person was elsewhere waits on the first screen 
   const { flow, send } = await opened([running]);
   const done: Job = {
     ...job, state: 'completed', now: { state: 'done' }, updated_ms: Date.now(),
-    after: { files: { state: 'done', hold: null, at_ms: null, since_ms: null, error: null }, place: { state: 'waiting', hold: 'game', at_ms: null, since_ms: null, error: null },
-      share: { state: 'doing', hold: null, at_ms: null, since_ms: null, error: null }, copy: null },
+    after: { files: { state: 'done', hold: null, at_ms: null, error: null }, place: { state: 'waiting', hold: 'game', at_ms: null, error: null },
+      share: { state: 'doing', hold: null, at_ms: null, error: null }, copy: null },
   };
   send({ event: 'done', id: job.id, result: { job: done, stats: { usage: job.usage }, unsupported_files: [] } as unknown as RunResult });
   expect([flow.step, flow.packs.pinned.map(card => [card.status, card.unseen])]).toEqual(['packs', [['finishing', true]]]);
   // The game holds the last step: it waits for the person, and nothing is under way.
-  send({ event: 'job', job: { ...done, after: { ...done.after!, share: { state: 'done', hold: null, at_ms: null, since_ms: null, error: null } } } });
+  send({ event: 'job', job: { ...done, after: { ...done.after!, share: { state: 'done', hold: null, at_ms: null, error: null } } } });
   flow.openJob(job.id);
   expect([flow.done?.job.status, flow.done?.place, flow.packs.pinned]).toEqual(['done', { state: 'waiting', hold: 'game', at: null, problem: null }, []]);
 });
 
-const step = (state: 'off' | 'waiting' | 'doing' | 'done', hold: null | 'game' | 'folder' = null) => ({ state, hold, at_ms: null, since_ms: null, error: null });
+const step = (state: 'off' | 'waiting' | 'doing' | 'done', hold: null | 'game' | 'folder' = null) => ({ state, hold, at_ms: null, error: null });
 const read = { rows: 100, read: 100, unread: 0, corrected: {}, redone: 0, names: 9, kept_source: 0 };
 const ended: Job = {
   ...job, state: 'completed', now: { state: 'done' }, quality: read, after: { files: step('done'), place: step('done'), share: step('off'), copy: null },
@@ -686,7 +686,7 @@ test('what goes wrong shows on the screen it is about, or on whichever is open',
   let refuse!: (error: Error) => void;
   const { flow, wb } = await opened([ended, { ...ended, id: 'job-2' }], {
     take_step: () => new Promise((_, reject) => { refuse = reject; }), delete_jobs: () => { throw new Error('applied: Undo it first.'); },
-    save_map: () => { throw new Error('disk-full: no'); },
+    export_map: () => { throw new Error('disk-full: no'); },
   });
   flow.openJob(job.id);
   const here = flow.place();
@@ -775,7 +775,7 @@ test('a finished map or modpack with translated pictures keeps After.pictures an
   const { flow, orders } = await opened([mapDone], {
     review_rows: ({ filter }) => filter === 'all' ? [picRow] : [],
     picture: () => drawn,
-    save_map: () => ({ made: [{ what: 'added', directory: '/out', path: '/out/Summit.zip', zip: true }], translated: 664, withheld: { rows: [], files: [] }, left: [], open_error: null }),
+    export_map_pack: () => ({ directory: '/out', path: '/out/Summit.zip', translated: 664, of: 664, withheld: { rows: [], files: [] }, open_error: null }),
   });
   flow.openJob(job.id);
   await Bun.sleep(5);
@@ -784,7 +784,7 @@ test('a finished map or modpack with translated pictures keeps After.pictures an
   expect(flow.done?.packOnly).toEqual({ covered: 664, total: 664, full: true });
   expect(orders('picture')).toEqual([{ id: job.id, picture: 'wall2' }]);
   expect(await flow.savePack()).toBe(true);
-  expect(orders('save_map')).toEqual([{ id: job.id, way: 'pack', to: 'folder' }]);
+  expect(orders('export_map_pack')).toEqual([{ id: job.id }]);
 });
 
 test('a map exposes pack-vs-copy ways on start, updates prices on switch, and offers expanding a pack-only job to a map copy', async () => {

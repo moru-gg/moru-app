@@ -1,29 +1,41 @@
 # moru.lock
 
-**한국어** | [English](moru-lock_EN.md)
+A translation is more than the files it produces. To update it for a new modpack release, someone has
+to know which lines were translated from which English text, and which were checked by a person.
+`moru.lock` keeps exactly that, the way `Cargo.lock` or `bun.lock` keeps exactly which packages a
+project uses.
 
-번역한 줄의 번역, 출처, 원문의 해시를 기록하는 JSON 파일입니다. 모드팩이 업데이트되었을 때 다시 번역할 줄을 찾고, 다른 사람의 번역을 이어서 작업하는 데 사용합니다.
+moru keeps `moru.lock` with each translation job and writes it beside the packs it exports. A
+published translation sends it to moru.gg as a file of its own, served at `/api/packs/{id}/lock`.
+It never goes inside a resource pack or overrides archive of a modpack, where it would only add size,
+and moru never writes it into the modpack folder.
 
-## 저장 위치
+When a translation is shared, each mod's own resource pack does have one inside, with the lines of
+that mod only. Whoever has the mod in another version can tell from it which lines still fit. It
+names neither the modpack nor the model.
 
-- 번역 작업 폴더와 내보내기 폴더
-- moru.gg에 등록한 번역: `https://moru.gg/api/packs/<ID>/lock`
-- moru.gg에 등록한 모드별 리소스팩의 내부. 해당 모드의 줄만 포함하며 모드팩과 AI의 이름은 포함하지 않습니다.
+## What it is for
 
-모드팩 폴더, 모드팩의 리소스팩과 덮어쓸 파일에는 저장하지 않습니다.
+- **Updating a pack.** When a modpack releases a new version, moru scans it and compares every line
+  with the lock. Lines whose English didn't change keep their translation; changed lines are
+  translated again, with the old translation offered as a hint; only new lines cost anything. The old
+  modpack doesn't need to be on your disk any more.
+- **Continuing someone else's pack.** A translation published from moru keeps its lock on moru.gg,
+  so you can fetch it, point moru at the matching modpack and pick up where its author stopped.
+- **Working together.** Two people translating the same pack can merge their locks. Lines a person
+  reviewed or wrote by hand beat translation memory, which beats a model's first try. When both
+  people worked from different releases of the same file, moru keeps the first lock's version and
+  reports the file, so nothing is overwritten silently.
 
-## 용도
+## What's inside
 
-- 모드팩 업데이트: 원문이 같은 줄은 번역을 유지하고, 추가되거나 변경된 줄만 번역합니다. 변경된 줄은 이전 번역을 참고합니다. 이전 버전의 모드팩은 필요하지 않습니다.
-- 번역 이어서 하기: moru.gg에 등록된 `moru.lock`을 받아 같은 모드팩의 번역을 이어서 작업합니다.
-- 번역 합치기: 같은 줄이 두 파일에 있으면 `review`, `hand`, `tm`, `model` 순으로 선택합니다. 원본 파일의 버전이 다르면 첫 번째 파일의 번역을 유지하고 충돌로 표시합니다.
-
-## 형식
+It is a JSON file. For each translated file it records a fingerprint of the original file, and for
+each line the fingerprint of its English text, the translation, and where the translation came from:
 
 ```json
 {
   "lockfileVersion": 1,
-  "moru": "3.0.0",
+  "moru": "0.1.0",
   "source": "en_us",
   "target": "ko_kr",
   "modpack": {"curseforge":123456,"version":"1.2.0","name":"Example Pack"},
@@ -40,33 +52,32 @@
 }
 ```
 
-| 항목 | 설명 |
-|---|---|
-| `lockfileVersion` | 형식 버전. 지원하지 않는 버전은 읽지 않음 |
-| `moru` | 파일을 저장한 모루의 버전 |
-| `source`, `target` | 원문 언어, 번역 언어 |
-| `modpack` | 모드팩의 CurseForge ID, 버전, 이름 (선택) |
-| `glossary` | 사용한 용어집의 버전 (선택) |
-| `files` | 번역한 파일. `resourcepack/`은 리소스팩의 파일, `overrides/`는 모드팩 폴더에 덮어쓸 파일 |
-| `files`의 `source` | 원본 파일의 해시 |
-| `entries` | 키별 원문의 해시, 번역, 출처. AI 번역은 모델 이름 포함 |
+- **Files** are named by where they end up in the export: `resourcepack/…` for files inside the
+  resource pack, `overrides/…` for files copied over the modpack (configs, KubeJS, quests), always
+  with the target language in the name.
+- **Fingerprints** are 64-bit xxHash3 values in hex. The English text itself is never stored: the
+  lock is public on moru.gg, and the original text belongs to the mod authors.
+- **Where a line came from** is one of `model` (machine translation, with the model's maker and name),
+  `tm` (reused from translation memory), `hand` (typed by a person) and `review` (checked by a
+  reviewer).
+- `modpack` and `glossary` are optional: the release the translation was made for and the version of
+  the glossary it used.
 
-| 출처 | 설명 |
-|---|---|
-| `model` | AI 번역 |
-| `tm` | 번역 메모리에서 재사용 |
-| `hand` | 직접 입력 |
-| `review` | 검수 완료 |
+The file is written the same way every time: files and lines in sorted order, each translated line
+on a line of its own. The same translation always produces the same bytes, and a diff between two
+versions shows exactly which lines changed.
 
-- 해시는 64비트 xxHash3의 16진수 값입니다. 원문은 저장하지 않습니다.
-- 파일과 키는 정렬하여 저장하며, 번역 하나가 한 줄을 차지합니다. 같은 번역은 항상 같은 파일로 저장됩니다.
+A moru that finds a `lockfileVersion` it doesn't know refuses the file instead of guessing; update
+moru to read it.
 
-## 명령
+## Commands
 
-```bash
-moru lock show moru.lock                                 # 내용 요약
-moru lock plan --lock moru.lock --entries scan.json      # 재사용, 변경, 추가, 삭제된 줄 수
-moru lock merge mine.lock theirs.lock -o moru.lock       # 두 파일 합치기
+```sh
+moru lock show moru.lock                   # what a lock (or a folder holding one) contains
+moru lock plan --lock moru.lock --entries scan.json   # how much a new scan can reuse
+moru lock merge mine.lock theirs.lock -o moru.lock    # combine two people's work
 ```
 
-`plan`의 입력은 `{"파일": {"키": "원문"}}` 형식의 JSON입니다. `merge`는 충돌이 있어도 결과를 저장하고 종료 코드 1을 반환합니다.
+`plan` takes the new scan as JSON, `{file: {key: English text}}`, and prints how many lines are
+reused, changed, new and gone. `merge` exits with status 1 when it found conflicts, after writing
+the merged lock with the first lock's side kept.

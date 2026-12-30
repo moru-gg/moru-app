@@ -1,9 +1,9 @@
 //! Which rules reach one batch's prompt.
 //!
-//! A rule is relevant when one of its surfaces, or another of its [forms](forms_of),
-//! occurs in what a player reads of the batch, whatever codes colour it: a
-//! single-word surface as a whole word, a multi-word one between word
-//! boundaries. On top of that:
+//! A rule is relevant when one of its surfaces, or its plural, occurs in what
+//! a player reads of the batch, whatever codes colour it: a single-word
+//! surface as a whole word, a multi-word one between word boundaries. On top
+//! of that:
 //!
 //! 1. Origins: when several rules give the same source term (same key
 //!    scope) different readings, only the highest [`TermOrigin::precedence`]
@@ -59,34 +59,8 @@ fn append_lowercase(out: &mut String, text: &str) {
 /// next line.
 fn append_read(out: &mut String, text: &str) {
     let seen = plain(text);
-    append_lines(out, &seen);
-    if !seen.is_ascii() && seen.chars().any(|c| unstyled(c) != c) {
-        out.push(' ');
-        append_lines(out, &seen.chars().map(unstyled).collect::<String>());
-    }
-}
-
-/// The letter that a wide one (`Ａ`) or a small capital (`ᴀ`) stands for.
-fn unstyled(c: char) -> char {
-    const SMALL: [char; 24] = [
-        'ᴀ', 'ʙ', 'ᴄ', 'ᴅ', 'ᴇ', 'ꜰ', 'ɢ', 'ʜ', 'ɪ', 'ᴊ', 'ᴋ', 'ʟ', 'ᴍ', 'ɴ', 'ᴏ', 'ᴘ', 'ʀ', 'ꜱ',
-        'ᴛ', 'ᴜ', 'ᴠ', 'ᴡ', 'ʏ', 'ᴢ',
-    ];
-    const PLAIN: &[u8; 24] = b"abcdefghijklmnoprstuvwyz";
-    match c {
-        '０'..='９' | 'Ａ'..='Ｚ' | 'ａ'..='ｚ' => {
-            char::from_u32(u32::from(c) - 0xfee0).unwrap_or(c)
-        }
-        _ => SMALL
-            .iter()
-            .position(|small| *small == c)
-            .map_or(c, |at| char::from(PLAIN[at])),
-    }
-}
-
-fn append_lines(out: &mut String, seen: &str) {
     if !seen.contains('\n') {
-        return append_lowercase(out, seen);
+        return append_lowercase(out, &seen);
     }
     for (at, line) in seen.split('\n').enumerate() {
         if at > 0 {
@@ -102,7 +76,7 @@ struct Group {
     scoped: bool,
 }
 
-/// Finds groups by their surfaces and the other forms of those.
+/// Finds groups by their surfaces and the plurals of those.
 struct Surfaces {
     matcher: LiteralMatcher,
     /// The group of each pattern.
@@ -123,7 +97,7 @@ impl Surfaces {
             if stop() {
                 return None;
             }
-            for form in forms_of(groups.get_index(id)?.0) {
+            for form in inflected(groups.get_index(id)?.0) {
                 // What another rule is about stays that rule's.
                 if !groups.contains_key(&form) {
                     forms.entry(Cow::Owned(form)).or_insert(id);
@@ -135,17 +109,6 @@ impl Surfaces {
             groups: forms.into_values().collect(),
         })
     }
-}
-
-/// What else a text may call the thing `surface` names. One word is told from
-/// another by its ending: a family of blocks called `Reds` says nothing about
-/// `red`, nor `Holds` about `hold`, so it is found in its plural alone.
-pub(crate) fn forms_of(surface: &str) -> Vec<String> {
-    let mut forms = inflected(surface);
-    if !surface.contains(' ') {
-        forms.retain(|form| form.len() > surface.len());
-    }
-    forms
 }
 
 /// The plural of an English name, or its singular, as running text has them:

@@ -1,4 +1,3 @@
-mod basis;
 mod candidates;
 mod mods;
 mod proposals;
@@ -11,20 +10,21 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+use moru_core::jar::HardcodedMod;
 use moru_llm::auth::secret::{KeyringBackend, SecretBackend};
 use moru_runtime::{JobPublication, ModShare, ModShareOutcome, PublishError};
 use moru_translate::review::Withheld;
 use moru_translate::{JobDir, JobState};
 use moru_web_client::{
-    AppReport, CancellationToken, DesktopLogin, DesktopToken, MORU, PackMetadata, ReportKind,
-    WebClient, WebError,
+    AppReport, CancellationToken, DesktopLogin, DesktopToken, PackMetadata, ReportKind, WebClient,
+    WebError,
 };
 use serde::{Deserialize, Serialize};
 use url::Url;
 use uuid::Uuid;
 
 use crate::jobs::{check_source, moved_on, stamp};
-use crate::locations::identity::{loader_kind, pack_identity};
+use crate::locations::identity::pack_identity;
 use crate::locations::label;
 use crate::prompts::Lang;
 use crate::taken::made_here;
@@ -33,12 +33,12 @@ use crate::{
     safe_id, write_json,
 };
 
-pub use basis::Basis;
 pub(crate) use candidates::Candidates;
 pub use candidates::{Candidate, TermCandidates};
 pub(crate) use proposals::Proposals;
 pub use proposals::{ProposalSummary, ProposalUpdate};
 
+const SITE: &str = "https://moru.gg";
 const ACCOUNT_CACHE: &str = "account-moru.gg.json";
 const RECEIPT_FILE: &str = "publication.json";
 /// 2.0 reads the other one of every job, and knows no map's page.
@@ -47,7 +47,7 @@ const DISCORD_INVITE: &str = "https://discord.gg/UBkvjNgvYX";
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Account {
-    pub name: String,
+    name: String,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -59,7 +59,7 @@ struct StoredAccount {
 
 impl StoredAccount {
     fn keychain_entry(&self) -> String {
-        keychain_entry(&format!("web-token:{MORU}:{}", self.credential))
+        keychain_entry(&format!("web-token:{SITE}:{}", self.credential))
     }
 }
 
@@ -174,14 +174,14 @@ fn login_id(value: &str) -> Result<Uuid, String> {
 
 #[derive(Clone, Deserialize, Serialize)]
 pub struct Publication {
-    pub url: String,
-    pub pack_id: String,
+    url: String,
+    pub(crate) pack_id: String,
     #[serde(flatten)]
     facts: PublicationFacts,
     /// The translation changed after this publication. Computed when the
     /// receipt is read; a saved receipt never claims it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub changed: bool,
+    pub(crate) changed: bool,
     /// Mod packs of this publication are still uploading. Computed when the
     /// receipt is read; a saved receipt never claims it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -275,26 +275,20 @@ impl From<Unshared> for String {
 impl Workbench {
     pub(crate) fn web_origin(&self) -> Option<&str> {
         match &self.0.environment {
-            Environment::Native { site, .. } => Some(site.address()),
+            Environment::Native { .. } => Some(SITE),
             Environment::Portable { web_origin, .. } => web_origin.as_ref().map(Url::as_str),
         }
     }
 
     pub(crate) fn web_client(&self, token: Option<DesktopToken>) -> Result<WebClient, String> {
-        let web = match &self.0.environment {
-            Environment::Native { site, .. } => WebClient::of(site, VERSION, token),
-            Environment::Portable { web_origin, .. } => {
-                let origin = web_origin
-                    .as_ref()
-                    .ok_or("No local web origin was configured for the QA host.")?;
-                WebClient::new(origin.as_str(), VERSION, token)
-            }
-        };
-        web.map_err(detail)
+        let origin = self
+            .web_origin()
+            .ok_or("No local web origin was configured for the QA host.")?;
+        WebClient::new(origin, VERSION, token).map_err(detail)
     }
 
     pub(crate) fn cached_account(&self) -> Result<Option<Account>, String> {
-        if !self.0.environment.keeps_account() {
+        if self.0.environment.portable() {
             return Ok(lock(&self.0.local_account)
                 .as_ref()
                 .map(|(account, _)| account.clone()));
@@ -307,7 +301,7 @@ impl Workbench {
         let stored: Option<StoredAccount> = read_json(&self.0.data.join(ACCOUNT_CACHE))?;
         // Old preview credentials were tied to a loopback server but their
         // cache and keychain names had no origin. Never read or migrate them.
-        Ok(stored.filter(|stored| stored.origin == MORU))
+        Ok(stored.filter(|stored| stored.origin == SITE))
     }
 
     fn native_token(&self, secrets: &impl SecretBackend) -> Result<Option<DesktopToken>, String> {
@@ -331,7 +325,7 @@ impl Workbench {
     }
 
     async fn web_token(&self) -> Result<Option<DesktopToken>, String> {
-        if !self.0.environment.keeps_account() {
+        if self.0.environment.portable() {
             return Ok(lock(&self.0.local_account)
                 .as_ref()
                 .map(|(_, token)| token.clone()));
@@ -407,7 +401,7 @@ impl Workbench {
         {
             return Ok(None);
         }
-        if !self.0.environment.keeps_account() {
+        if self.0.environment.portable() {
             let state = lock(&self.0.web_login.0);
             if !state.owns(attempt.id, &attempt.cancel) {
                 return Ok(None);
@@ -506,7 +500,7 @@ impl Workbench {
             return Ok(None);
         }
         let stored = StoredAccount {
-            origin: MORU.to_owned(),
+            origin: SITE.to_owned(),
             credential: Uuid::new_v4(),
             account,
         };
@@ -554,7 +548,7 @@ impl Workbench {
         let previous = {
             let mut state = lock(&self.0.web_login.0);
             state.cancel_active();
-            if !self.0.environment.keeps_account() {
+            if self.0.environment.portable() {
                 lock(&self.0.local_account).take();
                 return Ok(());
             }
@@ -630,10 +624,6 @@ impl Workbench {
             return self.publish_map(job).await;
         }
         let mut metadata = self.prepare_publication(job).await?;
-        // Once it is there, its page has what somebody has made of it since.
-        if previous.is_none() {
-            metadata.description = self.page_note(job);
-        }
         let web = self.web_client(self.web_token().await?)?;
         if let Some(Some(pack_id)) = previous
             .as_ref()
@@ -768,8 +758,7 @@ impl Workbench {
         blocking(move || check_source(&path)).await?;
         let (share, lease) = share.unzip();
         let held = stamp(job)?;
-        let mut outcome =
-            moru_runtime::publish_job(job, self.fonts(), metadata, web, cancel, share).await?;
+        let mut outcome = moru_runtime::publish_job(job, metadata, web, cancel, share).await?;
         // Nothing to upload: the first receipt already says what happened.
         if let Some(done) = outcome
             .pending_mods
@@ -923,13 +912,15 @@ impl Workbench {
         Ok((url, id))
     }
 
-    /// What the site is told of a run that was shared: counts. Never a local
-    /// path, a provider's error, a log or a stack.
+    /// What the site is told of a run that was shared: counts, and for text
+    /// in a mod's code its own short strings. Never a local path, a
+    /// provider's error, a log or a stack.
     pub(crate) async fn report_run(
         &self,
         job: &JobDir,
         failed: usize,
         unsupported: usize,
+        hardcoded: &[HardcodedMod],
     ) -> Result<(), String> {
         if self.web_origin().is_none() || self.is_example(job) || self.is_mock(job) {
             return Ok(());
@@ -950,7 +941,8 @@ impl Workbench {
                 format!("{unsupported} source files were unsupported"),
             )
         });
-        if failures.is_none() && files.is_none() {
+        let hardcoded = if untranslatable { hardcoded } else { &[] };
+        if failures.is_none() && files.is_none() && hardcoded.is_empty() {
             return Ok(());
         }
         let Some(token) = self.web_token().await? else {
@@ -972,6 +964,12 @@ impl Workbench {
             report.source_lang = Some(job.record.source.clone());
             report.target_lang = Some(job.record.target.clone());
             reports.push(report);
+        }
+        if !hardcoded.is_empty() {
+            reports.extend(
+                self.hardcoded_reports(job, hardcoded, &web, install_id)
+                    .await,
+            );
         }
         for report in reports {
             match web.send_report(&report, &cancel).await {
@@ -1003,6 +1001,16 @@ fn display_text(value: &str, max: usize) -> String {
 
 fn public_project_id(value: Option<u32>) -> Option<u32> {
     value.filter(|&id| id > 0 && i32::try_from(id).is_ok())
+}
+
+/// The loader as moru.gg files it, from a launcher's `neoforge-21.1.172`,
+/// `Forge 47.2.0` or `fabric-loader-0.16.5`.
+fn loader_kind(loader: &str) -> Option<&'static str> {
+    loader.split(['-', '_', ' ']).find_map(|token| {
+        ["neoforge", "forge", "fabric", "quilt"]
+            .into_iter()
+            .find(|kind| token.eq_ignore_ascii_case(kind))
+    })
 }
 
 #[cfg(test)]

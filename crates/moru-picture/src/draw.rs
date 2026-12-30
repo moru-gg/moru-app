@@ -31,17 +31,6 @@ pub(crate) struct Fit {
     pub thick: usize,
 }
 
-impl Fit {
-    /// Where its letters begin and end, from the middle of the box.
-    pub fn ends(&self) -> (f32, f32) {
-        let ends = self.lines.iter().zip(&self.starts);
-        let ends = ends.map(|(line, (x, _))| (*x, x + line.width * self.scale + self.thick as f32));
-        ends.fold((f32::MAX, f32::MIN), |(from, to), (l, r)| {
-            (from.min(l), to.max(r))
-        })
-    }
-}
-
 /// A line by itself, `scale` times as large as it was shaped and drawn `fine`
 /// times as large as that, or less where that is large enough, and how fine
 /// it is.
@@ -62,43 +51,39 @@ fn alone(line: &Line, scale: f32, fine: f32) -> Option<(Mask, f32)> {
     Some((Mask::of(part, shown), fine))
 }
 
-/// How many pixels wider strokes of squares may be to look like the old ones:
-/// all that is missing where only few of the gaps in and between letters get
-/// narrow, or half a square, unless most do.
+/// How many pixels wider strokes of squares may be to look like the old ones.
+/// Where that would leave less than a square of many of the gaps in and
+/// between letters, none.
 pub(crate) fn bolder(fit: &Fit, stroke: f32) -> usize {
     let own = fit.scale as usize;
     let by = ((stroke * 1.1).round() as usize)
         .saturating_sub(own)
         .min(own);
-    let mut gaps = Vec::new();
+    let (mut gaps, mut closed) = (0, 0);
     let lines = fit.lines.iter();
     for (letters, _) in lines.filter_map(|line| alone(line, fit.scale, 1.0)) {
         for row in letters.on.chunks(letters.width) {
             let mut last = None;
             for at in (0..row.len()).filter(|at| row[*at]) {
-                gaps.extend(last.map(|last| at - last - 1).filter(|gap| *gap > 0));
+                let gap = last.map_or(0, |last| at - last - 1);
+                gaps += usize::from(gap > 0);
+                closed += usize::from((1..by + own).contains(&gap));
                 last = Some(at);
             }
         }
     }
-    let fits = |by: &usize| {
-        let narrow = gaps.iter().filter(|gap| **gap < by + own).count();
-        let few = if by * 2 > own { 5 } else { 2 };
-        narrow * few <= gaps.len()
-    };
-    [by, by.min(own / 2)].into_iter().find(fits).unwrap_or(0)
+    if closed * 5 > gaps { 0 } else { by }
 }
 
 /// How much wider the strokes of new letters have to be to look like the old
 /// ones, or to be bold in a font that is not, in pixels. Half of the narrow
-/// gaps in a letter of many strokes stays open, though from `afar` one sees
-/// its strokes better than the narrowest gaps.
-fn thicker(fit: &Fit, stroke: f32, afar: bool) -> f32 {
+/// gaps in a letter of many strokes stays open.
+fn thicker(fit: &Fit, stroke: f32) -> f32 {
     let (mut own, mut gaps, mut fat) = (0.0_f32, f32::MAX, 0.0_f32);
     for line in &fit.lines {
         if let Some((letters, fine)) = alone(line, fit.scale, 4.0) {
             own = own.max(letters.stroke() / fine);
-            gaps = gaps.min(letters.gaps(if afar { 4 } else { 10 }) / fine);
+            gaps = gaps.min(letters.gaps() / fine);
             fat = fat.max(line.fat * fit.scale);
         }
     }
@@ -111,8 +96,8 @@ fn thicker(fit: &Fit, stroke: f32, afar: bool) -> f32 {
 }
 
 /// Draw `fit` in the look of `old`, inside of `edge`: left, top, right and
-/// bottom. Where pixels are `whole`, none has a part of two things. Some are
-/// looked at from `afar`. The answer are the letters themselves.
+/// bottom. Where pixels are `whole`, none has a part of two things. The answer
+/// are the letters themselves.
 pub(crate) fn draw(
     out: &mut Image,
     fit: &Fit,
@@ -120,7 +105,6 @@ pub(crate) fn draw(
     frame: &Frame,
     edge: [u32; 4],
     whole: bool,
-    afar: bool,
 ) -> Mask {
     let look = &old.look;
     let outline = look.outline.map_or(0.0, |(_, width)| width);
@@ -129,7 +113,7 @@ pub(crate) fn draw(
     let (x, y) = (frame.x - dx / 2.0, frame.y);
     let more = match fit.squares {
         Some(_) => 0.0,
-        None => thicker(fit, old.stroke, afar),
+        None => thicker(fit, old.stroke),
     };
     let fat = more / 2.0;
     let mut ends = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
@@ -381,13 +365,13 @@ fn draw_squares(
         anti_alias: false,
         ..Paint::default()
     };
-    // Computers differ in the last digits. What is halfway between two pixels
-    // has to go to the same one on each.
-    let whole = |at: f32| ((at * 16.0).round() / 16.0).round();
     for (line, (dx, dy)) in fit.lines.iter().zip(&fit.starts) {
         let Some(path) = &line.path else { continue };
-        let at = Transform::from_translate(whole(x + dx) - left as f32, whole(y + dy) - top as f32)
-            .pre_scale(fit.scale, fit.scale);
+        let at = Transform::from_translate(
+            (x + dx).round() - left as f32,
+            (y + dy).round() - top as f32,
+        )
+        .pre_scale(fit.scale, fit.scale);
         sheet.fill_path(path, &paint, FillRule::Winding, at, None);
     }
     let letters = Mask::of(part, |x, y| {

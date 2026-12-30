@@ -195,66 +195,6 @@ async fn a_fresh_job_takes_in_community_terms_once_and_the_persons_rows_win() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
-async fn the_next_translation_says_what_a_person_has_decided_since() {
-    let (model_socket, model_origin) = listener().await;
-    let (web_socket, web_origin) = listener().await;
-    let (temp, wb) = fixture(model_origin, web_origin.clone()).await;
-    let sent = Mutex::new(Vec::<String>::new());
-    let calls = Mutex::new(Vec::<String>::new());
-    let pack = temp.path().canonicalize().unwrap().join("pack");
-    let names = wb.packs_called(vec![pack.clone()]).await.unwrap();
-    let ward = |target: &str, pack: &Option<String>| crate::OwnTerm {
-        source: "Aether Ward".into(),
-        target: target.into(),
-        scope: Vec::new(),
-        pack: pack.clone(),
-        found: false,
-        shared: None,
-    };
-    let set = async |term| {
-        let set = wb.set_term("en_us".into(), "ko_kr".into(), term, None);
-        set.await.unwrap();
-    };
-    let drop_it = async |term| {
-        let dropped = wb.drop_term("en_us".into(), "ko_kr".into(), term);
-        dropped.await.unwrap();
-    };
-    // The glossary a new line of the pack is translated with.
-    let translate = async |line: &str| {
-        let lang = pack.join("kubejs/assets/fixture/lang/en_us.json");
-        fs::write(lang, json!({ "gui.fixture.ward": line }).to_string()).unwrap();
-        lock(&sent).clear();
-        assert_eq!(start(&wb).await.state, JobState::Completed);
-        lock(&sent).join("\n")
-    };
-    let scenario = async {
-        let _heard = listen(&wb);
-        let first = translate("Raise the Aether Ward").await;
-        assert!(first.contains("Aether Ward → 에테르 수호막"), "{first}");
-
-        set(ward("에테르 장막", &None)).await;
-        let changed = translate("Lower the Aether Ward").await;
-        assert!(changed.contains("Aether Ward → 에테르 장막"), "{changed}");
-
-        set(ward("에테르 방벽", &names[0])).await;
-        set(ward("에테르 울타리", &Some("Another pack".into()))).await;
-        let here = translate("Mend the Aether Ward").await;
-        assert!(here.contains("Aether Ward → 에테르 방벽"), "{here}");
-        assert!(!here.contains("장막") && !here.contains("울타리"), "{here}");
-
-        drop_it(ward("에테르 방벽", &names[0])).await;
-        drop_it(ward("에테르 장막", &None)).await;
-        let shared = translate("Leave the Aether Ward").await;
-        assert!(shared.contains("Aether Ward → 에테르 결계"), "{shared}");
-    };
-    tokio::select! {
-        () = serve(model_socket, "200 OK", "application/x-ndjson", model(&sent)) => unreachable!(),
-        () = serve(web_socket, "200 OK", "application/json", site(&web_origin, &calls)) => unreachable!(),
-        result = tokio::time::timeout(Duration::from_secs(60), scenario) => result.unwrap(),
-    }
-}
-
-#[tokio::test(flavor = "multi_thread")]
 async fn a_resumed_job_keeps_its_saved_glossary_and_reads_nothing() {
     let (model_socket, model_origin) = listener().await;
     let (web_socket, web_origin) = listener().await;

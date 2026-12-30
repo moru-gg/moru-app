@@ -556,7 +556,6 @@ async fn a_paid_run_nobody_saw_the_price_of_starts_nothing_and_may_be_asked_agai
         root.join("data"),
         Environment::Native {
             example: root.join("example"),
-            site: Default::default(),
         },
         shell.clone(),
     )

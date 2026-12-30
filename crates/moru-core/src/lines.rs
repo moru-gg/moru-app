@@ -10,7 +10,6 @@
 
 use std::borrow::Cow;
 use std::fmt;
-use std::ops::Range;
 use std::sync::LazyLock;
 
 use indexmap::IndexMap;
@@ -19,7 +18,6 @@ use regex::Regex;
 use crate::handlers::{Handler, handler_for};
 use crate::placeholder::{self, Piece, ProtectedText, pieces, plain};
 use crate::script::Script;
-use crate::structured::datapack::component_of;
 
 /// Lines a sentence without a full stop at their ends runs on for at most.
 const MAX_WRAPPED: usize = 12;
@@ -58,32 +56,6 @@ pub fn numbered(key: &str) -> (&str, Option<u64>) {
     }
 }
 
-/// The text that the row `key` may be a line of, and which one it is there:
-/// `quests[0].description` and 3 of `quests[0].description[3]`. `handler` is
-/// who reads its file.
-pub(crate) fn line_of(handler: Option<Handler>, key: &str) -> Option<(&str, u64)> {
-    let (field, line) = match handler {
-        // The number at its end counts the texts in one line.
-        Some(Handler::Datapack) => {
-            let (field, line) = numbered(component_of(key)?.0);
-            (is_side(field) || field.ends_with(".lore") || field.ends_with(".Lore"))
-                .then_some((field, line))?
-        }
-        // The first part of what a menu says has no number.
-        Some(Handler::Menu) => match key.split_once(".part[") {
-            Some((field, line)) => (field, line.strip_suffix(']')?.parse().ok()),
-            None => (key, Some(0)),
-        },
-        _ => numbered(key),
-    };
-    Some((field, line?))
-}
-
-/// Whether the lines of `field` are those of a sign in a building.
-fn is_side(field: &str) -> bool {
-    field.starts_with("sign.")
-}
-
 /// Whether what is at `key` is said by somebody, one line at a time.
 pub fn is_spoken(key: &str) -> bool {
     SPOKEN_RE.is_match(key)
@@ -96,8 +68,7 @@ pub fn texts<'r>(
     path: &str,
     rows: impl IntoIterator<Item = (&'r str, &'r str)>,
 ) -> Vec<Vec<usize>> {
-    let handler = handler_for(path);
-    if handler == Some(Handler::World) {
+    if handler_for(path) == Some(Handler::World) {
         return Vec::new();
     }
     let mut fields: IndexMap<&str, Vec<(u64, usize, &str)>> = IndexMap::new();
@@ -105,7 +76,7 @@ pub fn texts<'r>(
         if key.contains(PIECE) {
             continue;
         }
-        if let Some((field, line)) = line_of(handler, key) {
+        if let (field, Some(line)) = numbered(key) {
             fields.entry(field).or_default().push((line, at, source));
         }
     }
@@ -115,51 +86,29 @@ pub fn texts<'r>(
             continue;
         }
         lines.sort_unstable();
-        // A line that is several rows itself can't be put back together.
-        if lines.windows(2).any(|two| two[0].0 == two[1].0) {
-            continue;
-        }
-        // Whoever writes on a sign has only so much room in a line.
-        let is_whole = handler == Some(Handler::Datapack) && is_side(field);
         for lines in lines.chunk_by(|one, next| one.0 + 1 == next.0) {
             if lines.len() < 2 {
                 continue;
             }
-            let said: Vec<&str> = lines.iter().map(|line| line.2).collect();
-            let places = |text: Range<usize>| lines[text].iter().map(|line| line.1).collect();
-            let found = match is_whole {
-                true => whole(&said).into_iter().collect(),
-                false => runs(&said),
-            };
-            texts.extend(found.into_iter().map(places));
+            let seen: Vec<String> = lines.iter().map(|line| clean(line.2)).collect();
+            let mut from = 0;
+            for at in 0..lines.len() {
+                let on = at + 1 < lines.len()
+                    && (is_open(&seen[at], &seen[at + 1]) || is_wrapped(&seen[at..]));
+                if on {
+                    continue;
+                }
+                let text = &lines[from..=at];
+                if (2..=MAX_LINES).contains(&text.len())
+                    && text.iter().all(|line| is_separable(line.2))
+                {
+                    texts.push(text.iter().map(|line| line.1).collect());
+                }
+                from = at + 1;
+            }
         }
     }
     texts
-}
-
-/// Which of `lines`, in reading order, are the lines of one text: sentences
-/// that run on from one into the next.
-pub(crate) fn runs(lines: &[&str]) -> Vec<Range<usize>> {
-    let seen: Vec<String> = lines.iter().map(|line| clean(line)).collect();
-    let mut runs = Vec::new();
-    let mut from = 0;
-    for at in 0..lines.len() {
-        let on =
-            at + 1 < lines.len() && (is_open(&seen[at], &seen[at + 1]) || is_wrapped(&seen[at..]));
-        if on {
-            continue;
-        }
-        runs.extend(whole(&lines[from..=at]).map(|text| from + text.start..from + text.end));
-        from = at + 1;
-    }
-    runs
-}
-
-/// `lines` as one text, when it can be cut into them again.
-pub(crate) fn whole(lines: &[&str]) -> Option<Range<usize>> {
-    let fits =
-        (2..=MAX_LINES).contains(&lines.len()) && lines.iter().all(|line| is_separable(line));
-    fits.then_some(0..lines.len())
 }
 
 fn clean(text: &str) -> String {
@@ -352,7 +301,7 @@ struct Edges {
 /// A line without the spaces and styles around it.
 struct Cut<'t> {
     line: &'t str,
-    body: Range<usize>,
+    body: std::ops::Range<usize>,
     before: Vec<&'t str>,
     after: Vec<&'t str>,
 }

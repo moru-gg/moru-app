@@ -8,7 +8,7 @@ use moru_core::glossary::{GlossaryStore, LangPair, TermOrigin, TermRule};
 use moru_core::scene::{RowRef, Scene, SceneKind};
 use serde_json::json;
 
-use super::curate::{CurateRun, accept, confine, curate_job, mine};
+use super::curate::{CurateRun, accept, curate_job, mine};
 use super::desk::{Desk, Raised, Row};
 use super::ledger::{Ledger, LedgerView};
 use super::{
@@ -50,95 +50,6 @@ fn job(dir: &std::path::Path) -> JobDir {
     .unwrap()
 }
 
-#[test]
-fn a_word_decided_from_one_mods_rows_is_decided_for_that_mod() {
-    let file = |namespace: &str, rows: &[(&str, &str)]| {
-        let rows = rows
-            .iter()
-            .map(|(key, text)| (key.to_string(), text.to_string()));
-        LaneFile {
-            path: format!("mods/{namespace}.jar!/assets/{namespace}/lang/en_us.json"),
-            handler: "language".into(),
-            namespace: namespace.into(),
-            source: rows.collect(),
-            existing: Entries::new(),
-        }
-    };
-    let files = [
-        file(
-            "tiles",
-            &[
-                ("block.tiles.a", "Copper Lines"),
-                ("lore.1", "Lines cross here"),
-            ],
-        ),
-        file(
-            "power",
-            &[("gui.power.a", "Create power lines before you begin")],
-        ),
-        file(
-            "rails",
-            &[("gui.rails.a", "Both lines create a loop at the end")],
-        ),
-        file(
-            "text",
-            &[("gui.text.a", "How many lines to create for a sign")],
-        ),
-        file(
-            "dates",
-            &[("gui.dates.a", "To create a date, press this first")],
-        ),
-        file(
-            "signs",
-            &[("pages.1.0001", "Here the Seekers met their end")],
-        ),
-        file(
-            "ruins",
-            &[("pages.2.0001", "Not one of the Seekers came back")],
-        ),
-    ];
-    let entry = |source: &str, rendering: &str| LedgerEntry {
-        source: source.to_owned(),
-        rendering: Some(rendering.to_owned()),
-        key_scope: Vec::new(),
-        note: None,
-        origin: LedgerOrigin::Curated,
-        version: 1,
-    };
-    let decided = vec![
-        entry("Lines", "줄무늬"),
-        entry("Seeker", "수색자"),
-        entry("Copper Rod", "구리 막대"),
-        entry("Hollow", "공허체"),
-    ];
-    let mods = vec![
-        entry("Create", "크리에이트"),
-        entry("FancyMenu", "팬시메뉴"),
-    ];
-    let all = [decided, mods];
-    let (kept, hints) = confine(all.clone(), false, &files, "ko_kr", || false).unwrap();
-    let kept: Vec<_> = kept
-        .iter()
-        .map(|e| (e.source.as_str(), e.key_scope.join(" ")))
-        .collect();
-    let everywhere = String::new;
-    assert_eq!(
-        kept,
-        [
-            ("Lines", "*.tiles.* lore.1 tiles.*".to_owned()),
-            ("Seeker", everywhere()),
-            ("Copper Rod", everywhere()),
-            ("Create", "*.power.* power.*".to_owned()),
-            ("FancyMenu", everywhere()),
-        ]
-    );
-    let hints: Vec<_> = hints.iter().map(|rule| rule.source.as_str()).collect();
-    assert_eq!(hints, ["Hollow"]);
-    // A map is one work.
-    let (kept, hints) = confine(all, true, &files, "ko_kr", || false).unwrap();
-    assert!(hints.is_empty() && kept.iter().all(|entry| entry.key_scope.is_empty()));
-}
-
 fn file() -> LaneFile {
     let mut source = Entries::new();
     source.insert("item.mod.storm_hammer".into(), "Storm Hammer".into());
@@ -166,7 +77,6 @@ fn candidates(rows: &[(&str, usize)]) -> Vec<TermCandidate> {
             count: *count,
             from_name_key: true,
             contexts: Vec::new(),
-            mods: Vec::new(),
         })
         .collect()
 }
@@ -275,7 +185,6 @@ async fn curation_asks_again_for_an_unreadable_answer_and_becomes_ledger_version
         about: "At the forge".into(),
         notes: vec!["said by Bram".into()],
         shown: Vec::new(),
-        texts: Vec::new(),
     }];
     let brief = Brief {
         about: "A pack about storms.".into(),
@@ -705,11 +614,7 @@ fn homographs_under_different_kinds_of_keys_are_no_duplicate() {
 #[test]
 fn an_undecided_candidate_read_two_ways_across_batches_is_unresolved() {
     let desk = Desk::default();
-    desk.watch(
-        candidates(&[("Ender Reactor", 4)])
-            .iter()
-            .map(|c| (c, Vec::new())),
-    );
+    desk.watch(&candidates(&[("Ender Reactor", 4)]));
     let first = observe(
         &desk,
         &[row(
@@ -747,11 +652,7 @@ fn an_undecided_candidate_read_two_ways_across_batches_is_unresolved() {
     );
     // A sentence that only mentions the term is never read for a rendering.
     let other = Desk::default();
-    other.watch(
-        candidates(&[("Ender Reactor", 4)])
-            .iter()
-            .map(|c| (c, Vec::new())),
-    );
+    other.watch(&candidates(&[("Ender Reactor", 4)]));
     observe(
         &other,
         &[row(

@@ -63,85 +63,6 @@ StartupEvents.registry('item', event => {
     );
 }
 
-/// Create: Astral makes most of its blocks with setters of Java 1.18.
-#[test]
-fn a_name_after_newly_known_setters_moves_no_other_key() {
-    let source = r#"
-onEvent("block.registry", (event) => {
-  event.create("a:one").material("wood").notSolid().hardness(2).displayName("Radio Dummy")
-  event.create("a:two").hardness(2).displayName("Signal Dummy")
-  event.create("a:three").build().displayName("Not a builder")
-})
-onEvent("fluid.registry", (event) => {
-  event.create("a:oil").thickTexture(0x223344).bucketColor(1).displayName("Crude Oil")
-})
-"#;
-    assert_eq!(
-        extract(JS, source.as_bytes()).unwrap(),
-        entries([
-            ("builder_name.0001", "Radio Dummy"),
-            ("display_name.0001", "Signal Dummy"),
-            ("builder_name.0002", "Crude Oil"),
-        ])
-    );
-}
-
-/// Scripts of All the Mods 10 and Create: Astral.
-#[test]
-fn ponders_machines_and_news_are_read() {
-    let source = r#"
-Ponder.registry((pack) => {
-  pack.create("mek:reactor").scene("reactor", "Fission Reactor", "kubejs:reactor", (scene, util) => {
-    scene.world.showSection([4, 0, 4], Facing.down)
-    scene.text(80, "The Edges Must Be Casings", [0, 4.5, 4.5]).placeNearTarget()
-    scene.text(40, "Input Coolant")
-    scene.world.text(40, "Not on the scene")
-  })
-})
-onEvent("ponder.registry", (event) => {
-  event.create("a:sizer").scene("sizer", "Using the Desizer", (scene) => { scene.text(30, "Stone") })
-})
-onEvent("ponder.tag", (event) => {
-  event.createTag("kubejs:pack", "a:star", "The Pack", "Tips for this pack", ["a:one", "a:two"])
-})
-MMREvents.machines((pack) => {
-  pack.create("atm:forge").color("FF1b1625").name("Automatic Forge").structure({ s: "a:stone" })
-})
-function addAnnouncement(version, news) { list.push(news) }
-addAnnouncement("4.3", "Added mods: Ars Controle")
-addAnnouncement("5.3", Text.of("We will ").append(Text.red("REMOVE")).append(" a mod"))
-other("5.4", "Said to nobody")
-"#;
-    let extracted = extract(CLIENT, source.as_bytes()).unwrap();
-    assert_eq!(
-        extracted,
-        entries([
-            ("ponder.0001", "Fission Reactor"),
-            ("ponder.0002", "The Edges Must Be Casings"),
-            ("ponder.0003", "Input Coolant"),
-            ("ponder.0004", "Using the Desizer"),
-            ("ponder.0005", "Stone"),
-            ("ponder.0006", "The Pack"),
-            ("ponder.0007", "Tips for this pack"),
-            ("machine_name.0001", "Automatic Forge"),
-            ("announcement.0001", "Added mods: Ars Controle"),
-            ("announcement.0002", "We will "),
-            ("announcement.0003", "REMOVE"),
-            ("announcement.0004", " a mod"),
-        ])
-    );
-    let output = apply(
-        CLIENT,
-        source.as_bytes(),
-        &entries([("ponder.0003", "냉각재 넣기")]),
-    )
-    .unwrap();
-    assert_eq!(
-        String::from_utf8(output).unwrap(),
-        source.replacen("Input Coolant", "냉각재 넣기", 1)
-    );
-}
-
 #[test]
 fn typescript_preserves_byte_offsets_and_leaves_interpolation_opaque() {
     let source = concat!(
@@ -567,11 +488,6 @@ StartupEvents.registry('block', e => {
 StartupEvents.registry('fluid', e => {
   e.create('market_dye').tint(0xFEDCBA).formattedDisplayName(Text.gold('Market Dye'))
 })
-onEvent('block.registry', e => {
-  e.create('stall', 'slab').material('wood').hardness(2).box(0, 0, 0, 16, 8, 16, true).displayName('Market Stall')
-  e.create('counter').displayName('Market Counter')
-  e.create('safe').material('metal').build().displayName('Not the builder any more')
-})
 StartupEvents.registry('item', e => {
   e.create('market_permit').tooltip('Shop opens at 12:00.').translationKey('moru.internal.key')
 })
@@ -581,8 +497,6 @@ StartupEvents.registry('item', e => {
         entries([
             ("display_name.0001", "Market Pillar"),
             ("display_name_component.0001", "Market Dye"),
-            ("builder_name.0001", "Market Stall"),
-            ("display_name.0002", "Market Counter"),
             ("tooltip.0001", "Shop opens at 12:00."),
         ])
     );

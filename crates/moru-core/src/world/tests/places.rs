@@ -558,6 +558,26 @@ fn someone_in_a_chunk_that_isnt_finished_has_a_name() {
     assert!(chunk.contains("OLD GUIDE"));
 }
 
+#[test]
+fn an_item_whose_model_goes_by_its_name_keeps_that() {
+    let function = "give @p stick[custom_name='Fire Wand']\ngive @p stick[custom_name={text:'Ice Wand'}]\n\
+        give @p stick[custom_name='Storm Wand']\n";
+    let world = small(4325, "1.21.5", "", function);
+    let model = r#"{"model":{"type":"range_dispatch","entries":[{"model":{"type":"select","property":"component","component":"minecraft:custom_name",
+        "cases":[{"when":"Fire Wand","model":{"type":"model","model":"p:fire"}},{"when":["Snow Wand",{"text":"Ice Wand"}],"model":{"type":"model","model":"p:ice"}}]}}]}}"#;
+    world.file(
+        "resources.zip",
+        zipped(&[
+            ("pack.mcmeta", br#"{"pack":{"pack_format":55}}"#),
+            ("assets/minecraft/items/stick.json", model.as_bytes()),
+        ]),
+    );
+    let found = rows(&scan(&world.root));
+    assert_eq!(listed(&found), [("names#item.storm_wand", "Storm Wand")]);
+    let stays = ["Fire Wand", "Ice Wand"].map(|name| (name.to_owned(), Reason::Texture));
+    assert_eq!(left(&world), stays);
+}
+
 /// Every name in quotes, in the order they stand.
 fn names(snbt: &str) -> Vec<&str> {
     let mut names: Vec<&str> = snbt

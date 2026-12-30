@@ -6,7 +6,7 @@ export const translationDefaults: Readonly<TranslationDefaults> = Object.freeze(
   max_concurrent: null, batch_size: 30, max_batch_chars: 8000, max_refine: 2,
   use_graph: true, no_tm: false, speech_level: 'auto', term_style: 'auto',
   curate_terms: true, term_questions: true, reuse_previous: true, budget_usd: null, slow: false,
-  skip_mods: [],
+  skip_mods: ['jade', 'modernfix', 'craftpresence', 'kiwi', 'clumps', 'sodium', 'entityculling', 'fancymenu', 'chunky', 'bookshelf'],
   auto_resume: true,
 });
 export const compactDefault = true;

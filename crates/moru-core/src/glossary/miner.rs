@@ -22,7 +22,7 @@ use std::sync::LazyLock;
 use indexmap::IndexMap;
 use regex::Regex;
 
-use super::filter::{forms_of, inflected};
+use super::filter::inflected;
 use crate::literal::LiteralMatcher;
 use crate::placeholder::plain;
 
@@ -35,11 +35,10 @@ static NAME_KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// First segments of keys that name nothing, whatever they are about:
-/// `gui.modid.item.uses`, `advancements.modid.biome.found`. An affix goes
-/// around the name of an item: `of Health`.
+/// `gui.modid.item.uses`, `advancements.modid.biome.found`.
 static OTHER_KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^(?:gui|screen|tooltip|message|msg|chat|container|info|jei|rei|emi|toast|death|subtitle|command|config|configuration|key|keybind|advancement|sound|stat|argument|affixe?)s?[._/:]",
+        r"(?i)^(?:gui|screen|tooltip|message|msg|chat|container|info|jei|rei|emi|toast|death|subtitle|command|config|configuration|key|keybind|advancement|sound|stat|argument)s?[._/:]",
     )
     .expect("other key pattern compiles")
 });
@@ -93,9 +92,6 @@ const MIN_TERM_CHARS: usize = 3;
 const MIN_UNSPACED_CHARS: usize = 2;
 const MAX_CONTEXT_CHARS: usize = 120;
 const MAX_CONTEXTS: usize = 2;
-/// Mods a word of several is shown in: those that say something with it, and
-/// as many that only have it in a name.
-const MAX_MODS: usize = 3;
 /// Names that have to share a word before the word is settled on its own.
 const MIN_FAMILY: usize = 3;
 /// What a [`TermCandidate`] is that is only a word of several names.
@@ -104,18 +100,13 @@ pub const PART_OF_NAMES: &str = "part of names";
 /// The name-key prefix word in `key` (`item`, `block`, … as written), or
 /// `None` when the key does not name game content.
 pub fn name_key_prefix(key: &str) -> Option<&str> {
-    if is_interface_key(key) {
+    if OTHER_KEY_RE.is_match(key) {
         return None;
     }
     NAME_KEY_RE
         .captures(key)
         .and_then(|found| found.get(1))
         .map(|m| m.as_str())
-}
-
-/// Whether `key` is one of a screen, an option or a message.
-pub fn is_interface_key(key: &str) -> bool {
-    OTHER_KEY_RE.is_match(key)
 }
 
 /// Whether `key` holds what a thing is called, not what is said about it.
@@ -171,9 +162,6 @@ pub struct TermCandidate {
     pub from_name_key: bool,
     /// Lines that mention it. For a word names share, those names.
     pub contexts: Vec<String>,
-    /// Whose each of them is, for one word that several mods use: a gear is a
-    /// cog in one and a sword in the next.
-    pub mods: Vec<String>,
 }
 
 impl TermCandidate {
@@ -186,17 +174,8 @@ impl TermCandidate {
             kind.unwrap_or_default(),
             self.count
         ));
-        line + &self.shown()
-    }
-
-    /// `: "…" / "…"`, or `: in silentgear "…" / in railcraft "…"`.
-    pub fn shown(&self) -> String {
-        let mut line = String::new();
         for (index, context) in self.contexts.iter().enumerate() {
             line.push_str(if index == 0 { ": " } else { " / " });
-            if let Some(of) = self.mods.get(index) {
-                line.push_str(&format!("in {of} "));
-            }
             line.push_str(&format!("\"{context}\""));
         }
         line
@@ -216,16 +195,14 @@ where
     K: AsRef<str>,
     V: AsRef<str>,
 {
-    let entries = entries.into_iter().map(|(key, text)| ("", key, text));
     mine_candidates_controlled(entries, existing, max_terms, min_count, false, || false)
         .expect("not stopped")
 }
 
-/// [`mine_candidates`] of `mod, key, source text`, that checks `stop` between
-/// entries; `None` when it said stop. `alone` keeps the names nobody mentions
-/// too, last.
-pub fn mine_candidates_controlled<'a, M, K, V>(
-    entries: impl IntoIterator<Item = (M, K, V)>,
+/// [`mine_candidates`] that checks `stop` between entries; `None` when it
+/// said stop. `alone` keeps the names nobody mentions too, last.
+pub fn mine_candidates_controlled<'a, K, V>(
+    entries: impl IntoIterator<Item = (K, V)>,
     existing: impl IntoIterator<Item = &'a str>,
     max_terms: Option<usize>,
     min_count: usize,
@@ -233,7 +210,6 @@ pub fn mine_candidates_controlled<'a, M, K, V>(
     mut stop: impl FnMut() -> bool,
 ) -> Option<Vec<TermCandidate>>
 where
-    M: AsRef<str>,
     K: AsRef<str>,
     V: AsRef<str>,
 {
@@ -241,8 +217,8 @@ where
         settled: existing.into_iter().map(str::to_lowercase).collect(),
         ..Found::default()
     };
-    let (mut rows, mut mods) = (Vec::new(), Vec::new());
-    for (index, (of, key, raw)) in entries.into_iter().enumerate() {
+    let mut rows = Vec::new();
+    for (index, (key, raw)) in entries.into_iter().enumerate() {
         if index.is_multiple_of(128) && stop() {
             return None;
         }
@@ -250,13 +226,11 @@ where
         if !row.is_empty() {
             found.read(key.as_ref(), raw.as_ref(), &row);
             rows.push(row);
-            mods.push(of);
         }
     }
     found.families();
     found.join_plurals();
-    let of = |row: usize| mods[row].as_ref();
-    found.rank(&rows, of, max_terms, min_count, alone, stop)
+    found.rank(&rows, max_terms, min_count, alone, stop)
 }
 
 /// What a pass over the rows finds, by its lower-case form.
@@ -274,8 +248,8 @@ struct Seen {
     name: bool,
     /// A colour or quotes set it apart somewhere.
     marked: bool,
-    /// The names of a family, whose word this is, by the mod they are of.
-    names: Vec<(String, Vec<String>)>,
+    /// The names of a family, whose word this is.
+    names: Vec<String>,
 }
 
 impl Seen {
@@ -413,14 +387,14 @@ impl Found {
     fn families(&mut self) {
         let mut shared = std::mem::take(&mut self.shared);
         shared.sort_by(|a, _, b, _| a.cmp(b));
-        for ((space, lowered), (word, names)) in shared {
+        for ((_, lowered), (word, names)) in shared {
             if names.len() >= MIN_FAMILY && !self.settled.contains(&lowered) {
                 let family = self.terms.entry(lowered).or_insert_with(|| Seen {
                     kind: Some(PART_OF_NAMES.to_owned()),
                     ..Seen::new(&word)
                 });
                 if !family.name {
-                    family.names.push((space, names));
+                    family.names.extend(names);
                 }
             }
         }
@@ -455,10 +429,9 @@ impl Found {
 
     /// The candidates somebody mentions, with where, and names that stand
     /// `alone` if they are wanted.
-    fn rank<'m>(
+    fn rank(
         self,
         rows: &[String],
-        of: impl Fn(usize) -> &'m str,
         max_terms: Option<usize>,
         min_count: usize,
         alone: bool,
@@ -470,7 +443,7 @@ impl Found {
             forms.insert(term.clone(), id);
         }
         for (id, term) in self.terms.keys().enumerate() {
-            for form in forms_of(term) {
+            for form in inflected(term) {
                 forms.entry(form).or_insert(id);
             }
         }
@@ -503,7 +476,7 @@ impl Found {
             for (id, own) in found {
                 let (term, _) = self.terms.get_index(id)?;
                 let place = places.entry(id).or_default();
-                place.add(index, rows, &of, lowered == *term);
+                place.add(index, rows, lowered == *term);
                 place.begins |= begins_sentence(&lowered, term);
                 place.own += usize::from(own);
             }
@@ -512,7 +485,7 @@ impl Found {
         // Phrases of one row, which are settled beside a name they share.
         let mut once: Vec<(Places, TermCandidate)> = Vec::new();
         for (id, (lowered, seen)) in self.terms.into_iter().enumerate() {
-            let Some(mut place) = places.remove(&id) else {
+            let Some(place) = places.remove(&id) else {
                 continue;
             };
             let family = !seen.name && !seen.names.is_empty();
@@ -524,29 +497,15 @@ impl Found {
                 continue;
             }
             let is_name = seen.name;
-            let (contexts, mods) = if family {
-                let several = seen.names.len() > 1;
-                let each = if several { 2 } else { 4 };
-                let families = seen.names.iter().take(MAX_MODS);
-                families
-                    .map(|(of, names)| {
-                        let shown = names.iter().take(each).cloned().collect::<Vec<_>>();
-                        (shown.join(", "), several.then(|| of.clone()))
-                    })
-                    .unzip()
+            let contexts = if family {
+                let shown = seen.names.iter().take(4).cloned().collect::<Vec<_>>();
+                vec![shown.join(", ")]
             } else {
-                let several = place.mods.len() > 1 && !lowered.contains(' ');
-                let lines = match several {
-                    true => place.of_each_mod(rows),
-                    false => std::mem::take(&mut place.lines),
-                };
-                lines
-                    .into_iter()
-                    .map(|row| {
-                        let line = around(&rows[row], &lowered);
-                        (line, several.then(|| of(row).to_owned()))
-                    })
-                    .unzip::<_, _, Vec<_>, Vec<_>>()
+                place
+                    .lines
+                    .iter()
+                    .map(|&row| around(&rows[row], &lowered))
+                    .collect()
             };
             let candidate = TermCandidate {
                 term: seen.term,
@@ -554,7 +513,6 @@ impl Found {
                 count: place.count,
                 from_name_key: seen.name,
                 contexts,
-                mods: mods.into_iter().flatten().collect(),
             };
             if mentioned || is_name {
                 kept.push((place, candidate));
@@ -607,40 +565,23 @@ struct Places {
     begins: bool,
     /// The rows to show, best first.
     lines: Vec<usize>,
-    /// The best row of each mod.
-    mods: Vec<usize>,
-}
-
-/// Whether `text` says something and is not only a longer name.
-fn is_sentence(text: &str) -> bool {
-    text.split(' ').count() > MAX_NAME_WORDS || text.ends_with(['.', '!', '?', '。', '！', '？'])
-}
-
-/// What `text` tells of a name in it, least first: a sentence tells more than
-/// another name does, and a short one as much as a long one.
-fn worth(text: &str) -> (bool, usize) {
-    (!is_sentence(text), text.len().max(MAX_CONTEXT_CHARS))
 }
 
 impl Places {
-    fn add<'m>(
-        &mut self,
-        index: usize,
-        rows: &[String],
-        of: impl Fn(usize) -> &'m str,
-        alone: bool,
-    ) {
+    fn add(&mut self, index: usize, rows: &[String], alone: bool) {
         self.count += 1;
         if alone {
             return;
         }
         self.mentions += 1;
-        let worth = |row: usize| worth(&rows[row]);
-        match self.mods.iter_mut().find(|row| of(**row) == of(index)) {
-            Some(row) if worth(index) < worth(*row) => *row = index,
-            Some(_) => {}
-            None => self.mods.push(index),
-        }
+        // A sentence tells more than another name does, and a short one as
+        // much as a long one.
+        let worth = |row: usize| {
+            let text = &rows[row];
+            let sentence = text.split(' ').count() > MAX_NAME_WORDS
+                || text.ends_with(['.', '!', '?', '。', '！', '？']);
+            (!sentence, text.len().max(MAX_CONTEXT_CHARS))
+        };
         if self.lines.iter().any(|&row| rows[row] == rows[index]) {
             return;
         }
@@ -649,18 +590,6 @@ impl Places {
             .partition_point(|&row| worth(row) <= worth(index));
         self.lines.insert(at, index);
         self.lines.truncate(MAX_CONTEXTS);
-    }
-
-    /// A row of each mod, those that say something first.
-    fn of_each_mod(&mut self, rows: &[String]) -> Vec<usize> {
-        self.mods.sort_by_key(|&row| (worth(&rows[row]), row));
-        let mut shown = std::mem::take(&mut self.mods);
-        let names = shown.partition_point(|&row| is_sentence(&rows[row]));
-        let mut names = shown.split_off(names);
-        names.truncate(MAX_MODS);
-        shown.truncate(MAX_MODS);
-        shown.extend(names);
-        shown
     }
 }
 
@@ -739,7 +668,7 @@ fn inside_longer(
 
 /// Single capitalised words a sentence has after its first, where nothing
 /// but being a name puts a capital, with where they stand.
-pub(super) fn capitalised_inside(row: &str) -> Vec<(usize, &str)> {
+fn capitalised_inside(row: &str) -> Vec<(usize, &str)> {
     let mut at = 0;
     let (places, words): (Vec<usize>, Vec<&str>) = row
         .split(' ')

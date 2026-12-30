@@ -3,22 +3,19 @@
 //! translated in the command too, or, when one place can't follow, nowhere.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use indexmap::IndexMap;
+use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::place::brief;
-use super::rules::{Rules, is_key};
 use super::scan::Kind;
 use super::scores::{Sidebar, one_word};
-use super::sentence::{Sentence, curled, marks_of, refuse, visible};
+use super::sentence::{Sentence, curled, refuse, visible};
 use super::slots::{Goes, Slot, Slots};
-use super::text::{
-    Accepts, Answer, Answers, Board, Class, Named, NewLine, Refusal, Unit, check, is_read,
-    measured, worded,
-};
+use super::text::{Answer, Answers, Board, Class, Named, NewLine, Refusal, Unit, check, worded};
 use super::typed::{self, Spelling, Typing, is_word, letters_of};
 use super::visit::{Found, Lane, Lost, Role, Site, SiteId};
 use crate::parsers::Entries;
@@ -52,8 +49,7 @@ pub enum Reason {
     UnreadCommand,
     /// The map stores or passes the same words, maybe to compare them.
     Stored,
-    /// The resource pack knows by this name what to draw, by a rule that can't
-    /// learn another.
+    /// The map's resource pack gives things with this name another look.
     Texture,
     /// Part of the map can't be read, and it may be there too.
     UnreadChunks,
@@ -93,8 +89,6 @@ pub struct Left {
 
 /// Index into [`Plan::rows`].
 pub(super) type RowId = usize;
-/// The lines of signs, by the lists and the keys of their rows.
-pub(super) type Faces<'p> = HashMap<(&'p str, &'p str), String>;
 /// A document that was read, and a text in it.
 pub(super) type SiteRef = (usize, usize);
 
@@ -140,21 +134,17 @@ pub(super) struct Plan {
     kept: Vec<SiteId>,
     /// Rows with IDs in their text, by the text without them, and those.
     shapes: HashMap<(Class, bool, String), (RowId, Vec<String>)>,
-    /// Rows a rule of the resource pack goes by.
-    looks: HashSet<RowId>,
     pub left: Vec<Left>,
     /// Places with text, by what holds it.
     pub counts: BTreeMap<&'static str, usize>,
 }
 
-/// A line that commands type out or let run, and the places that show a part
-/// of it.
+/// A line that commands type out, and the places that show a part of it.
 struct Steps {
     unit: Unit,
     place: SiteId,
     loose: bool,
     steps: Vec<(SiteId, Unit)>,
-    runs: bool,
 }
 
 /// A line that commands put together, and where each of its letters is.
@@ -315,11 +305,11 @@ fn is_named(word: &str) -> bool {
 }
 
 impl Plan {
-    /// `rules`: what the resource pack knows by its name. `blind`: some
-    /// chunks can't be read.
+    /// `textures`: names the resource pack looks for. `blind`: some chunks
+    /// can't be read.
     pub fn build(
         found: &[FoundIn],
-        rules: &Rules,
+        textures: &[Regex],
         blind: bool,
         slots: &Slots<'_>,
         sidebar: &Sidebar,
@@ -338,7 +328,6 @@ impl Plan {
             spelled: Vec::new(),
             kept: Vec::new(),
             shapes: HashMap::new(),
-            looks: HashSet::new(),
             left: Vec::new(),
             counts: BTreeMap::new(),
         };
@@ -355,9 +344,8 @@ impl Plan {
                 place: whole.id,
                 loose: matches!(whole.role, Role::Loose | Role::Kept),
                 steps: own.map(|step| (step.id, step.unit.clone())).collect(),
-                runs: typing.runs,
             });
-            steps.extend(typing.steps.iter().filter(|at| **at != typing.whole));
+            steps.extend(&typing.steps);
         }
         // Words passed on that something else than a screen may get, and those
         // of them a person would miss.
@@ -410,27 +398,19 @@ impl Plan {
                     let mute = letters_of(&words) == 1 && !words.contains(is_word);
                     if goes != Goes::Shown || mute {
                         plan.kept.push(site.id);
-                        // Nobody sees what nothing asks for.
-                        if !site.passed_on() || goes == Goes::Nowhere {
-                            continue;
-                        }
-                        let lost = Lost {
+                        let lost = || Lost {
                             text: site.unit.shown(),
                             lane: site.lane,
                             key: site.key.clone(),
                             area: part.area.clone(),
                         };
-                        // One word a command looks for is an ID, unless
-                        // something shows it as well.
-                        let id = !prose(&words) && slots.asks(slot, &words);
-                        let seen = goes != Goes::Compared || slots.may_show(slot);
-                        let told = prose(&words) || is_named(&words);
-                        if told && seen && (!id || slots.shows_some(slot)) {
-                            told_of.push((lost.clone(), goes.into()));
+                        let told = prose(&words) || (goes != Goes::Nowhere && is_named(&words));
+                        if site.passed_on() && told {
+                            told_of.push((lost(), goes.into()));
                         }
                         // Nothing takes a thing's data for the name of another.
-                        if !matches!(slot, Slot::Own(_)) {
-                            unsure.push(lost);
+                        if site.passed_on() && !matches!(slot, Slot::Own(_)) {
+                            unsure.push(lost());
                         }
                         continue;
                     }
@@ -522,14 +502,14 @@ impl Plan {
             .map(|place| place.site.unit.plain())
             .collect();
         let looked_for: HashSet<&str> = wanted().map(|(name, _)| name.as_str()).collect();
-        let reason = |name: &str, compared: bool, look: Option<bool>| {
+        let reason = |name: &str, compared: bool| {
             if stuck.contains(name) || (composite.contains(name) && looked_for.contains(name)) {
                 Some(Reason::Command)
             } else if mentions(&unread, name) {
                 Some(Reason::UnreadCommand)
             } else if strays.contains(name) {
                 Some(Reason::Stored)
-            } else if look == Some(false) {
+            } else if textures.iter().any(|texture| texture.is_match(name)) {
                 Some(Reason::Texture)
             } else if blind && compared {
                 Some(Reason::UnreadChunks)
@@ -546,15 +526,10 @@ impl Plan {
             .filter(|place| matches!(place.site.role, Role::Loose | Role::Kept))
             .filter_map(|place| place.site.unit.single())
             .collect();
-        let mut offered = Vec::new();
+        let mut offered: Vec<(&str, String, Vec<Named>, Vec<SiteRef>)> = Vec::new();
         for (name, uses) in &shown {
             let entry = &plan.names[*name];
-            let look = rules.of_name(name);
-            // It names a picture, and nobody reads it.
-            if look.is_some() && is_key(name) {
-                continue;
-            }
-            if let Some(reason) = reason(name, entry.compared, look) {
+            if let Some(reason) = reason(name, entry.compared) {
                 plan.left.push(Left {
                     text: (*name).to_owned(),
                     reason,
@@ -577,12 +552,12 @@ impl Plan {
             for (someone, (key, places)) in kinds {
                 let mut of = Named::ALL.to_vec();
                 of.retain(|of| alone || (*of == Named::Entity) == someone);
-                offered.push((*name, key.to_owned(), of, places, look));
+                offered.push((name, key.to_owned(), of, places));
             }
         }
         // Names that share words end up in one request.
         offered.sort_by_cached_key(|(name, ..)| (name.to_lowercase(), *name));
-        for (name, key, kinds, places, look) in offered {
+        for (name, key, kinds, places) in offered {
             // Commands tell these apart: two must not get one translation.
             let key = if plan.names[name].compared {
                 format!("{key}{COMPARED}")
@@ -594,9 +569,6 @@ impl Plan {
             let rows = &mut plan.names[name].rows;
             for of in kinds {
                 rows[of as usize] = Some(row);
-            }
-            if look.is_some() {
-                plan.looks.insert(row);
             }
         }
 
@@ -680,7 +652,6 @@ impl Plan {
             let identity = matches!(unit.class, Class::Lore | Class::Title | Class::Name(_));
             // The pieces of a line in letters are no texts.
             let whole = unit.class != Class::Typed;
-            let look = rules.of_unit(unit);
             let reason = if (whole && texts().any(|text| fixed.contains(text)))
                 || (is_name(unit) && looked_for.contains(unit.plain().as_str()))
             {
@@ -689,8 +660,6 @@ impl Plan {
                 Some(Reason::Stored)
             } else if identity && texts().any(|text| worded(text) && mentions(&unread, text)) {
                 Some(Reason::UnreadCommand)
-            } else if look == Some(false) {
-                Some(Reason::Texture)
             } else {
                 None
             };
@@ -732,13 +701,7 @@ impl Plan {
                 };
                 let at: Vec<SiteRef> = own.iter().map(|place| place.at).collect();
                 let moves = places.iter().all(|place| place.site.moves) && !in_order.contains(unit);
-                let drawn = own.iter().all(|place| place.site.drawn);
-                let traits = (moves, drawn);
-                rows.push(plan.unit_rows(unit, traits, *lane, own[0].area, &key, &at));
-            }
-            if look.is_some() {
-                let rows = rows.iter().flatten().filter_map(|(_, row)| *row);
-                plan.looks.extend(rows);
+                rows.push(plan.unit_rows(unit, moves, *lane, own[0].area, &key, &at));
             }
             plan.units.insert(unit.clone(), rows);
         }
@@ -789,11 +752,11 @@ impl Plan {
     }
 
     /// The rows of a unit with one of its meanings. `moves`: its pieces can
-    /// change places wherever it stands. `drawn`: see [`is_drawn`].
+    /// change places wherever it stands.
     fn unit_rows(
         &mut self,
         unit: &Unit,
-        (moves, drawn): (bool, bool),
+        moves: bool,
         lane: Lane,
         area: &str,
         key: &str,
@@ -801,12 +764,15 @@ impl Plan {
     ) -> UnitRows {
         let base = self.free_key(lane, area, key);
         let sentences = unit.sentences();
-        let speaks = |sentence: &Sentence| is_read(unit.class, &visible(&sentence.text));
-        let many = sentences.iter().filter(|sentence| speaks(sentence)).count() > 1;
+        let many = sentences
+            .iter()
+            .filter(|sentence| sentence.worded())
+            .count()
+            > 1;
         let mut number = 0;
         let mut rows = Vec::with_capacity(sentences.len());
         for mut sentence in sentences {
-            let row = speaks(&sentence).then(|| {
+            let row = sentence.worded().then(|| {
                 number += 1;
                 let number = if many {
                     format!(".{number:04}")
@@ -827,8 +793,7 @@ impl Plan {
                     return *row;
                 }
                 let text = std::mem::take(&mut sentence.text);
-                let drawn = if drawn { DRAWN } else { "" };
-                let key = format!("{base}{number}{styled}{drawn}");
+                let key = format!("{base}{number}{styled}");
                 let row = self.row(lane, area, key, text, places);
                 if !ids.is_empty() {
                     self.shapes.insert(shape, (row, ids));
@@ -903,12 +868,6 @@ impl Plan {
         self.rows.iter().position(|row| *row == (lane, index))
     }
 
-    /// The texts a rule of the resource pack goes by.
-    pub fn looks(&self) -> BTreeSet<String> {
-        let texts = self.looks.iter().map(|row| self.source(*row).2);
-        texts.map(str::to_owned).collect()
-    }
-
     /// The row of a name on the sidebar.
     pub fn scored(&self, name: &str) -> Option<RowId> {
         self.scores.0.get(name).copied()
@@ -966,20 +925,14 @@ impl Plan {
     /// The translations as they go into a copy, and the rows whose
     /// translation it can't take. `unwritable` are units whose translation had
     /// no valid spelling in some place; the rest of their places keep the
-    /// source with it. Those that are taken though too long are among both.
+    /// source with it. With `loose` those that are only too long are among
+    /// both.
     pub fn answers<'t>(
         &self,
         translated: &dyn Fn(&str, &str) -> Option<&'t str>,
         unwritable: &HashSet<Unit>,
-        accepts: Accepts,
+        loose: bool,
     ) -> (Answers, Vec<RefusedRow>) {
-        let loose = accepts != Accepts::Fitting;
-        let is_former = accepts == Accepts::Former;
-        // What was there before is fine wherever it goes.
-        let check = |class: Class, source: &str, text: &str| match is_former {
-            true => None,
-            false => check(class, source, text),
-        };
         // A line with no spelling at one of its steps has none.
         let mut unwritable = Cow::Borrowed(unwritable);
         for typed in &self.typed {
@@ -1045,9 +998,7 @@ impl Plan {
             let collided: HashSet<String> = by_text
                 .into_values()
                 .filter(|names| {
-                    !is_former
-                        && names.len() > 1
-                        && names.iter().any(|name| self.names[*name].compared)
+                    names.len() > 1 && names.iter().any(|name| self.names[*name].compared)
                 })
                 .flatten()
                 .filter(|name| answers.names.contains_key(*name))
@@ -1107,7 +1058,7 @@ impl Plan {
                     }
                     continue;
                 }
-                let given = (&given as &dyn Fn(RowId) -> Option<&'t str>, accepts);
+                let given = (&given as &dyn Fn(RowId) -> Option<&'t str>, loose);
                 all.push(self.unit_answer(unit, sentences, given, &answers, &mut refuse));
             }
             if all.iter().any(Option::is_some) {
@@ -1119,10 +1070,7 @@ impl Plan {
         answers.apart.extend(kept);
         for typed in &self.typed {
             let whole = answers.of(&typed.unit, typed.place, typed.loose);
-            let steps = match typed.runs {
-                true => typed::frames(&typed.unit, whole.as_ref(), &typed.steps),
-                false => typed::steps(&typed.unit, whole.as_ref(), &typed.steps),
-            };
+            let steps = typed::steps(&typed.unit, whole.as_ref(), &typed.steps);
             answers.apart.extend(steps);
         }
         for line in &self.spelled {
@@ -1135,7 +1083,7 @@ impl Plan {
             let mut said = String::new();
             for ((at, own), text) in line.letters.iter().zip(own).zip(texts) {
                 let text = match text {
-                    Some(text) if line.quoted && !is_former => Some(curled(&said, own, text)),
+                    Some(text) if line.quoted => Some(curled(&said, own, text)),
                     text => text,
                 };
                 said.push_str(text.as_deref().unwrap_or(own));
@@ -1147,22 +1095,6 @@ impl Plan {
         refused.sort_by(|a, b| (&a.source_path, &a.key).cmp(&(&b.source_path, &b.key)));
         refused.dedup();
         (answers, refused)
-    }
-
-    /// The signs whose lines are more than their rows say.
-    pub fn faces(&self) -> Faces<'_> {
-        let mut faces = Faces::new();
-        for (unit, meanings) in &self.units {
-            for (sentence, row) in meanings.iter().flatten() {
-                if let (Some(row), Some(face)) = (*row, sentence.face(unit)) {
-                    let (path, key, text) = self.source(row);
-                    if face != text {
-                        faces.entry((path, key)).or_insert(face);
-                    }
-                }
-            }
-        }
-        faces
     }
 
     /// How many rows have a translation a copy takes.
@@ -1182,13 +1114,13 @@ impl Plan {
     }
 
     /// What a unit becomes, `None` when nothing in it changes. `refuse` hears
-    /// of the rows that keep their source all the same, and of those that are
-    /// too long to where that is accepted.
+    /// of the rows that keep their source all the same, and with `loose` of
+    /// those too long to.
     fn unit_answer<'t>(
         &self,
         unit: &Unit,
         sentences: &[(Sentence, Option<RowId>)],
-        (given, accepts): (&dyn Fn(RowId) -> Option<&'t str>, Accepts),
+        (given, loose): (&dyn Fn(RowId) -> Option<&'t str>, bool),
         answers: &Answers,
         refuse: &mut dyn FnMut(RowId, Refusal),
     ) -> Option<Answer> {
@@ -1198,16 +1130,12 @@ impl Plan {
                 && let Some(text) = given(row)
             {
                 let source = self.source(row).2;
-                let mut fill = |accepts| sentence.fill(unit, source, text, accepts, &mut answer);
-                let strict = match accepts {
-                    Accepts::AnyLength => Accepts::Fitting,
-                    accepts => accepts,
-                };
-                if let Err(why) = fill(strict) {
+                let mut fill = |loose| sentence.fill(unit, source, text, loose, &mut answer);
+                if let Err(why) = fill(false) {
                     refuse(row, why);
-                    if accepts != strict && why.is_length() {
+                    if loose && why.is_length() {
                         // One that breaks more than the room keeps its source.
-                        let _ = fill(accepts);
+                        let _ = fill(true);
                     }
                 }
             }
@@ -1316,20 +1244,9 @@ pub(super) struct Holds {
     fixed: bool,
 }
 
-/// Ends the key of a row that [`is_drawn`]. No name in a key has the last sign.
-const DRAWN: &str = ".drawn?";
-
-/// Whether `key` is that of a row whose letters may each be a picture in the
-/// map's font, which nobody can tell from its file. It stays as it is until a
-/// person has it translated.
-pub fn is_drawn(key: &str) -> bool {
-    key.trim_end_matches('~').ends_with(DRAWN)
-}
-
 pub(super) fn holds(path: &str, key: &str) -> Option<Holds> {
     let lane = path.strip_prefix(ROWS_ROOT)?.split('/').next()?;
     let key = key.trim_end_matches('~');
-    let key = key.strip_suffix(DRAWN).unwrap_or(key);
     let (key, styled, fixed) = match (key.strip_suffix(STYLED), key.strip_suffix(STYLED_FIXED)) {
         (Some(key), _) => (key, true, false),
         (None, Some(key)) => (key, true, true),
@@ -1382,20 +1299,6 @@ pub fn is_rows(path: &str) -> bool {
 pub fn refusal(path: &str, key: &str, source: &str, text: &str) -> Option<Refusal> {
     let row = holds(path, key)?;
     refuse(row.class, row.styled, row.fixed, source, text)
-}
-
-/// How far a text goes beyond the room for it that [`refusal`] finds too long
-/// for that: `a line holds 90 pixels, and these take 44, 164: about 9
-/// characters have to go`.
-pub fn over_by(path: &str, key: &str, source: &str, text: &str) -> Option<String> {
-    let row = holds(path, key)?;
-    let refusal = refuse(row.class, row.styled, row.fixed, source, text)?;
-    refusal.is_length().then_some(())?;
-    let shown = match row.styled {
-        true => marks_of(source).replace_all(text, ""),
-        false => Cow::Borrowed(text),
-    };
-    measured(row.class, &shown)
 }
 
 /// The names in a map's list that a command could no longer tell apart, which

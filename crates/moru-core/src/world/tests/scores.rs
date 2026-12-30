@@ -307,7 +307,7 @@ fn a_name_on_the_sidebar_stays_when_one_place_cant_follow() {
         // Which of them it is comes in when the function runs.
         "$scoreboard players add $(team)_wins hud 1",
         "$scoreboard players add $(who) hud 1\nfunction p:g {who:\"Red_wins\"}",
-        "data modify storage p:x next set value \"Red_wins\"\nfunction some_mod:rank with storage p:x",
+        "data modify storage p:x next set value \"Red_wins\"",
         // Nobody can tell what this does.
         "some_mod:rank \"Red_wins hud",
     ] {

@@ -171,7 +171,8 @@ impl<'a> Caller<'a> {
                 answer = self.call(request) => answer,
             };
             let Err(CallError::Transport {
-                throttled: Some(throttle),
+                rate_limited: true,
+                retry_after_ms,
                 ..
             }) = answer
             else {
@@ -180,7 +181,7 @@ impl<'a> Caller<'a> {
             let next = throttle::readmit(
                 &self.limiter,
                 permit,
-                throttle,
+                retry_after_ms,
                 self.policy,
                 self.control,
                 self.events,

@@ -1,5 +1,5 @@
 //! A map on the command line: scanned, translated by a job that stops and
-//! goes on, corrected in review, and written in each of the ways.
+//! goes on, corrected in review, and written as a copy, folder or zip.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -113,17 +113,17 @@ fn a_map_job_pauses_resumes_and_ends_in_a_copy() {
     .concat();
     let (paused, _) = moru(&start);
     assert_eq!(paused["state"], "paused", "{paused}");
-    assert_eq!(paused["saved"], Value::Null);
+    assert_eq!(paused["map"], Value::Null);
     assert!(!Path::new(&copy).exists(), "half a map is no copy");
     let job = paused["job"].as_str().unwrap();
     let resume = [&["translate", "--resume", job][..], &common, &[&echo]].concat();
     let (done, _) = moru(&resume);
     assert_eq!(done["state"], "completed");
-    assert_eq!(done["saved"]["map"]["path"], copy.as_str());
+    assert_eq!(done["map"]["path"], copy.as_str());
     assert_eq!(files_below(Path::new(&map)), before, "the map is only read");
 
     // What failed is listed with its cause; everything else is translated.
-    let withheld: BTreeMap<String, &str> = done["saved"]["withheld"]["rows"]
+    let withheld: BTreeMap<String, &str> = done["map"]["withheld"]["rows"]
         .as_array()
         .unwrap()
         .iter()
@@ -304,7 +304,7 @@ fn a_map_job_pauses_resumes_and_ends_in_a_copy() {
         shared["stats"]["tm_hits"],
         done["stats"]["translated_entries"]
     );
-    let path = Path::new(shared["saved"]["map"]["path"].as_str().unwrap());
+    let path = Path::new(shared["map"]["path"].as_str().unwrap());
     assert_eq!(path.file_name().unwrap(), "Ruins 한글패치.zip");
     assert_eq!(texts(path), translated);
 }
@@ -336,31 +336,17 @@ fn write_level(map: &Path) {
     write_nbt(&map.join("level.dat"), &[(10, "Data", &level)]);
 }
 
-/// The one line of the pack at `path`, whose file is all there is in it.
-fn lines_of(path: &Path) -> Value {
-    let files = Archive::open(path)
-        .and_then(|mut pack| pack.files())
-        .unwrap();
-    let names: Vec<&str> = files.iter().map(|(name, ..)| name.as_str()).collect();
-    let lines = "assets/moat/lang/ko_kr.json";
-    assert_eq!(names, [lines, "pack.mcmeta", "pack.png"]);
-    let about: Value = serde_json::from_slice(&files[1].2).unwrap();
-    assert_eq!(about["pack"]["pack_format"], 15);
-    serde_json::from_slice(&files[0].2).unwrap()
-}
-
-/// Of a map's texts only those in its own language file need no other map.
+/// Of a map's texts only those in its own language file need no copy of it.
 #[test]
-fn a_finished_map_is_saved_in_each_of_the_ways() {
+fn the_lines_of_a_maps_language_file_come_as_a_pack() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path().canonicalize().unwrap();
     let at = |name: &str| root.join(name).to_str().unwrap().to_owned();
     let (map, data, echo) = (at("Moat"), at("data"), at("echo.json"));
     write_level(Path::new(&map));
-    let function = "datapacks/moat/data/moat/functions/open.mcfunction";
-    let commands = root.join("Moat").join(function);
-    fs::create_dir_all(commands.parent().unwrap()).unwrap();
-    fs::write(commands, "say Mind the moat\n").unwrap();
+    let function = root.join("Moat/datapacks/moat/data/moat/functions/open.mcfunction");
+    fs::create_dir_all(function.parent().unwrap()).unwrap();
+    fs::write(function, "say Mind the moat\n").unwrap();
     let member = |name, data| NewMember {
         name,
         data,
@@ -378,137 +364,33 @@ fn a_finished_map_is_saved_in_each_of_the_ways() {
 
     let (scan, _) = moru(&["scan", &map, "--json"]);
     assert_eq!(scan["map"]["pack_rows"], 2);
-    let said = json!({"moat.gate": "ko_kr: The gate", "moat.bell": "ko_kr: The bell"});
-    let run = |args: &[&str]| {
-        let mock = ["--data-dir", &data, "--offline", "--mock", &echo];
-        moru(&[args, &mock].concat())
-    };
-
-    // Only a pack to begin with: the map's own words are not asked for.
-    let model = ["--target", "ko_kr", "--model", "test/echo"];
-    let small = at("small.zip");
-    let pack = ["translate", &map, "--output", "pack", "--out", &small];
-    let (done, ok) = run(&[&pack, &model[..]].concat());
-    assert!(ok, "{done}");
-    assert_eq!(
-        (&done["saved"]["map"], &done["stats"]["total_entries"]),
-        (&Value::Null, &json!(2))
-    );
-    assert_eq!(done["saved"]["added"]["path"], small.as_str());
-    assert_eq!(done["saved"]["added"]["of"], 2);
-    assert_eq!(lines_of(Path::new(&small)), said);
+    let model = ["--target", "ko_kr", "--model", "test/echo", "--data-dir"];
+    let mock = ["--offline", "--mock", &echo, "--out", &at("copy")];
+    let (done, _) = moru(&[&["translate", &map], &model[..], &[&data], &mock].concat());
+    assert_eq!(done["map"]["translated"], 3, "{done}");
     let job = done["job"].as_str().unwrap();
-
-    // The map too: that is one more line, and not without a translator.
-    let save = |way: &str, out: &str| {
-        let out = at(out);
-        let args = ["map", "save", job, "--data-dir", &data];
-        let command = Command::new(env!("CARGO_BIN_EXE_moru"))
-            .args([&args[..], &["--output", way, "-o", &out]].concat())
-            .output();
-        let command = command.unwrap();
-        let printed: Option<Value> = serde_json::from_slice(&command.stdout).ok();
-        (printed, String::from_utf8(command.stderr).unwrap())
-    };
-    let (none, error) = save("both", "early");
-    assert!(none.is_none() && !Path::new(&at("early")).exists());
-    assert!(error.contains("scope-needs-run: 1 "), "{error}");
-    fs::create_dir(at("both")).unwrap();
-    let resume = ["translate", "--resume", job, "--output", "both"];
-    let (done, ok) = run(&[&resume[..], &["--out", &at("both")]].concat());
-    assert!(ok, "{done}");
-    assert_eq!(done["saved"]["translated"], 3);
-    let map_path = Path::new(done["saved"]["map"]["path"].as_str().unwrap());
-    let added = Path::new(done["saved"]["added"]["path"].as_str().unwrap());
+    let pack = |out: &str| ["map", "pack", job, "--data-dir", &data, "-o", out].map(str::to_owned);
+    let written = pack(&at("lines.zip"));
+    let written: Vec<&str> = written.iter().map(String::as_str).collect();
+    let (made, ok) = moru(&written);
+    assert!(ok, "{made}");
     assert_eq!(
-        (map_path, added),
-        (
-            &*root.join("both/Moat 한글패치"),
-            &*root.join("both/Moat 한글패치 리소스팩.zip")
-        )
+        (&made["translated"], &made["of"], &made["withheld"]["rows"]),
+        (&json!(2), &json!(2), &json!([]))
     );
-    assert_eq!(lines_of(added), said);
-    let translated = "say ko_kr: Mind the moat\n";
-    assert_eq!(
-        fs::read_to_string(map_path.join(function)).unwrap(),
-        translated
-    );
-
-    // All of it is translated now, so it comes out in any way at once.
-    let (saved, _) = save("overwrite", "again.zip");
-    assert_eq!(saved.unwrap()["added"], Value::Null);
-    let zipped = Archive::open(Path::new(&at("again.zip"))).and_then(|mut zip| zip.files());
-    let name = format!("again/{function}");
-    let zipped = zipped.unwrap().into_iter().find(|(path, ..)| *path == name);
-    assert_eq!(zipped.unwrap().2, translated.as_bytes());
-    let (saved, _) = save("pack", "alone.zip");
-    assert_eq!(saved.unwrap()["map"], Value::Null);
-    assert_eq!(
-        fs::read(at("alone.zip")).unwrap(),
-        fs::read(&small).unwrap()
-    );
-}
-
-/// What a person downloads apart from a map, as a modpack has it.
-#[test]
-fn a_maps_pack_is_found_in_the_modpack_it_comes_in() {
-    let dir = tempfile::tempdir().unwrap();
-    let root = dir.path().canonicalize().unwrap();
-    let at = |name: &str| root.join(name).to_str().unwrap().to_owned();
-    let map = at("Moat");
-    write_level(Path::new(&map));
-    let member = |name, data| NewMember {
-        name,
-        data,
-        deflate: true,
-    };
-    let lines = r#"{"moat.gate":"The gate"}"#.as_bytes();
-    let pack = write_zip(&[
-        member("pack.mcmeta", br#"{"pack":{"pack_format":15}}"#),
-        member("assets/moat/lang/en_us.json", lines),
-    ]);
-    let pack = pack.unwrap();
-    let one = "overrides/resourcepacks/Moat.zip";
-    let modpack = [
-        member("modrinth.index.json", b"{}".as_slice()),
-        member(one, &pack),
-        member("overrides/resourcepacks/readme.txt", b"none"),
-    ];
-    fs::write(at("Moat.mrpack"), write_zip(&modpack).unwrap()).unwrap();
-    let folder = [
-        member(
-            "client-overrides/resourcepacks/More/pack.mcmeta",
-            br#"{"pack":{"pack_format":15}}"#.as_slice(),
-        ),
-        member(
-            "client-overrides/resourcepacks/More/assets/moat/lang/en_us.json",
-            lines,
-        ),
-    ];
-    let both: Vec<NewMember<'_>> = modpack.into_iter().chain(folder).collect();
-    fs::write(at("Two.mrpack"), write_zip(&both).unwrap()).unwrap();
-
-    let scan = |pack: &str| moru(&["scan", &map, "--json", "--pack", pack]).0;
-    for (given, name) in [
-        (at("Moat.mrpack"), "Moat.zip"),
-        (format!("{}!/{one}", at("Two.mrpack")), "Moat.zip"),
-        (
-            format!("{}!/client-overrides/resourcepacks/More", at("Two.mrpack")),
-            "More",
-        ),
-    ] {
-        let scan = scan(&given);
-        assert_eq!(scan["map"]["pack_rows"], 1, "{given}");
-        assert_eq!(scan["map"]["pack"]["name"], name, "{given}");
-    }
-    let two = Command::new(env!("CARGO_BIN_EXE_moru"))
-        .args(["scan", &map, "--pack", &at("Two.mrpack")])
-        .output()
+    let files = Archive::open(Path::new(&at("lines.zip")))
+        .and_then(|mut pack| pack.files())
         .unwrap();
-    assert!(!two.status.success());
-    let error = String::from_utf8(two.stderr).unwrap();
-    assert!(error.contains("map-pack-several: "), "{error}");
-    assert!(error.contains("More, Moat.zip"), "{error}");
+    let names: Vec<&str> = files.iter().map(|(name, ..)| name.as_str()).collect();
+    let lines = "assets/moat/lang/ko_kr.json";
+    assert_eq!(names, [lines, "pack.mcmeta", "pack.png"]);
+    let lines: Value = serde_json::from_slice(&files[0].2).unwrap();
+    assert_eq!(
+        lines,
+        json!({"moat.gate": "ko_kr: The gate", "moat.bell": "ko_kr: The bell"})
+    );
+    let about: Value = serde_json::from_slice(&files[1].2).unwrap();
+    assert_eq!(about["pack"]["pack_format"], 15);
 }
 
 /// Its texts are translated all the same, and the picture stays as it is.
@@ -555,7 +437,7 @@ fn a_picture_whose_font_cannot_be_had_names_the_font() {
         .concat(),
     );
     assert_eq!(done["state"], "completed", "{done}");
-    let made = &done["saved"];
+    let made = &done["map"];
     assert_eq!(
         (&made["translated"], &made["pictures"]),
         (&json!(1), &json!(0))

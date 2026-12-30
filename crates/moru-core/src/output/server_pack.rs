@@ -1,14 +1,12 @@
 //! A server function cannot be overridden by a client resource pack. Archive-owned
 //! files ship in a separate vanilla datapack; never modify or redistribute the source jar.
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
 use crate::archive;
-use crate::handlers::{PACK_ROOTS, in_script_folder};
-use crate::scanner::TranslationFile;
 
 pub(super) const ROOT: &str = "moru-world-datapacks";
 pub(super) const INSTALL: &str = "moru-translation 폴더(pack.mcmeta 포함)를 사용할 월드의 datapacks 폴더 안에 복사하세요. /reload 후 /datapack list enabled 에서 확인하고 원본보다 높은 우선순위로 활성화하세요.\n\nCopy the moru-translation folder, including pack.mcmeta, into the world's datapacks folder. Reload and check /datapack list enabled. Enable the translation after its original datapack.\n";
@@ -105,7 +103,12 @@ pub fn preflight_server_pack_controlled<'a>(
         let Some((origin, member)) = location(path) else {
             continue;
         };
-        let (members, text) = ids.entry(id_of(member)).or_default();
+        let (namespace, tail) = member.split_once('/').expect("datapack namespace");
+        let (registry, name) = tail.split_once('/').expect("datapack registry");
+        // The pre-1.21 plural directory names refer to the same registries.
+        let (members, text) = ids
+            .entry((namespace, registry.trim_end_matches('s'), name))
+            .or_default();
         members.push((path, member));
         *text |= has_text;
         if has_text {
@@ -180,63 +183,6 @@ pub fn preflight_server_pack_controlled<'a>(
         }
     }
     (!interrupted()).then_some(result)
-}
-
-/// Namespace, registry and name of a file in `data`.
-type ServerId<'a> = (&'a str, &'a str, &'a str);
-
-/// By what the game calls the server's file at `path`, whoever has it.
-fn id(path: &str) -> Option<ServerId<'_>> {
-    if let Some((_, member)) = location(path) {
-        return Some(id_of(member));
-    }
-    let in_pack = || {
-        let path = path.strip_prefix("config/").unwrap_or(path);
-        let mut roots = PACK_ROOTS.iter();
-        roots.find_map(|(root, _)| {
-            let (_, member) = path
-                .strip_prefix(root)?
-                .strip_prefix('/')?
-                .split_once('/')?;
-            Some(member)
-        })
-    };
-    let member = in_script_folder(path).or_else(in_pack)?;
-    let member = member.strip_prefix("data/")?;
-    crate::structured::datapack::accepts(path).then(|| id_of(member))
-}
-
-/// The files another one takes the place of. Of those with one name the game
-/// reads a pack's before a mod's, and of the same file twice one is enough.
-/// Among others anybody's may be the one.
-pub(super) fn replaced(files: &[TranslationFile]) -> HashSet<&str> {
-    let mut named: HashMap<ServerId<'_>, Vec<&TranslationFile>> = HashMap::new();
-    for file in files {
-        if let Some(id) = id(&file.input_path) {
-            named.entry(id).or_default().push(file);
-        }
-    }
-    let mut replaced = HashSet::new();
-    for files in named.into_values().filter(|files| files.len() > 1) {
-        let (of_packs, of_mods): (Vec<_>, Vec<_>) =
-            files.into_iter().partition(|file| file.file_type != "mod");
-        let read = if of_packs.is_empty() {
-            of_mods
-        } else {
-            replaced.extend(of_mods.iter().map(|file| file.input_path.as_str()));
-            of_packs
-        };
-        let copies = read[1..].iter().filter(|file| file.hash == read[0].hash);
-        replaced.extend(copies.map(|file| file.input_path.as_str()));
-    }
-    replaced
-}
-
-fn id_of(member: &str) -> ServerId<'_> {
-    let (namespace, tail) = member.split_once('/').expect("datapack namespace");
-    let (registry, name) = tail.split_once('/').expect("datapack registry");
-    // The pre-1.21 plural directory names refer to the same registries.
-    (namespace, registry.trim_end_matches('s'), name)
 }
 
 fn inherited_format(root: &Path, origin: &str) -> Option<PackFormat> {

@@ -97,30 +97,6 @@ fn patchouli_pages_keep_macros_and_reference_keys() {
     );
 }
 
-/// Craft to Exile 2's own book has line breaks in its pages.
-#[test]
-fn a_page_with_line_breaks_in_its_texts_is_read_and_written() {
-    let path = "patchouli_books/a/en_us/entries/a.json";
-    let bytes =
-        b"{\"name\": \"Maps\", \"version\": 1.0.7, \"pages\": [{\"text\": \"One.\nTwo.\"}]}";
-    assert_eq!(
-        extract(Handler::Patchouli, path, bytes).unwrap(),
-        entries(&[("name", "Maps"), ("pages[0].text", "One.\nTwo.")])
-    );
-    let written = apply(
-        Handler::Patchouli,
-        path,
-        bytes,
-        &entries(&[("pages[0].text", "하나.\n둘.")]),
-    )
-    .unwrap();
-    assert_eq!(
-        serde_json::from_slice::<Value>(&written).unwrap(),
-        json!({"name": "Maps", "version": "1.0.7", "pages": [{"text": "하나.\n둘."}]})
-    );
-    assert!(extract(Handler::Patchouli, path, b"[1, 2]").is_err());
-}
-
 #[test]
 fn patchouli_can_move_but_not_retarget_macros() {
     let path = "patchouli_books/a/en_us/entries/a.json";
@@ -224,10 +200,6 @@ fn tinkers_book_paragraphs_preserve_actions_and_items() {
                 {"text": 42, "title": "tconstruct.book.foundry.title"}
             ],
             "recipe": {"title": "Internal recipe name", "id": "tconstruct:lava"},
-            "subText": "Le guide",
-            "effects": ["Plus rapide", "tconstruct.effect.fast", 3],
-            "properties": ["Répare avec des briques"],
-            "description": [{"text": "Prenez un coffre"}],
             "position": [3, 8]
         }),
         &[
@@ -236,16 +208,10 @@ fn tinkers_book_paragraphs_preserve_actions_and_items() {
             ("text[1].title", "À propos"),
             ("text[1].text", "Une nouvelle fonderie"),
             ("text[2]", "Une autre ligne"),
-            ("subText", "Le guide"),
-            ("effects[0]", "Plus rapide"),
-            ("properties[0]", "Répare avec des briques"),
-            ("description[0].text", "Prenez un coffre"),
         ],
         &[
             ("title", "Fantastische Gießerei"),
             ("text[1].title", "Über"),
-            ("effects[0]", "Schneller"),
-            ("effects[1]", "wrong"),
             ("text[0].action", "wrong"),
             ("text[1].style.text", "wrong"),
             ("text[3].text", "wrong"),
@@ -255,64 +221,7 @@ fn tinkers_book_paragraphs_preserve_actions_and_items() {
         &[
             ("/title", "Fantastische Gießerei"),
             ("/text/1/title", "Über"),
-            ("/effects/0", "Schneller"),
         ],
-    );
-}
-
-#[test]
-fn the_titles_of_a_tinkers_book_are_written_in_place() {
-    let path = "mods/a.jar!/assets/tconstruct/book/encyclopedia/en_us/language.lang";
-    let source = "// chapters\r\nintro=Introduction\r\nmaterials=Tier 1 = Materials\nkey=tconstruct.book.key\n//old=Old\n";
-    assert_eq!(
-        extract(Handler::TConstruct, path, source.as_bytes()).unwrap(),
-        entries(&[
-            ("intro", "Introduction"),
-            ("materials", "Tier 1 = Materials")
-        ])
-    );
-    let written = apply(
-        Handler::TConstruct,
-        path,
-        source.as_bytes(),
-        &entries(&[("intro", "시작\n하기"), ("key", "wrong")]),
-    )
-    .unwrap();
-    assert_eq!(
-        String::from_utf8(written).unwrap(),
-        source.replace("Introduction", "시작 하기")
-    );
-}
-
-/// Pages of Thermal, Extreme Reactors, Enchanted, Mystical World and
-/// Supplementaries, whose templates name their fields themselves.
-#[test]
-fn a_page_gives_its_templates_texts_and_none_of_their_items() {
-    check(
-        Handler::Patchouli,
-        "mods/thermal.jar!/data/thermal/patchouli_books/guide/en_us/entries/alloys.json",
-        json!({"pages": [
-            {"type": "2-2_item_page", "A.item": "thermal:tin_ingot", "A.title": "Tin",
-                "A.text": "A soft metal.", "flag": "!mod:curios", "image": "thermal:textures/tin.png"},
-            {"type": "bigreactors:crafting1x", "title2": "Rod", "recipe2": "bigreactors:rod",
-                "heading": "bigreactors.book.rod", "item1": "minecraft:hoe{Name:\"Any Hoe\"}"},
-            {"type": "enchanted:rite", "rite_name": "Total Eclipse", "rite": "enchanted:eclipse",
-                "tame": "Taming: with seeds.", "color": "e6b800"},
-            {"type": "patchouli:link", "link_text": "Wiki", "url": "https://example.org"}
-        ]}),
-        &[
-            ("pages[0].A\\.title", "Tin"),
-            ("pages[0].A\\.text", "A soft metal."),
-            ("pages[1].title2", "Rod"),
-            ("pages[2].rite_name", "Total Eclipse"),
-            ("pages[2].tame", "Taming: with seeds."),
-            ("pages[3].link_text", "Wiki"),
-        ],
-        &[
-            ("pages[0].A\\.text", "무른 금속이에요."),
-            ("pages[1].recipe2", "wrong"),
-        ],
-        &[("/pages/0/A.text", "무른 금속이에요.")],
     );
 }
 
@@ -607,13 +516,9 @@ fn vault_quests_touch_only_names_and_description_text() {
                         {"text": 3}, "This shape is not a segment object"
                     ],
                     "text": "Opaque description metadata"
-                }, "reward": {"name": "Reward identity", "count": 3},
-                    "presentation": {"goal": "Go in", "preview": "items"}},
+                }, "reward": {"name": "Reward identity", "count": 3}},
                 {"name": "Second Vault", "parents": ["vault:intro"]}
             ],
-            "legacyQuests": [{"name": "Old Vault"}],
-            "chapters": [{"id": "first", "title": "First Steps", "tab": "Start",
-                "subjects": [{"id": "world", "title": "A New World", "quests": ["vault:intro"]}]}],
             "quests[0].name": "Literal property, not a quest name"
         }),
         &[
@@ -622,12 +527,7 @@ fn vault_quests_touch_only_names_and_description_text() {
                 "quests[0].descriptionData.description[0].text",
                 "Open the vault",
             ),
-            ("quests[0].presentation.goal", "Go in"),
             ("quests[1].name", "Second Vault"),
-            ("legacyQuests[0].name", "Old Vault"),
-            ("chapters[0].title", "First Steps"),
-            ("chapters[0].tab", "Start"),
-            ("chapters[0].subjects[0].title", "A New World"),
         ],
         &[
             ("quests[0].name", "첫 보물 창고"),
@@ -639,12 +539,9 @@ fn vault_quests_touch_only_names_and_description_text() {
             ("quests[0].descriptionData.description[1].text", "wrong"),
             ("quests[0].descriptionData.text", "wrong"),
             ("quests[0].reward.name", "wrong"),
-            ("chapters[0].tab", "시작"),
-            ("chapters[0].subjects[0].id", "wrong"),
         ],
         &[
             ("/quests/0/name", "첫 보물 창고"),
-            ("/chapters/0/tab", "시작"),
             (
                 "/quests/0/descriptionData/description/0/text",
                 "보물 창고를 여세요",

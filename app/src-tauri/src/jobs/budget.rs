@@ -5,7 +5,7 @@ use std::borrow::Cow;
 
 use moru_llm::catalog::{ModelCost, TokenCost};
 use moru_llm::{Effort, Model, Request};
-use moru_translate::budget::{Estimate, Price, Work, estimate, pace};
+use moru_translate::budget::{Estimate, Price, Work, estimate};
 use moru_translate::job::Fallback;
 use moru_translate::prompt::Messages;
 use moru_translate::review::RetranslateCalls;
@@ -184,11 +184,7 @@ impl Chains {
         let thinking = effort.map_or(0, |level| {
             moru_llm::client::thinking_tokens(model, level, &call(model))
         });
-        Price {
-            rates,
-            thinking,
-            pace: pace(&model.provider),
-        }
+        Price { rates, thinking }
     }
 
     /// The dearest of `role`'s chain with the largest prompt: any of them
@@ -205,7 +201,6 @@ impl Chains {
                     cache_write: a.rates.cache_write.max(b.rates.cache_write),
                 },
                 thinking: a.thinking.max(b.thinking),
-                pace: a.pace.min(b.pace),
             })
     }
 
@@ -228,7 +223,7 @@ impl Chains {
         &self,
         work: &Work,
         options: &JobOptions,
-        limit: Option<f64>,
+        limit: Option<u32>,
         before: &Before,
     ) -> Quote {
         let mut work = work.clone();
@@ -255,7 +250,7 @@ impl Chains {
 
     /// The same for `calls`, lines translated again: once each as expected,
     /// and at most three times with two bytes to a token.
-    pub(super) fn quote_again(&self, calls: &RetranslateCalls, limit: Option<f64>) -> Quote {
+    pub(super) fn quote_again(&self, calls: &RetranslateCalls, limit: Option<u32>) -> Quote {
         let cost = |price: Price, prompt: f64, bytes_per_token: f64| {
             let batches = calls.batches as f64;
             let text = calls.bytes as f64 / bytes_per_token;
@@ -279,7 +274,7 @@ impl Chains {
         self.ask(calls.rows, estimate, limit, &Before::default())
     }
 
-    fn ask(&self, lines: usize, estimate: Estimate, limit: Option<f64>, before: &Before) -> Quote {
+    fn ask(&self, lines: usize, estimate: Estimate, limit: Option<u32>, before: &Before) -> Quote {
         let (expected, most) = estimate.usd.unwrap_or_default();
         let (pays, unpriced) = (self.pays(), self.unpriced());
         let priced = self
@@ -294,15 +289,8 @@ impl Chains {
             cap_usd: priced.then(|| cap(limit, before.spent, most, before.reached, floor)),
             spent_usd: before.spent,
             minutes: (!self.slow && estimate.minutes.1 > 0.0).then_some(estimate.minutes),
-            parts: match self.slow {
-                true => Vec::new(),
-                false => {
-                    let parts = estimate.parts.iter();
-                    parts.map(|part| (part.stage, part.seconds)).collect()
-                }
-            },
             asks_first: pays == Pays::Money
-                && (unpriced.is_some() || most > limit.unwrap_or(CHAT_LIMIT_USD)),
+                && (unpriced.is_some() || most > limit.map_or(CHAT_LIMIT_USD, f64::from)),
             sees: self.sees(),
             unpriced,
         }
@@ -355,12 +343,9 @@ impl Before {
 /// Never below what the calls a resume takes up again hold, or the next one
 /// could never go out. In whole cents, so the button, the job's record and
 /// the calls all hold to the same amount.
-fn cap(limit: Option<f64>, spent: f64, rest: f64, reached: bool, floor: f64) -> f64 {
-    let wanted = match limit {
-        // Nobody's own limit is gone over, not by a part of a cent either.
-        Some(usd) if usd > spent && (!reached || usd >= spent + rest) => {
-            (usd * 100.0 + 1e-6).floor() / 100.0
-        }
+fn cap(limit: Option<u32>, spent: f64, rest: f64, reached: bool, floor: f64) -> f64 {
+    let wanted = match limit.map(f64::from) {
+        Some(usd) if usd > spent && (!reached || usd >= spent + rest) => usd,
         _ => spent + rest,
     };
     cents_up(wanted.max(spent + floor))

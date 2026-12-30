@@ -1,14 +1,13 @@
 //! What follows a finished translation by itself: its files, the game it came
-//! from (what comes out of a map goes beside it) and moru.gg. Every step is
+//! from (a map gets its translated copy beside it) and moru.gg. Every step is
 //! kept with the job as done, waiting or failed, so a closed app, a running
 //! game or a lost network only puts it off.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Mutex;
 
-use moru_core::world::{Left, MadeKind, Originals};
+use moru_core::jar::HardcodedMod;
 use moru_runtime::PublishError;
-use moru_translate::elsewhere::Lines;
 use moru_translate::review::IN_USE;
 use moru_web_client::{RefusalReason, WebError};
 use serde::Deserialize;
@@ -18,11 +17,13 @@ use super::preparation::Translated;
 use super::*;
 use crate::apply::{ApplyOutcome, Before, UndoOutcome};
 use crate::locations::REVOKED;
-use crate::maps::{Backup, Made, Place, SavedMap, goes_into_world};
 use crate::web::Unshared;
 use crate::{read_json, write_json};
 
 const AFTER_FILE: &str = "after.json";
+/// The mods and texts one report names at most.
+const REPORTED_MODS: usize = 15;
+const REPORTED_TEXTS: usize = 10;
 
 /// What follows a translation, in this order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -30,7 +31,7 @@ const AFTER_FILE: &str = "after.json";
 pub enum FinishStep {
     /// The files a person can open.
     Files,
-    /// Into the game, or for a map what comes out of it.
+    /// Into the game, or for a map its translated copy or resource pack.
     Place,
     /// To moru.gg.
     Share,
@@ -54,11 +55,9 @@ enum StepState {
 /// What a step waits for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Hold {
+pub(crate) enum Hold {
     /// The game to close.
     Game,
-    /// The world to be closed in the game.
-    World,
     /// The person's word that the game is closed: nothing else can tell.
     GameUnsure,
     /// The game's folder, on a drive that is not there now.
@@ -69,9 +68,6 @@ pub enum Hold {
     Site,
     /// A name: the pack has none to be shared under.
     Name,
-    /// Whoever else works on the job, in this window or another. It is not
-    /// kept with the job, which nobody else can write to then.
-    Busy,
 }
 
 impl Hold {
@@ -100,9 +96,7 @@ struct Step {
 struct Found {
     failed: usize,
     unsupported: usize,
-    /// Lines the translation goes without, as only another one in the game
-    /// has them.
-    elsewhere: Lines,
+    hardcoded: Vec<HardcodedMod>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -111,111 +105,67 @@ struct After {
     files: Step,
     place: Step,
     share: Step,
-    /// It would be shared by itself, but somebody has to see first how much
-    /// of the pack it is, or whom its page names.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    asks_first: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     found: Option<Found>,
-    /// What was written for a map.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    made: Vec<Written>,
-    /// The one thing moru 2 wrote for one.
-    #[serde(skip_serializing)]
+    /// What was written beside a map: its copy, or its resource pack.
+    #[serde(skip_serializing_if = "Option::is_none")]
     copy: Option<Copied>,
-    /// Texts the map keeps whatever is translated.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    left: Vec<Left>,
     /// Pictures with their words translated in what was written.
     pictures: usize,
-    /// How many of its lines only the launcher's mod shows, by their kind.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    only_mod: BTreeMap<String, usize>,
     /// The person was told that it is done.
     told: bool,
 }
 
-/// A [`Made`] as it is kept.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-struct Written {
-    what: MadeKind,
-    path: String,
-    directory: String,
-    zip: bool,
-    place: Place,
-    /// What the job delivered then.
-    stamp: Option<String>,
-}
-
-#[derive(Clone, Debug, Deserialize)]
-struct Copied {
+pub(crate) struct Copied {
+    /// Which of the two it is.
     #[serde(default)]
     way: MapWay,
-    path: String,
+    /// The folder that opens: the copy itself, or the one its zip is in.
     directory: String,
+    path: String,
     zip: bool,
+    /// What the job delivered then.
     #[serde(default)]
     stamp: Option<String>,
 }
 
-impl From<Copied> for Written {
-    fn from(copy: Copied) -> Self {
-        Written {
-            what: match copy.way {
-                MapWay::Pack => MadeKind::Added,
-                _ => MadeKind::Map,
-            },
-            path: copy.path,
-            directory: copy.directory,
-            zip: copy.zip,
-            place: Place::New,
-            stamp: copy.stamp,
-        }
-    }
+#[derive(Clone, Debug, PartialEq, Serialize)]
+struct CopyView {
+    way: MapWay,
+    directory: String,
+    path: String,
+    zip: bool,
+    /// Lines of the job changed since.
+    behind: bool,
 }
 
 /// How one step stands, for a person.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct StepView {
+pub(crate) struct StepView {
     /// `off`, `waiting`, `doing`, `done` or `failed`.
-    pub state: &'static str,
-    /// What it waits for, also while it is tried again by itself.
-    pub hold: Option<Hold>,
+    pub(super) state: &'static str,
+    pub(super) hold: Option<Hold>,
     /// When it is tried again by itself.
-    pub at_ms: Option<u64>,
-    /// Since when it has been at it.
-    pub since_ms: Option<u64>,
-    pub error: Option<String>,
+    at_ms: Option<u64>,
+    pub(super) error: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct AfterView {
-    pub files: StepView,
-    pub place: StepView,
-    pub share: StepView,
-    /// The others are shared by themselves, but nobody has said yet whether
-    /// this one is.
-    pub asks_first: bool,
-    /// Lines of the pack that only another translation in the game has: this
-    /// one goes without them.
-    pub elsewhere: Lines,
-    /// What the job wrote for its map.
-    pub made: Vec<Made>,
-    /// Texts of the map that are in the source language in that.
-    pub left: Vec<Left>,
-    pub pictures: usize,
-    /// How many of its lines only the launcher's mod shows, by their kind.
-    pub only_mod: BTreeMap<String, usize>,
+pub(crate) struct AfterView {
+    pub(super) files: StepView,
+    pub(super) place: StepView,
+    pub(super) share: StepView,
+    copy: Option<CopyView>,
+    pictures: usize,
 }
 
 /// What a step came to.
 pub(crate) enum Taken {
     Done,
-    /// The files, how many pictures in them have their words translated, and
-    /// what only the launcher's mod shows.
-    Exported(usize, BTreeMap<String, usize>),
-    /// What came out of a map, and what the job delivered with it.
-    Saved(SavedMap, Option<String>),
+    /// The files, and how many pictures in them have their words translated.
+    Made(usize),
+    Copied(Copied, usize),
     Wait(Hold, Option<String>, Option<Duration>),
     Failed(String),
 }
@@ -223,17 +173,11 @@ pub(crate) enum Taken {
 /// The steps being taken now, and the jobs that have any left.
 #[derive(Default)]
 pub(crate) struct Finishing {
-    /// And since when.
-    doing: Mutex<HashMap<(String, FinishStep), u64>>,
+    doing: Mutex<HashSet<(String, FinishStep)>>,
     /// Jobs whose lease a step has, or is about to.
     holds: Mutex<HashSet<String>>,
-    /// Jobs whose lease somebody else has.
-    kept: Mutex<HashSet<String>>,
     /// `None` until the jobs were looked through once.
     left: Mutex<Option<BTreeSet<String>>>,
-    /// Why steps did not go through of which that could not be noted with the
-    /// job, as the disk is full, and when they are taken again.
-    unnoted: Mutex<HashMap<(String, FinishStep), (u64, String)>>,
 }
 
 impl Step {
@@ -244,22 +188,17 @@ impl Step {
         }
     }
 
-    fn failed(error: String) -> Self {
-        Self {
-            state: StepState::Failed,
-            error: Some(error),
-            ..Self::default()
-        }
-    }
-
-    /// `tried`: the step was really taken, not only looked at.
-    fn settle(&mut self, taken: Taken, now: u64, tried: bool) {
+    fn settle(&mut self, taken: Taken, now: u64) {
         *self = match taken {
-            Taken::Done | Taken::Exported(..) | Taken::Saved(..) => Step {
+            Taken::Done | Taken::Made(_) | Taken::Copied(..) => Step {
                 state: StepState::Done,
                 ..Step::default()
             },
-            Taken::Failed(error) => Step::failed(error),
+            Taken::Failed(error) => Step {
+                state: StepState::Failed,
+                error: Some(error),
+                ..Step::default()
+            },
             Taken::Wait(hold, error, after) => {
                 let tries = if self.hold == Some(hold) {
                     self.tries + 1
@@ -268,10 +207,7 @@ impl Step {
                 };
                 let wait_ms = match hold {
                     // Looked at every time: it costs nothing.
-                    Hold::Game | Hold::World => 0,
-                    // Where a look finds the folder and the step does not, it
-                    // would do all its work again for nothing.
-                    Hold::Folder if !tried => 0,
+                    Hold::Game | Hold::Folder => 0,
                     _ if hold.asks() => 0,
                     _ => after.map_or_else(
                         || 2u64.saturating_pow(tries - 1).min(60) * MINUTE_MS,
@@ -294,11 +230,9 @@ impl Step {
         self.state == StepState::Todo && self.next_ms <= now && !self.hold.is_some_and(Hold::asks)
     }
 
-    /// `doing`: since when; `kept`: somebody else works on the job.
-    fn view(&self, doing: Option<u64>, kept: bool) -> StepView {
-        let is_open = self.state == StepState::Todo;
+    fn view(&self, doing: bool) -> StepView {
         let state = match self.state {
-            _ if doing.is_some() => "doing",
+            _ if doing => "doing",
             StepState::Off => "off",
             StepState::Todo => "waiting",
             StepState::Done => "done",
@@ -306,9 +240,9 @@ impl Step {
         };
         StepView {
             state,
-            hold: self.hold.or((is_open && kept).then_some(Hold::Busy)),
-            at_ms: (is_open && self.next_ms > 0 && doing.is_none()).then_some(self.next_ms),
-            since_ms: doing,
+            hold: self.hold.filter(|_| !doing),
+            at_ms: (self.state == StepState::Todo && self.next_ms > 0 && !doing)
+                .then_some(self.next_ms),
             error: self.error.clone(),
         }
     }
@@ -316,9 +250,7 @@ impl Step {
 
 impl After {
     fn load(dir: &Path) -> Option<Self> {
-        let mut after: After = read_json(&dir.join(AFTER_FILE)).ok().flatten()?;
-        after.made.extend(after.copy.take().map(Written::from));
-        Some(after)
+        read_json(&dir.join(AFTER_FILE)).ok().flatten()
     }
 
     fn save(&self, dir: &Path) -> Result<(), String> {
@@ -331,27 +263,6 @@ impl After {
             FinishStep::Place => &mut self.place,
             FinishStep::Share => &mut self.share,
         }
-    }
-
-    /// The person has said whether a step is taken.
-    fn decide(&mut self, kind: FinishStep, wants: bool) {
-        *self.step(kind) = Step::when(wants);
-        self.asks_first &= kind != FinishStep::Share;
-    }
-
-    /// What came out of the job's map is there now.
-    fn saved(&mut self, saved: &SavedMap, stamp: Option<&String>) {
-        self.pictures = saved.pictures;
-        self.left.clone_from(&saved.left);
-        let made = saved.made.iter().map(|made| Written {
-            what: made.what,
-            path: made.path.clone(),
-            directory: made.directory.clone(),
-            zip: made.zip,
-            place: made.place,
-            stamp: stamp.cloned(),
-        });
-        self.made = made.collect();
     }
 
     fn steps(&self) -> [&Step; 3] {
@@ -444,25 +355,27 @@ impl Workbench {
     pub(super) fn begin_after(&self, job: &JobDir, run: &Translated) -> Result<(), String> {
         let options = &job.record.options;
         let mine = !self.is_example(job);
-        let shares = mine && self.shares(job);
-        let is_part = !options.map && run.stats.coverage_percent < Stats::WHOLE;
-        // One that is there already is only brought up to date.
-        let has_page = matches!(self.receipt(job), Ok(Some(_)));
-        let asks_first = shares && !has_page && (is_part || self.names_another(job));
+        let mut hardcoded = run.hardcoded.clone();
+        hardcoded.sort_by_key(|found| std::cmp::Reverse(found.count));
+        hardcoded.truncate(REPORTED_MODS);
+        for found in &mut hardcoded {
+            found.strings.truncate(REPORTED_TEXTS);
+        }
         self.keep_after(
             job,
             &After {
                 files: Step::when(!options.map),
                 // One that is in the game already is brought up to date there.
                 place: Step::when(mine && (options.apply || self.has_apply(job))),
-                share: Step::when(shares && !asks_first),
-                asks_first,
+                share: Step::when(mine && self.shares(job)),
                 found: Some(Found {
                     failed: run.stats.failed_entries,
                     unsupported: run.unsupported.len(),
-                    elsewhere: run.stats.elsewhere,
+                    hardcoded,
                 }),
-                ..After::default()
+                copy: None,
+                pictures: 0,
+                told: false,
             },
         )
     }
@@ -508,18 +421,11 @@ impl Workbench {
 
     fn keep_after(&self, job: &JobDir, after: &After) -> Result<(), String> {
         after.save(&job.dir)?;
-        let id = &job.record.id;
-        lock(&self.0.finishing.unnoted).retain(|(of, _), _| of != id);
-        self.look_after(id.clone());
-        Ok(())
-    }
-
-    /// Something may be left to do for the job.
-    pub(super) fn look_after(&self, id: String) {
         if let Some(left) = lock(&self.0.finishing.left).as_mut() {
-            left.insert(id);
+            left.insert(job.record.id.clone());
         }
         self.0.keeper.steps.notify_one();
+        Ok(())
     }
 
     /// What became of a job; for one finished by an app that did none of this
@@ -548,52 +454,20 @@ impl Workbench {
             return None;
         }
         let after = self.after(job);
-        let now = match after.made.is_empty() {
-            true => None,
-            false => map_stamp(job).ok(),
-        };
-        let receipt = Originals::of(&job.dir).receipt().ok().flatten();
-        let backup = |made: &Written| {
-            let receipt = receipt.as_ref()?;
-            // A copy of a map that is translated itself, too, stays.
-            let path = receipt.path(made.what)?;
-            let is_it = Path::new(&made.path) == dunce::simplified(&path);
-            let (files, bytes) = receipt.backup(made.what).filter(|_| is_it)?;
-            Some(Backup { files, bytes })
-        };
-        let made = after.made.iter().map(|made| Made {
-            what: made.what,
-            path: made.path.clone(),
-            directory: made.directory.clone(),
-            zip: made.zip,
-            place: made.place,
-            behind: made.stamp.is_some() && now.as_ref().is_some_and(|now| *now != made.stamp),
-            backup: backup(made),
-        });
-        let made = made.collect();
-        let id = &job.record.id;
-        let kept = lock(&self.0.finishing.kept).contains(id);
         let doing = lock(&self.0.finishing.doing);
-        let unnoted = lock(&self.0.finishing.unnoted);
-        let view = |step: &Step, kind| {
-            let key = (id.clone(), kind);
-            let doing = doing.get(&key).copied();
-            match unnoted.get(&key).filter(|_| doing.is_none()) {
-                Some((_, why)) => Step::failed(why.clone()).view(None, false),
-                None => step.view(doing, kept),
-            }
-        };
-        let is_off = after.share.state == StepState::Off;
+        let view = |step: &Step, kind| step.view(doing.contains(&(job.record.id.clone(), kind)));
         Some(AfterView {
             files: view(&after.files, FinishStep::Files),
             place: view(&after.place, FinishStep::Place),
             share: view(&after.share, FinishStep::Share),
-            asks_first: after.asks_first && is_off && self.shares(job),
-            elsewhere: after.found.unwrap_or_default().elsewhere,
             pictures: after.pictures,
-            only_mod: after.only_mod,
-            made,
-            left: after.left,
+            copy: after.copy.as_ref().map(|copy| CopyView {
+                way: copy.way,
+                directory: copy.directory.clone(),
+                path: copy.path.clone(),
+                zip: copy.zip,
+                behind: copy.stamp.is_some() && stamp(job).is_ok_and(|now| now != copy.stamp),
+            }),
         })
     }
 
@@ -605,59 +479,21 @@ impl Workbench {
         step: FinishStep,
         game_closed: bool,
     ) -> Result<Job, String> {
-        self.make_due(&id, step, |_| Ok(())).await?;
-        self.take(&id, step, now_ms(), game_closed).await;
-        self.view_of(id).await
-    }
-
-    /// Have what waits for the game to let go of the job's world come out in a
-    /// copy beside it now, and the world stay as it is.
-    pub async fn put_beside(&self, id: String) -> Result<Job, String> {
-        let into_copy = |job: &mut JobDir| {
-            // The job alone can take it out of there again.
-            if job.in_its_map().is_some_and(|own| own == job.dir) {
-                return Err("This translation is in its map already.".into());
-            }
-            job.record.options.in_place = false;
-            job.save().map_err(detail)
-        };
-        self.make_due(&id, FinishStep::Place, into_copy).await?;
-        self.take(&id, FinishStep::Place, now_ms(), false).await;
-        self.view_of(id).await
-    }
-
-    /// Have a step be taken at the next look, whatever became of it before.
-    async fn make_due(
-        &self,
-        id: &str,
-        step: FinishStep,
-        change: impl FnOnce(&mut JobDir) -> Result<(), String> + Send + 'static,
-    ) -> Result<(), String> {
-        let (this, id) = (self.clone(), id.to_owned());
+        let this = self.clone();
+        let job = id.clone();
         blocking(move || {
-            let _lease = this.lease_to_change(&id)?;
-            let mut job = this.open_job(&id)?;
+            let _lease = this.lease_to_change(&job)?;
+            let job = this.open_job(&job)?;
             if job.record.state != JobState::Completed {
                 return Err("Only a finished translation can be put to use.".into());
             }
-            change(&mut job)?;
             let mut after = this.after(&job);
-            after.decide(step, true);
+            *after.step(step) = Step::when(true);
             after.told = true;
             this.keep_after(&job, &after)
         })
-        .await
-    }
-
-    /// Leave a step out that waits or did not go through: the person turned it
-    /// down.
-    pub async fn leave_step(&self, id: String, step: FinishStep) -> Result<Job, String> {
-        let (this, key) = (self.clone(), id.clone());
-        blocking(move || {
-            let _lease = this.lease_to_change(&key)?;
-            this.drop_step(&this.open_job(&key)?, step)
-        })
         .await?;
+        self.take(&id, step, now_ms(), game_closed).await;
         self.view_of(id).await
     }
 
@@ -671,41 +507,7 @@ impl Workbench {
         let Some(mut after) = After::load(&job.dir) else {
             return Ok(());
         };
-        after.decide(step, false);
-        after.save(&job.dir)
-    }
-
-    /// What came out of the job's map was put there some other way than by
-    /// itself.
-    pub(crate) fn keep_made(
-        &self,
-        job: &JobDir,
-        saved: &SavedMap,
-        stamp: Option<String>,
-    ) -> Result<(), String> {
-        let mut after = self.after(job);
-        after.saved(saved, stamp.as_ref());
-        after.save(&job.dir)
-    }
-
-    /// The resource packs that jobs of the map at `map` wrote for it.
-    pub(crate) fn packs_made(&self, map: &Path) -> Vec<PathBuf> {
-        let jobs = self.job_ids().into_iter();
-        let jobs = jobs.filter_map(|id| self.open_job(&id).ok());
-        let own = jobs.filter(|job| Path::new(&job.record.modpack) == map);
-        let made = own.filter_map(|job| After::load(&job.dir));
-        let made = made.flat_map(|after| after.made);
-        made.filter(|made| made.what != MadeKind::Map)
-            .map(|made| made.path.into())
-            .collect()
-    }
-
-    /// What came out of the job's map is not there any more.
-    pub(crate) fn forget_made(&self, job: &JobDir) -> Result<(), String> {
-        let mut after = self.after(job);
-        after.made.clear();
-        after.left.clear();
-        after.pictures = 0;
+        *after.step(step) = Step::default();
         after.save(&job.dir)
     }
 
@@ -714,7 +516,7 @@ impl Workbench {
         let Some(mut after) = After::load(&job.dir) else {
             return Ok(());
         };
-        after.step(step).settle(Taken::Done, now_ms(), true);
+        after.step(step).settle(Taken::Done, now_ms());
         after.save(&job.dir)
     }
 
@@ -727,20 +529,6 @@ impl Workbench {
             }
             _ => Ok(()),
         }
-    }
-
-    /// The job's folder is back: what waited for it is due.
-    pub(super) fn folder_found(&self, job: &JobDir) -> Result<(), String> {
-        let Some(mut after) = After::load(&job.dir) else {
-            return Ok(());
-        };
-        for kind in FinishStep::ALL {
-            let step = after.step(kind);
-            if step.hold == Some(Hold::Folder) {
-                *step = Step::when(true);
-            }
-        }
-        self.keep_after(job, &after)
     }
 
     pub(super) async fn keep_finishing(&self) {
@@ -772,13 +560,7 @@ impl Workbench {
         .await;
     }
 
-    /// Whether the job still has its turn to go into its game.
-    pub(crate) fn is_to_come(&self, job: &JobDir) -> bool {
-        After::load(&job.dir).is_some_and(|after| after.place.state == StepState::Todo)
-    }
-
-    /// The jobs something of this is left for. The last one comes last: of
-    /// those that wait for one game it is what the person wants in there.
+    /// The jobs something of this is left for.
     async fn jobs_left(&self) -> Vec<String> {
         let this = self.clone();
         blocking(move || {
@@ -793,33 +575,12 @@ impl Workbench {
                     After::load(&this.jobs_dir().join(id)).is_some_and(|after| after.is_open())
                 })
                 .collect();
-            let mut list: Vec<String> = ids.iter().cloned().collect();
+            let list = ids.iter().cloned().collect();
             *left = Some(ids);
-            drop(left);
-            list.sort_by_cached_key(|id| this.open_job(id).map_or(0, |job| job.record.updated_ms));
             Ok(list)
         })
         .await
         .unwrap_or_default()
-    }
-
-    /// Put a finished translation into its game once more, in the way that is
-    /// the right one now. What cannot be done yet waits as ever.
-    pub(crate) async fn place_now(&self, id: &str) {
-        let (this, key) = (self.clone(), id.to_owned());
-        let begun = blocking(move || {
-            let lease = this.lease(&key, None)?;
-            let job = this.open_job(&key)?;
-            let mut after = this.after(&job);
-            after.place = Step::when(true);
-            this.keep_after(&job, &after)?;
-            drop(lease);
-            Ok(())
-        });
-        match begun.await {
-            Ok(()) => self.take(id, FinishStep::Place, now_ms(), false).await,
-            Err(error) => moru_core::warn!("{id} stays in the game as it is: {error}"),
-        }
     }
 
     /// Whether something of what follows the job is on its way, or waits for
@@ -829,8 +590,7 @@ impl Workbench {
             return false;
         };
         after.steps().iter().any(|step| {
-            step.state == StepState::Todo
-                && matches!(step.hold, None | Some(Hold::Game | Hold::World))
+            step.state == StepState::Todo && matches!(step.hold, None | Some(Hold::Game))
         })
     }
 
@@ -847,11 +607,6 @@ impl Workbench {
     }
 
     async fn take_if_due(&self, id: &str, kind: FinishStep, now: u64, game_closed: bool) {
-        let doing = (id.to_owned(), kind);
-        let unnoted = &self.0.finishing.unnoted;
-        if lock(unnoted).get(&doing).is_some_and(|(at, _)| *at > now) {
-            return;
-        }
         let this = self.clone();
         let key = id.to_owned();
         let ready = blocking(move || {
@@ -859,23 +614,20 @@ impl Workbench {
             // next look finds it.
             let lease = this
                 .lease_in_turn(&key, None, || false)
-                .inspect_err(|_| {
-                    if this.is_kept(&key, true) {
-                        this.tell_job(&key)
-                    }
-                })
                 .map_err(String::from)?;
             let job = this.open_job(&key)?;
             let mut after = After::load(&job.dir).ok_or("Nothing is left to do.")?;
             if job.record.state != JobState::Completed || !after.step(kind).due(now) {
                 return Ok(None);
             }
-            if let Some(taken) = this.still_held(&job, kind, game_closed) {
+            if kind == FinishStep::Place
+                && let Some(taken) = this.still_held(&job, game_closed)
+            {
                 // Waiting on is no news.
                 if after.step(kind).hold == held(&taken) {
                     return Ok(None);
                 }
-                after.step(kind).settle(taken, now, false);
+                after.step(kind).settle(taken, now);
                 after.save(&job.dir)?;
                 drop(lease);
                 this.tell_job(&key);
@@ -887,7 +639,8 @@ impl Workbench {
         let Ok(Some((lease, job))) = ready else {
             return;
         };
-        lock(&self.0.finishing.doing).insert(doing.clone(), now_ms());
+        let doing = (id.to_owned(), kind);
+        lock(&self.0.finishing.doing).insert(doing.clone());
         self.tell_job(id);
         let taken = match kind {
             FinishStep::Files => self.make_files(id.to_owned()).await,
@@ -896,72 +649,40 @@ impl Workbench {
         };
         lock(&self.0.finishing.doing).remove(&doing);
         // Somebody works on the job right now: the step is taken at the next look.
-        let is_kept = matches!(&taken, Taken::Failed(error) if error.contains(IN_USE));
-        self.is_kept(id, is_kept);
-        if is_kept {
+        if matches!(&taken, Taken::Failed(error) if error.contains(IN_USE)) {
             self.tell_job(id);
             return;
         }
-        let why = match &taken {
-            Taken::Failed(error) | Taken::Wait(_, Some(error), _) => Some(error.clone()),
-            _ => None,
-        };
-        if let Some(error) = &why {
+        if let Taken::Failed(error) | Taken::Wait(_, Some(error), _) = &taken {
             self.0.logs.line(format_args!(
                 "job {id}: {kind:?} did not go through: {error}"
             ));
         }
         let kept = After::load(&job.dir).map_or(Ok(()), |mut after| {
             match &taken {
-                Taken::Exported(pictures, only_mod) => {
+                Taken::Made(pictures) => after.pictures = *pictures,
+                Taken::Copied(copy, pictures) => {
+                    after.copy = Some(copy.clone());
                     after.pictures = *pictures;
-                    after.only_mod.clone_from(only_mod);
                 }
-                Taken::Saved(saved, stamp) => after.saved(saved, stamp.as_ref()),
                 _ => {}
             }
-            after.step(kind).settle(taken, now, true);
+            after.step(kind).settle(taken, now);
             after.save(&job.dir)
         });
-        match kept {
-            Ok(()) => {
-                lock(unnoted).remove(&doing);
-            }
-            Err(error) => {
-                moru_core::warn!("how {id} went on could not be saved: {error}");
-                let again = now_ms() + MINUTE_MS;
-                lock(unnoted).insert(doing, (again, why.unwrap_or(error)));
-            }
+        if let Err(error) = kept {
+            moru_core::warn!("how {id} went on could not be saved: {error}");
         }
         self.tell_job(id);
     }
 
-    /// Note whether somebody else has the job. Whether that is news.
-    fn is_kept(&self, id: &str, kept: bool) -> bool {
-        let mut all = lock(&self.0.finishing.kept);
-        match kept {
-            true => all.insert(id.to_owned()),
-            false => all.remove(id),
-        }
-    }
-
-    /// What keeps a step from being taken now, without touching anything.
-    fn still_held(&self, job: &JobDir, kind: FinishStep, game_closed: bool) -> Option<Taken> {
+    /// What keeps the translation out of its game now, without touching
+    /// anything.
+    fn still_held(&self, job: &JobDir, game_closed: bool) -> Option<Taken> {
         if let Err(error) = self.check_bound_instance(job) {
             return (error == REVOKED).then_some(Taken::Wait(Hold::Folder, None, None));
         }
-        if kind != FinishStep::Place {
-            return None;
-        }
         if job.record.options.map {
-            let options = &job.record.options;
-            let in_place = goes_into_world(options).then(|| options.map_way());
-            return self.map_held(job, in_place?, game_closed);
-        }
-        // The mod shows it in a game that runs too. One that had to wait for
-        // the game once has files to change after all.
-        let waits = |after: After| after.place.hold == Some(Hold::Game);
-        if !After::load(&job.dir).is_some_and(waits) && self.goes_in_at_once(job) {
             return None;
         }
         match self.game_of(job) {
@@ -977,11 +698,10 @@ impl Workbench {
         let this = self.clone();
         blocking(move || {
             let job = this.open_job(&id)?;
-            let files = this.export_into(&job, &job.dir.join("exports"))?;
-            Ok(Taken::Exported(files.pictures, this.only_mod(&job)))
+            this.export_into(&job, &job.dir.join("exports"))
         })
         .await
-        .unwrap_or_else(folder_or_failed)
+        .map_or_else(folder_or_failed, |files| Taken::Made(files.pictures))
     }
 
     async fn place(&self, id: String, game_closed: bool) -> Taken {
@@ -989,11 +709,25 @@ impl Workbench {
         blocking(move || {
             let job = this.open_job(&id)?;
             if job.record.options.map {
-                if goes_into_world(&job.record.options) {
-                    return this.put_into_map(&job, job.record.options.map_way(), game_closed);
-                }
-                let saved = this.save_map_beside(&job)?;
-                return Ok(Taken::Saved(saved, map_stamp(&job)?));
+                let way = job.record.options.map_way();
+                let (directory, path, zip, pictures) = match way {
+                    MapWay::Pack => {
+                        let pack = this.pack_map_beside(&job)?;
+                        (pack.directory, pack.path, true, 0)
+                    }
+                    MapWay::Copy => {
+                        let copy = this.copy_map_beside(&job)?;
+                        (copy.directory, copy.path, copy.zip, copy.pictures)
+                    }
+                };
+                let copy = Copied {
+                    way,
+                    directory,
+                    path,
+                    zip,
+                    stamp: stamp(&job)?,
+                };
+                return Ok(Taken::Copied(copy, pictures));
             }
             this.put_into_game(&job, game_closed)
         })
@@ -1055,7 +789,9 @@ impl Workbench {
         }
         let found = After::load(&job.dir).and_then(|after| after.found);
         if let Some(found) = found
-            && let Err(error) = self.report_run(job, found.failed, found.unsupported).await
+            && let Err(error) = self
+                .report_run(job, found.failed, found.unsupported, &found.hardcoded)
+                .await
         {
             moru_core::warn!("the run's report did not reach moru.gg: {error}");
         }

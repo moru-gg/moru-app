@@ -17,10 +17,10 @@ use std::sync::Mutex;
 use futures_util::stream::{FuturesUnordered, StreamExt};
 use indexmap::IndexMap;
 use moru_core::archive;
+use moru_core::entry::{EntryAction, classify_entry};
 use moru_core::glossary::miner::{
     DEFAULT_MIN_COUNT, PART_OF_NAMES, TermCandidate, clean_text, mine_candidates_controlled,
 };
-use moru_core::glossary::one_word::{is_word, reach};
 use moru_core::glossary::store::RunGlossary;
 use moru_core::glossary::{GlossaryStore, LangPair, TermOrigin, TermRule, vanilla};
 use moru_core::placeholder;
@@ -45,7 +45,6 @@ use crate::lane::{EventSink, LaneEvent, LaneFile, Stage, TransportPolicy};
 use crate::model::TranslationModel;
 use crate::prompt::{self, Messages, Name, ParseError, Rendering, TermsAsk};
 use crate::run::checkpoint_header;
-use crate::sources::said;
 
 /// A rendering no longer than a label rule's.
 const MAX_RENDERING_CHARS: usize = 64;
@@ -80,15 +79,14 @@ pub fn mine<'a>(
     known: &[TermRule],
     stop: impl FnMut() -> bool,
 ) -> Option<Vec<TermCandidate>> {
-    let entries = entries.into_iter().map(|(key, source)| ("", key, source));
     candidates(source_locale, entries, known, false, stop)
 }
 
-/// [`mine`] from `mod, key, source`, and then the names that only stand
-/// `alone`: what a thing is called is settled here and not in passing.
+/// [`mine`], and then the names that only stand `alone`: what a thing is
+/// called is settled here and not in passing.
 pub(crate) fn candidates<'a>(
     source_locale: &str,
-    entries: impl IntoIterator<Item = (&'a str, &'a str, &'a str)>,
+    entries: impl IntoIterator<Item = (&'a str, &'a str)>,
     known: &[TermRule],
     alone: bool,
     stop: impl FnMut() -> bool,
@@ -178,8 +176,6 @@ pub fn accept(
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Curation {
     pub entries: Vec<LedgerEntry>,
-    /// Names of one word that rows of other mods are told.
-    pub hints: Vec<TermRule>,
     pub usage: UsageTotals,
 }
 
@@ -213,15 +209,19 @@ pub async fn curate_job(
                 .filter(|entry| entry.origin == LedgerOrigin::Curated)
                 .cloned()
                 .collect(),
-            hints: Vec::new(),
             usage: UsageTotals::default(),
         }));
     }
     let events = run.events;
     let control = run.control;
     let target = &pair.target;
-    let files: Vec<&LaneFile> = run.files.iter().collect();
-    let pending = said(&files, target).filter_map(|said| Some((said.by, said.key?, said.text)));
+    let pending = run.files.iter().flat_map(|file| {
+        file.source.iter().filter_map(|(key, text)| {
+            let existing = file.existing.get(key).map(String::as_str);
+            (classify_entry(target, key, text, existing) == EntryAction::Translate)
+                .then_some((key.as_str(), text.as_str()))
+        })
+    });
     let mined = candidates(&pair.source, pending, base.rules(), true, || {
         control.is_stopping()
     });
@@ -274,20 +274,15 @@ pub async fn curate_job(
         job.record.options.max_concurrent = limit;
     }
     let kept = match outcome {
-        Ok(kept) => {
-            let map = job.record.options.map;
-            confine([kept, names], map, run.files, target, || {
-                control.is_stopping()
-            })
+        Ok(mut kept) => {
+            kept.extend(names);
+            kept
         }
         Err(None) => return Ok(None),
         Err(Some(pause)) => {
             pause_job(job, pause, control, events)?;
             return Ok(None);
         }
-    };
-    let Some((kept, hints)) = kept else {
-        return Ok(None);
     };
     job.checkpoint
         .record_ledger(&pair, LedgerCall::Curation, &kept)
@@ -326,52 +321,8 @@ pub async fn curate_job(
     }
     Ok(Some(Curation {
         entries: kept,
-        hints,
         usage,
     }))
-}
-
-/// What a model `decided`, and what the `mods` are called, where a name of
-/// one word may hold: `Lines`, a pattern of one mod's tiles, is no word for
-/// the others. A mod is called so by everybody, unless it is a word like
-/// `Create`. With them the names the other rows are told.
-pub(super) fn confine(
-    [decided, mods]: [Vec<LedgerEntry>; 2],
-    map: bool,
-    files: &[LaneFile],
-    target: &str,
-    stop: impl Fn() -> bool,
-) -> Option<(Vec<LedgerEntry>, Vec<TermRule>)> {
-    let first_mod = decided.len();
-    let entries: Vec<LedgerEntry> = decided.into_iter().chain(mods).collect();
-    if map {
-        return Some((entries, Vec::new()));
-    }
-    let word = |entry: &&LedgerEntry| entry.key_scope.is_empty() && is_word(&entry.source);
-    let words = entries.iter().filter(word).map(|e| e.source.as_str());
-    let words: Vec<&str> = words.collect();
-    let files: Vec<&LaneFile> = files.iter().collect();
-    let mut places = reach(&words, said(&files, target), stop)?.into_iter();
-    let (mut kept, mut hints) = (Vec::with_capacity(entries.len()), Vec::new());
-    for (index, mut entry) in entries.into_iter().enumerate() {
-        if word(&&entry) {
-            let place = places.next()?;
-            if !place.everywhere && (index < first_mod || place.everyday) {
-                if place.hint {
-                    hints.push(TermRule {
-                        hint: true,
-                        ..entry.rule()
-                    });
-                }
-                entry.key_scope = place.scope;
-                if entry.key_scope.is_empty() {
-                    continue;
-                }
-            }
-        }
-        kept.push(entry);
-    }
-    Some((kept, hints))
 }
 
 /// A provider out of capacity pauses the job resumably, as a lane would.
@@ -879,7 +830,7 @@ impl Curator<'_> {
                 kind: (rule.origin == TermOrigin::Vanilla)
                     .then(|| game?.kind(&rule.source))
                     .flatten(),
-                sure: !rule.hint,
+                sure: true,
             })
             .collect();
         prompt::names(&names)

@@ -1,5 +1,4 @@
 use moru_core::batching::Entries;
-use moru_core::scene::{RowRef, SceneKind};
 
 use super::*;
 
@@ -31,9 +30,7 @@ const LINES: [(&str, &str); 4] = [
 fn the_lines_of_a_text_are_one_row_unless_somebody_settled_some_of_them() {
     let shown = |own: &[(&str, &str)], held: &[&str]| -> Vec<(String, String)> {
         let files = [file(&LINES, own)];
-        let texts = Texts::of(&files, &Known::default(), "ko_kr", |_, key, _| {
-            held.contains(&key)
-        });
+        let texts = Texts::of(&files, "ko_kr", |_, key, _| held.contains(&key));
         let rows = texts.files[0].source.iter();
         rows.map(|(key, text)| (key.clone(), text.clone()))
             .collect()
@@ -57,7 +54,7 @@ fn the_lines_of_a_text_are_one_row_unless_somebody_settled_some_of_them() {
         ("description[1]", "낡은 방앗간으로."),
     ];
     let files = [file(&LINES, &own)];
-    let texts = Texts::of(&files, &Known::default(), "ko_kr", |_, _, _| false);
+    let texts = Texts::of(&files, "ko_kr", |_, _, _| false);
     let joined = &texts.files[0];
     assert_eq!(
         joined.existing["description[0]"],
@@ -126,41 +123,4 @@ fn a_text_goes_back_into_its_rows_or_not_at_all() {
     let failed = into_rows(entry(EntryStatus::Failed, "한 줄"), &keys);
     assert!(failed.iter().all(|row| row.translated_text.is_none()));
     assert_eq!(failed[1].source_text, "old mill before dusk.");
-}
-
-#[test]
-fn a_text_the_scenes_know_of_is_one_row_as_well() {
-    let row = |key: &str| RowRef {
-        file: QUESTS.into(),
-        key: key.into(),
-    };
-    let sign = Scene {
-        id: "sign".into(),
-        kind: SceneKind::World,
-        rows: ["door", "enter", "here"].map(row).into(),
-        about: "A sign".into(),
-        notes: Vec::new(),
-        shown: Vec::new(),
-        texts: vec![vec![1, 2]],
-    };
-    let lines = [
-        ("here", "at your own risk"),
-        ("door", "The Mill"),
-        ("enter", "Enter"),
-    ];
-    let files = [file(&lines, &[])];
-    let known = Known::of(std::slice::from_ref(&sign));
-    let texts = Texts::of(&files, &known, "ko_kr", |_, _, _| false);
-    let rows: Vec<(&str, &str)> = texts.files[0]
-        .source
-        .iter()
-        .map(|(key, text)| (key.as_str(), text.as_str()))
-        .collect();
-    assert_eq!(
-        rows,
-        [("door", "The Mill"), ("enter", "Enter\nat your own risk")]
-    );
-    let scenes = crate::context::scenes(&texts.files, &[sign], &Default::default());
-    assert_eq!(scenes.len(), 1);
-    assert_eq!(scenes[0].rows, ["door", "enter"].map(row));
 }

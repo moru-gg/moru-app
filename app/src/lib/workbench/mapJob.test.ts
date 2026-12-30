@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { plugin } from 'bun';
 import { compileModule } from 'svelte/compiler';
-import type { DesktopClient, Job, SavedMap, Scan, Settings } from './ipc';
+import type { DesktopClient, Job, MapCopy, Scan, Settings } from './ipc';
 import { translationDefaults } from './translationDefaults';
 
 // Compile runes modules (`*.svelte.ts`) so the real workbench state runs here.
@@ -48,9 +48,9 @@ const job: Job = {
   created_ms: 1, updated_ms: 2,
 };
 const tooLong = 'text is too long for a sign (4 lines of about 10 full-width or 15 Latin characters); shorten it';
-const copy = (zip: boolean): SavedMap => ({
-  made: [{ what: 'map', directory: zip ? '/saves' : '/saves/Old Castle 한글패치', path: zip ? '/saves/Old Castle 한글패치.zip' : '/saves/Old Castle 한글패치', zip }],
-  translated: 338, withheld: {
+const copy = (zip: boolean): MapCopy => ({
+  directory: zip ? '/saves' : '/saves/Old Castle 한글패치', path: zip ? '/saves/Old Castle 한글패치.zip' : '/saves/Old Castle 한글패치',
+  zip, translated: 338, withheld: {
     rows: [{ id: { file: 'level.dat!/signs/overworld', key: '1_64_1.front', source_digest: 'a' }, status: 'failed', reasons: [tooLong] }], files: [],
   },
   left: scan.map!.left, open_error: null,
@@ -68,7 +68,7 @@ function workbench(answers: Record<string, (args: Record<string, unknown>) => un
         case 'selected_instance': return instance;
         case 'scan_selected': return scan;
         case 'start_job': throw 'stopped here';
-        case 'save_map': return copy(args.to === 'zip');
+        case 'export_map': return copy(args.zip as boolean);
         default: throw new Error(`unexpected ${command}`);
       }
     },
@@ -119,22 +119,24 @@ test('a finished map is saved as a folder or a ZIP', async () => {
   expect(wb.jobs[0]?.export_directory).toBe('/saves/Old Castle 한글패치');
   await wb.saveMap(job.id, true);
   expect(wb.jobs[0]?.export_directory).toBe('/saves');
-  expect(commands()).toEqual(['save_map', 'save_map']);
+  expect(commands()).toEqual(['export_map', 'export_map']);
   wb.showJob(job.id);
   expect(wb.commands).toContain('export');
 });
 
 test('a finished map can also export only a resource pack when language keys cover rows', async () => {
-  const where = { directory: '/resourcepacks', path: '/resourcepacks/Old Castle.zip' };
-  const pack: SavedMap = { made: [{ what: 'added', ...where, zip: true }], translated: 340, withheld: { rows: [], files: [] }, left: [], open_error: null };
-  const { wb, calls } = workbench({ save_map: () => pack });
+  const pack = {
+    directory: '/resourcepacks', path: '/resourcepacks/Old Castle.zip',
+    translated: 340, of: 340, withheld: { rows: [], files: [] }, open_error: null,
+  };
+  const { wb, commands } = workbench({ export_map_pack: () => pack });
   const mapJob = { ...job, after: { ...job.after!, pack_rows: 340 } };
   wb.jobs = [mapJob];
   expect(wb.mapPackCoverage(mapJob)).toEqual({ covered: 340, total: 340, full: true });
   await wb.saveMapPack(mapJob.id);
-  expect(wb.mapPacks.get(mapJob.id)).toMatchObject({ ...where, translated: 340, of: 340 });
+  expect(wb.mapPacks.get(mapJob.id)).toEqual(pack);
   expect(wb.jobs[0]?.export_directory).toBe('/resourcepacks');
-  expect(calls).toEqual([{ command: 'save_map', args: { id: mapJob.id, way: 'pack', to: 'folder' } }]);
+  expect(commands()).toEqual(['export_map_pack']);
 });
 
 test('the chat saves a map’s copy, and never applies one', async () => {
@@ -151,5 +153,5 @@ test('the chat saves a map’s copy, and never applies one', async () => {
     },
   });
   expect((await run('apply_to_instance')).status).toBe('failed');
-  expect(calls).toEqual([{ command: 'save_map', args: { id: job.id, way: 'overwrite', to: 'zip' } }]);
+  expect(calls).toEqual([{ command: 'export_map', args: { id: job.id, zip: true } }]);
 });

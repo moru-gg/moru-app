@@ -10,7 +10,7 @@ use moru_core::output::FileOutput;
 use moru_runtime::pictures::{self, Gallery};
 use moru_translate::pictures::Readings;
 use moru_translate::review::Review;
-use serde::{Serialize, Serializer};
+use serde::Serialize;
 
 use crate::{Workbench, blocking, detail, lock};
 
@@ -47,11 +47,9 @@ pub struct Picture {
     /// What a model saw in it, in English.
     pub about: String,
     /// As PNG, for the window to show.
-    #[serde(serialize_with = "url")]
-    pub before: Vec<u8>,
+    pub before: String,
     /// `None` when none of its rows has a translation.
-    #[serde(serialize_with = "url_if_any")]
-    pub after: Option<Vec<u8>>,
+    pub after: Option<String>,
     /// Keys of the rows whose words are not drawn, and why.
     pub left: Vec<(String, String)>,
 }
@@ -101,27 +99,22 @@ impl Workbench {
                 height,
                 coarse,
                 about,
-                before: png,
+                before: url(&png),
                 left: drawn
                     .iter()
                     .flat_map(|drawn| &drawn.left)
                     .map(|row| (row.key.clone(), row.reasons.join("; ")))
                     .collect(),
-                after: drawn.map(|drawn| drawn.now.png()).transpose()?,
+                after: drawn
+                    .map(|drawn| drawn.now.png())
+                    .transpose()?
+                    .map(|png| url(&png)),
             })
         })
         .await
     }
 }
 
-fn data_url(png: &[u8]) -> String {
+fn url(png: &[u8]) -> String {
     format!("data:image/png;base64,{}", BASE64.encode(png))
-}
-
-fn url<S: Serializer>(png: &[u8], to: S) -> Result<S::Ok, S::Error> {
-    to.serialize_str(&data_url(png))
-}
-
-fn url_if_any<S: Serializer>(png: &Option<Vec<u8>>, to: S) -> Result<S::Ok, S::Error> {
-    png.as_deref().map(data_url).serialize(to)
 }

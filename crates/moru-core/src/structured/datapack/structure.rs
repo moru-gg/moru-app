@@ -14,9 +14,6 @@ use std::{
 use flate2::{Compression, Crc, bufread::GzDecoder, write::DeflateEncoder};
 use serde_json::value::RawValue;
 
-use super::component::Said;
-use super::node::Node;
-use super::value::Parse;
 use super::{Picks, eligible, literals};
 use crate::parsers::Entries;
 use crate::world::nbt::{self, LIST, STRING, Tag};
@@ -33,9 +30,6 @@ type Patches = Vec<(Range<usize>, Vec<u8>)>;
 pub(super) fn extract(bytes: &[u8]) -> Result<Entries, String> {
     let (_, nbt) = inflate(bytes, MAX_NBT)?;
     let mut entries = Entries::new();
-    if nbt.is_empty() {
-        return Ok(entries);
-    }
     visit(&nbt, |key, text| {
         entries.insert(key.to_owned(), text.to_owned());
         None
@@ -61,6 +55,7 @@ fn visit<'t>(
     let root = Tag::root(nbt).map_err(|error| format!("structure template: {error}"))?;
     let version = root.get(b"DataVersion").and_then(Tag::int).unwrap_or(0);
     let mut template = Template {
+        nbt,
         codec: if version >= DIRECT_COMPONENTS {
             Codec::Direct
         } else {
@@ -106,7 +101,8 @@ enum Codec {
     Direct,
 }
 
-struct Template<F> {
+struct Template<'n, F> {
+    nbt: &'n [u8],
     codec: Codec,
     key: String,
     select: F,
@@ -115,7 +111,7 @@ struct Template<F> {
     oversized: bool,
 }
 
-impl<'t, F: FnMut(&str, &str) -> Option<&'t str>> Template<F> {
+impl<'t, F: FnMut(&str, &str) -> Option<&'t str>> Template<'_, F> {
     /// Keys name the block's index in `blocks` and what it is, never
     /// `item`/`block`/`entity` segments, which name game objects elsewhere.
     fn block_entity(&mut self, index: usize, data: Tag<'_>) {
@@ -144,32 +140,18 @@ impl<'t, F: FnMut(&str, &str) -> Option<&'t str>> Template<F> {
                 template.item(book)
             });
         }
-        let items = data.get(b"Items").filter(|items| items.ty == LIST);
-        // A container's name titles its screen, also before a loot table says
-        // what is in it.
-        if (items.is_some() || data.get(b"LootTable").is_some())
-            && let Some(name) = data.get(b"CustomName")
-        {
-            self.at(format_args!("container.{index}.custom_name"), |template| {
-                template.component(name, template.codec);
-            });
-        }
-        if let Some(items) = items {
+        if let Some(items) = data.get(b"Items").filter(|items| items.ty == LIST) {
+            // A container's name titles its screen.
+            if let Some(name) = data.get(b"CustomName") {
+                self.at(format_args!("container.{index}.custom_name"), |template| {
+                    template.component(name, template.codec);
+                });
+            }
             for (slot, item) in items.list().enumerate() {
                 self.at(format_args!("container.{index}.{slot}"), |template| {
                     template.item(item);
                 });
             }
-        }
-        // The mobs a spawner makes, the next one and all it chooses from.
-        let next = data.get(b"SpawnData").into_iter();
-        let others = data.get(b"SpawnPotentials").into_iter();
-        for (at, mob) in next.chain(others.flat_map(Tag::list)).enumerate() {
-            let mob = mob.get(b"data").unwrap_or(mob);
-            let own = mob.get(b"entity").or_else(|| mob.get(b"Entity"));
-            self.at(format_args!("spawner.{index}.{at}"), |template| {
-                template.entity(own.unwrap_or(mob));
-            });
         }
     }
 
@@ -281,14 +263,12 @@ impl<'t, F: FnMut(&str, &str) -> Option<&'t str>> Template<F> {
                 entity.get(b"Item").or_else(|| entity.get(b"item"))
             }
             Some("item_display") => entity.get(b"item"),
-            Some("item") => entity.get(b"Item"),
             _ => None,
         };
         if let Some(item) = held {
             self.at(format_args!("held"), |template| template.item(item));
         }
-        self.belongings(entity);
-        if shows_name(id, entity) == Ok(true)
+        if self.shows_name(id, entity)
             && let Some(name) = entity
                 .get(b"CustomName")
                 .or_else(|| entity.get(b"custom_name"))
@@ -306,44 +286,15 @@ impl<'t, F: FnMut(&str, &str) -> Option<&'t str>> Template<F> {
         }
     }
 
-    /// What a mob drops when it dies, a chest on wheels has in it and a
-    /// villager sells.
-    fn belongings(&mut self, entity: Tag<'_>) {
-        for (field, place) in [
-            (b"HandItems".as_slice(), "hands"),
-            (b"ArmorItems", "armor"),
-            (b"Items", "items"),
-            (b"Inventory", "inventory"),
-        ] {
-            if let Some(items) = entity.get(field) {
-                for (slot, item) in items.list().enumerate() {
-                    self.at(format_args!("{place}.{slot}"), |template| {
-                        template.item(item);
-                    });
-                }
-            }
-        }
-        if let Some(worn) = entity.get(b"equipment") {
-            for (slot, item) in worn.compound() {
-                let slot = String::from_utf8_lossy(slot);
-                self.at(format_args!("equipment.{slot}"), |template| {
-                    template.item(item);
-                });
-            }
-        }
-        let offers = entity.get(b"Offers").and_then(|all| all.get(b"Recipes"));
-        for (at, offer) in offers.into_iter().flat_map(Tag::list).enumerate() {
-            for (field, place) in [
-                (b"buy".as_slice(), "buy"),
-                (b"buyB", "buyB"),
-                (b"sell", "sell"),
-            ] {
-                if let Some(item) = offer.get(field) {
-                    self.at(format_args!("offers.{at}.{place}"), |template| {
-                        template.item(item);
-                    });
-                }
-            }
+    /// Commands find markers and armor stands by name; only a name the game
+    /// draws is text. Mobs show theirs when looked at.
+    fn shows_name(&self, id: Option<&str>, entity: Tag<'_>) -> bool {
+        match id {
+            Some("marker" | "area_effect_cloud" | "AreaEffectCloud" | "interaction") => false,
+            Some("armor_stand" | "ArmorStand") => entity
+                .get(b"CustomNameVisible")
+                .is_some_and(|shown| shown.ty == 1 && self.nbt[shown.start] != 0),
+            _ => true,
         }
     }
 
@@ -361,16 +312,15 @@ impl<'t, F: FnMut(&str, &str) -> Option<&'t str>> Template<F> {
                     && let Ok(raw) = serde_json::from_str::<&RawValue>(&text)
                 {
                     let mut tokens = Vec::new();
-                    let read = literals::json(raw, 0, &mut |token, literal, said| {
-                        tokens.push((token, literal, said));
+                    let read = literals::json(raw, 0, &mut |token, literal| {
+                        tokens.push((token, literal));
                     });
                     if read.is_none() {
                         return;
                     }
                     let mut edits = Vec::new();
-                    let mut met = Met::default();
-                    for (token, literal, said) in tokens {
-                        if let Some(target) = self.choose(met.next(said), &literal) {
+                    for (ordinal, (token, literal)) in tokens.into_iter().enumerate() {
+                        if let Some(target) = self.choose(ordinal + 1, &literal) {
                             let start = token.as_ptr() as usize - text.as_ptr() as usize;
                             let json = serde_json::to_string(target).expect("a JSON string");
                             edits.push((start..start + token.len(), json));
@@ -396,19 +346,18 @@ impl<'t, F: FnMut(&str, &str) -> Option<&'t str>> Template<F> {
                 } else if !trimmed.starts_with('{')
                     // A line of a sign with nothing on it, until Java 1.12.
                     && text != "null"
-                    && let Some(target) = self.choose((Said::AsText, 1), &text)
+                    && let Some(target) = self.choose(1, &text)
                 {
                     self.patch(tag.range(), target);
                 }
             }
             Codec::Direct => {
                 let mut leaves = Vec::new();
-                literals::nbt(tag, &mut |leaf, literal, said| {
-                    leaves.push((leaf.range(), literal, said));
+                literals::nbt(tag, &mut |leaf, literal| {
+                    leaves.push((leaf.range(), literal))
                 });
-                let mut met = Met::default();
-                for (span, literal, said) in leaves {
-                    if let Some(target) = self.choose(met.next(said), &literal) {
+                for (ordinal, (span, literal)) in leaves.into_iter().enumerate() {
+                    if let Some(target) = self.choose(ordinal + 1, &literal) {
                         self.patch(span, target);
                     }
                 }
@@ -419,19 +368,19 @@ impl<'t, F: FnMut(&str, &str) -> Option<&'t str>> Template<F> {
     /// A string that is never a component.
     fn plain(&mut self, tag: Tag<'_>) {
         if let Some(text) = tag.string()
-            && let Some(target) = self.choose((Said::AsText, 1), &text)
+            && let Some(target) = self.choose(1, &text)
         {
             self.patch(tag.range(), target);
         }
     }
 
-    fn choose(&mut self, (said, ordinal): (Said, usize), text: &str) -> Option<&'t str> {
+    /// Count every literal, offered or not, so later keys stay put.
+    fn choose(&mut self, ordinal: usize, text: &str) -> Option<&'t str> {
         if !eligible(text) {
             return None;
         }
         let len = self.key.len();
-        let mark = said.mark();
-        write!(self.key, ".{mark}{ordinal:04}").expect("writing to a String");
+        write!(self.key, ".{ordinal:04}").expect("writing to a String");
         let chosen = (self.select)(&self.key, text);
         self.key.truncate(len);
         chosen
@@ -453,32 +402,6 @@ impl<'t, F: FnMut(&str, &str) -> Option<&'t str>> Template<F> {
         visit(self);
         self.key.truncate(len);
     }
-}
-
-/// How many literals of a component came by, offered or not, so that later
-/// keys stay put.
-#[derive(Default)]
-struct Met([usize; 2]);
-
-impl Met {
-    fn next(&mut self, said: Said) -> (Said, usize) {
-        let count = &mut self.0[said as usize];
-        *count += 1;
-        (said, *count)
-    }
-}
-
-/// Commands find markers and armor stands by name; only a name the game draws
-/// is text. Mobs show theirs when looked at.
-pub(super) fn shows_name<N: Node>(id: Option<&str>, entity: N) -> Parse<bool> {
-    Ok(match id {
-        Some("marker" | "area_effect_cloud" | "AreaEffectCloud" | "interaction") => false,
-        Some("armor_stand" | "ArmorStand") => {
-            let [is_visible] = entity.fields(["CustomNameVisible"])?;
-            is_visible.is_some_and(Node::is_true)
-        }
-        _ => true,
-    })
 }
 
 /// The unfiltered value of a Filterable, `None` when only a moderator's is kept.
@@ -507,19 +430,20 @@ fn splice(nbt: &[u8], mut patches: Patches) -> Vec<u8> {
 }
 
 /// The member's header, kept byte for byte, and the inflated NBT. The game
-/// reads structure templates only as gzip, and no further than their root goes:
-/// whatever is wrong behind that, it never sees. One that is damaged before
-/// that it can't read at all, and there is no NBT then.
+/// reads structure templates only as gzip.
 pub(crate) fn inflate(bytes: &[u8], limit: usize) -> Result<(&[u8], Vec<u8>), String> {
     let header = header_len(bytes).ok_or("the file must be gzip-compressed NBT")?;
     let mut decoder = GzDecoder::new(bytes);
     let mut nbt = Vec::new();
-    let read = (&mut decoder).take(limit as u64 + 1).read_to_end(&mut nbt);
+    (&mut decoder)
+        .take(limit as u64 + 1)
+        .read_to_end(&mut nbt)
+        .map_err(|error| format!("invalid gzip: {error}"))?;
     if nbt.len() > limit {
         return Err(format!("the file inflates past {} MiB", limit >> 20));
     }
-    if read.is_err() {
-        nbt.truncate(Tag::root_len(&nbt).unwrap_or(0));
+    if !decoder.get_ref().is_empty() {
+        return Err("unexpected bytes after the gzip stream".into());
     }
     Ok((&bytes[..header], nbt))
 }

@@ -10,26 +10,22 @@ pub mod mods;
 mod mojang;
 pub mod originals;
 pub mod pictures;
-pub mod recipes;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use moru_core::glossary::{GlossaryStore, LangPair, TermOrigin, TermRule, store::RunGlossary};
+use moru_core::glossary::{GlossaryStore, LangPair, TermOrigin, store::RunGlossary};
 use moru_core::tm::{Tm, TmError};
 use moru_translate::{JobDir, TmMemory, glossary_version, sources};
 
 pub use deliver::{
-    Delivered, ExportKind, Exported, JobPublication, ManualExportOptions, ModShare,
-    ModShareOutcome, PackName, PendingMods, PublishError, export_folders, export_job,
-    export_job_with_options, only_with_mod, publish_job, recipes_of, translation_of,
-    translation_so_far,
+    ExportKind, Exported, JobPublication, ManualExportOptions, ModShare, ModShareOutcome, PackName,
+    PendingMods, PublishError, export_folders, export_job, export_job_with_options, publish_job,
 };
-pub use lettering::FONTS;
 pub use map::{
-    MapExport, MapPackExport, MapPatch, MapPatched, MapPlaces, MapPublication, PACKS, SavedMap,
-    apply_map_patch, game_of, is_played, map_lines_left, map_patch, publish_map, save_map,
+    MapExport, MapPackExport, MapPatch, MapPatched, MapPublication, apply_map_patch, export_map,
+    export_map_pack, map_copy_path, map_pack_path, map_patch, publish_map,
 };
 pub use moru_translate::JobGlossary;
 
@@ -58,7 +54,6 @@ pub fn open_memory(data: &Path) -> Result<Tm, String> {
     let open = || {
         let memory = Tm::open(data.join("memory.sqlite3"))?;
         adopt(&memory, data)?;
-        outgrow(&memory, data)?;
         Ok(memory)
     };
     open().map_err(|e: TmError| e.to_string())
@@ -67,46 +62,6 @@ pub fn open_memory(data: &Path) -> Result<Tm, String> {
 /// `tm_meta` key: the lines of 2.1 have their new versions.
 const ADOPTED: &str = "remembered_by_line";
 
-/// Every job of `data` whose glossary is still there.
-fn glossaries(data: &Path) -> impl Iterator<Item = (JobDir, RunGlossary)> {
-    let jobs = data.join("jobs");
-    let ids = fs::read_dir(&jobs).into_iter().flatten().flatten();
-    let ids = ids.filter_map(|entry| entry.file_name().into_string().ok());
-    ids.filter_map(move |id| {
-        let job = JobDir::open(&jobs, &id).ok()?;
-        let pair = LangPair::new(&job.record.source, &job.record.target);
-        let terms = job.load_glossary(&pair).ok()??;
-        Some((job, terms))
-    })
-}
-
-/// Before moru 3 every line of a pack was held to what one of its mods calls
-/// something by one word. The jobs' folders still have those words, and a
-/// remembered line that says one is asked again where it is wrong.
-fn outgrow(memory: &Tm, data: &Path) -> Result<(), TmError> {
-    if memory.get_meta(sources::WORDS_HELD)?.is_some() {
-        return Ok(());
-    }
-    let mut held: BTreeMap<String, BTreeMap<String, sources::WordsHeld>> = BTreeMap::new();
-    for (job, terms) in glossaries(data) {
-        let words = sources::words_held(&terms);
-        let jobs = held.entry(terms.pair.to_string()).or_default();
-        jobs.insert(adopted(&job, terms.rules()), words);
-    }
-    let held = serde_json::to_string(&held).expect("words serialize");
-    memory.set_meta(sources::WORDS_HELD, &held)
-}
-
-/// What the lines of a job of 2.1 are remembered under.
-fn adopted(job: &JobDir, rules: &[TermRule]) -> String {
-    let mut version = sources::asked(&job.record.style()) + &glossary_version(rules);
-    // Which of its lines have a name of the person's own nobody can say.
-    if rules.iter().any(|rule| rule.origin == TermOrigin::Manual) {
-        version.push(sources::PERSONS);
-    }
-    version
-}
-
 /// 2.1 remembered a line under the fingerprint of its job's whole glossary.
 /// The job's folder still has that, and with it how the line was asked for,
 /// so what people paid for goes on being good.
@@ -114,12 +69,24 @@ fn adopt(memory: &Tm, data: &Path) -> Result<(), TmError> {
     if memory.get_meta(ADOPTED)?.is_some() {
         return Ok(());
     }
+    let jobs = data.join("jobs");
+    let ids = fs::read_dir(&jobs).into_iter().flatten().flatten();
     let mut versions: HashMap<(LangPair, String), Option<String>> = HashMap::new();
-    for (job, terms) in glossaries(data) {
-        let pair = terms.pair.clone();
+    for id in ids.filter_map(|entry| entry.file_name().into_string().ok()) {
+        let Ok(job) = JobDir::open(&jobs, &id) else {
+            continue;
+        };
+        let pair = LangPair::new(&job.record.source, &job.record.target);
+        let Ok(Some(terms)) = job.load_glossary(&pair) else {
+            continue;
+        };
         let rules = terms.rules();
         let from = glossary_version(rules);
-        let to = adopted(&job, rules);
+        let mut to = sources::asked(&job.record.style()) + &from;
+        // Which of its lines have a name of the person's own nobody can say.
+        if rules.iter().any(|rule| rule.origin == TermOrigin::Manual) {
+            to.push(sources::PERSONS);
+        }
         // Two jobs that asked in different ways: whose lines they are neither.
         versions
             .entry((pair, from))
@@ -136,12 +103,10 @@ fn adopt(memory: &Tm, data: &Path) -> Result<(), TmError> {
 
 /// The memory as a run of `files` in `job` would ask it, for what that run
 /// costs. A new job's glossary is made up without the network; nothing when
-/// the memory has no line of the pair. `pack` is what the maker of the
-/// modpack calls it.
+/// the memory has no line of the pair.
 pub fn job_memory<'a>(
     data: &Path,
     job: &JobDir,
-    pack: Option<&str>,
     files: impl IntoIterator<Item = &'a moru_translate::LaneFile>,
 ) -> Result<Option<TmMemory>, String> {
     let record = &job.record;
@@ -152,13 +117,10 @@ pub fn job_memory<'a>(
     let Some(memory) = known_memory(data, &pair)? else {
         return Ok(None);
     };
-    let files: Vec<_> = files.into_iter().collect();
-    let all = files.iter().copied();
-    let glossary = prepare_job_glossary_controlled(data, job, pack, true, all, || false)?
-        .expect("not stopped");
+    let glossary =
+        prepare_job_glossary_controlled(data, job, true, files, || false)?.expect("not stopped");
     let terms = glossary.terms().index().clone();
-    let memory = TmMemory::new(memory, terms, &record.style());
-    Ok(Some(memory.in_pack(&pair, files)))
+    Ok(Some(TmMemory::new(memory, terms, &record.style())))
 }
 
 /// [`job_memory`] before there is a job: for `version` of the game, asked for
@@ -166,7 +128,6 @@ pub fn job_memory<'a>(
 pub fn pack_memory<'a>(
     data: &Path,
     pair: &LangPair,
-    pack: Option<&str>,
     version: Option<&str>,
     style: &str,
     files: impl IntoIterator<Item = &'a moru_translate::LaneFile>,
@@ -174,12 +135,9 @@ pub fn pack_memory<'a>(
     let Some(memory) = known_memory(data, pair)? else {
         return Ok(None);
     };
-    let files: Vec<_> = files.into_iter().collect();
-    let all = files.iter().copied();
     let (terms, _) =
-        fresh_terms(data, pair, pack, version, true, all, &|| false)?.expect("not stopped");
-    let memory = TmMemory::new(memory, terms.index().clone(), style);
-    Ok(Some(memory.in_pack(pair, files)))
+        fresh_terms(data, pair, version, true, files, &|| false)?.expect("not stopped");
+    Ok(Some(TmMemory::new(memory, terms.index().clone(), style)))
 }
 
 /// The memory when it has a line of `pair`.
@@ -196,13 +154,12 @@ pub fn run_glossary(
     version: Option<&str>,
     offline: bool,
 ) -> Result<(RunGlossary, Option<String>), String> {
-    run_glossary_controlled(data, pair, None, version, offline, &|| false)
+    run_glossary_controlled(data, pair, version, offline, &|| false)
 }
 
 fn run_glossary_controlled(
     data: &Path,
     pair: &LangPair,
-    pack: Option<&str>,
     version: Option<&str>,
     offline: bool,
     stop: &dyn Fn() -> bool,
@@ -222,7 +179,7 @@ fn run_glossary_controlled(
         Err(e) => return Err(e.to_string()),
     };
     store
-        .run_with_resolved(pair, pack, vanilla, stop)
+        .run_with_resolved(pair, vanilla, stop)
         .map(|run| (run, version))
         .ok_or_else(|| "glossary preparation stopped".to_owned())
 }
@@ -245,8 +202,7 @@ pub fn job_glossary_controlled(
     files: &[moru_translate::LaneFile],
     stop: impl Fn() -> bool,
 ) -> Result<Option<RunGlossary>, String> {
-    let glossary = prepare_job_glossary_controlled(data, job, None, offline, files, &stop)?;
-    let Some(glossary) = glossary else {
+    let Some(glossary) = prepare_job_glossary_controlled(data, job, offline, files, &stop)? else {
         return Ok(None);
     };
     glossary
@@ -255,12 +211,10 @@ pub fn job_glossary_controlled(
 }
 
 /// The saved glossary on resume; otherwise the fresh one, unsaved. The names
-/// already translated in `files` become its rules, and so do the terms the
-/// person has for `pack` alone.
+/// already translated in `files` become its rules.
 pub fn prepare_job_glossary_controlled<'a>(
     data: &Path,
     job: &JobDir,
-    pack: Option<&str>,
     offline: bool,
     files: impl IntoIterator<Item = &'a moru_translate::LaneFile>,
     stop: impl Fn() -> bool,
@@ -282,7 +236,7 @@ pub fn prepare_job_glossary_controlled<'a>(
         return Ok(None);
     }
     let version = job.record.options.minecraft_version.as_deref();
-    let fresh = fresh_terms(data, &pair, pack, version, offline, files, &stop)?;
+    let fresh = fresh_terms(data, &pair, version, offline, files, &stop)?;
     Ok(fresh.map(|(terms, version)| JobGlossary::Fresh { terms, version }))
 }
 
@@ -291,20 +245,17 @@ pub fn prepare_job_glossary_controlled<'a>(
 fn fresh_terms<'a>(
     data: &Path,
     pair: &LangPair,
-    pack: Option<&str>,
     version: Option<&str>,
     offline: bool,
     files: impl IntoIterator<Item = &'a moru_translate::LaneFile>,
     stop: &impl Fn() -> bool,
 ) -> Result<Option<(RunGlossary, Option<String>)>, String> {
-    let result = run_glossary_controlled(data, pair, pack, version, offline, stop);
+    let result = run_glossary_controlled(data, pair, version, offline, stop);
     if stop() {
         return Ok(None);
     }
     let (mut terms, version) = result?;
-    let learned = terms.take_one_word();
-    let harvested = sources::harvested_rules(terms.rules(), learned, files, &pair.target, stop);
-    let Some(harvested) = harvested else {
+    let Some(harvested) = sources::harvested_rules(terms.rules(), files, &pair.target, stop) else {
         return Ok(None);
     };
     terms.append_harvested(harvested);
@@ -315,6 +266,7 @@ fn fresh_terms<'a>(
 mod tests {
     use std::cell::Cell;
 
+    use moru_core::glossary::TermRule;
     use moru_translate::{JobOptions, JobRecord, JobState, LaneFile};
 
     use super::*;
@@ -412,7 +364,7 @@ mod tests {
             },
         )
         .unwrap();
-        let fresh = prepare_job_glossary_controlled(dir.path(), &job, None, true, &[], || false)
+        let fresh = prepare_job_glossary_controlled(dir.path(), &job, true, &[], || false)
             .unwrap()
             .unwrap();
         let JobGlossary::Fresh { terms, .. } = &fresh else {
@@ -428,7 +380,7 @@ mod tests {
         let saved = fresh.keep(&job, curated, || false).unwrap().unwrap();
         assert_eq!(saved.rules().len(), 1);
         let Some(JobGlossary::Saved(resumed)) =
-            prepare_job_glossary_controlled(dir.path(), &job, None, true, &[], || false).unwrap()
+            prepare_job_glossary_controlled(dir.path(), &job, true, &[], || false).unwrap()
         else {
             panic!("a resumed job keeps its saved glossary");
         };
@@ -468,29 +420,6 @@ mod tests {
         let terms = moru_translate::StaticTerms::new(terms.to_vec());
         let memory = TmMemory::new(open_memory(data).unwrap(), terms, style);
         ["Storm Hammer", "Rusty Gate"].map(|text| memory.answer(&pair, "", text).unwrap())
-    }
-
-    #[test]
-    fn a_line_an_old_job_wrote_with_another_mods_word_is_asked_again() {
-        let pair = LangPair::new("en_us", "ko_kr");
-        let dir = tempfile::tempdir().unwrap();
-        // The game has a button `Red`, and that kept nobody from `Reds`.
-        let terms = [
-            TermRule::new("Red", "빨간색", TermOrigin::Vanilla),
-            TermRule {
-                from_mod: true,
-                ..TermRule::new("Reds", "레즈", TermOrigin::Extracted)
-            },
-        ];
-        old_job(dir.path(), "old", &terms, JobOptions::default());
-        let memory = Tm::open(dir.path().join("memory.sqlite3")).unwrap();
-        assert!(memory.remember(&pair, "Red", "레즈", &glossary_version(&terms)));
-        drop(memory);
-        let memory = open_memory(dir.path()).unwrap();
-        let memory = TmMemory::new(memory, Default::default(), "").in_pack(&pair, []);
-        let answer = |source| memory.answer(&pair, "", source).unwrap();
-        assert_eq!(answer("Red"), None);
-        assert_eq!(answer("Rusty Gate").as_deref(), Some("녹슨 문"));
     }
 
     #[test]

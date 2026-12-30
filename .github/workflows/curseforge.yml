@@ -1,6 +1,6 @@
 name: Stop game
 
-# 모루의 버튼으로 게임을 끄고, 월드가 저장되었는지 확인
+# 설치된 앱의 "게임 끄기", "강제로 끄기", "그만두기" 확인. 게임 대신 시험용 창 사용
 on:
   push:
     branches: [try/curseforge]
@@ -10,76 +10,43 @@ permissions:
   actions: read
 
 env:
-  # 이전 실행에서 빌드한 설치 파일
+  # 이전 실행에서 빌드한 설치 파일과 앱
   INSTALLER: "52715678572"
+  APP: "52736559278"
 
 jobs:
   stop:
     strategy:
       fail-fast: false
       matrix:
-        # new: 설치된 앱
-        cases: [new-1.20.1]
+        # installed: 일곱 번째 연습의 앱. 20초 뒤에 게임을 끝내므로 실패해야 함
+        program: [installed, built]
     runs-on: windows-2025
-    timeout-minutes: 40
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
-    steps: &steps
+    steps:
       - name: Disable line ending conversion
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - name: Install Rust toolchain
-        run: rustup toolchain install
-      - name: Build test player
-        env:
-          # Windows의 첫 스레드는 스택이 1MB
-          RUSTFLAGS: -Clink-arg=/STACK:16777216
-        run: cargo build --locked -p moru-launcher --features test-player --example play
-      - name: Build test app
-        if: startsWith(matrix.cases, 'own-')
-        working-directory: desktop
-        run: cargo build --locked -p moru-window --features test-player
-      - name: Download installer and graphics driver
+      - name: Download installer
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download "$INSTALLER" -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
-          # 프로세서로 그리는 그래픽 드라이버
-          gh release download -R pal1000/mesa-dist-win -p '*-release-msvc.7z' -O mesa.7z
-          7z x mesa.7z -omesa -y > /dev/null
+          gh run download "$APP" -R "$GITHUB_REPOSITORY" -n app -D built
           pip install --quiet pillow
-          # 월드를 저장하기 전에 기다리게 하는 자바 에이전트
-          mkdir hold
-          "$JAVA_HOME_17_X64/bin/javac" --release 8 -d hold scripts/try-stop/Hold.java
-          echo "Premain-Class: Hold" > hold/manifest.txt
-          (cd hold && "$JAVA_HOME_17_X64/bin/jar" cfm hold.jar manifest.txt Hold*.class)
       - name: Stop game
         env:
           PYTHONUTF8: 1
-          GALLIUM_DRIVER: llvmpipe
-          CASES: ${{ matrix.cases }}
+          PROGRAM: ${{ matrix.program }}
         run: |
           app=()
-          case $CASES in
-            own-*) app=(desktop/target/debug/moru.exe) ;;
-          esac
-          python scripts/try-stop/stop.py target/debug/examples/play.exe new/*_x64-setup.exe mesa/x64 pictures hold/hold.jar "$CASES" "${app[@]}"
+          if [ "$PROGRAM" = built ]; then app=(built/moru.exe); fi
+          python scripts/try-stop/stop.py new/*_x64-setup.exe "$JAVA_HOME_17_X64" pictures "${app[@]}"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.cases }}
+          name: ${{ matrix.program }}
           path: pictures
-
-  # 앱에서 켠 게임. 공개하지 않는 시험용 앱이라 여기서만 빌드해서 사용
-  own:
-    strategy:
-      fail-fast: false
-      matrix:
-        cases: ['own-1.12.2,own-1.12.2-giveup', 'own-1.20.1,own-1.20.1-giveup']
-    runs-on: windows-2025
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps: *steps

@@ -69,12 +69,10 @@ fn display_name(key: &str) -> bool {
                 .is_some_and(|n| !n.is_empty() && n.bytes().all(|c| c.is_ascii_digit()))
         })
         .map_or(key.as_str(), |(base, _)| base);
-    let parts = |key| str::split(key, ['.', '/', ':']).filter(|part| !part.is_empty());
-    // Until 1.12 a name ends in it, `item.book.name`, and what stands before is
-    // the thing itself.
-    let thing = key.strip_suffix(".name");
-    let thing = thing.filter(|thing| parts(thing).count() > 1);
-    let mut parts = parts(thing.unwrap_or(key)).peekable();
+    let mut parts = key
+        .split(['.', '/', ':'])
+        .filter(|part| !part.is_empty())
+        .peekable();
     let Some(head) = parts.next() else {
         return false;
     };
@@ -175,15 +173,6 @@ mod tests {
             Some("Knowledge Book (Wissensbuch)")
         );
         for key in [
-            "item.botania:lexicon.name",
-            "item.book.name",
-            "tile.stone.name",
-        ] {
-            assert!(annotated(key, "Magic Wand", "지팡이").is_some(), "{key}");
-        }
-        for key in [
-            "item.x.lore.name",
-            "item.x.guide.page.name",
             "item.x.slot_description",
             "item.x.guide.page2",
             "item.x.lore[1]",

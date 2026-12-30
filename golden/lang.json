@@ -3434,7 +3434,7 @@
         "text": "{'a': 'x'}"
       },
       "output": {
-        "text": "{\n    \"a\": \"가\"\n}"
+        "text": "{\n    \"a\": \"가\",\n    \"b.c\": \"줄\\n바꿈 \\\"따옴표\\\" \\\\ 역슬래시\",\n    \"b.d[1].q\": \"🍂 %s\",\n    \"missing\": \"없음\",\n    \"_comment\": \"주석\",\n    \"k\": \"탭\\t제어\\u0001\",\n    \"msg\": \"첫 줄\\n둘째 줄\\r끝\",\n    \"key\": \"값\"\n}"
       }
     },
     {
@@ -3476,7 +3476,7 @@
         "text": "{\"a\": \"line\nbreak\"}"
       },
       "output": {
-        "text": "{\n    \"a\": \"가\"\n}"
+        "text": "{\n    \"a\": \"가\",\n    \"b.c\": \"줄\\n바꿈 \\\"따옴표\\\" \\\\ 역슬래시\",\n    \"b.d[1].q\": \"🍂 %s\",\n    \"missing\": \"없음\",\n    \"_comment\": \"주석\",\n    \"k\": \"탭\\t제어\\u0001\",\n    \"msg\": \"첫 줄\\n둘째 줄\\r끝\",\n    \"key\": \"값\"\n}"
       }
     },
     {
@@ -3896,7 +3896,7 @@
         "text": "{\"a\": tru}"
       },
       "output": {
-        "text": "{\n    \"a\": \"가\"\n}"
+        "text": "{\n    \"a\": \"가\",\n    \"b.c\": \"줄\\n바꿈 \\\"따옴표\\\" \\\\ 역슬래시\",\n    \"b.d[1].q\": \"🍂 %s\",\n    \"missing\": \"없음\",\n    \"_comment\": \"주석\",\n    \"k\": \"탭\\t제어\\u0001\",\n    \"msg\": \"첫 줄\\n둘째 줄\\r끝\",\n    \"key\": \"값\"\n}"
       }
     },
     {
@@ -3938,7 +3938,7 @@
         "text": "{\"a\": -}"
       },
       "output": {
-        "text": "{\n    \"a\": \"가\"\n}"
+        "text": "{\n    \"a\": \"가\",\n    \"b.c\": \"줄\\n바꿈 \\\"따옴표\\\" \\\\ 역슬래시\",\n    \"b.d[1].q\": \"🍂 %s\",\n    \"missing\": \"없음\",\n    \"_comment\": \"주석\",\n    \"k\": \"탭\\t제어\\u0001\",\n    \"msg\": \"첫 줄\\n둘째 줄\\r끝\",\n    \"key\": \"값\"\n}"
       }
     },
     {
@@ -3980,7 +3980,7 @@
         "text": "{\"a\": 01}"
       },
       "output": {
-        "text": "{\n    \"a\": \"가\"\n}"
+        "text": "{\n    \"a\": \"가\",\n    \"b.c\": \"줄\\n바꿈 \\\"따옴표\\\" \\\\ 역슬래시\",\n    \"b.d[1].q\": \"🍂 %s\",\n    \"missing\": \"없음\",\n    \"_comment\": \"주석\",\n    \"k\": \"탭\\t제어\\u0001\",\n    \"msg\": \"첫 줄\\n둘째 줄\\r끝\",\n    \"key\": \"값\"\n}"
       }
     },
     {
@@ -4022,7 +4022,7 @@
         "text": "{\"a\": 1.}"
       },
       "output": {
-        "text": "{\n    \"a\": \"가\"\n}"
+        "text": "{\n    \"a\": \"가\",\n    \"b.c\": \"줄\\n바꿈 \\\"따옴표\\\" \\\\ 역슬래시\",\n    \"b.d[1].q\": \"🍂 %s\",\n    \"missing\": \"없음\",\n    \"_comment\": \"주석\",\n    \"k\": \"탭\\t제어\\u0001\",\n    \"msg\": \"첫 줄\\n둘째 줄\\r끝\",\n    \"key\": \"값\"\n}"
       }
     },
     {
@@ -4064,7 +4064,7 @@
         "text": "{\"a\": .5}"
       },
       "output": {
-        "text": "{\n    \"a\": \"가\"\n}"
+        "text": "{\n    \"a\": \"가\",\n    \"b.c\": \"줄\\n바꿈 \\\"따옴표\\\" \\\\ 역슬래시\",\n    \"b.d[1].q\": \"🍂 %s\",\n    \"missing\": \"없음\",\n    \"_comment\": \"주석\",\n    \"k\": \"탭\\t제어\\u0001\",\n    \"msg\": \"첫 줄\\n둘째 줄\\r끝\",\n    \"key\": \"값\"\n}"
       }
     },
     {
@@ -4106,7 +4106,7 @@
         "text": "{\"a\": 1e}"
       },
       "output": {
-        "text": "{\n    \"a\": \"가\"\n}"
+        "text": "{\n    \"a\": \"가\",\n    \"b.c\": \"줄\\n바꿈 \\\"따옴표\\\" \\\\ 역슬래시\",\n    \"b.d[1].q\": \"🍂 %s\",\n    \"missing\": \"없음\",\n    \"_comment\": \"주석\",\n    \"k\": \"탭\\t제어\\u0001\",\n    \"msg\": \"첫 줄\\n둘째 줄\\r끝\",\n    \"key\": \"값\"\n}"
       }
     },
     {
@@ -5882,10 +5882,6 @@
       },
       "result": [
         [
-          "a._b",
-          "y"
-        ],
-        [
           "tab_all",
           "z"
         ]
@@ -5999,28 +5995,18 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{'a': 'x'}"
       },
-      "result": [
-        [
-          "a",
-          "x"
-        ]
-      ]
+      "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": \"line\nbreak\"}"
       },
-      "result": [
-        [
-          "a",
-          "line\nbreak"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -6098,76 +6084,46 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": tru}"
       },
-      "result": [
-        [
-          "a",
-          "tru"
-        ]
-      ]
+      "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": -}"
       },
-      "result": [
-        [
-          "a",
-          "-"
-        ]
-      ]
+      "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": 01}"
       },
-      "result": [
-        [
-          "a",
-          "01"
-        ]
-      ]
+      "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": 1.}"
       },
-      "result": [
-        [
-          "a",
-          "1."
-        ]
-      ]
+      "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": .5}"
       },
-      "result": [
-        [
-          "a",
-          ".5"
-        ]
-      ]
+      "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": 1e}"
       },
-      "result": [
-        [
-          "a",
-          "1e"
-        ]
-      ]
+      "result": null
     },
     {
       "error": false,
@@ -6580,20 +6536,11 @@
       ]
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": 1, \"a\": dup\", \"b\": \"x\", \"a\": \"last\"}"
       },
-      "result": [
-        [
-          "a",
-          "last"
-        ],
-        [
-          "b",
-          "x"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -7574,16 +7521,11 @@
       ]
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"\": tEru}"
       },
-      "result": [
-        [
-          "",
-          "tEru"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -7732,16 +7674,11 @@
       "result": []
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{a\": a-}"
       },
-      "result": [
-        [
-          "a\"",
-          "a-"
-        ]
-      ]
+      "result": null
     },
     {
       "error": false,
@@ -7971,16 +7908,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": " {\"a\": .5}"
       },
-      "result": [
-        [
-          "a",
-          ".5"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -8025,204 +7957,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\n    \"item.minecraft.diamond\": \"다이아몬드\",\n    \"item.minecraft.diamond_sword\": \"다이아몬드 검\",\n    \"item.minecraft.diamnd_pickaxe\": \"다이아몬드 곡괭이\",\n    \"item.minecraft.netherite_ingot\": \"네더라이트 주괴\",\n    \"item.minecraft.netherite_sword\": \"네더라이트 검\",\n    \"item.minecraft.ender_pearl\": \"엔더 진주\",\n    \"item.minecraft.golden_apple\": \"황금 사과\",\n    \"item.minecraft.iron_ingot\": \"철 주괴\",\n    \"item.minecraft.gold_ingot\": \"금 주괴\",\n    \"item.minecraft.redstone\": \"레드스톤\",\n    \"item.minecraft.emerald\": \"에메랄드\",\n    \"block.minecraft.stone\": \"돌\",\n    \"block.minecraft.granite\": \"화강암\",\n    \"block.minecraft.diorite\": \"섬록암\",\n    \"block.minecraft.andesite\": \"안산암\",\n    \"block.minecraft.deepslate\": \"심층암\",\n    \"block.minecraft.netherrack\": \"네더랙\",\n    \"block.minecraft.end_stone\": \"엔드 돌\",\n    \"block.minecraft.obsidian\": \"흑요석\",\n    \"block.minecraft.enchanting_table\": \"마법 부여대\",\n    \"block.minecraft.crafting_table\": \"제작대\",\n    \"entity.minecraft.zombie\": \"좀비\",\n    \"entity.minecraft.skeleton\": \"스켈레톤\",\n    \"entity.minecraft.creeper\": \"크리퍼\",\n    \"entity.minecraft.spider\": \"거\",\n    \"entity.minecraft.enderman\": \"엔더맨\",\n    \"entity.minecraft.ender_dragon\": \"엔더 드래곤\",\n    \"gui.done\": \"완료\",\n    \"gui.cancel\": \"취소\",\n    \"gui.back\": \"뒤로\",\n    \"gui.yes\": \"예\",\n    \"gui.no\": \"아니오\",\n    \"menu.singleplayer\": \"싱글플레이\",\n    \"menu.multiplayer\": \"멀티플레이\",\n    \"menu.options\": \"설정...\",\n    \"menu.quit\": \"게임 종료\",\n    \"enchantment.minecraft.sharpness\": \"날카로움\",\n    \"enchantment.minecraft.smite\": \"강타\",\n    \"enchantment.minecraft.fire_aspect\": \"발화\",\n    \"enchantment.minecraft.unbreaking\": \"내구성\",\n    \"enchantment.minecraft.mending\": \"수선\",\n    \"enchantment.minecraft.efficiency\": \"효율\",\n    \"enchantment.minecraft.fortune\": \"행운\",\n    enchantment.minecraft.silk_touch\": \"섬세한 손길\",\n    \"death.attack.magic\": \"%1$s이(가) 마법에 의해 죽었습니다\",\n    \"death.attack.mob\": \"%1$s이(가) %2$s에게 죽었습니다\",\n    \"advancements.story.root.title\": \"마인크래프트\",\n    \"advancements.story.root.description\": \"게임의 심장이자 이야기\"\n}"
       },
-      "result": [
-        [
-          "item.minecraft.diamond",
-          "다이아몬드"
-        ],
-        [
-          "item.minecraft.diamond_sword",
-          "다이아몬드 검"
-        ],
-        [
-          "item.minecraft.diamnd_pickaxe",
-          "다이아몬드 곡괭이"
-        ],
-        [
-          "item.minecraft.netherite_ingot",
-          "네더라이트 주괴"
-        ],
-        [
-          "item.minecraft.netherite_sword",
-          "네더라이트 검"
-        ],
-        [
-          "item.minecraft.ender_pearl",
-          "엔더 진주"
-        ],
-        [
-          "item.minecraft.golden_apple",
-          "황금 사과"
-        ],
-        [
-          "item.minecraft.iron_ingot",
-          "철 주괴"
-        ],
-        [
-          "item.minecraft.gold_ingot",
-          "금 주괴"
-        ],
-        [
-          "item.minecraft.redstone",
-          "레드스톤"
-        ],
-        [
-          "item.minecraft.emerald",
-          "에메랄드"
-        ],
-        [
-          "block.minecraft.stone",
-          "돌"
-        ],
-        [
-          "block.minecraft.granite",
-          "화강암"
-        ],
-        [
-          "block.minecraft.diorite",
-          "섬록암"
-        ],
-        [
-          "block.minecraft.andesite",
-          "안산암"
-        ],
-        [
-          "block.minecraft.deepslate",
-          "심층암"
-        ],
-        [
-          "block.minecraft.netherrack",
-          "네더랙"
-        ],
-        [
-          "block.minecraft.end_stone",
-          "엔드 돌"
-        ],
-        [
-          "block.minecraft.obsidian",
-          "흑요석"
-        ],
-        [
-          "block.minecraft.enchanting_table",
-          "마법 부여대"
-        ],
-        [
-          "block.minecraft.crafting_table",
-          "제작대"
-        ],
-        [
-          "entity.minecraft.zombie",
-          "좀비"
-        ],
-        [
-          "entity.minecraft.skeleton",
-          "스켈레톤"
-        ],
-        [
-          "entity.minecraft.creeper",
-          "크리퍼"
-        ],
-        [
-          "entity.minecraft.spider",
-          "거"
-        ],
-        [
-          "entity.minecraft.enderman",
-          "엔더맨"
-        ],
-        [
-          "entity.minecraft.ender_dragon",
-          "엔더 드래곤"
-        ],
-        [
-          "gui.done",
-          "완료"
-        ],
-        [
-          "gui.cancel",
-          "취소"
-        ],
-        [
-          "gui.back",
-          "뒤로"
-        ],
-        [
-          "gui.yes",
-          "예"
-        ],
-        [
-          "gui.no",
-          "아니오"
-        ],
-        [
-          "menu.singleplayer",
-          "싱글플레이"
-        ],
-        [
-          "menu.multiplayer",
-          "멀티플레이"
-        ],
-        [
-          "menu.options",
-          "설정..."
-        ],
-        [
-          "menu.quit",
-          "게임 종료"
-        ],
-        [
-          "enchantment.minecraft.sharpness",
-          "날카로움"
-        ],
-        [
-          "enchantment.minecraft.smite",
-          "강타"
-        ],
-        [
-          "enchantment.minecraft.fire_aspect",
-          "발화"
-        ],
-        [
-          "enchantment.minecraft.unbreaking",
-          "내구성"
-        ],
-        [
-          "enchantment.minecraft.mending",
-          "수선"
-        ],
-        [
-          "enchantment.minecraft.efficiency",
-          "효율"
-        ],
-        [
-          "enchantment.minecraft.fortune",
-          "행운"
-        ],
-        [
-          "enchantment.minecraft.silk_touch\"",
-          "섬세한 손길"
-        ],
-        [
-          "death.attack.magic",
-          "%1$s이(가) 마법에 의해 죽었습니다"
-        ],
-        [
-          "death.attack.mob",
-          "%1$s이(가) %2$s에게 죽었습니다"
-        ],
-        [
-          "advancements.story.root.title",
-          "마인크래프트"
-        ],
-        [
-          "advancements.story.root.description",
-          "게임의 심장이자 이야기"
-        ]
-      ]
+      "result": null
     },
     {
       "error": false,
@@ -8267,16 +8006,11 @@
       ]
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"\": 1e}"
       },
-      "result": [
-        [
-          "",
-          "1e"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -8300,16 +8034,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{0bom\": \"x\"}"
       },
-      "result": [
-        [
-          "0bom\"",
-          "x"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -8436,16 +8165,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": \"ine\nbbereak\"}"
       },
-      "result": [
-        [
-          "a",
-          "ine\nbbereak"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -8618,16 +8342,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"aé\": -}"
       },
-      "result": [
-        [
-          "aé",
-          "-"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -8677,11 +8396,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "[a\"\"a\", \"b\"]"
       },
-      "result": []
+      "result": null
     },
     {
       "error": false,
@@ -8763,16 +8482,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{'a': 'x]'}"
       },
-      "result": [
-        [
-          "a",
-          "x]"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -8831,20 +8545,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"🍂\": astral\", \"k\": \"🍂 %s §a{layer}\"}"
       },
-      "result": [
-        [
-          "🍂",
-          "astral\""
-        ],
-        [
-          "k",
-          "🍂 %s §a{layer}"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -8945,32 +8650,18 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "\r{\"a\": \"line\n=break\"}"
       },
-      "result": [
-        [
-          "a",
-          "line\n=break"
-        ]
-      ]
+      "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"_cmment\": x\", \"a._b\": \"y\", \"tab_all\": \"z\", \"m\": {\"_meta\": {\"x\": \"y\"}}}"
       },
-      "result": [
-        [
-          "a._b",
-          "y"
-        ],
-        [
-          "tab_all",
-          "z"
-        ]
-      ]
+      "result": null
     },
     {
       "error": false,
@@ -9027,32 +8718,18 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\n  \"a\": \"\nx\", // tail\n  // whole line\n  \"b\": \"http://example.com\"\n}"
       },
-      "result": [
-        [
-          "a",
-          "\nx"
-        ],
-        [
-          "b",
-          "http://example.com"
-        ]
-      ]
+      "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{a\": -}"
       },
-      "result": [
-        [
-          "a\"",
-          "-"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -9264,28 +8941,18 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": _1.}"
       },
-      "result": [
-        [
-          "a",
-          "_1."
-        ]
-      ]
+      "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": \"linelie\nbreak\"}"
       },
-      "result": [
-        [
-          "a",
-          "linelie\nbreak"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -9322,16 +8989,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": \"line\nne\r\nbreak\"}"
       },
-      "result": [
-        [
-          "a",
-          "line\nne\r\nbreak"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -10069,11 +9731,11 @@
       ]
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "[\"a\", \"a\", \"b\", b\"]"
       },
-      "result": []
+      "result": null
     },
     {
       "error": true,
@@ -10939,44 +10601,25 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{url\": \"a//b\", \"x\": \"\" /* block */}"
       },
-      "result": [
-        [
-          "url\"",
-          "a//b"
-        ],
-        [
-          "x",
-          ""
-        ]
-      ]
+      "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\".a\": 1a.}"
       },
-      "result": [
-        [
-          ".a",
-          "1a."
-        ]
-      ]
+      "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"a\": \"line\nbrine\nbrebak\"}"
       },
-      "result": [
-        [
-          "a",
-          "line\nbrine\nbrebak"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -10993,20 +10636,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"url\": \"a//b\", \"x\": y\" /* block */}"
       },
-      "result": [
-        [
-          "url",
-          "a//b"
-        ],
-        [
-          "x",
-          "y\""
-        ]
-      ]
+      "result": null
     },
     {
       "error": false,
@@ -11049,16 +10683,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{a\":\t {\"b\": {\"c\": {\"d\": \"deep\"}}}}"
       },
-      "result": [
-        [
-          "a\".b.c.d",
-          "deep"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -11724,20 +11353,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"🍂\": \"astral\", k\": \"🍂 %s §a{player/}\"}"
       },
-      "result": [
-        [
-          "🍂",
-          "astral"
-        ],
-        [
-          "k\"",
-          "🍂 %s §a{player/}"
-        ]
-      ]
+      "result": null
     },
     {
       "error": false,
@@ -12794,16 +12414,11 @@
       "result": null
     },
     {
-      "error": false,
+      "error": true,
       "input": {
         "text": "{\"Ea\": tru}"
       },
-      "result": [
-        [
-          "Ea",
-          "tru"
-        ]
-      ]
+      "result": null
     },
     {
       "error": true,
@@ -13871,10 +13486,6 @@
       },
       "result": [
         [
-          "tooltip._x",
-          "hidden"
-        ],
-        [
           "keep.me",
           "yes"
         ]
@@ -14086,10 +13697,6 @@
       },
       "result": [
         [
-          "tooltip._x",
-          "hidden"
-        ],
-        [
           "keep.me",
           "yes"
         ]
@@ -14204,10 +13811,6 @@
         "text": "_comment=notee\ntooltip._x=ip._x=hiden\nkeep.me=yes\n"
       },
       "result": [
-        [
-          "tooltip._x",
-          "ip._x=hiden"
-        ],
         [
           "keep.me",
           "yes"
@@ -14340,10 +13943,6 @@
         "text": "_comment={note\ntooltip.tiptip._x=hidden\nkeep.me=yes\n"
       },
       "result": [
-        [
-          "tooltip.tiptip._x",
-          "hidden"
-        ],
         [
           "keep.me",
           "yes"
@@ -15344,10 +14943,6 @@
       },
       "result": [
         [
-          "tooltEip._x",
-          "hi._x=hidde"
-        ],
-        [
           "keep.me",
           "yes"
         ]
@@ -15479,10 +15074,6 @@
         "text": "_comment=note\ntooltip._x=hidx=hidden\nkeep.me=yes\n"
       },
       "result": [
-        [
-          "tooltip._x",
-          "hidx=hidden"
-        ],
         [
           "keep.me",
           "yes"
@@ -15684,10 +15275,6 @@
       },
       "result": [
         [
-          "tooltip._x",
-          "hidden"
-        ],
-        [
           "keeep.me",
           "e=yes"
         ]
@@ -15804,10 +15391,6 @@
       },
       "result": [
         [
-          "toltip._x",
-          "hidden"
-        ],
-        [
           "keep.me",
           "yes"
         ]
@@ -15835,10 +15418,6 @@
         "text": "_comment=note\ntooltip._x=hidden+\nkeep.me=ys\n"
       },
       "result": [
-        [
-          "tooltip._x",
-          "hidden+"
-        ],
         [
           "keep.me",
           "ys"
@@ -15915,10 +15494,6 @@
         "text": "_comme_commomment=n\tote\ntooltip._x=hidden\nkeep.me=yes\n"
       },
       "result": [
-        [
-          "tooltip._x",
-          "hidden"
-        ],
         [
           "keep.me",
           "yes"
@@ -16637,10 +16212,6 @@
       },
       "result": [
         [
-          "tooltip._x",
-          "hidden"
-        ],
-        [
           "keep.meep.me",
           "es"
         ]
@@ -16736,10 +16307,6 @@
         "text": "_coment=n\note\ntooltip._x=hiden\nkeep.me=yes\n"
       },
       "result": [
-        [
-          "tooltip._x",
-          "hiden"
-        ],
         [
           "keep.me",
           "yes"

@@ -73,7 +73,6 @@ export const mapCauses = {
   'world-changed': ['읽는 동안 맵 파일이 바뀌었어요. 마인크래프트를 닫고 다시 시도해 주세요.', 'The map changed while it was read. Close Minecraft and try again.', '読み込み中にマップのファイルが変わりました。Minecraft を閉じて再試行してください。', '读取期间地图文件发生了变化。请关闭 Minecraft 后重试。'],
   'world-limit': ['맵이 너무 커요. 파일 20만 개, 64GB까지 읽을 수 있어요.', 'The map is too large: up to 200,000 files and 64 GB can be read.', 'マップが大きすぎます。読み込めるのは 20 万ファイル、64 GB までです。', '地图过大。最多可读取 20 万个文件、64 GB。'],
   'world-destination': ['여기에는 저장할 수 없어요. 맵 밖에 있는 다른 폴더를 골라 주세요.', 'The copy can’t be saved here. Choose another folder outside the map.', 'ここには保存できません。マップの外にある別のフォルダーを選んでください。', '无法保存到此处。请选择地图之外的其他文件夹。'],
-  'world-denied': ['맵 파일 하나를 다룰 수 없어요. 읽기 전용이거나 다른 프로그램이 쓰고 있는지 확인해 주세요.', 'A file of the map is out of reach. It may be read-only or in use by another program.', 'マップのファイルを扱えません。読み取り専用か、別のプログラムが使用中でないか確認してください。', '无法使用地图中的一个文件。请检查它是否为只读，或正被其他程序使用。'],
   'map-pack-gone': ['고른 리소스팩을 찾지 못했어요. 파일이 옮겨졌거나 지워진 것 같아요. 다시 골라 주세요.', 'The chosen resource pack could not be found. It may have moved or been deleted.', '選んだリソースパックが見つかりません。移動または削除されたようです。', '找不到所选的资源包。文件可能已被移动或删除。'],
   'map-pack-invalid': ['리소스팩이 아니에요. pack.mcmeta가 든 폴더나 ZIP을 골라 주세요.', 'This is not a resource pack. Choose a folder or ZIP that has pack.mcmeta.', 'リソースパックではありません。pack.mcmeta のあるフォルダーか ZIP を選んでください。', '这不是资源包。请选择包含 pack.mcmeta 的文件夹或 ZIP。'],
   'map-pack-large': ['리소스팩이 너무 크거나 손상된 것 같아요. 파일 크기를 확인해 주세요.', 'This resource pack is too large or looks damaged.', 'リソースパックが大きすぎるか、壊れているようです。', '资源包过大或似乎已损坏。'],

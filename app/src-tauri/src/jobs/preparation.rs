@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use moru_core::glossary::GlossaryStore;
+use moru_core::jar::HardcodedMod;
 use moru_runtime::pictures::readings_dir;
 use moru_translate::budget::Metered;
 use moru_translate::model::fallback::{ChainRole, FallbackModel};
@@ -17,12 +18,10 @@ use uuid::Uuid;
 use super::budget::{Chains, Member};
 use super::order::{Approved, LIMIT_UNHELD, NEEDS_APPROVAL, Order, PRICE_UNSEEN, Was, by_hand};
 use super::plan_use::Meters;
-use super::previous::Asking;
 use super::quotes::{Pays, installed};
 use super::*;
-use crate::apply::Kinds;
 use crate::locations::identity::pack_identity;
-use crate::maps::{INTO_WORLD, keep_shared};
+use crate::maps::keep_shared;
 use crate::models::ApprovedClient;
 use crate::taken::made_here;
 use crate::translation_defaults::MAX_CONCURRENT;
@@ -65,29 +64,25 @@ impl Workbench {
         let this = self.clone();
         blocking(move || {
             if let Some(scope) = &order.scope
-                && scope.way.adds_pack()
+                && scope.way == MapWay::Pack
             {
                 let check = |scan: &Scan| require_files(scan, Some(scope));
                 this.with_scan(selection.source(), &pair, check)??;
             }
-            // The run scans for itself, and keeps the lines that were counted
-            // out of what somebody has agreed to.
-            let scanned = lock(&this.0.scanned).take();
-            let scanned = scanned.filter(|scanned| scanned.is_of(selection.source(), &pair));
+            // The run scans for itself.
+            *lock(&this.0.scanned) = None;
             let starting = lock(&this.0.starting);
             if let Some(job) = this.under_way(&selection.path, &pair) {
                 return this.view(&job, true);
             }
-            let settings = order.tone.over(this.remember(&order)?);
+            let settings = this.remember(&order)?;
             let crew = this
                 .run_crew(&settings, settings.preset)
                 .ok_or("ai-missing: Choose the AI that translates first.")?;
             let (map, zip) = (selection.metadata.map, selection.metadata.zip);
-            let way = order.scope.as_ref().map(|scope| scope.way);
             let options = JobOptions {
                 map,
                 map_pack: selection.map_pack.as_deref().map(path_text),
-                in_place: selection.in_place(way.unwrap_or_default(), order.in_place),
                 scope: order.scope.clone().map(Scope::normalized),
                 // Out of a file there is no game it belongs to, and half a
                 // pack is not shared as the whole of it.
@@ -96,11 +91,9 @@ impl Workbench {
                     && !selection.is_example
                     && zip.is_none_or(|zip| zip.missing_mods == 0)
                     && this.web_origin().is_some(),
-                reuse_previous: settings.translation.reuse_previous && !order.anew,
-                anew: order.anew,
                 ..crew.options(&settings, order.slow)
             };
-            this.check_price(&this.chains(&crew.translate, &options)?, &order)?;
+            this.check_price(&this.chains(&crew.translate, &options)?, &order.price)?;
             let approved = Approved::new(order.price, options.scope.as_ref());
             let now = now_ms();
             let id = Uuid::new_v4().simple().to_string();
@@ -130,17 +123,6 @@ impl Workbench {
             }
             if let Some(patch) = keep {
                 Workbench::start_from(&job, &patch)?;
-            }
-            // Whatever is only there when an earlier translation was asked for
-            // is found by the run, too.
-            let options = &job.record.options;
-            let counted_out = scanned.filter(|_| !map && !options.anew);
-            let counted_out = counted_out.and_then(|scanned| match options.reuse_previous {
-                true => scanned.previous,
-                false => scanned.shown,
-            });
-            if let Some(counted_out) = counted_out {
-                counted_out.save(&job.dir).map_err(detail)?;
             }
             approved.save(&job.dir)?;
             job.record.state = JobState::Running;
@@ -184,7 +166,7 @@ impl Workbench {
                 if !job.checkpoint.open_remote().map_err(detail)?.is_empty() {
                     return Err(BATCHES_OUT.into());
                 }
-                this.hand_over(&mut job.record, provider, order.preset)?;
+                this.hand_over(&mut job.record, provider)?;
             }
             let before = Approved::load(&job.dir);
             let mut was = before.as_ref().map_or(Was::Unfinished, |before| before.was);
@@ -201,10 +183,6 @@ impl Workbench {
                 options.scope = Some(scope);
             }
             let zip = this.zip_of(Path::new(&job.record.modpack));
-            if let Some(in_place) = order.in_place {
-                options.in_place = INTO_WORLD.goes_in(options.map_way(), Some(in_place))
-                    && world::folder(Path::new(&job.record.modpack)).is_some();
-            }
             options.apply = order.apply.unwrap_or(options.apply) && zip.is_none();
             options.auto_publish = share && zip.is_none_or(|zip| zip.missing_mods == 0);
             if review {
@@ -257,7 +235,7 @@ impl Workbench {
         let shown = order.price.cap_usd.is_some() || order.price.unpriced;
         // What was agreed to for one AI says nothing about another.
         if shown || chains.pays() != Pays::Money || order.ai.is_some() {
-            self.check_price(&chains, order)?;
+            self.check_price(&chains, &order.price)?;
             return Ok(Approved::new(order.price, scope));
         }
         let reached = record
@@ -321,14 +299,14 @@ impl Workbench {
 
     /// Refuses a run that could bill money at a price nobody was shown, or
     /// past the person's own limit.
-    fn check_price(&self, chains: &Chains, order: &Order) -> Result<(), String> {
+    fn check_price(&self, chains: &Chains, price: &SeenPrice) -> Result<(), String> {
         if chains.pays() != Pays::Money {
             return Ok(());
         }
-        if order.price.cap_usd.is_none() && !order.price.unpriced {
+        if price.cap_usd.is_none() && !price.unpriced {
             return Err(PRICE_UNSEEN.into());
         }
-        let limited = !order.without_limit && self.settings().translation.budget_usd.is_some();
+        let limited = self.settings().translation.budget_usd.is_some();
         if limited && chains.unpriced().is_some() {
             return Err(LIMIT_UNHELD.into());
         }
@@ -542,6 +520,7 @@ impl<'a> Run<'a> {
             job: self.wb.view(&job, false)?,
             stats: translated.stats,
             unsupported_files: translated.unsupported,
+            hardcoded: hardcoded::views(&translated.hardcoded),
         })
     }
 }
@@ -553,6 +532,8 @@ pub(super) struct Translated {
     pub(super) stats: Stats,
     /// Source files it could not read.
     pub(super) unsupported: Vec<String>,
+    /// Mods whose classes hold display text.
+    pub(super) hardcoded: Vec<HardcodedMod>,
 }
 
 /// A role's models, asked with one call first when nobody asked for the run.
@@ -629,11 +610,9 @@ impl Run<'_> {
         let previous = Previous::load(&job.dir).map_err(detail)?;
         let installed = installed(&scan, previous.as_ref());
         let named = installed.as_deref().unwrap_or(&scan.files);
-        let identity = pack_identity(&folder);
         let Some(glossary) = moru_runtime::prepare_job_glossary_controlled(
             &self.wb.0.data,
             job,
-            identity.called(),
             self.wb.0.environment.portable() || cfg!(feature = "preview"),
             named.iter().chain(&scan.left),
             stop,
@@ -649,6 +628,7 @@ impl Run<'_> {
         if stop() {
             return Ok(None);
         }
+        let identity = pack_identity(&folder);
         let facts = PackFacts {
             name: self.wb.export_name(job).name,
             summary: identity.summary,
@@ -658,7 +638,6 @@ impl Run<'_> {
                 .iter()
                 .filter_map(|jar| jar.name.clone())
                 .collect(),
-            values: std::mem::take(&mut scan.values),
         };
         let store = GlossaryStore::new(self.wb.0.data.join("glossaries"));
         // What somebody painted already is not read again.
@@ -668,15 +647,9 @@ impl Run<'_> {
         let again = AtomicBool::new(Approved::load(&dir).is_some_and(|approved| approved.again));
         let meters = Meters::new(chains.plans(), now_ms());
         let readings = readings_dir(&self.wb.0.data, job.record.pictures_reader());
-        // The mod shows what there is while the rest is still being translated.
-        let (so_far, kinds) = (self.wb.so_far(job, &scan.files), Kinds::default());
-        let outcome = std::thread::scope(|scope| {
-            let tell = so_far.as_ref().map(|so_far| {
-                let (tell, news) = std::sync::mpsc::channel();
-                scope.spawn(move || so_far.keep_showing(news));
-                tell
-            });
-            let outcome = self.runtime.block_on(moru_translate::run_whole_job(
+        let outcome = self
+            .runtime
+            .block_on(moru_translate::run_whole_job(
                 job,
                 WholeRun {
                     files: &scan.files,
@@ -712,11 +685,6 @@ impl Run<'_> {
                             }
                             .save(&dir);
                         }
-                        if let Some(tell) = &tell
-                            && let Some(news) = kinds.news(event)
-                        {
-                            let _ = tell.send(news);
-                        }
                         (self.emit)(JobEvent::Lane(event))
                     },
                     transport: TransportPolicy::default(),
@@ -728,12 +696,8 @@ impl Run<'_> {
                     merger: model(3),
                     pictures: model(4),
                 },
-            ));
-            if let Some(so_far) = &so_far {
-                so_far.is_over();
-            }
-            outcome.map_err(detail)
-        });
+            ))
+            .map_err(detail);
         if let Err(error) = meters.keep(&dir) {
             moru_core::warn!("what the job took of the plan was not kept: {error}");
         }
@@ -743,6 +707,7 @@ impl Run<'_> {
             completed: outcome.stop == Stop::Completed,
             stats: outcome.stats,
             unsupported: scan.unsupported,
+            hardcoded: scan.hardcoded,
         }))
     }
 
@@ -774,7 +739,7 @@ impl Run<'_> {
             }
         };
         let scope = job.record.options.scope.as_ref();
-        let source = job.map_source(None);
+        let source = job.record.map_source();
         let Some(mut scan) =
             self.wb
                 .scan_current(source, pair, scope, Some(&self.control), &progress)?
@@ -804,23 +769,17 @@ impl Run<'_> {
         if job.record.options.map != scan.map.is_some() {
             return Err(VERSION_CHANGED.into());
         }
-        if let Some(map) = &scan.map {
-            self.wb.require_room(job, map)?;
-        }
         let options = &mut job.record.options;
         options.left_out.clone_from(&scan.left_out);
-        options.elsewhere.clone_from(&scan.elsewhere);
         options.minecraft_version.clone_from(&scan.version);
-        options.loader.clone_from(&scan.loader);
         job.save().map_err(detail)?;
         keep_places(&job.dir, &scan);
         Ok(Some(scan))
     }
 
-    /// Decide which rows the job keeps from an earlier translation, unless the
-    /// start page has: once, before it asks to spend anything, and kept with it
-    /// so a resume keeps exactly those. Only what the game shows without them
-    /// is looked up each time. `false` once the run stops.
+    /// Decide which rows the job keeps from an earlier version's translation:
+    /// once, before it asks to spend anything, and kept with it so a resume
+    /// keeps exactly those. `false` once the run stops.
     fn keep_previous(
         &self,
         job: &JobDir,
@@ -828,14 +787,7 @@ impl Run<'_> {
         folder: &Path,
         pair: &LangPair,
     ) -> Result<bool, String> {
-        if self.wb.is_example(job) {
-            return Ok(true);
-        }
-        if let Some(decided) = Previous::load(&job.dir).map_err(detail)? {
-            let kept = self.wb.kept_of(job, scan)?;
-            if let Some(kept) = kept.filter(|kept| *kept != decided) {
-                kept.save(&job.dir).map_err(detail)?;
-            }
+        if self.wb.is_example(job) || Previous::load(&job.dir).map_err(detail)?.is_some() {
             return Ok(true);
         }
         // The memory answers for the lines of a map's earlier version.
@@ -845,14 +797,7 @@ impl Run<'_> {
             }
             return Ok(true);
         }
-        if job.record.options.anew {
-            return Ok(true);
-        }
-        let shown = self.wb.shown_of(folder, pair, scan);
         if !job.record.options.reuse_previous {
-            if let Some(shown) = shown {
-                shown.save(&job.dir).map_err(detail)?;
-            }
             return Ok(true);
         }
         self.phase("previous");
@@ -868,15 +813,10 @@ impl Run<'_> {
                 });
             }
         };
-        let scope = job.record.options.scope.clone().unwrap_or_default();
-        let asking = Asking {
-            job: Some(&job.record.id),
-            scope: &scope,
-        };
         let Some(sources) = self.wb.previous_sources(
             folder,
             pair,
-            asking,
+            Some(&job.record.id),
             &self.runtime,
             Some(&self.control),
             &progress,
@@ -890,10 +830,6 @@ impl Run<'_> {
             Previous::decide(&sources, scan.everything(), &naming, || self.stopped())
         else {
             return Ok(false);
-        };
-        let decided = match &shown {
-            Some(shown) => decided.and(shown),
-            None => decided,
         };
         decided.save(&job.dir).map_err(detail)?;
         Ok(true)

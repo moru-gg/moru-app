@@ -22,9 +22,13 @@
 //! through third-party apps, so moru never runs Google's OAuth itself.
 
 pub mod antigravity;
+pub mod callback;
 pub mod codex;
+pub mod device;
 pub mod engine;
+pub mod pkce;
 pub mod rules;
+pub mod secret;
 pub mod state;
 mod store;
 
@@ -36,8 +40,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
-pub use moru_login::device::Pacing;
-pub use moru_login::secret;
+pub use device::Pacing;
 pub(crate) use store::default_data_dir;
 pub use store::{
     AuthStore, AuthStoreBuilder, KeySource, LoginSummary, LoginSupport, ProviderStatus,
@@ -183,19 +186,6 @@ impl fmt::Display for AuthError {
 }
 
 impl std::error::Error for AuthError {}
-
-impl From<moru_login::Error> for AuthError {
-    fn from(error: moru_login::Error) -> Self {
-        use moru_login::Error;
-        match error {
-            Error::PortInUse { port } => Self::PortInUse { port },
-            Error::Denied(reason) => Self::Denied(reason),
-            Error::Timeout(what) => Self::Timeout(what),
-            Error::Invalid(reason) => Self::Invalid(reason),
-            Error::Io(reason) => Self::Io(reason),
-        }
-    }
-}
 
 impl From<std::io::Error> for AuthError {
     fn from(error: std::io::Error) -> Self {

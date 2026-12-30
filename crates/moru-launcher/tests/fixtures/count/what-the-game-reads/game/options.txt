@@ -1,3 +1,0 @@
-version:3465
-lang:ko_kr
-resourcePacks:["vanilla","fabric"]

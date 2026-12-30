@@ -365,16 +365,13 @@
         const pool = id === 'job-map-scenes' ? liveSceneRows : liveMapRows;
         return resolveSampleLook(file, key, texts, pool) as never;
       }
-      if (command === 'save_map') {
+      if (command === 'export_map_pack') {
         return {
-          made: [{
-            what: 'added', zip: true,
-            directory: 'C:\\Users\\player\\AppData\\Roaming\\.minecraft\\resourcepacks',
-            path: 'C:\\Users\\player\\AppData\\Roaming\\.minecraft\\resourcepacks\\Eldoria-ko.zip',
-          }],
+          directory: 'C:\\Users\\player\\AppData\\Roaming\\.minecraft\\resourcepacks',
+          path: 'C:\\Users\\player\\AppData\\Roaming\\.minecraft\\resourcepacks\\Eldoria-ko.zip',
           translated: 871,
+          of: 871,
           withheld: { rows: [], files: [] },
-          left: [],
           open_error: null,
         } as never;
       }
@@ -503,9 +500,9 @@
     export_directory: 'C:\\Users\\player\\AppData\\Roaming\\.minecraft\\saves\\The Lost Ruins of Eldoria (한국어)',
     export_automatic: false,
     after: {
-      files: { state: 'off', hold: null, at_ms: null, since_ms: null, error: null },
-      place: { state: 'done', hold: null, at_ms: null, since_ms: null, error: null },
-      share: { state: 'done', hold: null, at_ms: null, since_ms: null, error: null },
+      files: { state: 'off', hold: null, at_ms: null, error: null },
+      place: { state: 'done', hold: null, at_ms: null, error: null },
+      share: { state: 'done', hold: null, at_ms: null, error: null },
       copy: {
         directory: 'C:\\Users\\player\\AppData\\Roaming\\.minecraft\\saves\\The Lost Ruins of Eldoria (한국어)',
         path: 'C:\\Users\\player\\AppData\\Roaming\\.minecraft\\saves\\The Lost Ruins of Eldoria (한국어)',

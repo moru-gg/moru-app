@@ -39,23 +39,11 @@ const leftReasons: Record<string, Words> = {
     'ここに訳文を描くと読みにくくなります',
     '在此处绘制译文会难以看清',
   ],
-  'a translation would be too small to be read in its place': [
-    '글자 자리가 작아서 원본을 뒀어요',
-    'Too little room to read a translation, so the original stays',
-    '文字の場所が小さいため、元のままにしました',
-    '文字位置太小，已保留原图',
-  ],
   'a line that belongs to it stays as it was': [
     '함께 있는 다른 줄을 바꾸지 못해 같이 원본으로 두었어요',
     'Another line in the same block could not be replaced, so both stay original',
     '同じまとまりの別の行を置き換えられないため、元のままにしました',
     '同一段中的另一行无法替换，因此一并保留原文',
-  ],
-  'nobody else could draw this picture': [
-    '이 컴퓨터에서만 그릴 수 있는 그림이에요',
-    'Only this computer can draw this picture',
-    'このパソコンでしか描けない画像です',
-    '只有这台电脑能绘制此图片',
   ],
 };
 

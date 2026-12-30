@@ -7,8 +7,8 @@ use std::io::{self, BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use moru_core::world::MapWay;
-use moru_desktop::{Draft, LauncherId, SaveTo, ToolReply};
+use moru_desktop::ToolReply;
+use moru_desktop::{Draft, LauncherId};
 use moru_desktop::{Environment, FolderPurpose, Shell, Workbench, loopback_origin};
 use moru_desktop::{FinishStep, Order, SeenPrice};
 use moru_desktop::{PresetChoice, Role};
@@ -227,10 +227,12 @@ enum Command {
     OpenDropped {
         token: Uuid,
     },
-    SaveMap {
+    ExportMap {
         id: String,
-        way: MapWay,
-        to: SaveTo,
+        zip: bool,
+    },
+    ExportMapPack {
+        id: String,
     },
     Picture {
         id: String,
@@ -241,7 +243,6 @@ enum Command {
         file: String,
         key: String,
         texts: Vec<Draft>,
-        in_games_font: Option<bool>,
     },
     PatchSettings {
         patch: serde_json::Map<String, serde_json::Value>,
@@ -270,7 +271,6 @@ enum Command {
         scope: Scope,
         #[serde(default)]
         shared: Option<String>,
-        in_place: Option<bool>,
     },
     JobScope {
         id: String,
@@ -644,15 +644,15 @@ async fn dispatch(backend: Workbench, command: Command, reply: Reply) {
         }
         ClearMapPack {} => reply.finish(backend.clear_map_pack().await),
         OpenDropped { token } => reply.finish(backend.open_dropped(token).await),
-        SaveMap { id, way, to } => reply.finish(backend.save_map(id, way, to).await),
+        ExportMap { id, zip } => reply.finish(backend.export_map(id, zip).await),
+        ExportMapPack { id } => reply.finish(backend.export_map_pack(id).await),
         Picture { id, picture } => reply.finish(backend.picture(id, picture).await),
         MapLook {
             id,
             file,
             key,
             texts,
-            in_games_font,
-        } => reply.finish(backend.map_look(id, file, key, texts, in_games_font).await),
+        } => reply.finish(backend.map_look(id, file, key, texts).await),
         PatchSettings { patch } => reply.finish(backend.patch_settings(patch).await),
         SetProviderKey { provider, key } => {
             reply.finish(backend.set_provider_key(provider, key).await)
@@ -681,11 +681,7 @@ async fn dispatch(backend: Workbench, command: Command, reply: Reply) {
             target,
             scope,
             shared,
-            in_place,
-        } => {
-            let preview = backend.scope_preview(source, target, scope, shared, in_place);
-            reply.finish(preview.await)
-        }
+        } => reply.finish(backend.scope_preview(source, target, scope, shared).await),
         JobScope { id } => reply.finish(backend.job_scope(id).await),
         SetJobScope { id, scope } => reply.finish(backend.set_job_scope(id, scope).await),
         SetAutoResume { id, on } => reply.finish(backend.set_auto_resume(id, on).await),

@@ -126,10 +126,7 @@ pub fn said(section: &str, case: &Value) -> Value {
             decided: text(case, "decided"),
             questions: text(case, "questions"),
         }),
-        _ => {
-            let voices = case["voices"].as_u64().unwrap_or_default() as usize;
-            prompt::brief((source, target), &style, voices, text(case, "sample"))
-        }
+        _ => prompt::brief(source, target, &style, text(case, "sample")),
     };
     json!({"system": messages.system, "user": messages.user})
 }

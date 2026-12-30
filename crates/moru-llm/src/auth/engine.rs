@@ -12,18 +12,18 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use base64::Engine;
-use moru_login::callback::{CallbackServer, wait_for_code};
-use moru_login::device::{PollOutcome, poll_device_code};
-use moru_login::pkce;
 use reqwest::Url;
 use serde_json::{Map, Value};
 
+use super::callback::{CallbackServer, wait_for_code};
+use super::device::{PollOutcome, poll_device_code};
 use super::rules::{
     AuthRule, BodyEncoding, CredentialField, CredentialMap, DeviceCodeLogin, Expiry, Login,
     OAuthCodeLogin, Refresh, RefreshRequest, RuleValue, StateKind, TokenRequest, Userinfo,
 };
 use super::{
     AuthError, AuthPrompt, EnvLookup, LoginOptions, NEVER_EXPIRES, OAuthCredentials, codex, now_ms,
+    pkce,
 };
 
 const DEFAULT_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);

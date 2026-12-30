@@ -17,13 +17,13 @@ use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::xxh3_64;
 
 use super::{ControlledScanError, Inventory, Observer};
-use crate::jar::CodeMod;
+use crate::jar::HardcodedVerdict;
 use crate::parsers::Entries;
 use crate::textures::Texture;
 
 /// Bumped whenever what a record holds, or how members are chosen,
 /// changes.
-const SCHEMA: u32 = 34;
+const SCHEMA: u32 = 11;
 
 /// Size and modification time: what tells an archive changed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -58,14 +58,6 @@ pub struct MemberRecord {
     pub manual_review: Vec<String>,
 }
 
-/// What a jar's classes hold, and the source language whose files were read
-/// beside them.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodeRecord {
-    pub locale: String,
-    pub mods: Vec<CodeMod>,
-}
-
 /// One archive.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ArchiveRecord {
@@ -85,7 +77,7 @@ pub struct ArchiveRecord {
     pub members: Option<Vec<MemberRecord>>,
     /// What the jar's classes hold; None until a scan reads them.
     #[serde(default)]
-    pub code: Option<CodeRecord>,
+    pub hardcoded: Option<HardcodedVerdict>,
     /// The pictures in it that may have words, by their names in it; None
     /// until a scan looks for them.
     #[serde(default)]
@@ -108,7 +100,6 @@ impl ArchiveRecord {
 #[derive(Debug, Default)]
 pub struct ScanCache {
     dir: Option<PathBuf>,
-    by_age: bool,
 }
 
 impl ScanCache {
@@ -127,15 +118,7 @@ impl ScanCache {
         let key = xxh3_64(canonical.to_string_lossy().as_bytes());
         let dir = dir.join(format!("scan-{key:016x}"));
         fs::create_dir_all(&dir)?;
-        Ok(ScanCache {
-            dir: Some(dir),
-            by_age: false,
-        })
-    }
-
-    /// Whether an archive's size and age are enough to know it by.
-    pub(super) fn by_age(self, by_age: bool) -> Self {
-        ScanCache { by_age, ..self }
+        Ok(ScanCache { dir: Some(dir) })
     }
 
     /// A translation-only inventory has not parsed other locales. Do not
@@ -187,29 +170,6 @@ impl ScanCache {
         fingerprint: Option<u64>,
         observer: &impl Observer,
     ) -> Result<Option<ArchiveRecord>, ControlledScanError> {
-        self.read(rel, stamp, |digest| digest == fingerprint, observer)
-    }
-
-    /// Whatever its bytes were, where that is good enough.
-    pub(super) fn get_by_age(
-        &self,
-        rel: &str,
-        stamp: Stamp,
-        observer: &impl Observer,
-    ) -> Result<Option<ArchiveRecord>, ControlledScanError> {
-        if !self.by_age {
-            return Ok(None);
-        }
-        self.read(rel, stamp, |_| true, observer)
-    }
-
-    fn read(
-        &self,
-        rel: &str,
-        stamp: Stamp,
-        is_it: impl Fn(Option<u64>) -> bool,
-        observer: &impl Observer,
-    ) -> Result<Option<ArchiveRecord>, ControlledScanError> {
         let Some(dir) = &self.dir else {
             return Ok(None);
         };
@@ -230,15 +190,15 @@ impl ScanCache {
             Option<String>,
             Vec<String>,
             Option<usize>,
-            Option<CodeRecord>,
+            Option<HardcodedVerdict>,
             Option<Vec<Texture>>,
         );
-        let Ok((path, stored, digest, mod_ids, mod_name, namespaces, count, code, textures)) =
+        let Ok((path, stored, digest, mod_ids, mod_name, namespaces, count, hardcoded, textures)) =
             serde_json::from_slice::<Header>(&bytes)
         else {
             return Ok(None);
         };
-        if path != rel || stored != stamp || !is_it(digest) {
+        if path != rel || stored != stamp || digest != fingerprint {
             return Ok(None);
         }
         let members = if let Some(count) = count {
@@ -268,7 +228,7 @@ impl ScanCache {
             mod_name,
             namespaces,
             members,
-            code,
+            hardcoded,
             textures,
         }))
     }
@@ -286,7 +246,19 @@ impl ScanCache {
         fingerprint: Option<u64>,
         observer: &impl Observer,
     ) -> Result<(), ControlledScanError> {
-        self.write(&Self::key(&record.path, record.stamp), |writer| {
+        let Some(dir) = &self.dir else {
+            return Ok(());
+        };
+        let key = Self::key(&record.path, record.stamp);
+        let Ok(mut partial) = tempfile::Builder::new()
+            .prefix(".moru-write-")
+            .rand_bytes(16)
+            .tempfile_in(dir)
+        else {
+            return Ok(());
+        };
+        {
+            let mut writer = BufWriter::new(partial.as_file_mut());
             let header = (
                 &record.path,
                 record.stamp,
@@ -295,70 +267,23 @@ impl ScanCache {
                 &record.mod_name,
                 &record.namespaces,
                 record.members.as_ref().map(Vec::len),
-                &record.code,
+                &record.hardcoded,
                 &record.textures,
             );
-            if !write_line(writer, &header) {
-                return Ok(false);
+            if !write_line(&mut writer, &header) {
+                return Ok(());
             }
             for member in record.members.iter().flatten() {
                 observer.check()?;
-                if !write_line(writer, member) {
-                    return Ok(false);
+                if !write_line(&mut writer, member) {
+                    return Ok(());
                 }
             }
-            observer.check()?;
-            Ok(true)
-        })
-    }
-
-    /// The name of what is kept about all archives at once, for as long as
-    /// none of them changes, nor the settings of the scan.
-    pub(super) fn key_of_all<'k>(
-        archives: &'k HashSet<String>,
-        settings: impl Iterator<Item = &'k str>,
-    ) -> String {
-        let mut all: Vec<&str> = archives.iter().map(String::as_str).collect();
-        all.sort_unstable();
-        all.extend(settings);
-        format!("{:016x}.json", xxh3_64(all.join("\0").as_bytes()))
-    }
-
-    /// Members of any archive, by their whole paths.
-    pub(super) fn get_of_all(&self, key: &str) -> Option<Vec<MemberRecord>> {
-        let file = fs::File::open(self.dir.as_ref()?.join(key)).ok()?;
-        serde_json::from_reader(BufReader::new(file)).ok()
-    }
-
-    pub(super) fn put_of_all(
-        &self,
-        key: &str,
-        members: &[MemberRecord],
-    ) -> Result<(), ControlledScanError> {
-        self.write(key, |writer| Ok(write_line(writer, &members)))
-    }
-
-    /// Writes a record whole or not at all.
-    fn write(
-        &self,
-        key: &str,
-        write: impl FnOnce(&mut BufWriter<&mut fs::File>) -> Result<bool, ControlledScanError>,
-    ) -> Result<(), ControlledScanError> {
-        let Some(dir) = &self.dir else {
-            return Ok(());
-        };
-        let Ok(mut partial) = tempfile::Builder::new()
-            .prefix(".moru-write-")
-            .rand_bytes(16)
-            .tempfile_in(dir)
-        else {
-            return Ok(());
-        };
-        let mut writer = BufWriter::new(partial.as_file_mut());
-        if !write(&mut writer)? || writer.flush().is_err() {
-            return Ok(());
+            if writer.flush().is_err() {
+                return Ok(());
+            }
         }
-        drop(writer);
+        observer.check()?;
         let _ = partial.persist(dir.join(key));
         Ok(())
     }

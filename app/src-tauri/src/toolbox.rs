@@ -829,10 +829,8 @@ pub(crate) fn sync_origin(wb: &Workbench, selected: Option<&str>) -> Result<Stri
                     .into(),
             );
         }
-    } else if entered.trim_end_matches('/') != configured {
-        return Err(format!(
-            "Glossary sync is limited to {configured} in the installed app."
-        ));
+    } else if !matches!(entered, "https://moru.gg" | "https://moru.gg/") {
+        return Err("Glossary sync is limited to https://moru.gg in the installed app.".into());
     }
     Ok(url.origin().ascii_serialization())
 }

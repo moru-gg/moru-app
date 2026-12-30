@@ -351,7 +351,6 @@ const words = {
   placeManualDatapack: ['데이터팩 수동 복사 필요', 'Copy datapack to world folder manually', 'データパックは手動コピーが必要', '数据包需手动放入世界文件夹'],
   placeWaitGame: ['게임 종료 시 자동 적용', 'Applies when game closes', 'ゲーム終了後に自動適用', '关闭游戏后自动应用'],
   placeWaitUnsure: ['게임 종료 확인 필요', 'Confirm game is closed', 'ゲーム終了を確認', '需确认游戏已关闭'],
-  placeWaitBusy: ['다른 작업이 끝나면 바로 적용해요', 'Applies when the other work ends', 'ほかの作業が終わりしだい適用', '其他任务结束后自动应用'],
   mapCopySaved: ['사본 위치 · {dir}', 'Copy saved · {dir}', 'コピー先 · {dir}', '副本位置 · {dir}'],
   donePreviewTitle: ['번역 미리보기', 'Sample lines', '翻訳プレビュー', '译文预览'],
   donePictureTitle: ['번역한 그림', 'Translated picture', '翻訳した画像', '译后图片'],
@@ -627,7 +626,6 @@ export function kindLabel(kind: TextKind, baseCopy: Record<string, string>): str
     data: baseCopy.kindData ?? kind,
     world: baseCopy.kindWorld ?? kind,
     pictures: baseCopy.kindPictures ?? kind,
-    code: baseCopy.kindCode ?? kind,
   };
   return map[kind];
 }

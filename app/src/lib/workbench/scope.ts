@@ -8,10 +8,10 @@ import { mapList } from './mapCopy';
 
 export const MAP_PICTURES_FILE = 'level.dat!/pictures';
 
-export const textKinds: readonly TextKind[] = ['language', 'quests', 'books', 'scripts', 'menus', 'data', 'world', 'pictures', 'code'];
+export const textKinds: readonly TextKind[] = ['language', 'quests', 'books', 'scripts', 'menus', 'data', 'world', 'pictures'];
 export const kindWords = {
   language: 'kindLanguage', quests: 'kindQuests', books: 'kindBooks', scripts: 'kindScripts', menus: 'kindMenus', data: 'kindData',
-  world: 'kindWorld', pictures: 'kindPictures', code: 'kindCode',
+  world: 'kindWorld', pictures: 'kindPictures',
 } as const satisfies Record<TextKind, Key>;
 
 /** How much of a mod, a place or a kind is left out. */

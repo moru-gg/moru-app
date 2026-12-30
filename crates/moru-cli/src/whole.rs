@@ -178,7 +178,7 @@ pub struct Inputs<'a> {
 /// What the run is expected to take, for the person who waits for it and
 /// pays.
 pub fn expect(job: &JobDir, inputs: &Inputs<'_>) -> Result<Estimate, String> {
-    let memory = moru_runtime::job_memory(inputs.data, job, None, inputs.files)?;
+    let memory = moru_runtime::job_memory(inputs.data, job, inputs.files)?;
     let mut work = Work::left(
         job,
         inputs.files,
@@ -210,7 +210,6 @@ pub fn expect(job: &JobDir, inputs: &Inputs<'_>) -> Result<Estimate, String> {
         Some(Price {
             rates: moru_llm::cost::call_token_cost(&model.cost, 0, None),
             thinking: 0,
-            pace: budget::pace(provider),
         })
     }))
 }
@@ -233,7 +232,6 @@ pub fn run(job: &mut JobDir, inputs: &Inputs<'_>, args: &RunArgs) -> Result<Lane
     let glossary = moru_runtime::prepare_job_glossary_controlled(
         inputs.data,
         job,
-        None,
         args.fetches_nothing(),
         inputs.files,
         || false,

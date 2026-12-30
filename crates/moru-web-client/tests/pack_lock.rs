@@ -167,7 +167,7 @@ async fn a_redirect_off_the_local_network_or_an_error_is_refused() {
         })
     ));
 
-    for id in ["", "../me", "pack id", &"x".repeat(101)] {
+    for id in ["", "../me", "pack id", &"x".repeat(65)] {
         assert_eq!(
             client.pack_lock(id, &cancel).await,
             Err(WebError::InvalidInput("invalid pack id"))

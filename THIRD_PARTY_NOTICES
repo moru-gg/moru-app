@@ -40,15 +40,6 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ================================================================================
-Tauri (https://github.com/tauri-apps/tauri)
---------------------------------------------------------------------------------
-Used in desktop/installer/moru.nsi: the two macros that name a shortcut's
-program to Windows and find out where a shortcut leads, after utils.nsh of
-tauri-bundler. Under the MIT License, whose text is above.
-
-Copyright (c) 2017 - Present Tauri Apps Contributors
-
-================================================================================
 Minecraft language files (https://github.com/InventivetalentDev/minecraft-assets)
 --------------------------------------------------------------------------------
 Used in crates/moru-core: assets/vanilla/1.21.5/{en_us,ja_jp,ko_kr,zh_cn}.json,

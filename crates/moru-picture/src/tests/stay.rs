@@ -272,8 +272,8 @@ fn a_list_is_set_whole_or_not_at_all() {
     let mut lost = read.clone();
     lost.pieces[1].color = Colour([250, 40, 60]);
     assert_eq!(after(&lost, [one; 4]), beside(Outcome::NotFound));
-    // A name is the same in both, with or without its signs.
-    let same = after(&read, [one, Some("The Mill."), one, one]);
+    // A name is the same in both.
+    let same = after(&read, [one, Some("THE MILL"), one, one]);
     assert!(
         is_set(same[0]) && same[1] == Outcome::Kept && is_set(same[2]),
         "{same:?}"
@@ -290,7 +290,7 @@ fn letters_too_small_to_read_stay() {
     let image = Image::flat(SIZE.0, SIZE.1, BLUE).with(&[&one]);
     let read = reading(&image, &[&one]);
     let (out, outcomes) = set(&image, &read, &["나무"]);
-    assert_eq!(outcomes[0], Outcome::Small);
+    assert_eq!(outcomes[0], Outcome::Faint);
     assert!(out == image);
 }
 

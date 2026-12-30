@@ -2,7 +2,7 @@
 //! translated entries, optionally zipped the way the desktop export names
 //! its archives, or the translated copy of a map.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -15,7 +15,7 @@ use moru_core::handlers::Handler;
 use moru_core::lock::{self, Modpack, Origin};
 use moru_core::output::{self, FileOutput, OutputConfig};
 use moru_core::parsers::Entries;
-use moru_core::world::{self, Changes, PackFiles};
+use moru_core::world;
 use serde_json::{Value, json};
 
 use crate::desktop_inputs;
@@ -392,17 +392,13 @@ fn run_manifest(
         if zip.is_some() {
             return Err("a map's copy is a zip when the name of --out ends in .zip".to_owned());
         }
-        let changes = Changes {
-            files: &files,
-            tiles: &[],
-            packs: &PackFiles::new(),
-            kept_fonts: &BTreeSet::new(),
-            locales: (&config.source_locale, &config.target_locale),
-        };
         let copied = world::translate(
             Path::new(&config.modpack_root),
-            changes,
+            &files,
+            &[],
             &desktop_inputs::save_path(requested_out)?,
+            &config.source_locale,
+            &config.target_locale,
             &|_| (),
         )?;
         crate::print_json(&json!(copied));

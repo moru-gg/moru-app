@@ -5,14 +5,14 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::fonts::{Draws, Has, InUse};
+use super::fonts::Fonts;
 use super::runs::{COLORS, Style, Value, argument};
 use super::said::LineAt;
 use super::{Line, Span};
 use crate::world::plan::RowId;
 
 /// Where words are from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Origin {
     Row(RowId),
     /// The map's resource pack.
@@ -99,8 +99,6 @@ struct Letter {
     c: char,
     /// In a font that can't be measured, as wide as in the game's own.
     width: f32,
-    /// Its font doesn't have it.
-    missing: bool,
     piece: usize,
 }
 
@@ -108,26 +106,15 @@ fn width_of(letters: &[Letter]) -> f32 {
     letters.iter().fold(0.0, |all, letter| all + letter.width)
 }
 
-/// Those that are drawn as a box, each once. A line break is no letter.
-fn missing(letters: &[Letter]) -> String {
-    let mut found = String::new();
-    for letter in letters.iter().filter(|letter| letter.missing) {
-        if letter.c != '\n' && !found.contains(letter.c) {
-            found.push(letter.c);
-        }
-    }
-    found
-}
-
 /// A text on its way to being lines.
 pub(super) struct Letters<'f> {
-    fonts: InUse<'f>,
+    fonts: &'f Fonts,
     letters: Vec<Letter>,
     pieces: Vec<Piece>,
 }
 
 impl<'f> Letters<'f> {
-    pub fn new(fonts: InUse<'f>) -> Self {
+    pub fn new(fonts: &'f Fonts) -> Self {
         Letters {
             fonts,
             letters: Vec::new(),
@@ -177,20 +164,13 @@ impl<'f> Letters<'f> {
         }
         let piece = self.pieces.len();
         let mut unknown = false;
-        let mut paint = paint.clone();
-        paint.font = paint.font.filter(|_| !self.fonts.only_games);
         for c in text.chars() {
-            let (width, has) = self.fonts.width(paint.font.as_deref(), c, paint.bold);
-            unknown |= has == Has::Unknown;
-            self.letters.push(Letter {
-                c,
-                width,
-                missing: has == Has::Box,
-                piece,
-            });
+            let (width, known) = self.fonts.width(paint.font.as_deref(), c, paint.bold);
+            unknown |= !known;
+            self.letters.push(Letter { c, width, piece });
         }
         self.pieces.push(Piece {
-            paint,
+            paint: paint.clone(),
             row,
             value,
             unknown,
@@ -277,12 +257,8 @@ impl<'f> Letters<'f> {
                 unknown,
             } = &self.pieces[letters[0].piece];
             let width = (!unknown).then(|| width_of(letters));
-            let text: String = letters.iter().map(|letter| letter.c).collect();
-            let pictures = paint.font.as_deref().is_some_and(|font| {
-                value.is_none() && self.fonts.fonts.draws(font, &text) != Draws::Letter
-            });
             spans.push(Span {
-                text,
+                text: letters.iter().map(|letter| letter.c).collect(),
                 color: format!("#{:06x}", paint.color),
                 bold: paint.bold,
                 italic: paint.italic,
@@ -290,8 +266,6 @@ impl<'f> Letters<'f> {
                 strikethrough: paint.strikethrough,
                 obfuscated: paint.obfuscated,
                 font: paint.font.as_deref().map(str::to_owned),
-                missing: missing(letters),
-                pictures,
                 x,
                 width,
                 row: row.map(&mut *row_of),

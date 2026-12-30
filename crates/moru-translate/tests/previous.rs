@@ -18,10 +18,9 @@ use moru_core::lock::{Lock, LockEntry, Origin};
 use moru_core::output::{self, OutputConfig};
 use moru_core::placeholder::shield;
 use moru_core::scanner::Scanner;
-use moru_translate::elsewhere::Lines;
 use moru_translate::job::{JobDir, JobRecord, JobState, now_ms};
 use moru_translate::model::echo;
-use moru_translate::previous::{self, Kind, Previous, Shown, Source};
+use moru_translate::previous::{self, Kind, Previous, Source};
 use moru_translate::prompt::{Messages, answer, asked};
 use moru_translate::review::Review;
 use moru_translate::sources::harvest_into;
@@ -47,7 +46,7 @@ fn scanned() -> Vec<LaneFile> {
     let scan = Scanner::new("en_us", "ko_kr", &[])
         .scan(&fixture())
         .unwrap();
-    lane_files(&scan, None, None).0
+    lane_files(&scan, None).0
 }
 
 fn naming() -> OutputConfig {
@@ -145,7 +144,6 @@ fn decide(job: &JobDir, files: &[LaneFile], lock: Lock) -> Previous {
     let source = Source {
         kind: Kind::Job,
         version: Some("1.0.0".to_owned()),
-        pack: None,
         lock,
     };
     let previous = Previous::decide(&[source], files, &naming(), || false).unwrap();
@@ -164,7 +162,7 @@ fn asked_of(model: &ScriptedModel) -> HashSet<String> {
 }
 
 /// `text` as a model is asked for it.
-fn shown_as(text: &str) -> String {
+fn shown(text: &str) -> String {
     shield(text).protected.trim().to_owned()
 }
 
@@ -231,7 +229,7 @@ async fn kept_rows_skip_the_model_and_the_memory_and_the_rest_are_translated() {
 
     let sent = asked_of(&model);
     for text in only_kept(&files, &kept) {
-        assert!(!sent.contains(&shown_as(text)), "{text} reached the model");
+        assert!(!sent.contains(&shown(text)), "{text} reached the model");
     }
     for ((file, key), (source, translation)) in &kept {
         let row = outcome
@@ -251,7 +249,7 @@ async fn kept_rows_skip_the_model_and_the_memory_and_the_rest_are_translated() {
         .find(|file| file.path == changed.0)
         .unwrap()
         .source[&changed.1];
-    assert!(sent.contains(&shown_as(text)));
+    assert!(sent.contains(&shown(text)));
 
     let stats = &outcome.stats;
     assert_eq!(stats.previous_version, kept.len());
@@ -265,74 +263,6 @@ async fn kept_rows_skip_the_model_and_the_memory_and_the_rest_are_translated() {
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(job.dir.join("result.json")).unwrap()).unwrap();
     assert_eq!(saved["stats"]["previous_version"], kept.len());
-}
-
-/// Of a line that the game shows in the words of another translation the model
-/// hears nothing, and neither has the job a text for it. What it kept from
-/// before comes first.
-#[tokio::test]
-async fn what_the_game_shows_already_is_left_alone() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut job = new_job(dir.path());
-    let files = scanned();
-    let (lock, kept, _) = earlier_lock(&files);
-    let decided = decide(&job, &files, lock);
-    let rows = files.iter().flat_map(|file| {
-        let rows = file.source.iter();
-        rows.map(move |(key, text)| (file, key, text))
-    });
-    // Every third line, among them some that are kept or in the pack itself.
-    let shown = rows.step_by(3).map(|(file, key, text)| Shown {
-        file: file.path.clone(),
-        key: key.clone(),
-        source: moru_core::lock::hash(text.as_bytes()),
-        words: (key.len() % 2 == 0).then(|| format!("남의 말: {text}")),
-    });
-    let mut shown: Vec<Shown> = shown.collect();
-    shown[0].source += 1;
-    let others = Previous::of_shown(&shown, &files, "ko_kr").unwrap();
-    let previous = decided.clone().and(&others);
-    let added = previous.reused() - decided.reused();
-    assert!(0 < added && added < others.reused());
-    assert_eq!(previous.sources.last().unwrap().kind, Kind::Shown);
-    previous.save(&job.dir).unwrap();
-    assert_eq!(Previous::load(&job.dir).unwrap().unwrap(), previous);
-
-    let model = ScriptedModel::new(MODEL, echo);
-    let outcome = run_job(
-        &mut job,
-        JobRun {
-            files: &files,
-            model: &model,
-            terms: &StaticTerms::default(),
-            memory: None,
-            control: &JobControl::new(),
-            events: &|_| {},
-            transport: TransportPolicy::default(),
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(outcome.stop, Stop::Completed);
-    let (left, done): (Vec<_>, Vec<_>) = outcome.entries.iter().partition(|row| row.is_shown());
-    assert_eq!(left.len(), added);
-    let done: HashSet<&str> = done.iter().map(|row| row.source_text.as_str()).collect();
-    let sent = asked_of(&model);
-    for row in left {
-        assert!(others.covers(&row.file, &row.key));
-        assert!(!kept.contains_key(&(row.file.clone(), row.key.clone())));
-        let is_sent = sent.contains(&shown_as(&row.source_text));
-        let has_twin = done.contains(row.source_text.as_str());
-        assert!(!is_sent || has_twin, "{row:?}");
-    }
-
-    let stats = &outcome.stats;
-    assert_eq!(stats.elsewhere, Lines::on_site(added));
-    assert_eq!(stats.previous_version, kept.len());
-    let done = stats.translated_entries + stats.previous_version;
-    assert_eq!(done, translatable(&files) - added);
-    let percent = 100.0 * done as f64 / translatable(&files) as f64;
-    assert!((stats.coverage_percent - percent).abs() < 0.01, "{stats:?}");
 }
 
 #[tokio::test]
@@ -390,7 +320,7 @@ async fn a_resume_keeps_the_decided_rows() {
     .unwrap();
     assert_eq!(resumed.stop, Stop::Completed);
     for text in only_kept(&files, &kept) {
-        let text = shown_as(text);
+        let text = shown(text);
         assert!(!asked_of(&first).contains(&text) && !asked_of(&second).contains(&text));
     }
     assert_eq!(resumed.stats.previous_version, kept.len());
@@ -473,63 +403,50 @@ async fn the_exported_lock_says_who_made_each_kept_row() {
     );
 }
 
-/// What a job keeps of an earlier translation of the file at `path`, `source,
-/// earlier text` a row.
-fn kept_of<const ROWS: usize>(path: &str, rows: [(&str, &str); ROWS]) -> [Option<String>; ROWS] {
-    let key = |at: usize| format!("pages[{at}].text");
+/// A lock made before the writer's rule was checked can hold a row it refuses.
+#[test]
+fn an_earlier_row_the_writer_refuses_is_not_kept_and_a_mendable_one_is_mended() {
+    const PAGE: &str = "patchouli_books/drones/en_us/entries/filter.json";
+    let sources = [
+        ("pages[0].text", "Open the $(item)Hatch/$ to leave."),
+        ("pages[1].text", "See the $(item)Portal/$ page."),
+    ];
     let file = LaneFile {
-        path: path.to_owned(),
-        handler: "guide".to_owned(),
+        path: PAGE.to_owned(),
+        handler: "patchouli".to_owned(),
         namespace: "drones".to_owned(),
-        source: (0..)
-            .zip(rows)
-            .map(|(at, (source, _))| (key(at), source.to_owned()))
-            .collect(),
+        source: sources
+            .map(|(key, text)| (key.to_owned(), text.to_owned()))
+            .into(),
         existing: IndexMap::new(),
     };
     let mut lock = Lock::new("en_us", "ko_kr");
-    let entries = rows.map(|(source, text)| LockEntry::new(source, text, Origin::Model, None));
-    let id = output::file_id(&naming(), path, "drones").unwrap();
-    lock.insert_file(id, b"{}", (0..).map(key).zip(entries));
+    lock.insert_file(
+        output::file_id(&naming(), PAGE, "drones").unwrap(),
+        b"{}",
+        [
+            (0, "$(item)해치$를 열고 나가세요."),
+            (1, "차원문 쪽을 보세요."),
+        ]
+        .map(|(at, text): (usize, &str)| {
+            let (key, source) = sources[at];
+            (
+                key.to_owned(),
+                LockEntry::new(source, text, Origin::Model, None),
+            )
+        }),
+    );
     let source = Source {
-        kind: Kind::Site,
+        kind: Kind::Job,
         version: None,
-        pack: None,
         lock,
     };
     let previous = Previous::decide(&[source], &[file], &naming(), || false).unwrap();
-    std::array::from_fn(|at| Some(previous.row(path, &key(at))?.text.clone()))
-}
-
-/// An older version's translation can hold a row its file's writer refuses
-/// today, or one that nobody could ever read.
-#[test]
-fn an_earlier_row_of_no_use_is_not_kept_and_a_mendable_one_is_mended() {
-    let some = |text: &str| Some(text.to_owned());
     assert_eq!(
-        kept_of(
-            "patchouli_books/drones/en_us/entries/filter.json",
-            [
-                (
-                    "Open the $(item)Hatch/$ to leave.",
-                    "$(item)해치$를 열고 나가세요."
-                ),
-                ("See the $(item)Portal/$ page.", "차원문 쪽을 보세요."),
-                ("Silent drones", "사일ენტ 드론"),
-            ]
-        ),
-        [some("$(item)해치/$를 열고 나가세요."), None, None]
+        previous.row(PAGE, "pages[0].text").unwrap().text,
+        "$(item)해치/$를 열고 나가세요."
     );
-    assert_eq!(
-        kept_of(
-            "mods/drones.jar!/assets/drones/ae2guide/hatch.md",
-            [(
-                "**Use Item (right click)** opens it.",
-                "**아이템 사용 (우클릭)**을 하면 열립니다."
-            )]
-        ),
-        [some("**아이템 사용** (우클릭)을 하면 열립니다.")]
-    );
+    assert!(previous.row(PAGE, "pages[1].text").is_none());
 }
 
 // --- renderings the job already has anchor ---------------------------------------

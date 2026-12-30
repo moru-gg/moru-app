@@ -149,46 +149,6 @@ fn raw_components_use_legacy_dfs_order_and_keep_event_payloads_literal() {
     assert!(text.contains(r#"'{"translate":"game.opaque"}'"#));
 }
 
-/// FTB Evolution 2 says under the mouse where a link leads. The words that
-/// show anyway keep their numbers beside it.
-#[test]
-fn what_shows_under_the_mouse_is_read_and_counted_by_itself() {
-    let path = "config/ftbquests/quests/lang/en_us/chapters/magic.json5";
-    let source = br#"{
-  "quest.33816AF0E699F19F.quest_desc": [
-    "[\"See the \", {\"text\": \"skills\", \"hover_event\": {\"action\": \"show_text\", \"value\": \"Open the guide\"}}, {\"text\": \" and \", \"hoverEvent\": {\"action\": \"show_text\", \"contents\": [\"\", {\"text\": \"More\"}]}}, {\"text\": \"maps\", \"hover_event\": {\"action\": \"show_item\", \"value\": \"stone\"}}]"
-  ],
-  "quest.33816AF0E699F19F.rewards": [{"type": "command", "command": "/xp add @p 5", "feedback_message": "You feel wiser"}]
-}"#;
-    let line = "quest.33816AF0E699F19F.quest_desc[0]";
-    let found = extract(path, source).unwrap();
-    let segment = |index: usize| format!("{line}::jsonseg[{index}]");
-    let hover = |index: usize| format!("{line}.hover[{index}]");
-    let expected: Entries = [
-        (segment(0), "See the "),
-        (segment(1), "skills"),
-        (hover(0), "Open the guide"),
-        (segment(2), " and "),
-        (hover(1), "More"),
-        (segment(3), "maps"),
-        (
-            "quest.33816AF0E699F19F.rewards[0].feedback_message".to_owned(),
-            "You feel wiser",
-        ),
-    ]
-    .map(|(key, text)| (key, text.to_owned()))
-    .into();
-    assert_eq!(found, expected);
-    let translated = Entries::from([(hover(0), "안내서를 열어요".to_owned())]);
-    let out = String::from_utf8(apply(path, source, &translated).unwrap()).unwrap();
-    assert_eq!(
-        out,
-        std::str::from_utf8(source)
-            .unwrap()
-            .replace("Open the guide", "안내서를 열어요")
-    );
-}
-
 #[test]
 fn json5_locale_keys_and_inline_rewards_keep_item_components_opaque() {
     let source = concat!(

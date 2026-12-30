@@ -92,7 +92,6 @@ use crate::job::{
     Checkpoint, JobControl, Pause, PauseReason, RemoteEnd, RemoteRecord, UsageTotals, now_ms,
 };
 use crate::lane::{EventSink, LaneEvent, TransportPolicy};
-use crate::limits;
 use crate::model::{BoxFuture, TranslationModel};
 use crate::translator::{CallError, classify};
 
@@ -278,8 +277,6 @@ struct Remote {
 struct SubmitWait {
     wake: Instant,
     deadline: Instant,
-    /// Why the job pauses if this was the last.
-    reason: PauseReason,
     resume_at_ms: Option<u64>,
     message: String,
 }
@@ -608,7 +605,11 @@ impl Slow {
         {
             drop(guard);
             (run.interrupt)(Pause {
-                reason: wait.reason,
+                reason: if wait.resume_at_ms.is_some() {
+                    PauseReason::RateLimit
+                } else {
+                    PauseReason::Unreachable
+                },
                 resume_at_ms: wait.resume_at_ms,
                 detail: detail(&wait.message),
             });
@@ -898,7 +899,6 @@ impl Slow {
         state.submit_wait = Some(SubmitWait {
             wake: now + delay,
             deadline,
-            reason: limits::pause_reason(error.status, 0, &error.message),
             // Pausing sooner does not shorten the provider's Retry-After.
             resume_at_ms: error.status.map(|_| wall.saturating_add(millis(wait))),
             message: error.message,

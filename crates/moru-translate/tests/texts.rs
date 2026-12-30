@@ -8,21 +8,18 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use indexmap::IndexMap;
-use moru_core::batching::Entries;
 use moru_core::glossary::LangPair;
-use moru_core::glossary::store::RunGlossary;
 use moru_core::lock::Lock;
 use moru_core::scanner::Scanner;
-use moru_core::scene::{RowRef, Scene, SceneKind};
 use moru_core::tm::Tm;
 use moru_translate::job::now_ms;
 use moru_translate::previous::{self, Kind, Previous, Source};
 use moru_translate::prompt::{self, Messages, answer, asked};
 use moru_translate::review::{ManualEdit, Review, ReviewError, ReviewFilter, ReviewRow};
 use moru_translate::{
-    Crew, EntryStatus, JobControl, JobDir, JobGlossary, JobOptions, JobRecord, JobRun, JobState,
-    LaneFile, LaneOutcome, Pictures, Reply, ReviewDepth, ScriptedModel, StaticTerms, Stop,
-    TmMemory, TransportPolicy, UsageTotals, WholeRun, lane_files, run_job, run_whole_job,
+    EntryStatus, JobControl, JobDir, JobOptions, JobRecord, JobRun, JobState, LaneFile,
+    LaneOutcome, Reply, ScriptedModel, StaticTerms, Stop, TmMemory, TransportPolicy, UsageTotals,
+    lane_files, run_job,
 };
 use serde_json::json;
 
@@ -59,7 +56,7 @@ fn mill(root: &Path) -> Vec<LaneFile> {
     });
     fs::write(lang, rows.to_string()).unwrap();
     let scan = Scanner::new("en_us", "ko_kr", &[]).scan(root).unwrap();
-    lane_files(&scan, None, None).0
+    lane_files(&scan, None).0
 }
 
 fn job(root: &Path, id: &str) -> JobDir {
@@ -243,7 +240,6 @@ async fn it_is_asked_for_once_written_line_by_line_and_never_asked_for_again() {
     let source = Source {
         kind: Kind::Job,
         version: None,
-        pack: None,
         lock,
     };
     let kept = Previous::decide(&[source], &files, &naming, || false).unwrap();
@@ -435,85 +431,4 @@ async fn translated_anew_from_any_line_it_changes_whole_and_goes_back_whole() {
     review.undo(batch.id).unwrap();
     assert_eq!(shown("description[0]"), FIRST);
     assert_eq!(shown("description[1]"), SECOND);
-}
-
-#[tokio::test]
-async fn the_lines_a_scene_joins_are_one_text_too() {
-    const LINES: &str = "resources.zip!/assets/minecraft/lang/en_us.json";
-    const SIGN: &str = "Mind the\nold wheel";
-    let dir = tempfile::tempdir().unwrap();
-    let rows = [
-        ("mill.b", "old wheel"),
-        ("mill.a", "Mind the"),
-        ("mill.c", "Closed"),
-    ];
-    let rows = rows.map(|(key, text)| (key.to_owned(), text.to_owned()));
-    let files = [LaneFile {
-        path: LINES.into(),
-        handler: "language".into(),
-        namespace: "minecraft".into(),
-        source: Entries::from_iter(rows),
-        existing: Entries::new(),
-    }];
-    let row = |key: &str| RowRef {
-        file: LINES.into(),
-        key: key.into(),
-    };
-    let scenes = [Scene {
-        id: "sign".into(),
-        kind: SceneKind::World,
-        rows: ["mill.a", "mill.b", "mill.c"].map(row).into(),
-        about: "A sign at the mill".into(),
-        notes: Vec::new(),
-        shown: Vec::new(),
-        texts: vec![vec![0, 1]],
-    }];
-    let mut job = job(dir.path(), "job");
-    job.record.options.review = ReviewDepth::Off;
-    let translator = model(&[(SIGN, &["낡은 물레방아\n조심"])]);
-    let pair = LangPair::new("en_us", "ko_kr");
-    let outcome = run_whole_job(
-        &mut job,
-        WholeRun {
-            files: &files,
-            scenes: &scenes,
-            pictures: Pictures::default(),
-            pack: None,
-            again: false,
-            glossary: JobGlossary::Fresh {
-                terms: RunGlossary::new(pair, Vec::new()),
-                version: None,
-            },
-            store: None,
-            memory: None,
-            control: &JobControl::new(),
-            events: &|_| {},
-            transport: TransportPolicy::default(),
-        },
-        Crew {
-            translator: &translator,
-            terms: None,
-            reviewer: None,
-            merger: None,
-            pictures: None,
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(outcome.stop, Stop::Completed);
-    assert!(requested(&translator).concat().contains(&SIGN.to_owned()));
-    assert_eq!(text(&outcome, "mill.a").1, Some("낡은 물레방아"));
-    assert_eq!(text(&outcome, "mill.b").1, Some("조심"));
-
-    // Whoever asks for one of them again asks for both, where they stand.
-    let review = Review::new(&job);
-    let again = model(&[(SIGN, &["물레방아를\n조심하세요"])]);
-    let second = self::row(&job, "mill.b");
-    let preview = review
-        .retranslate(std::slice::from_ref(&second.id), &again)
-        .await
-        .unwrap();
-    assert_eq!(preview.changes.len(), 2);
-    let asked = moru_translate::model::messages_of(&again.requests()[0]).user;
-    assert!(asked.contains("A sign at the mill"), "{asked}");
 }

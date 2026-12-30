@@ -4,7 +4,6 @@
 //!
 //! Nothing here knows what the picture is for, reads a file or asks a model.
 
-mod alone;
 mod art;
 mod block;
 mod colour;
@@ -15,8 +14,6 @@ mod find;
 mod fonts;
 mod frame;
 mod label;
-mod least;
-mod line;
 mod mask;
 mod near;
 mod set;
@@ -82,7 +79,6 @@ pub struct Reading {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Piece {
     /// As written, with the picture's own line breaks.
-    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub text: String,
     /// Left, top, right and bottom in thousandths of the picture. A tilted
     /// piece is measured upright, turned about its middle.
@@ -181,8 +177,8 @@ pub struct Canvas<'a> {
 pub enum Outcome {
     /// Nothing was asked for it.
     Kept,
-    /// Set `height` pixels high.
-    Set { height: f32 },
+    /// Set `height` pixels high; `tight` when that is hard to read.
+    Set { height: f32, tight: bool },
     /// Its letters were not where it was said to be.
     NotFound,
     /// No font at hand has its letters.
@@ -194,8 +190,6 @@ pub enum Outcome {
     Unclear,
     /// New letters would hardly be seen.
     Faint,
-    /// New letters would be too small to be read in the room there is.
-    Small,
     /// It could be set, but a line it is read with stays as it was.
     Beside,
 }
@@ -209,24 +203,6 @@ pub fn redraw(
     fonts: &mut Fonts,
 ) -> (Image, Vec<Outcome>) {
     set::redraw(canvas, reading, texts, fonts)
-}
-
-/// All that [`redraw`] needs to know of an old text, how many lines and letters
-/// it has: every letter is an `x`.
-pub fn redacted(text: &str) -> String {
-    let hidden = |c: char| if c.is_alphanumeric() { 'x' } else { c };
-    text.chars().map(hidden).collect()
-}
-
-/// Whether two texts have the same letters, whatever signs, spaces and capitals
-/// they have. A new text that is the same as the old one is not set: the old
-/// letters look best.
-pub fn is_same(one: &str, other: &str) -> bool {
-    fn letters(text: &str) -> impl Iterator<Item = char> {
-        let letters = text.chars().filter(|c| c.is_alphanumeric());
-        letters.flat_map(char::to_lowercase)
-    }
-    letters(one).eq(letters(other))
 }
 
 /// A number for each of `pieces` in a picture of that size, the same for those

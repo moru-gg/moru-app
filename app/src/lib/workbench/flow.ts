@@ -295,9 +295,8 @@ export type WorkView = {
 /** How one of the things that follow a translation stands. `off`: not asked for, or taken back. */
 export type FollowUp = {
   state: 'off' | 'waiting' | 'doing' | 'done' | 'failed';
-  /** What it waits for. `game_unsure`: only the person can say that the game is closed. `name`: it has none to be shared by.
-   *  `busy`: somebody else works on the job. */
-  hold: 'game' | 'game_unsure' | 'folder' | 'network' | 'site' | 'name' | 'busy' | null;
+  /** What it waits for. `game_unsure`: only the person can say that the game is closed. `name`: it has none to be shared by. */
+  hold: 'game' | 'game_unsure' | 'folder' | 'network' | 'site' | 'name' | null;
   /** When it is tried again by itself. */
   at: number | null;
   problem: Problem | null;

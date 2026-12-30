@@ -1,12 +1,10 @@
 //! The literal strings of a text component in a structure template, in order.
 //! The order numbers their keys, so it never changes: only `text` and `extra`
 //! are followed, and a translated or resolved component keeps its own text.
-//! Words where the key of a translation should be count by themselves.
 
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-use super::component::{Said, has_words};
 use crate::world::nbt::{COMPOUND, LIST, STRING, Tag};
 
 const MAX_DEPTH: usize = 48;
@@ -19,8 +17,6 @@ struct Fields<'a> {
     extra: Option<&'a RawValue>,
     #[serde(borrow)]
     translate: Option<&'a RawValue>,
-    #[serde(borrow)]
-    fallback: Option<&'a RawValue>,
     #[serde(borrow)]
     keybind: Option<&'a RawValue>,
     #[serde(borrow)]
@@ -35,7 +31,7 @@ struct Fields<'a> {
 pub(super) fn json<'a>(
     raw: &'a RawValue,
     depth: usize,
-    emit: &mut impl FnMut(&'a str, String, Said),
+    emit: &mut impl FnMut(&'a str, String),
 ) -> Option<()> {
     if depth > MAX_DEPTH {
         return None;
@@ -44,7 +40,7 @@ pub(super) fn json<'a>(
     match raw.as_bytes().first() {
         Some(b'"') => {
             if let Ok(text) = serde_json::from_str(raw) {
-                emit(raw, text, Said::AsText);
+                emit(raw, text);
             }
         }
         Some(b'{') => {
@@ -58,13 +54,6 @@ pub(super) fn json<'a>(
                 || fields.nbt.is_some();
             if !resolved && let Some(text) = fields.text.filter(|t| t.get().starts_with('"')) {
                 json(text, depth + 1, emit)?;
-            }
-            if fields.fallback.is_none()
-                && let Some(key) = fields.translate
-                && let Ok(words) = serde_json::from_str::<String>(key.get())
-                && has_words(&words)
-            {
-                emit(key.get(), words, Said::AsKey);
             }
             if let Some(extra) = fields.extra.filter(|t| t.get().starts_with('[')) {
                 json(extra, depth + 1, emit)?;
@@ -83,11 +72,11 @@ pub(super) fn json<'a>(
 }
 
 /// The string tags of a component stored as NBT.
-pub(super) fn nbt<'a>(tag: Tag<'a>, emit: &mut impl FnMut(Tag<'a>, String, Said)) {
+pub(super) fn nbt<'a>(tag: Tag<'a>, emit: &mut impl FnMut(Tag<'a>, String)) {
     match tag.ty {
         STRING => {
             if let Some(text) = tag.string() {
-                emit(tag, text.into_owned(), Said::AsText);
+                emit(tag, text.into_owned());
             }
         }
         COMPOUND => {
@@ -102,13 +91,6 @@ pub(super) fn nbt<'a>(tag: Tag<'a>, emit: &mut impl FnMut(Tag<'a>, String, Said)
             .any(|key| tag.compound().any(|(name, _)| name == key));
             if !resolved && let Some(text) = tag.get(b"text").filter(|tag| tag.ty == STRING) {
                 nbt(text, emit);
-            }
-            if tag.get(b"fallback").is_none()
-                && let Some(key) = tag.get(b"translate")
-                && let Some(words) = key.string()
-                && has_words(&words)
-            {
-                emit(key, words.into_owned(), Said::AsKey);
             }
             if let Some(extra) = tag.get(b"extra").filter(|tag| tag.ty == LIST) {
                 nbt(extra, emit);

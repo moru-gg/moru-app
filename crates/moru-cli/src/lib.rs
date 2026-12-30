@@ -11,7 +11,6 @@ mod llm;
 mod lock;
 mod look;
 mod map;
-mod pictures;
 mod publish;
 mod review;
 mod scan;
@@ -70,10 +69,10 @@ enum Command {
         /// Target locale (xx_yy).
         #[arg(long, default_value = "ko_kr")]
         target: String,
-        /// The resource pack a map is played with, instead of the one it has
-        /// itself: a zip, a folder, or a `.mrpack` with one in it.
+        /// The resource pack a map is played with, a zip or a folder, instead
+        /// of the one it has itself.
         #[arg(long)]
-        pack: Option<PathBuf>,
+        resource_pack: Option<PathBuf>,
         /// Machine-readable output.
         #[arg(long)]
         json: bool,
@@ -84,6 +83,10 @@ enum Command {
         /// Print where the time went, on stderr.
         #[arg(long)]
         timings: bool,
+        /// Also read mod jars' classes for display text no language file
+        /// reaches.
+        #[arg(long)]
+        hardcoded: bool,
         /// Also list the pictures of menus, screens and guide books that may
         /// have words in them.
         #[arg(long)]
@@ -116,11 +119,6 @@ enum Command {
     Map {
         #[command(subcommand)]
         command: map::MapCommand,
-    },
-    /// The words in a modpack's pictures.
-    Pictures {
-        #[command(subcommand)]
-        command: pictures::PicturesCommand,
     },
     /// Inspect, plan against and merge `moru.lock` files.
     Lock {
@@ -221,24 +219,25 @@ fn dispatch(
             modpack_path,
             source,
             target,
-            pack,
+            resource_pack,
             json,
             cache_dir,
             timings,
+            hardcoded,
             pictures,
         } => scan::run(&scan::Args {
             modpack: modpack_path,
             source,
             target,
-            pack,
+            resource_pack,
             json,
             cache_dir,
             timings,
+            hardcoded,
             pictures,
         }),
         Command::Export { entries, out, zip } => export::run(&entries, &out, zip.as_deref()),
         Command::Map { command } => map::run(command),
-        Command::Pictures { command } => pictures::run(command),
         Command::Lock { command } => lock::run(command),
         Command::Bench { command } => bench::run(command),
         Command::Llm { command } => llm::run(command),
@@ -322,9 +321,6 @@ fn print_withheld(withheld: &Withheld) {
             reasons => reasons.join("; "),
         };
         eprintln!("left out: {} / {}: {reason}", row.id.file, row.id.key);
-    }
-    for new in &withheld.new {
-        eprintln!("not in the job: {}: {} lines", new.file, new.rows);
     }
 }
 

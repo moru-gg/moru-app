@@ -14,19 +14,18 @@ use moru_core::handlers::file_name;
 use moru_core::output::RefusedRow;
 use moru_core::scanner::ScanResult;
 use moru_core::scene::Shown;
-use moru_core::textures::id_of;
+use moru_core::textures::{Rgba, id_of};
+use moru_core::world::PICTURES;
 use moru_core::world::patch::Patch;
 use moru_core::world::pictures::{
     MapPicture, MapPixels, MapTile, map_color, nearest_map_color, pictures,
 };
-use moru_core::world::{MapSource, PICTURES};
-use moru_picture::{Canvas, Fonts, Image, Outcome, redraw};
-use moru_recipe::{Look, MAX_SIDE, Recipe, Wanted, is_whole, open, png_of};
+use moru_picture::{Canvas, Fonts, Image, Outcome, Piece, redraw};
 use moru_translate::JobDir;
 use moru_translate::pictures::{Drawn, Read, Readings};
 use moru_translate::run::PackFacts;
 
-use crate::lettering::Lettering;
+use crate::lettering::{Lettering, Look};
 
 /// In the folder of a job that started from somebody's translation of its
 /// map: that translation.
@@ -47,8 +46,7 @@ pub fn painted(job: &JobDir) -> Result<HashSet<String>, String> {
     let Some(patch) = shared_patch(job)?.filter(|patch| !patch.pictures.is_empty()) else {
         return Ok(HashSet::new());
     };
-    let in_it = job.in_its_map();
-    let map = job.map_source(in_it.as_deref());
+    let map = Path::new(&job.record.modpack);
     let (tiles, _) = patch.tiles(map)?;
     let new: HashSet<i32> = tiles.iter().map(|tile| tile.map).collect();
     let pictures = pictures(map)?.into_iter().map(|(picture, _)| picture);
@@ -77,19 +75,13 @@ pub fn readings_dir(data: &Path, reader: &str) -> PathBuf {
 /// read some files as.
 pub fn drawn(scan: &ScanResult, overlay: Option<&Arc<Overlay>>) -> Result<Vec<Drawn>, String> {
     let name = PackFacts::of(scan).name;
-    match &scan.map {
-        Some(map) => {
-            let map = MapSource {
-                job: map.job.as_deref(),
-                ..(&scan.modpack_path).into()
-            };
-            on_maps(map, &name)
-        }
+    match scan.map {
+        Some(_) => on_maps(Path::new(&scan.modpack_path), &name),
         None => Ok(in_files(scan, &name, overlay)),
     }
 }
 
-fn on_maps(map: MapSource<'_>, name: &str) -> Result<Vec<Drawn>, String> {
+fn on_maps(map: &Path, name: &str) -> Result<Vec<Drawn>, String> {
     let drawn = |(picture, pixels): (MapPicture, MapPixels)| {
         let place = match picture.places.is_empty() {
             true => format!("on a map item in the map \"{name}\""),
@@ -138,19 +130,12 @@ fn in_files(scan: &ScanResult, name: &str, overlay: Option<&Arc<Overlay>>) -> Ve
         let place = match archive::split_member(&texture.path) {
             Some((jar, member)) => {
                 let owner = mods.get(jar).copied().unwrap_or_else(|| file_name(jar));
-                match book(member) {
-                    Some(book) => format!("in the {book} of \"{owner}\", in {member}"),
-                    None if !member.contains('/') => {
-                        format!("in the list of all mods, for \"{owner}\"")
-                    }
-                    None => format!("on a screen of \"{owner}\", in {member}"),
-                }
+                format!("on a screen of \"{owner}\", in {member}")
             }
-            None => {
-                let menus = book(&texture.path).unwrap_or("menus");
-                let path = &texture.path;
-                format!("in the {menus} of the modpack \"{name}\", in {path}")
-            }
+            None => format!(
+                "in the menus of the modpack \"{name}\", in {}",
+                texture.path
+            ),
         };
         let (root, path, overlay) = (root.clone(), texture.path.clone(), overlay.cloned());
         drawn.push(Drawn {
@@ -177,16 +162,16 @@ fn in_files(scan: &ScanResult, name: &str, overlay: Option<&Arc<Overlay>>) -> Ve
     drawn
 }
 
-/// The book that the picture at `path` is for, if a folder below that of its
-/// mod says so.
-fn book(path: &str) -> Option<&'static str> {
-    let (_, below) = path.split_once("assets/")?;
-    let mut folders = below.rsplit_once('/')?.0.split('/').skip(1);
-    folders.find_map(|folder| match folder {
-        "book" | "books" | "manual" => Some("guide book"),
-        _ if folder.contains("quest") => Some("quest book"),
-        _ if folder.contains("guide") || folder.contains("patchouli") => Some("guide book"),
-        _ => None,
+fn open(png: &[u8]) -> Option<Image> {
+    let Rgba {
+        width,
+        height,
+        pixels,
+    } = Rgba::read(png)?;
+    Some(Image {
+        width,
+        height,
+        pixels,
     })
 }
 
@@ -211,8 +196,6 @@ pub struct Redrawn {
     pub now: Now,
     /// The rows whose words are not in it, and why.
     pub left: Vec<RefusedRow>,
-    /// For others who have the file, when all of its words are translated.
-    pub recipe: Option<Recipe>,
 }
 
 /// What is new for whatever shows the picture; nothing when it stays as it
@@ -250,6 +233,14 @@ impl<'a> FontShelf<'a> {
     }
 }
 
+fn look(read: &Read, piece: &Piece) -> Look {
+    Look {
+        face: piece.face,
+        weight: piece.weight,
+        coarse: read.coarse,
+    }
+}
+
 /// The pictures of a job with what was read in them, open to be drawn as
 /// often as their rows change.
 pub struct Gallery {
@@ -259,7 +250,7 @@ pub struct Gallery {
 }
 
 enum From {
-    Map(Vec<(MapPicture, MapPixels)>, Box<Fonts>),
+    Map(Vec<(MapPicture, MapPixels)>),
     Pack(PathBuf, Option<Arc<Overlay>>),
 }
 
@@ -269,28 +260,21 @@ impl Gallery {
     pub fn open(job: &JobDir, readings: Readings, fonts: FontShelf<'_>) -> Result<Self, String> {
         let record = &job.record;
         let root = Path::new(&record.modpack);
-        let looks = || {
-            let words = |read: &Read| {
-                let coarse = read.coarse;
-                let looks = read.words().map(|(_, piece)| Look::of(piece, coarse));
-                looks.collect::<Vec<_>>()
-            };
-            readings.read.values().flat_map(words)
-        };
-        let FontShelf { data, offline } = fonts;
-        let lettering = Lettering::prepare(data, &record.target, looks(), offline, &|| false)
-            .expect("nothing stops it");
         let from = if record.options.map {
-            let in_it = job.in_its_map();
-            let mut pictures = pictures(job.map_source(in_it.as_deref()))?;
+            let mut pictures = pictures(root)?;
             pictures.retain(|(picture, _)| readings.read.contains_key(&picture.id));
-            let wanted = Wanted::all(lettering.catalogue, looks());
-            let fonts = lettering.fonts(&wanted, true);
-            From::Map(pictures, Box::new(fonts))
+            From::Map(pictures)
         } else {
             let overlay = crate::originals::lent(root, &record.source);
             From::Pack(root.to_owned(), overlay)
         };
+        let looks = readings
+            .read
+            .values()
+            .flat_map(|read| read.words().map(|(_, piece)| look(read, piece)));
+        let FontShelf { data, offline } = fonts;
+        let lettering = Lettering::prepare(data, &record.target, looks, offline, &|| false)
+            .expect("nothing stops it");
         Ok(Gallery {
             from,
             readings,
@@ -306,7 +290,7 @@ impl Gallery {
     /// How the picture `id` looks in the game.
     pub fn before(&self, id: &str) -> Option<Picture> {
         let (width, height, png) = match &self.from {
-            From::Map(pictures, _) => {
+            From::Map(pictures) => {
                 let (_, pixels) = pictures.iter().find(|(picture, _)| picture.id == id)?;
                 (pixels.width, pixels.height, pixels.png().ok()?)
             }
@@ -339,22 +323,23 @@ impl Gallery {
         let mut left = Vec::new();
         for (at, piece) in read.words() {
             if texts[at].is_some()
-                && let Some(why) = self.lettering.lacks(Look::of(piece, read.coarse))
+                && let Some(why) = self.lettering.lacks(look(read, piece))
             {
                 texts[at] = None;
                 left.push(row(at, why));
             }
         }
-        let (now, outcomes, recipe) = match &mut self.from {
-            From::Map(pictures, fonts) => {
+        let fonts = &mut self.lettering.fonts;
+        let (now, outcomes) = match &self.from {
+            From::Map(pictures) => {
                 let (picture, before) = pictures.iter().find(|(picture, _)| picture.id == id)?;
                 let (after, outcomes) = on_map(before, read, &texts, fonts);
                 let tiles = picture.tiles_of(&after, before);
-                (Now::OnMaps(after, tiles), outcomes, None)
+                (Now::OnMaps(after, tiles), outcomes)
             }
             From::Pack(root, overlay) => {
                 let png = file(root, overlay.as_deref(), id, read)?;
-                in_file(png, read, &texts, &self.lettering)?
+                in_file(png, read, &texts, fonts)?
             }
         };
         left.extend(outcomes.iter().enumerate().filter_map(|(at, outcome)| {
@@ -364,13 +349,12 @@ impl Gallery {
                 Outcome::Colours => COLOURS,
                 Outcome::Unclear => UNCLEAR,
                 Outcome::Faint => FAINT,
-                Outcome::Small => SMALL,
                 Outcome::Beside => BESIDE,
                 Outcome::Kept | Outcome::Set { .. } => return None,
             };
             Some(row(at, why.to_owned()))
         }));
-        Some(Redrawn { now, left, recipe })
+        Some(Redrawn { now, left })
     }
 
     /// All of them, one after another.
@@ -388,11 +372,7 @@ const NO_FONT: &str = "no font has the letters of this translation";
 const COLOURS: &str = "its letters have more colours than new ones could";
 const UNCLEAR: &str = "its letters can't be told from what they stand on";
 const FAINT: &str = "a translation would hardly be seen in its place";
-const SMALL: &str = "a translation would be too small to be read in its place";
-pub(crate) const BESIDE: &str = "a line that belongs to it stays as it was";
-/// It takes a font only this computer has, or it is too large to be drawn
-/// while somebody plays.
-pub(crate) const ONLY_HERE: &str = "nobody else could draw this picture";
+const BESIDE: &str = "a line that belongs to it stays as it was";
 
 /// How many of the job's pictures stay as they were because nobody could read
 /// them for sure.
@@ -409,29 +389,31 @@ fn file(root: &Path, overlay: Option<&Overlay>, id: &str, read: &Read) -> Option
     (id_of(&png) == id).then_some(png)
 }
 
-/// Drawn as anybody else draws it with the recipe.
 fn in_file(
     png: Vec<u8>,
     read: &Read,
     texts: &[Option<&str>],
-    lettering: &Lettering,
-) -> Option<(Now, Vec<Outcome>, Option<Recipe>)> {
+    fonts: &mut Fonts,
+) -> Option<(Now, Vec<Outcome>)> {
     let old = open(&png)?;
-    let recipe = Recipe::new(&png, read.coarse, &read.reading, texts);
-    let wanted = recipe.fonts(lettering.catalogue);
-    let (mut new, mut outcomes) = recipe.draw(&old, &mut lettering.fonts(&wanted, false));
-    let has_all = is_whole(&outcomes) && read.words().all(|(at, _)| texts[at].is_some());
-    let is_shared = has_all && old.width.max(old.height) <= MAX_SIDE;
-    if outcomes.contains(&Outcome::NoFont) {
-        // This computer may have a font with the letters all of these lack.
-        (new, outcomes) = recipe.draw(&old, &mut lettering.fonts(&wanted, true));
-    }
+    let canvas = Canvas {
+        image: &old,
+        plate: None,
+        nearest: None,
+        coarse: read.coarse,
+    };
+    let (new, outcomes) = redraw(&canvas, &read.reading, texts, fonts);
     if new == old {
-        return Some((Now::InFiles(png, Vec::new()), outcomes, None));
+        return Some((Now::InFiles(png, Vec::new()), outcomes));
     }
+    let new = Rgba {
+        width: new.width,
+        height: new.height,
+        pixels: new.pixels,
+    };
     let files = std::iter::once(&read.file).chain(&read.also);
-    let now = Now::InFiles(png_of(new), files.cloned().collect());
-    Some((now, outcomes, is_shared.then_some(recipe)))
+    let now = Now::InFiles(new.png(), files.cloned().collect());
+    Some((now, outcomes))
 }
 
 fn on_map(
@@ -469,7 +451,6 @@ fn on_map(
 mod tests {
     use moru_core::archive::{NewMember, write_zip};
     use moru_core::scanner::Scanner;
-    use moru_core::textures::Rgba;
 
     use super::*;
 
@@ -480,9 +461,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let pack = temp.path().join("Anvil Pack");
         let picture = |shade: u8| Rgba {
-            width: 96,
+            width: 64,
             height: 64,
-            pixels: vec![[shade, 90, 90, 255]; 96 * 64],
+            pixels: vec![[shade, 90, 90, 255]; 64 * 64],
         };
         for (path, shade) in [
             ("config/fancymenu/assets/a.png", 10),
@@ -579,27 +560,5 @@ mod tests {
             found[0].place,
             "on a screen of \"Anvil Works\", in assets/anvil/textures/gui/title.png"
         );
-    }
-
-    #[test]
-    fn a_picture_in_a_book_is_known_by_its_folder() {
-        for (path, found) in [
-            (
-                "kubejs/assets/atm/textures/questpics/bounty.png",
-                Some("quest book"),
-            ),
-            ("assets/ae2/ae2guide/pic/terminal.png", Some("guide book")),
-            (
-                "assets/mill/textures/book/images/copy.png",
-                Some("guide book"),
-            ),
-            // The names of the mod and of the picture say little.
-            ("assets/buildguide/textures/gui/title.png", None),
-            ("assets/mill/textures/gui/guide.png", None),
-            ("config/fancymenu/assets/quest.png", None),
-            ("logo.png", None),
-        ] {
-            assert_eq!(book(path), found, "{path}");
-        }
     }
 }

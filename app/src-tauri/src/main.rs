@@ -10,7 +10,6 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use moru_cli::desktop::ToolSpec;
-use moru_core::world::MapWay;
 use moru_desktop::Job;
 use moru_desktop::ScopePreview;
 use moru_desktop::ToolReply;
@@ -25,7 +24,7 @@ use moru_desktop::{
 };
 use moru_desktop::{ClaudeAccount, CodexAccount, CodexStep};
 use moru_desktop::{Connections, PresetChoice, PresetResult, Role};
-use moru_desktop::{Draft, Picture, RowLook, SaveTo, SavedMap, SharedMap};
+use moru_desktop::{Draft, MapCopy, MapPack, Picture, RowLook, SharedMap};
 use moru_desktop::{DropEvent, LauncherId, LauncherList};
 use moru_desktop::{
     FinishStep, JobAi, JobFacts, JobScope, JobsEvent, Order, Quote, ReviewPlaces, Sample, SeenPrice,
@@ -36,7 +35,6 @@ use moru_translate::TermMessage;
 use moru_translate::review::{
     ManualEdit, ReviewBatch, ReviewFilter, ReviewPreview, ReviewRow, ReviewTerm, RowId,
 };
-use moru_web_client::Site;
 use tauri::ipc::{Channel, InvokeResponseBody, JavaScriptChannelId};
 use tauri::webview::{NewWindowResponse, PageLoadEvent};
 use tauri::{AppHandle, Manager, State, WebviewWindowBuilder};
@@ -194,9 +192,10 @@ commands! {
     choose_dropped_map_pack(token: Uuid) -> Option<moru_core::world::MapPack>;
     clear_map_pack() -> ();
     open_dropped(token: Uuid) -> String;
-    save_map(id:String,way:MapWay,to:SaveTo) -> Option<SavedMap>;
+    export_map(id:String,zip:bool) -> Option<MapCopy>;
+    export_map_pack(id:String) -> Option<MapPack>;
     picture(id:String,picture:String) -> Picture;
-    map_look(id:String,file:String,key:String,texts:Vec<Draft>,in_games_font:Option<bool>) -> RowLook;
+    map_look(id:String,file:String,key:String,texts:Vec<Draft>) -> RowLook;
     patch_settings(patch: serde_json::Map<String, serde_json::Value>) -> Settings;
     set_provider_key(provider: String, key: String) -> ();
     set_custom_server(url: String, key: Option<String>) -> Settings;
@@ -256,7 +255,7 @@ commands! {
     previous_translation(folder: String, source: String, target: String) -> Option<ScopePreview>;
     chat_reply(call: Uuid, reply: ToolReply) -> ();
     chat_cancel(turn: Uuid) -> ();
-    scope_preview(source: String, target: String, scope: Scope, shared: Option<String>, in_place: Option<bool>) -> ScopePreview;
+    scope_preview(source: String, target: String, scope: Scope, shared: Option<String>) -> ScopePreview;
     job_scope(id: String) -> JobScope;
     set_job_scope(id: String, scope: Scope) -> Job;
     set_auto_resume(id: String, on: Option<bool>) -> Job;
@@ -545,8 +544,7 @@ fn main() -> std::process::ExitCode {
                     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../resources/tutorial")
                 };
                 let shell = Arc::new(NativeShell(app.handle().clone()));
-                let site = Site::told(moru_desktop::VERSION);
-                Workbench::new(data, Environment::Native { example, site }, shell)
+                Workbench::new(data, Environment::Native { example }, shell)
             })();
             let workbench = backend.as_ref().ok().cloned();
             if let Some(workbench) = workbench.clone() {
@@ -643,7 +641,8 @@ fn main() -> std::process::ExitCode {
             choose_dropped_map_pack,
             clear_map_pack,
             open_dropped,
-            save_map,
+            export_map,
+            export_map_pack,
             picture,
             map_look,
             model_catalog,

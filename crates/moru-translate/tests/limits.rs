@@ -31,8 +31,6 @@ enum Sorted {
     Window(Reopens),
     /// Too much at once: fewer calls, after a wait when one is named.
     Throttled(Option<u64>),
-    /// The same, but it is the server's trouble and not the account's.
-    Overloaded,
     /// The key or the sign-in was refused.
     Account,
     /// The same call again, soon.
@@ -41,7 +39,7 @@ enum Sorted {
     Batch,
 }
 use Reopens::{At, In, PacificMidnight, Unknown};
-use Sorted::{Account, Batch, Credit, Overloaded, Retry, Throttled, Window};
+use Sorted::{Account, Batch, Credit, Retry, Throttled, Window};
 
 /// One request answered with `status`, `headers` and `body`.
 fn refusing(status: u16, headers: &str, body: &str) -> String {
@@ -128,28 +126,20 @@ fn matches(error: &CallError, expected: Sorted, asked: u64) -> bool {
         }
         (
             CallError::Transport {
-                throttled: Some(got),
+                rate_limited: true,
+                retry_after_ms,
                 ..
             },
             Throttled(wait),
-        ) => {
-            !got.overloaded
-                && match (got.retry_after_ms, wait) {
-                    (None, None) => true,
-                    (Some(got), Some(wait)) => got.abs_diff(wait) <= slack,
-                    _ => false,
-                }
-        }
+        ) => match (retry_after_ms, wait) {
+            (None, None) => true,
+            (Some(got), Some(wait)) => got.abs_diff(wait) <= slack,
+            _ => false,
+        },
         (
             CallError::Transport {
-                throttled: Some(got),
+                rate_limited: false,
                 ..
-            },
-            Overloaded,
-        ) => got.overloaded && got.retry_after_ms.is_none(),
-        (
-            CallError::Transport {
-                throttled: None, ..
             },
             Retry,
         ) => true,
@@ -230,7 +220,7 @@ async fn every_providers_refusal_is_read_for_what_clears_it() {
             529,
             "",
             r#"{"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#,
-            Overloaded,
+            Throttled(None),
         ),
         // OpenAI: the same status for credit, a daily cap and a minute's.
         (
@@ -273,7 +263,7 @@ async fn every_providers_refusal_is_read_for_what_clears_it() {
             503,
             "",
             r#"{"error":{"message":"The server is currently overloaded with other requests. Sorry about that! You can retry your request.","type":"server_error","param":null,"code":null}}"#,
-            Overloaded,
+            Throttled(None),
         ),
         // A ChatGPT plan: only the window that is out says when.
         (
@@ -315,7 +305,7 @@ async fn every_providers_refusal_is_read_for_what_clears_it() {
             503,
             "",
             r#"{"error":{"code":503,"message":"The model is overloaded. Please try again later.","status":"UNAVAILABLE"}}"#,
-            Overloaded,
+            Throttled(None),
         ),
         // OpenRouter: its own balance, a free model's day and minute, a
         // key's cap, and what running requests already hold.
@@ -558,7 +548,7 @@ async fn claude_codes_refusals_are_read_the_same_way() {
         ("window", Window(At(now_ms() + 90 * MINUTE))),
         ("credit", Credit),
         ("throttled", Throttled(None)),
-        ("overloaded", Overloaded),
+        ("overloaded", Throttled(None)),
         ("server-error", Retry),
         ("offline", Retry),
         ("dies", Retry),

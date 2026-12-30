@@ -49,7 +49,6 @@ fn source(kind: Kind, lock: Lock) -> Source {
     Source {
         kind,
         version: Some("1.0".to_owned()),
-        pack: None,
         lock,
     }
 }
@@ -112,7 +111,6 @@ fn unchanged_rows_keep_their_translation_and_changed_or_new_rows_do_not() {
         [Taken {
             kind: Kind::Job,
             version: Some("1.0".to_owned()),
-            pack: None,
             rows: 2,
         }]
     );
@@ -163,8 +161,6 @@ fn a_previous_translation_that_fails_the_checks_is_not_reused() {
             ("dropped", "Deals %s damage", "피해를 줘요", Origin::Model),
             ("colour", "§aGreen", "초록", Origin::Model),
             ("copied", "Open the gate", "Open the gate", Origin::Model),
-            // A mod is called the same in every language.
-            ("name", "Silent Gear", "Silent Gear", Origin::Model),
             (
                 "english",
                 "Read the book",
@@ -186,7 +182,6 @@ fn a_previous_translation_that_fails_the_checks_is_not_reused() {
             ("dropped", "Deals %s damage"),
             ("colour", "§aGreen"),
             ("copied", "Open the gate"),
-            ("name", "Silent Gear"),
             ("english", "Read the book"),
             ("blank", "Close the door"),
             ("fine", "Deals %s damage to %s"),
@@ -196,7 +191,7 @@ fn a_previous_translation_that_fails_the_checks_is_not_reused() {
     let previous = decide(&[source(Kind::Site, earlier)], std::slice::from_ref(&file));
     assert_eq!(
         kept(&previous, &file),
-        entries(&[("name", "Silent Gear"), ("fine", "%s에게 %s 피해")])
+        entries(&[("fine", "%s에게 %s 피해")])
     );
 }
 
@@ -229,11 +224,10 @@ fn sources_are_tried_in_order_and_a_later_one_fills_what_an_earlier_one_cannot()
         ],
         &[],
     );
-    let site = Source {
-        pack: Some("a-number".to_owned()),
-        ..source(Kind::Site, site)
-    };
-    let previous = decide(&[source(Kind::Job, job), site], std::slice::from_ref(&file));
+    let previous = decide(
+        &[source(Kind::Job, job), source(Kind::Site, site)],
+        std::slice::from_ref(&file),
+    );
     assert_eq!(
         kept(&previous, &file),
         entries(&[
@@ -246,52 +240,6 @@ fn sources_are_tried_in_order_and_a_later_one_fills_what_an_earlier_one_cannot()
     let rows: Vec<_> = previous.sources.iter().map(|s| (s.kind, s.rows)).collect();
     assert_eq!(rows, [(Kind::Job, 1), (Kind::Site, 3)]);
     assert_eq!(previous.row(JAR, "hit").unwrap().origin, Origin::Review);
-    // Whose a line is stays known after the job was kept.
-    let dir = tempfile::tempdir().unwrap();
-    previous.save(dir.path()).unwrap();
-    let previous = Previous::load(dir.path()).unwrap().unwrap();
-    let from = |key| previous.pack_of(JAR, key);
-    assert_eq!((from("stone"), from("hit")), (None, Some("a-number")));
-}
-
-/// A lock has a sign as one text, with its lines that say nothing.
-#[test]
-fn a_sign_keeps_its_words_beside_a_line_of_dashes() {
-    const HOUSE: &str = "mods/demo-1.1.jar!/data/demo/structures/house.nbt";
-    const DASHES: &str = "---------";
-    let id = output::file_id(&korean(), HOUSE, "demo").unwrap();
-    let sign = |translation: &str| {
-        let mut lock = Lock::new("en_us", "ko_kr");
-        let source = format!("{DASHES}\nGeneral store\n{DASHES}");
-        let entry = LockEntry::new(&source, translation, Origin::Model, None);
-        let entries = [("sign.7.front.0.0001".to_owned(), entry)];
-        lock.insert_file(id.clone(), b"", entries);
-        lock
-    };
-    let file = lane(
-        HOUSE,
-        &[
-            ("sign.7.front.0.0001", DASHES),
-            ("sign.7.front.1.0001", "General store"),
-            ("sign.7.front.2.0001", DASHES),
-            ("sign.8.front.0.0001", "Mill"),
-        ],
-        &[],
-    );
-    let files = std::slice::from_ref(&file);
-    let same = sign(&format!("{DASHES}\n잡화점\n{DASHES}"));
-    let previous = decide(&[source(Kind::Job, same)], files);
-    assert_eq!(
-        kept(&previous, &file),
-        entries(&[("sign.7.front.1.0001", "잡화점")])
-    );
-    // Only what is to be translated counts.
-    assert_eq!(previous.reused(), 1);
-
-    // A word that stands where the dashes were would be gone.
-    let moved = sign(&format!("잡화점\n{DASHES}\n{DASHES}"));
-    let previous = decide(&[source(Kind::Job, moved)], files);
-    assert_eq!(previous.reused(), 0);
 }
 
 #[test]
@@ -386,33 +334,6 @@ fn the_decision_is_kept_with_the_job_and_read_back() {
 }
 
 #[test]
-fn whatever_a_job_goes_on_from_it_opens_in_the_moru_before_this_one_too() {
-    let earlier = lock("ko_kr", &[("stone", "Stone", "돌", Origin::Model)]);
-    let file = lane(JAR, &[("stone", "Stone")], &[]);
-    let dir = tempfile::tempdir().unwrap();
-    for (kind, told) in [
-        (Kind::Job, "job"),
-        (Kind::Part, "job"),
-        (Kind::Site, "site"),
-        (Kind::Shared, "site"),
-        (Kind::Folder, "folder"),
-    ] {
-        let from = Source {
-            pack: Some("a-number-on-moru-gg".to_owned()),
-            ..source(kind, earlier.clone())
-        };
-        let previous = decide(&[from], std::slice::from_ref(&file));
-        previous.save(dir.path()).unwrap();
-        // 2.2 knows no other words here. One it doesn't know keeps it from
-        // showing any line of the job.
-        let kept = fs::read_to_string(dir.path().join(FILE_NAME)).unwrap();
-        let kept: serde_json::Value = serde_json::from_str(&kept).unwrap();
-        assert_eq!(kept["sources"][0]["kind"], told);
-        assert_eq!(Previous::load(dir.path()).unwrap(), Some(previous));
-    }
-}
-
-#[test]
 fn a_stop_leaves_no_decision() {
     let earlier = lock("ko_kr", &[("stone", "Stone", "돌", Origin::Model)]);
     let file = lane(JAR, &[("stone", "Stone")], &[]);
@@ -458,8 +379,7 @@ fn a_kept_name_binds_new_rows_and_is_not_settled_again() {
     let previous = decide(&[source(Kind::Job, earlier)], std::slice::from_ref(&file));
     let installed = previous.as_installed(std::slice::from_ref(&file));
     // The job's base glossary binds the kept rendering, before any curation.
-    let rules =
-        crate::sources::harvested_rules(&[], Vec::new(), &installed, "ko_kr", || false).unwrap();
+    let rules = crate::sources::harvested_rules(&[], &installed, "ko_kr", || false).unwrap();
     let bound: Vec<_> = rules
         .iter()
         .map(|rule| (rule.source.as_str(), rule.target.as_str()))
@@ -514,8 +434,7 @@ fn kept_names_that_disagree_bind_nothing() {
     let previous = decide(&[source(Kind::Job, earlier)], &files);
     assert_eq!(previous.reused(), 2);
     let installed = previous.as_installed(&files);
-    let rules =
-        crate::sources::harvested_rules(&[], Vec::new(), &installed, "ko_kr", || false).unwrap();
+    let rules = crate::sources::harvested_rules(&[], &installed, "ko_kr", || false).unwrap();
     assert!(rules.is_empty(), "{rules:?}");
 }
 

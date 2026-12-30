@@ -152,7 +152,6 @@ async fn publish_and_download_v8_artifacts() {
             resource_pack_bilingual: Some(resource_bilingual),
             overrides_bilingual: Some(overrides_bilingual),
             moru_lock: Some(lock),
-            moru_json: None,
         },
     };
     let receipt = client.upload_pack(&pack, &cancel).await.unwrap();

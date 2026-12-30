@@ -24,16 +24,16 @@ struct Places {
 #[derive(Serialize)]
 pub struct FilePlace {
     /// None for the pack's own files, and for a mod that has no name.
-    pub name: Option<String>,
-    pub kind: TextKind,
+    name: Option<String>,
+    kind: TextKind,
 }
 
 #[derive(Serialize)]
 pub struct ReviewPlaces {
     /// In the order they were asked for.
-    pub files: Vec<FilePlace>,
+    files: Vec<FilePlace>,
     /// A map's, in its order, and one for each picture with words.
-    pub scenes: Vec<Scene>,
+    scenes: Vec<Scene>,
 }
 
 /// What a scene says beside its rows is for a model.

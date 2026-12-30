@@ -72,21 +72,8 @@ impl Voices {
     }
 }
 
-/// Folders in which every text is a file of its own, and all of them are one
-/// voice.
-const OF_ONE_VOICE: [&str; 7] = [
-    "/entries/",
-    "/categories/",
-    "/tips/",
-    "/advancement/",
-    "/advancements/",
-    "/loot_table/",
-    "/loot_tables/",
-];
-
 /// Whose words a row of `scene` is: its speaker's, or those of the texts like
-/// it in its file or its book. Signs are anybody's, and so are the lines on
-/// the title screen.
+/// it in its file or its book. Signs are anybody's.
 fn voice(scene: &Scene, at: usize) -> Option<String> {
     let row = &scene.rows[at];
     let note = scene.notes.get(at).map_or("", String::as_str);
@@ -96,10 +83,10 @@ fn voice(scene: &Scene, at: usize) -> Option<String> {
     match (who, scene.kind) {
         (Some(who), _) if !who.ends_with(" somebody") => Some(who.to_owned()),
         (None, SceneKind::World | SceneKind::Names) => None,
-        _ if row.file.ends_with("/texts/splashes.txt") => None,
         _ => {
-            let folder = OF_ONE_VOICE.iter().find_map(|folder| row.file.find(folder));
-            let book = &row.file[..folder.unwrap_or(row.file.len())];
+            let entry = ["/entries/", "/categories/"];
+            let entry = entry.iter().find_map(|folder| row.file.find(folder));
+            let book = &row.file[..entry.unwrap_or(row.file.len())];
             Some(format!("{book}\n{}", family(&row.key)))
         }
     }

@@ -25,7 +25,6 @@ const FILE_TIMEOUT: Duration = Duration::from_secs(600);
 const IN_FLIGHT_PUTS: usize = 6;
 const MAX_ARCHIVE_BYTES: u64 = 500 * 1024 * 1024;
 const MAX_LOCK_BYTES: u64 = 64 * 1024 * 1024;
-const MAX_JSON_BYTES: u64 = 16 * 1024 * 1024;
 const GZIP: [u8; 2] = [0x1f, 0x8b];
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, Hash)]
@@ -36,20 +35,18 @@ pub enum ArtifactKind {
     ResourcePackBilingual,
     OverridesBilingual,
     MoruLock,
-    MoruJson,
     MapPatch,
 }
 
 impl ArtifactKind {
     fn is_archive(self) -> bool {
-        !matches!(self, Self::MoruLock | Self::MoruJson | Self::MapPatch)
+        !matches!(self, Self::MoruLock | Self::MapPatch)
     }
 
     /// How a site that does not know the kind refuses its slot.
     fn refusal(self) -> Option<&'static str> {
         match self {
             Self::MoruLock => Some("unknown file kind: moru_lock"),
-            Self::MoruJson => Some("unknown file kind: moru_json"),
             Self::MapPatch => Some("unknown file kind: map_patch"),
             _ => None,
         }
@@ -62,7 +59,6 @@ impl ArtifactKind {
             Self::ResourcePackBilingual => "resource_pack_bilingual.zip",
             Self::OverridesBilingual => "overrides_bilingual.zip",
             Self::MoruLock => "moru.lock",
-            Self::MoruJson => "moru.json.gz",
             Self::MapPatch => "map_patch.moru-map",
         }
     }
@@ -70,7 +66,7 @@ impl ArtifactKind {
     fn content_type(self) -> &'static str {
         match self {
             Self::MoruLock => "application/json",
-            Self::MoruJson | Self::MapPatch => "application/gzip",
+            Self::MapPatch => "application/gzip",
             _ => "application/zip",
         }
     }
@@ -78,7 +74,6 @@ impl ArtifactKind {
     fn byte_limit(self) -> u64 {
         match self {
             Self::MoruLock => MAX_LOCK_BYTES,
-            Self::MoruJson => MAX_JSON_BYTES,
             Self::MapPatch => crate::maps::MAX_PATCH_BYTES,
             _ => MAX_ARCHIVE_BYTES,
         }
@@ -96,12 +91,6 @@ pub(crate) struct Artifact {
     file: File,
     size: u64,
     sha256: [u8; 32],
-}
-
-impl Artifact {
-    pub(crate) fn kind(&self) -> ArtifactKind {
-        self.id.kind
-    }
 }
 
 pub(crate) async fn prepare(
@@ -163,13 +152,11 @@ async fn read_artifact(
     }
     let mut size = 0;
     let mut hash = Sha256::new();
-    if matches!(kind, ArtifactKind::MoruJson | ArtifactKind::MapPatch) {
+    if kind == ArtifactKind::MapPatch {
         let mut signature = [0; GZIP.len()];
         file.read_exact(&mut signature).await.map_err(error)?;
         if signature != GZIP {
-            return Err(WebError::InvalidInput(
-                "an upload artifact is not gzip data",
-            ));
+            return Err(WebError::InvalidInput("a map patch is not gzip data"));
         }
         size = signature.len() as u64;
         hash.update(signature);
@@ -265,8 +252,8 @@ struct SlotRejection {
 
 pub(crate) enum SlotGrants {
     Ready(Vec<Grant>),
-    /// The site is older than this kind.
-    Unknown(ArtifactKind),
+    /// The site is older than one of the kinds asked for.
+    Legacy,
 }
 
 #[derive(Deserialize)]
@@ -285,10 +272,6 @@ pub(crate) struct Grant {
 }
 
 impl Grant {
-    pub(crate) fn kind(&self) -> ArtifactKind {
-        self.kind
-    }
-
     pub(crate) fn registered_file(&self, include_size: bool) -> RegisteredFile<'_> {
         RegisteredFile {
             kind: self.kind,
@@ -308,7 +291,6 @@ pub(crate) struct RegisteredFile<'a> {
 
 impl WebClient {
     pub(crate) async fn slots(&self, artifacts: &[Artifact]) -> Result<SlotGrants, WebError> {
-        self.may_put()?;
         let files = artifacts
             .iter()
             .map(|file| SlotSpec {
@@ -325,14 +307,16 @@ impl WebClient {
             .send()
             .await
             .map_err(|error| network_failure(operation, &error))?;
-        if response.status().as_u16() == 400 {
+        let newer = || artifacts.iter().filter_map(|file| file.id.kind.refusal());
+        if response.status().as_u16() == 400 && newer().next().is_some() {
             let failure = status_failure(operation, &response);
-            let rejection = read_response::<SlotRejection>(response, operation, &[400]).await;
-            let unknown = rejection.ok().and_then(|rejection| {
-                let mut kinds = artifacts.iter().map(Artifact::kind);
-                kinds.find(|kind| kind.refusal() == Some(rejection.error.as_str()))
-            });
-            return unknown.map(SlotGrants::Unknown).ok_or(failure);
+            if read_response::<SlotRejection>(response, operation, &[400])
+                .await
+                .is_ok_and(|rejection| newer().any(|refusal| refusal == rejection.error))
+            {
+                return Ok(SlotGrants::Legacy);
+            }
+            return Err(failure);
         }
         let reply: SlotsReply = read_response(response, operation, &[200]).await?;
         if reply.uploads.len() != artifacts.len() {

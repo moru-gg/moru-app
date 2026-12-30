@@ -31,25 +31,8 @@ fn paragraphed(source: &str, text: &str) -> Option<String> {
     Some(lines.collect::<Vec<_>>().join("\n"))
 }
 
-/// `text` without quotes around the whole of it, and without the marks that
-/// are around a command in a chat, where its source has none.
-fn unquoted(source: &str, mut text: String) -> String {
-    if text.contains('`') && !source.contains('`') {
-        text.retain(|c| c != '`');
-    }
-    let is_quote = |c: char| matches!(c, '"' | '“' | '”');
-    if text.starts_with(is_quote) && !source.contains(is_quote) {
-        let inner = text.trim_end().strip_suffix(is_quote);
-        let inner = inner.and_then(|inner| inner.strip_prefix(is_quote));
-        if let Some(inner) = inner.filter(|inner| !inner.contains(is_quote)) {
-            return inner.to_owned();
-        }
-    }
-    text
-}
-
 pub(super) fn tidy(pair: &LangPair, source: &str, translated: String) -> String {
-    let mut text = unquoted(source, translated);
+    let mut text = translated;
     if source.contains('\n')
         && let Some(set) = paragraphed(source, &text)
     {

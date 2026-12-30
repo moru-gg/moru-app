@@ -6,8 +6,6 @@ use std::fmt::Display;
 use std::io::{self, ErrorKind};
 
 const IN_USE: &str = "in use by another program";
-const DENIED: &str = "access denied";
-const READ_ONLY: &str = "read-only location";
 
 /// The cause alone.
 pub fn cause(error: &io::Error) -> String {
@@ -21,9 +19,9 @@ pub fn cause(error: &io::Error) -> String {
     }
     match error.kind() {
         ErrorKind::NotFound => "not found",
-        ErrorKind::PermissionDenied => DENIED,
+        ErrorKind::PermissionDenied => "access denied",
         ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "disk full",
-        ErrorKind::ReadOnlyFilesystem => READ_ONLY,
+        ErrorKind::ReadOnlyFilesystem => "read-only location",
         ErrorKind::InvalidFilename => "name too long or not allowed",
         ErrorKind::ResourceBusy | ErrorKind::ExecutableFileBusy => IN_USE,
         // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION have no kind.
@@ -31,12 +29,6 @@ pub fn cause(error: &io::Error) -> String {
         _ => return error.to_string(),
     }
     .to_owned()
-}
-
-/// Whether the file is there and may not be changed, or not now. Windows says
-/// the one as well as the other of a file that somebody has open.
-pub fn is_denied(error: &io::Error) -> bool {
-    [IN_USE, DENIED, READ_ONLY].contains(&cause(error).as_str())
 }
 
 /// The error with the file it is about.

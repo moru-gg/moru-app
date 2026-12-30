@@ -17,9 +17,8 @@ use super::graph::line;
 use super::look::advancement::Shown;
 use super::look::board::Scoreboard;
 use super::look::dialog::Dialogue;
-use super::look::fonts::Draws;
 use super::look::runs::{Run, Runs};
-use super::look::sketch::{Ask, Dye, Frame, InFont, Panel, Sketches, Stands, Words};
+use super::look::sketch::{Ask, Dye, Frame, Panel, Sketches, Stands, Words};
 use super::nbt::{LIST, Tag};
 use super::patch::mark;
 use super::pictures::{Framed, Framing, is_frame, is_map_item};
@@ -32,7 +31,7 @@ use super::scores::{Does, Score, is_account, on_a_list};
 use super::sentence::Part;
 use super::slots::{Slot, Use};
 use super::text::{
-    Answer, Answers, Board, Class, Named, NewLine, SIGN_LINES, Unit, is_read, is_tag, slug, worded,
+    Answer, Answers, Board, Class, Named, NewLine, SIGN_LINES, Unit, is_tag, slug, worded,
 };
 use super::typed::{self, Added, Element, Kept, Letter, Look, Puts, Spelled, is_word, letters_of};
 use crate::structured::datapack::node::Node;
@@ -134,8 +133,6 @@ pub(super) struct Site {
     pub score: Option<Score>,
     /// What a [`Role::Letter`] one is put into.
     pub adds: Option<Added>,
-    /// The map's font may draw something else for each of its letters.
-    pub drawn: bool,
 }
 
 impl Site {
@@ -143,15 +140,6 @@ impl Site {
     pub fn passed_on(&self) -> bool {
         self.role == Role::Kept && !matches!(self.slot, Some(Slot::Title(_)))
     }
-}
-
-/// A text that shows lines of the map's language files, as the game says it
-/// in the language of the map.
-#[derive(Debug)]
-pub(super) struct Lined {
-    pub site: Site,
-    /// The keys of its pieces that are such lines.
-    pub keys: Vec<Vec<Option<String>>>,
 }
 
 /// Words moru can't translate, and where they are.
@@ -182,8 +170,6 @@ pub(super) struct CommandAt {
 #[derive(Debug, Default)]
 pub(super) struct Found {
     pub sites: Vec<Site>,
-    /// What it says with the lines [`Resources::speak`] has at hand.
-    pub lines: Vec<Lined>,
     /// Names selectors and locks look for; `false` where they can't be
     /// written in another language.
     pub wanted: Vec<(String, bool)>,
@@ -209,10 +195,9 @@ pub(super) struct Found {
     pub sidebar: Vec<String>,
     /// How its places look, when someone wants to see one.
     pub sketches: Option<Sketches>,
-    /// The lines of language files its texts have in them, and the words that
-    /// stand in some font, when someone wants to know.
+    /// The lines of language files its texts have in them, when someone wants
+    /// to know.
     pub asks: Vec<Ask>,
-    pub in_fonts: Vec<InFont>,
     /// Map items that are here or that something here makes, by number;
     /// `None` for one that is picked while the map is played.
     pub maps: Vec<Option<i32>>,
@@ -233,7 +218,6 @@ impl Found {
 
     pub fn is_empty(&self) -> bool {
         self.sites.is_empty()
-            && self.lines.is_empty()
             && self.wanted.is_empty()
             && self.strays.is_empty()
             && self.stays.is_empty()
@@ -247,7 +231,6 @@ impl Found {
     /// Everything `other` has, after what is here.
     pub fn add(&mut self, other: Found) {
         self.sites.extend(other.sites);
-        self.lines.extend(other.lines);
         self.wanted.extend(other.wanted);
         self.speakers.extend(other.speakers);
         self.strays.extend(other.strays);
@@ -263,7 +246,6 @@ impl Found {
         self.maps.extend(other.maps);
         self.frames.extend(other.frames);
         self.asks.extend(other.asks);
-        self.in_fonts.extend(other.in_fonts);
     }
 }
 
@@ -285,18 +267,6 @@ impl Around {
             _ => Around::Other,
         }
     }
-}
-
-/// What there is to know of a text that was read, besides its words.
-#[derive(Default)]
-struct Heard {
-    /// Which of its pieces are lines of the map's language files.
-    keys: Vec<Option<String>>,
-    /// Whether the font may draw all its words as pictures; `None` for a text
-    /// without any.
-    doubt: Option<bool>,
-    /// Pieces of it that are.
-    pictures: Vec<String>,
 }
 
 pub(super) struct Visitor<'a> {
@@ -349,8 +319,6 @@ pub(super) struct Visitor<'a> {
     scores: HashSet<(String, Score)>,
     /// What is read is data of the map's own, and what leads to it there.
     own: Option<Slot>,
-    /// Of the last component, and of the texts beside its message.
-    heard: Vec<Heard>,
 }
 
 impl HasEdits for Visitor<'_> {
@@ -398,7 +366,6 @@ impl<'a> Visitor<'a> {
             slot: None,
             scores: HashSet::new(),
             own: None,
-            heard: Vec::new(),
         }
     }
 
@@ -590,25 +557,25 @@ impl<'a> Visitor<'a> {
         fn read<N: Node>(
             node: N,
             room: usize,
-            resources: &Resources,
+            says: &dyn Fn(&str) -> bool,
         ) -> Parse<(Runs, Vec<Vec<usize>>)> {
-            let flows = flow::read(node, room, resources)?.into_iter();
+            let flows = flow::read(node, room, says)?.into_iter();
             let start = |piece: flow::Piece<N>| piece.node.start();
             let pieces = flows.map(|(flow, _)| flow.into_iter().map(start).collect());
-            let runs = Runs::of(node, room, &|key| resources.says(key))?;
-            Ok((runs, pieces.collect()))
+            Ok((Runs::of(node, room, says)?, pieces.collect()))
         }
         let resources = self.resources;
+        let says = |key: &str| resources.says(key);
         let room = MAX_DEPTH - self.depth;
         let (text, mut beside) = (sites[0], sites[1..].iter());
         for (index, node) in nodes.iter().enumerate() {
             let mut found = None;
             if node.kind() != Kind::String {
-                found = Some(read(*node, room, resources)?);
+                found = Some(read(*node, room, &says)?);
             } else {
                 node.open(self, &mut |_, document| {
                     if Read::of(document.text, encoded) == Read::Json {
-                        found = Some(read(document.value(json(document)?), room, resources)?);
+                        found = Some(read(document.value(json(document)?), room, &says)?);
                     }
                     Ok(())
                 })?;
@@ -803,13 +770,8 @@ impl<'a> Visitor<'a> {
         let mut lines = Vec::with_capacity(nodes.len());
         let mut moves = true;
         let mut beside = Vec::new();
-        let mut keys = Vec::with_capacity(nodes.len());
-        let mut heard_beside = Vec::new();
-        let mut doubt = None;
-        let mut pictures = Vec::new();
         for node in nodes {
             let mut line = None;
-            self.heard.clear();
             self.flows(*node, encoded, &mut |parts, kind, own_moves| {
                 match line {
                     None => {
@@ -828,24 +790,6 @@ impl<'a> Visitor<'a> {
                 None
             })?;
             lines.push(line.unwrap_or_default());
-            let mut heard = self.heard.drain(..);
-            let own = heard.next().unwrap_or_default();
-            keys.push(own.keys);
-            // One word that is none is enough for all of them to be words.
-            doubt = own.doubt.map(|own| own && doubt != Some(false)).or(doubt);
-            pictures.extend(own.pictures);
-            heard_beside.extend(heard);
-        }
-        pictures.extend(
-            heard_beside
-                .iter_mut()
-                .flat_map(|heard| heard.pictures.drain(..)),
-        );
-        if self.role != Role::Follows {
-            for text in pictures {
-                let lost = self.lost(&text);
-                self.found.stays.push((lost, Reason::Drawn));
-            }
         }
         for node in nodes {
             // Its words are read all the same.
@@ -856,20 +800,12 @@ impl<'a> Visitor<'a> {
         }
         let unit = Unit { class, lines };
         let answer = self.unit(&unit, lane, key, None, moves);
-        self.may_be_drawn(doubt);
         let mut met = self.found.sketches.is_some().then(|| vec![self.met]);
         let hover = format!("{key}.hover");
-        self.lined(&unit, keys, lane, key, None);
-        for ((unit, kind, _), heard) in beside.iter().zip(&mut heard_beside) {
-            let keys = std::mem::take(&mut heard.keys);
-            self.lined(unit, vec![keys], lane, &hover, *kind);
-        }
         let answers: Vec<Option<Answer>> = beside
             .iter()
-            .zip(heard_beside)
-            .map(|((unit, kind, moves), heard)| {
+            .map(|(unit, kind, moves)| {
                 let answer = self.unit(unit, lane, &hover, *kind, *moves);
-                self.may_be_drawn(heard.doubt);
                 if let Some(met) = &mut met {
                     met.push(self.met);
                 }
@@ -919,7 +855,7 @@ impl<'a> Visitor<'a> {
             self.printed.extend(printed);
         }
         self.met = None;
-        if !unit.texts().any(|text| is_read(unit.class, text)) {
+        if !unit.texts().any(worded) {
             return None;
         }
         self.next.number += 1;
@@ -928,23 +864,6 @@ impl<'a> Visitor<'a> {
         let answer = self.answers.and_then(|answers| {
             answers.of(unit, id, matches!(self.role, Role::Loose | Role::Kept))
         });
-        let site = self.site(unit.clone(), lane, key, beside);
-        self.found.sites.push(Site { moves, ..site });
-        answer
-    }
-
-    /// Note of the text that was just met whether pictures are all it is.
-    fn may_be_drawn(&mut self, doubt: Option<bool>) {
-        if doubt == Some(true)
-            && self.met.is_some()
-            && let Some(site) = self.found.sites.last_mut()
-        {
-            site.drawn = true;
-        }
-    }
-
-    /// `unit` as it is met here.
-    fn site(&mut self, unit: Unit, lane: Lane, key: &str, beside: Option<Beside>) -> Site {
         let mut site = String::with_capacity(self.key.len() + key.len() + 1);
         if matches!(lane, Lane::Names | Lane::Items | Lane::Books) {
             site.push_str(key);
@@ -955,62 +874,24 @@ impl<'a> Visitor<'a> {
             }
             site.push_str(key);
         }
-        Site {
-            id: self.next,
-            unit,
+        let trail = self.way();
+        self.found.sites.push(Site {
+            id,
+            unit: unit.clone(),
             lane,
             key: site,
             at: self.at,
             role: self.role,
             compared: self.compared,
             book: self.books,
-            trail: self.way(),
+            trail,
             beside,
-            moves: false,
+            moves,
             slot: self.slot.clone(),
             score: None,
             adds: None,
-            drawn: false,
-        }
-    }
-
-    /// Record a unit whose pieces with `keys` are lines of the map's language
-    /// files.
-    fn lined(
-        &mut self,
-        unit: &Unit,
-        keys: Vec<Vec<Option<String>>>,
-        lane: Lane,
-        key: &str,
-        beside: Option<Beside>,
-    ) {
-        if keys.iter().flatten().all(Option::is_none) {
-            return;
-        }
-        let mut unit = unit.clone();
-        for (parts, keys) in unit.lines.iter_mut().zip(&keys) {
-            for (part, key) in parts.iter_mut().zip(keys) {
-                if let Some(line) = key.as_ref().and_then(|key| self.resources.line(key)) {
-                    *part = Part::plain(&line.text);
-                }
-            }
-        }
-        let site = self.site(unit, lane, key, beside);
-        self.found.lines.push(Lined { site, keys });
-    }
-
-    /// The key of the line of the map's language files that `piece` is.
-    fn line_of<N: Node>(&self, piece: &flow::Piece<N>) -> Parse<Option<String>> {
-        if piece.part != Part::Value || piece.node.kind() != Kind::Object {
-            return Ok(None);
-        }
-        let [translate] = piece.node.fields(["translate"])?;
-        let Some(translate) = translate else {
-            return Ok(None);
-        };
-        let key = translate.string()?;
-        let key = key.filter(|key| self.resources.line(key).is_some());
-        Ok(key.map(Cow::into_owned))
+        });
+        answer
     }
 
     /// Someone called `name` has a score, or may get one. The answer is what
@@ -1055,7 +936,6 @@ impl<'a> Visitor<'a> {
                 slot: None,
                 score: Some(score),
                 adds: None,
-                drawn: false,
             });
             self.met = Some(self.next.number);
             let in_file = self.found.sketches.as_mut().and_then(Sketches::now);
@@ -1180,35 +1060,8 @@ impl<'a> Visitor<'a> {
         let mut refused = Vec::new();
         let room = MAX_DEPTH - self.depth;
         let resources = self.resources;
-        let flows = flow::read(node, room, resources)?;
+        let flows = flow::read(node, room, &|key| resources.says(key))?;
         for (index, (flow, beside)) in flows.into_iter().enumerate() {
-            let mut heard = Heard::default();
-            if resources.has_lines() {
-                let keys = flow.iter().map(|piece| self.line_of(piece));
-                heard.keys = keys.collect::<Parse<_>>()?;
-            }
-            // Pictures beside each other are one, or the letters of a word:
-            // this is the space since the last of them.
-            let mut gap: Option<String> = None;
-            for piece in &flow {
-                if piece.draws == Draws::Picture {
-                    let text = piece.node.string()?.unwrap_or_default();
-                    match heard.pictures.last_mut().zip(gap) {
-                        Some((last, gap)) => last.extend([gap.as_str(), &text]),
-                        None => heard.pictures.push(text.into_owned()),
-                    }
-                    gap = Some(String::new());
-                    continue;
-                }
-                let text = piece.part.text();
-                let space = text.filter(|text| text.trim().is_empty());
-                gap = gap.zip(space).map(|(gap, space)| gap + space);
-                if text.is_some_and(worded) {
-                    let either = piece.draws == Draws::Either;
-                    heard.doubt = Some(either && heard.doubt != Some(false));
-                }
-            }
-            self.heard.push(heard);
             let shown = flow
                 .iter()
                 .skip_while(|piece| piece.part.text().is_some_and(str::is_empty));
@@ -1547,12 +1400,10 @@ impl<'a> Visitor<'a> {
 
     /// The blocks that tell when and how the texts of this chunk are read.
     fn surroundings(&mut self, root: Tag<'_>) {
-        let lined = self.found.lines.iter().map(|lined| &lined.site);
         let signs = self
             .found
             .sites
             .iter()
-            .chain(lined)
             .filter(|site| matches!(site.unit.class, Class::Sign(_)) && site.trail.len() == 1);
         let mut signs: Vec<[i32; 3]> = signs.filter_map(|site| site.at).collect();
         signs.dedup();
@@ -1575,11 +1426,7 @@ impl<'a> Visitor<'a> {
 
     pub fn tree<N: Located>(&mut self, node: N, around: Around, id: Option<&str>) -> Parse<()> {
         match node.kind() {
-            Kind::List
-                if self.own.is_some() && (self.typed(node)? || self.flowing(node, None)?) =>
-            {
-                Ok(())
-            }
+            Kind::List if self.own.is_some() && self.typed(node)? => Ok(()),
             Kind::List => {
                 self.nested(|visitor| node.items(&mut |item| visitor.tree(item, around, None)))
             }
@@ -1683,22 +1530,7 @@ impl<'a> Visitor<'a> {
                 self.look(*node)?
             });
         }
-        // Which of them are pictures is read off their fonts.
-        let drawn = elements.iter().zip(&looks).filter_map(|(element, look)| {
-            let text = element.text.as_deref()?;
-            text.contains(char::is_alphabetic).then_some(())?;
-            let draws = |font| self.resources.fonts.draws(font, text);
-            Some(look.font.as_deref().map(draws) == Some(Draws::Picture))
-        });
-        let drawn: Vec<bool> = drawn.collect();
-        let is_all = !drawn.is_empty() && !drawn.contains(&false);
-        let lines = typed::runs(&elements, &signals, &looks);
-        // Half a line in other words is worse than none.
-        let lines = lines.filter(|_| is_all || !drawn.contains(&true));
-        if is_all && lines.is_some() {
-            return Ok(false);
-        }
-        let Some(lines) = lines else {
+        let Some(lines) = typed::runs(&elements, &signals, &looks) else {
             let line = typed::shown(&elements, &signals);
             if self.role != Role::Follows && worded(&line) {
                 let lost = self.lost(&line);
@@ -1894,7 +1726,6 @@ impl<'a> Visitor<'a> {
                 to: to.to_owned(),
                 letter,
             }),
-            drawn: false,
         });
         self.next
     }
@@ -2015,11 +1846,8 @@ impl<'a> Visitor<'a> {
 
     fn members<N: Located>(&mut self, node: N, around: Around, id: Option<&str>) -> Parse<()> {
         let [shown] = node.fields(["CustomNameVisible"])?;
-        // Who saved a structure only its block says.
-        let saved = id.is_some_and(|id| id.ends_with("structure_block"));
         node.members(&mut |key, value| {
-            let own = self.own.as_ref().filter(|_| !saved);
-            let own = own.map(|own| own.member(key));
+            let own = self.own.as_ref().map(|own| own.member(key));
             let own = std::mem::replace(&mut self.own, own);
             let result = self.member((node, around, id), key, value, shown);
             self.own = own;
@@ -2135,10 +1963,6 @@ impl<'a> Visitor<'a> {
             }
             "given_item_modifiers" | "given_item_modifier" => self.loot(value),
             "merchant_predicate" => self.comparing(|visitor| visitor.predicate(value)),
-            // What a spawner may make is no data of the map's own.
-            "data" if matches!(node.fields(["weight"])?, [Some(_)]) => {
-                self.tree(value, Around::Other, None)
-            }
             "data" | "custom_data" | "minecraft:custom_data" => {
                 self.own_data(value, Slot::Own(Vec::new()))
             }
@@ -2322,40 +2146,9 @@ impl<'a> Visitor<'a> {
                 }
                 "BlockEntityTag" => visitor.tree(value, Around::Block, id),
                 "EntityTag" => visitor.tree(value, Around::Entity, None),
-                _ if visitor.flowing(value, label.as_deref())? => Ok(()),
                 _ => visitor.own_data(value, Slot::Own(vec![key.to_owned()])),
             })
         })
-    }
-
-    /// Lore a map keeps in its own data, to put it below a thing's name
-    /// later: a list of components in which a sentence goes on from one to
-    /// the next.
-    fn flowing<N: Located>(&mut self, list: N, label: Option<&str>) -> Parse<bool> {
-        if list.kind() != Kind::List {
-            return Ok(false);
-        }
-        let mut lines = Vec::new();
-        let mut plain = true;
-        list.items(&mut |line| {
-            plain = plain
-                && match line.kind() {
-                    Kind::String => line.string()?.is_some_and(|text| is_component(&text)),
-                    Kind::Object => says(line.fields(["text"])?[0])?,
-                    _ => false,
-                };
-            let text = plain.then(|| self.plain_text(line, true));
-            match text.transpose() {
-                Ok(text) => lines.extend(text),
-                Err(_) => plain = false,
-            }
-            Ok(())
-        })?;
-        let flowing = plain && goes_on(&lines);
-        if flowing {
-            self.lore(list, label, true)?;
-        }
-        Ok(flowing)
     }
 
     /// An item's components since Java 1.20.5, as one map.
@@ -2945,7 +2738,7 @@ impl<'a> Visitor<'a> {
     pub fn stored<N: Located>(&mut self, node: N, slot: &Slot) -> Parse<()> {
         match node.kind() {
             Kind::String => self.kept(node, slot),
-            Kind::List if self.typed(node)? || self.flowing(node, None)? => Ok(()),
+            Kind::List if self.typed(node)? => Ok(()),
             Kind::List => self.nested(|visitor| {
                 let mut index = 0;
                 node.items(&mut |item| {
@@ -2958,10 +2751,6 @@ impl<'a> Visitor<'a> {
                     node.fields(["text", "id", "tag", "components", "CustomName"])?;
                 if says(text)? {
                     return self.loose(node);
-                }
-                // What a modifier is called nobody sees.
-                if matches!(node.fields(["Amount", "Operation"])?, [Some(_), Some(_)]) {
-                    return Ok(());
                 }
                 if name.is_some() || (id.is_some() && (tag.is_some() || components.is_some())) {
                     return self.tree(node, Around::Entity, None);
@@ -3627,19 +3416,6 @@ fn is_component(text: &str) -> bool {
     text.trim_start().starts_with(['{', '[', '"']) && Read::of(text, true) == Read::Json
 }
 
-/// Whether a sentence goes on from one of the `lines` to the next, which only
-/// shows where sentences begin with a capital.
-fn goes_on(lines: &[String]) -> bool {
-    let first = lines.iter().find(|line| !line.trim().is_empty());
-    first.is_some_and(|first| !first.trim_start().starts_with(char::is_lowercase))
-        && lines.windows(2).any(|two| {
-            let [line, next] = [two[0].trim(), two[1].trim()];
-            line.split_whitespace().count() > 2
-                && line.ends_with(|c: char| c.is_alphanumeric() || c == ',')
-                && next.starts_with(char::is_lowercase)
-        })
-}
-
 /// Whether something with this `text` is a component, and no data of the map's
 /// that has one there.
 fn says<N: Node>(text: Option<N>) -> Parse<bool> {
@@ -3780,7 +3556,6 @@ impl Visitor<'_> {
             self.found.wanted.len(),
             self.found.strays.len(),
         );
-        let lines = self.found.lines.len();
         let (uses, starts, way) = (
             self.found.uses.len(),
             self.found.starts.len(),
@@ -3797,7 +3572,6 @@ impl Visitor<'_> {
                 self.scores.remove(&(name.to_owned(), score));
             }
         }
-        self.found.lines.truncate(lines);
         self.found.sidebar.truncate(sidebar);
         self.found.wanted.truncate(wanted);
         self.found.strays.truncate(strays);

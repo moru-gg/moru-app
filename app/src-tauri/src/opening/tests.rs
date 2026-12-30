@@ -241,14 +241,9 @@ async fn a_shared_translation_of_a_pack_that_is_one_file_comes_without_a_game() 
 
     let file = pack.join("Trail 1.2.zip");
     zip(&pack, &file, "", &[("manifest.json", trail)]);
-    let folder = wb.open_path(&file).unwrap();
+    wb.open_path(&file).unwrap();
     let [source, target] = ["en_us", "ko_kr"].map(str::to_owned);
-    // The file doesn't say which site it is from, if any.
-    let found = wb.existing_translation(folder.clone(), target.clone());
-    assert!(found.await.is_err());
-    let found = wb.existing_by_name(folder, target.clone()).await.unwrap();
-    let id = found.unwrap().pack_id;
-    let taken = wb.take_existing(id, source, target, |_| {});
+    let taken = wb.take_existing("fixture-pack".into(), source, target, |_| {});
     let after = json!(taken.await.unwrap().after);
     assert_eq!(after["files"]["state"], "done", "{after}");
     assert_eq!(after["place"]["state"], "off", "{after}");

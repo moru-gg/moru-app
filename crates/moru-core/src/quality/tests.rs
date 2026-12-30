@@ -1,7 +1,4 @@
-use super::{
-    Flaw, FlawKind, Line, Mention, Said, flaws, letters, mention, room, says, stays, tidied,
-    uneven, unlike,
-};
+use super::{Flaw, FlawKind, Line, Mention, flaws, mention, says, stays, tidied, uneven};
 use crate::glossary::{LangPair, TermOrigin, TermRule};
 
 fn pair(source: &str, target: &str) -> LangPair {
@@ -129,32 +126,6 @@ fn names_of_other_scripts_are_mentioned_too() {
 // --- what is left or strange ------------------------------------------------
 
 #[test]
-fn a_name_may_stay_as_it_is_and_a_sentence_may_not() {
-    let is_answer = |source: &str, said: &str| super::is_answer("ko_kr", source, said);
-    for name in [
-        "Jade",
-        "Farmer's Delight",
-        "===== Open Parties and Claims",
-        "EV: %s / %s mB",
-        "x: %1$s, y: %3$s, z: %2$s",
-        "/ftbquests import_rewards_from_chest <reward_table> [weight]",
-        "columns(fixed(40), weight(1), weight(2))",
-    ] {
-        assert!(is_answer(name, name), "{name}");
-    }
-    for sentence in [
-        "Open the gate",
-        "&4No matter the shift of the knife,&r",
-        "机械动力",
-    ] {
-        assert!(!is_answer(sentence, sentence), "{sentence}");
-    }
-    assert!(is_answer("2-in-1", "2 in 1"));
-    assert!(!is_answer("Read the book", "Read the whole book"));
-    assert!(!is_answer("Jade", " "));
-}
-
-#[test]
 fn words_of_the_source_that_stayed_are_told_from_names_and_commands() {
     assert_eq!(
         found(
@@ -267,22 +238,6 @@ fn a_name_has_not_one_letter_of_another_language() {
     assert!(!mixed("ko_kr", "en_us", "서리", "서리"));
     assert!(!mixed("en_us", "ko_kr", "漢 Sword", "漢 검"));
     assert!(!mixed("en_us", "ja_jp", "Frost Hammer", "霜のハンマー"));
-}
-
-/// moru.gg leaves the same lines out, and its tests read the same list.
-#[test]
-fn letters_nobody_reads_are_told_as_the_site_tells_them() {
-    let cases: serde_json::Value =
-        serde_json::from_str(include_str!("../../../../contracts/text-cases.json")).unwrap();
-    for case in cases["letters"].as_array().unwrap() {
-        let of = |field: &str| case[field].as_str().unwrap();
-        let found = super::strange(&pair("en_us", of("lang")), of("original"), of("text"));
-        assert_eq!(found.is_some(), case["strange"], "{}", of("text"));
-    }
-    // What the original is written with is another matter: it was left as it is.
-    let left = |source, text| super::strange(&pair("ko_kr", "en_us"), source, text);
-    assert_eq!(left("고요한 장비", "Silent 장비"), None);
-    assert_eq!(left("고요한 장비", "Silent ギア").unwrap().about, "ギア");
 }
 
 #[test]
@@ -463,155 +418,6 @@ fn one_text_speaks_to_its_reader_in_one_way() {
 // --- putting right ----------------------------------------------------------
 
 #[test]
-fn what_stands_behind_a_colour_is_no_particle() {
-    for (source, given, right) in [
-        (
-            "%sThis wheel is done!",
-            "%s이 바퀴는 다 됐어요!",
-            "%s이 바퀴는 다 됐어요!",
-        ),
-        (
-            "%sIf you see this, stop",
-            "%s이(가) 화면이 보이면 멈춰요",
-            "%s이 화면이 보이면 멈춰요",
-        ),
-        (
-            "%s took %sthis door",
-            "%s이 %s이 문을 가져갔어요",
-            "%s이(가) %s이 문을 가져갔어요",
-        ),
-        // Seconds.
-        ("%ss left", "%s가 남았어요", "%s이(가) 남았어요"),
-    ] {
-        assert_eq!(tidy("ko_kr", source, given), right, "{source}");
-    }
-}
-
-/// Words that are written like a particle.
-const LIKE_PARTICLES: [(&str, &str); 9] = [
-    ("This card is new", "이 카드는 새 카드예요"),
-    ("Shall we go?", "가 볼까요?"),
-    ("Silver Ingot", "은 주괴"),
-    ("Improved skill", "는 실력"),
-    ("Party B", "을 조항"),
-    ("Object marker", "를 붙이는 말"),
-    ("Department office", "과 사무실"),
-    ("Wow, nice", "와, 멋져요"),
-    ("Ro, the last letter", "로 끝나는 말"),
-];
-
-#[test]
-fn a_word_like_a_particle_stays_a_word() {
-    for (english, korean) in LIKE_PARTICLES {
-        for (before, after) in [
-            // A colour, however the game or a mod writes the value.
-            ("%s", ""),
-            ("%1$s", ""),
-            ("{0}", ""),
-            ("%player%", ""),
-            ("%s§a", "§r"),
-            ("§7%s", ""),
-            // A quotation mark and brackets.
-            ("%s \"", "\""),
-            ("“", "”"),
-            ("[%s] (", ")"),
-            // The start of a line.
-            ("", ""),
-            ("&6", ""),
-            ("%s\\n", ""),
-            ("%s\n", ""),
-            ("%s<br>", ""),
-            ("%s${br}", ""),
-            // A blank.
-            ("%s ", ""),
-            ("Core ", ""),
-        ] {
-            let source = format!("{before}{english}{after}");
-            let text = format!("{before}{korean}{after}");
-            assert_eq!(tidy("ko_kr", &source, &text), text, "{source}");
-        }
-    }
-}
-
-#[test]
-fn a_word_that_was_taken_for_a_particle_comes_back() {
-    for (source, given, right) in [
-        (
-            "%sThis card is new",
-            "%s이(가) 카드는 새 카드예요",
-            "%s이 카드는 새 카드예요",
-        ),
-        ("%sShall we go?", "%s이(가) 볼까요?", "%s가 볼까요?"),
-        ("%s§fSilver Ingot", "%s§f은(는) 주괴", "%s§f은 주괴"),
-        ("{0}Wow, nice", "{0}과(와), 멋져요", "{0}와, 멋져요"),
-    ] {
-        assert_eq!(tidy("ko_kr", source, given), right, "{source}");
-        assert_eq!(tidy("ko_kr", source, right), right, "stays as it is");
-    }
-}
-
-#[test]
-fn a_value_that_is_a_name_takes_both_forms() {
-    for (source, given, right) in [
-        ("%s is here", "%s이 왔어요", "%s이(가) 왔어요"),
-        ("{0} is here", "{0}은 여기 있어요", "{0}은(는) 여기 있어요"),
-        ("%s§7 is here", "%s§7가 왔어요", "%s§7이(가) 왔어요"),
-        // Somebody forgot the blank, and units have none.
-        (
-            "%1$swas burned by %2$s",
-            "%2$s이 %1$s를 태웠어요",
-            "%2$s이(가) %1$s을(를) 태웠어요",
-        ),
-        ("Gives %sXP", "%s을 얻어요", "%s을(를) 얻어요"),
-        // Of two values only one is a colour.
-        (
-            "%s found %sthis card",
-            "%s이 %s이 카드를 찾았어요",
-            "%s이(가) %s이 카드를 찾았어요",
-        ),
-        (
-            "%2$sThis is %1$s",
-            "%2$s이 사람이 %1$s이 맞아요",
-            "%2$s이 사람이 %1$s이(가) 맞아요",
-        ),
-    ] {
-        assert_eq!(tidy("ko_kr", source, given), right, "{source}");
-        assert_eq!(tidy("ko_kr", source, right), right, "stays as it is");
-    }
-}
-
-#[test]
-fn a_particle_for_either_stands_right_behind_its_word() {
-    for (given, right) in [
-        ("%s 은(는) 요요에만 써요", "%s은(는) 요요에만 써요"),
-        ("%s §f이(가) 이제 왔어요", "%s§f이(가) 이제 왔어요"),
-        ("블록 '%s' 을(를) 넣었어요", "블록 '%s'을(를) 넣었어요"),
-        (
-            "녹은 석류석 이(가) 담긴 양동이",
-            "녹은 석류석이 담긴 양동이",
-        ),
-        ("용암  을(를) 부어요", "용암을 부어요"),
-        // What stands between them has a name of its own, or there is nothing
-        // it could belong to.
-        (
-            "선택한 <powah:wrench>을(를) 써요",
-            "선택한 <powah:wrench>을(를) 써요",
-        ),
-        (
-            "이 용은 나무는 이(가) 따라가요",
-            "이 용은 나무는 이(가) 따라가요",
-        ),
-        ("설정 #§f, (으)로 가요", "설정 #§f, (으)로 가요"),
-        // Pieces of a sentence that the code puts together.
-        (" 이(가) 없어요", " 이(가) 없어요"),
-        ("%s\n은(는) 오늘 쉬어요", "%s\n은(는) 오늘 쉬어요"),
-    ] {
-        assert_eq!(tidy("ko_kr", "x", given), right);
-        assert_eq!(tidy("ko_kr", "x", right), right, "stays as it is");
-    }
-}
-
-#[test]
 fn korean_particles_follow_the_sound_before_them() {
     for (given, right) in [
         // After a consonant and after a vowel.
@@ -640,9 +446,6 @@ fn korean_particles_follow_the_sound_before_them() {
         ("%s를 얻었어요", "%s을(를) 얻었어요"),
         ("%1$s이 %2$s로 갔어요", "%1$s이(가) %2$s(으)로 갔어요"),
         ("%s%%을 채워요", "%s%%를 채워요"),
-        // A word begins after any blank, whatever its size in bytes.
-        ("두\u{a0}열쇠을 찾아요", "두\u{a0}열쇠를 찾아요"),
-        ("나무\u{2028}열쇠을 찾아요", "나무\u{2028}열쇠를 찾아요"),
     ] {
         assert_eq!(tidy("ko_kr", "x", given), right);
         assert_eq!(tidy("ko_kr", "x", right), right, "stays as it is");
@@ -702,32 +505,6 @@ fn the_original_in_brackets_goes_unless_the_source_has_brackets_too() {
         tidy("de_de", "Add an Ember Core.", "Kern (Ember Core)"),
         "Kern (Ember Core)"
     );
-}
-
-#[test]
-fn what_leans_on_a_value_has_no_blank_before_it() {
-    for (target, text, blanks) in [
-        ("ko_kr", "이(가) 사망했습니다! ", ("", " ")),
-        ("ko_kr", "분이 지났어요", ("", " ")),
-        ("ko_kr", "번 더 하면", ("", " ")),
-        ("ko_kr", "에게 말을 거세요", ("", " ")),
-        // Words that only begin like that.
-        ("ko_kr", "분노가 커집니다", (" ", " ")),
-        ("ko_kr", "의식이 시작됩니다", (" ", " ")),
-        ("ko_kr", "석탄", (" ", " ")),
-        ("ja_jp", "が倒れた！", ("", "")),
-        ("zh_cn", "分钟过去了：", ("", "")),
-        ("zh_cn", "XP", (" ", " ")),
-        ("de_de", "ist gefallen", (" ", " ")),
-    ] {
-        assert_eq!(
-            super::blanks(target, (" ", " "), text.trim()),
-            blanks,
-            "{text}"
-        );
-    }
-    // More than one is a place on the screen.
-    assert_eq!(super::blanks("ko_kr", ("   ", ""), "분"), ("   ", ""));
 }
 
 #[test]
@@ -856,12 +633,9 @@ fn the_same_name_translated_two_ways_is_found_and_other_things_are_not() {
             (7, expected("나에게 가져와요."))
         ]
     );
-    // The scenes of a map give the same words other meanings, but not to a
-    // whole sentence nor to one row of a series.
-    assert_eq!(
-        uneven("ko_kr", true, rows),
-        [(7, expected("나에게 가져와요."))]
-    );
+    // The scenes of a map give the same words other meanings, but not to one
+    // row of a series.
+    assert!(uneven("ko_kr", true, rows).is_empty());
     let series = [
         line("sign.1", "Row 1", "1열"),
         line("sign.2", "Row 2", "2열"),
@@ -885,116 +659,6 @@ fn the_same_name_translated_two_ways_is_found_and_other_things_are_not() {
     assert_eq!(uneven("ko_kr", true, series), found);
     // `1 дом`, `2 дома`, `5 домов`.
     assert!(uneven("ru_ru", true, series).is_empty());
-}
-
-#[test]
-fn lines_that_only_name_something_else_are_held_against_each_other() {
-    let names = [
-        ("Khive", "카이브"),
-        ("Drehmal", "드레말"),
-        ("Elder Dahr", "장로 다르"),
-        ("Dahr", "다르"),
-    ];
-    let names = names.map(|(name, called)| (name.to_owned(), called.to_owned()));
-    let say = |home, source, translated| Said {
-        home,
-        source,
-        translated,
-        names: names.to_vec(),
-    };
-    let rows = || {
-        vec![
-            say(
-                "say",
-                "Your faith in Khive has grown.",
-                "카이브를 향한 믿음이 깊어졌어요.",
-            ),
-            say(
-                "say",
-                "Your faith in Drehmal has grown.",
-                "드레말을 향한 믿음이 깊어졌어요.",
-            ),
-            say(
-                "run",
-                "Your faith in Elder Dahr has grown.",
-                "장로 다르에 대한 신앙이 자랐어요.",
-            ),
-            // It has the name wrong, which is told otherwise.
-            say(
-                "say",
-                "Your faith in Khive has grown.",
-                "키베에 대한 신앙이 자랐어요.",
-            ),
-            say("say", "Added [Gloom]!", "[암울]을 추가했어요!"),
-            say("say", "-[Gloom]-", "-[암울]-"),
-            say("say", "§8[Gloom]", "§8[어둠]"),
-            say("run", "Gloom", "침울"),
-            say("say", "Theme of Khive", "카이브 주제곡"),
-            say("say", "Theme of Drehmal", "테마: 드레말"),
-            say("say", "Page 3 of 5", "5쪽 가운데 3쪽"),
-            say("say", "- Page 4 of 5 -", "- 5쪽 가운데 4쪽 -"),
-        ]
-    };
-    assert_eq!(
-        unlike("ko_kr", true, rows()),
-        [
-            (2, "장로 다르를 향한 믿음이 깊어졌어요".to_owned()),
-            (6, "암울".to_owned()),
-            (9, "드레말 주제곡".to_owned()),
-        ]
-    );
-    // The names of a pack's things are compared elsewhere.
-    assert_eq!(
-        unlike("ko_kr", false, rows()),
-        [
-            (2, "장로 다르를 향한 믿음이 깊어졌어요".to_owned()),
-            (6, "암울".to_owned()),
-        ]
-    );
-}
-
-#[test]
-fn quotes_that_nobody_wrote_are_taken_off() {
-    for (source, translated, tidied) in [
-        ("Column", "\"열\"", "열"),
-        ("Column", "“열” ", "열"),
-        (
-            "Use /mill set <name>",
-            "`/mill set <name>` 명령을 쓰세요",
-            "/mill set <name> 명령을 쓰세요",
-        ),
-        // Somebody wrote these.
-        ("\"Column\"", "\"열\"", "\"열\""),
-        ("Press `F3`", "`F3` 키를 누르세요", "`F3` 키를 누르세요"),
-        // They are around a word, not around it all.
-        (
-            "Say yes or no",
-            "\"네\"나 \"아니요\"",
-            "\"네\"나 \"아니요\"",
-        ),
-    ] {
-        assert_eq!(tidy("ko_kr", source, translated), tidied);
-    }
-}
-
-#[test]
-fn a_button_has_room_for_about_what_it_says() {
-    for (locale, source, letters_of, fits) in [
-        ("ko_kr", "Reset", "초기화", true),
-        ("ko_kr", "On", "켜짐", true),
-        ("ko_kr", "§aCreate New Lamp", "새 등불 만들기", true),
-        ("ko_kr", "Reset", "처음 상태로 되돌리기", false),
-        ("ja_jp", "Back", "戻る", true),
-        ("de_de", "Reset", "Zurücksetzen", false),
-        ("de_de", "Create New Lamp", "Neue Lampe bauen", true),
-    ] {
-        let (has, takes) = (room(locale, source), letters(locale, letters_of));
-        assert_eq!(
-            takes <= has,
-            fits,
-            "{source}: {letters_of}, {takes} of {has}"
-        );
-    }
 }
 
 #[test]
@@ -1026,10 +690,6 @@ fn a_word_that_only_looks_like_a_wrong_particle_is_left_alone() {
     let pair = LangPair::new("en_us", "ko_kr");
     let tidy = |text: &str| tidied(&pair, "", text.to_owned());
     assert_eq!(tidy("내 몰래 블록을 부습니다"), "나 몰래 블록을 부숩니다");
-    assert_eq!(
-        tidy("너가 처음은 아니다. 건너가 버렸지. 그래서 너가 왔구나"),
-        "네가 처음은 아니다. 건너가 버렸지. 그래서 네가 왔구나"
-    );
     for text in [
         "수은 유출",
         "하은 님",

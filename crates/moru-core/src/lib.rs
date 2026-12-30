@@ -5,10 +5,7 @@
 //!
 //! What needs files, threads, SQLite or C is in the default feature
 //! `native`. The rest is what a browser can do: put a shared translation
-//! into a map ([`world::patch`]); and what the game mod counts with
-//! ([`rows`]). Two more add what the mod does too: `code-text` finds the text
-//! in the code of mods ([`jar::code_text`]), and `pictures` reads and writes
-//! the PNG files of [`textures`].
+//! into a map ([`world::patch`]).
 
 // A map takes a part of most modules.
 #![cfg_attr(not(feature = "native"), allow(dead_code))]
@@ -22,19 +19,15 @@ pub mod glossary;
 #[cfg(feature = "native")]
 pub mod golden;
 pub mod handlers;
-#[cfg(feature = "code-text")]
+#[cfg(feature = "native")]
 pub mod jar;
-pub mod language_folder;
 #[cfg(feature = "native")]
 pub mod languages;
 pub mod lines;
 pub mod literal;
 pub mod lock;
-#[cfg(feature = "native")]
-pub mod mangchi;
 pub mod mcmeta;
 pub mod notes;
-pub mod order;
 #[cfg(feature = "native")]
 pub mod output;
 #[cfg(feature = "native")]
@@ -44,17 +37,14 @@ pub mod parsers;
 pub mod placeholder;
 mod progress;
 #[cfg(feature = "native")]
-pub mod purpose;
-#[cfg(feature = "native")]
 pub mod quality;
-pub mod rows;
 #[cfg(feature = "native")]
 pub mod scanner;
 pub mod scene;
-pub mod script;
+mod script;
 mod structured;
 pub mod text;
-#[cfg(feature = "pictures")]
+#[cfg(feature = "native")]
 pub mod textures;
 #[cfg(feature = "native")]
 pub mod tm;

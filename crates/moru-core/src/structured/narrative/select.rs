@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use super::{Handler, Object, Text, Walk, WalkResult, is_resource_reference};
+use super::{Handler, Object, Text, Walk, WalkResult};
 use crate::parsers::is_metadata_key;
 
 const PATCHOULI_FIELDS: &[&str] = &[
@@ -11,14 +11,7 @@ const PATCHOULI_FIELDS: &[&str] = &[
     "landing_text",
     "text",
 ];
-const TINKERS_FIELDS: &[&str] = &[
-    "text",
-    "title",
-    "subText",
-    "description",
-    "effects",
-    "properties",
-];
+const TINKERS_FIELDS: &[&str] = &["text", "title"];
 const ORIGINS_FIELDS: &[&str] = &[
     "text",
     "title",
@@ -52,24 +45,6 @@ impl Component {
             Self::HeraclesDisplay | Self::HeraclesElement => Text::Hermes,
         }
     }
-}
-
-/// Whether a page fills a text of its template with the `value` in `key`. A
-/// book's templates make up the names of those fields (`title2`, `A.text`,
-/// `spotlightText`, `tame`), and the others of them hold recipes and items.
-fn fills_text(key: &str, value: &str) -> bool {
-    let name = key.trim_end_matches(|c: char| c.is_ascii_digit());
-    let name = name.to_ascii_lowercase();
-    if ["text", "title", "heading", "header", "caption"]
-        .iter()
-        .any(|text| name.ends_with(text))
-    {
-        return true;
-    }
-    let item = value.split(['{', '[', '#', ' ']).next();
-    let has_letters = |word: &&str| word.contains(char::is_alphabetic);
-    !item.is_some_and(is_resource_reference)
-        && value.split_whitespace().filter(has_letters).count() > 1
 }
 
 impl Walk<'_> {
@@ -119,18 +94,12 @@ impl Walk<'_> {
             match key.as_str() {
                 // A bare string is also a text page in Patchouli.
                 "pages" if value.is_array() => self.field(key, |walk| {
-                    walk.items(value, |walk, page| match page {
-                        Value::Object(fields) => {
-                            for (key, value) in fields {
-                                let is_text = PATCHOULI_FIELDS.contains(&key.as_str())
-                                    || value.as_str().is_some_and(|text| fills_text(key, text));
-                                if is_text {
-                                    walk.slot(key, value, Text::Prose)?;
-                                }
-                            }
-                            Ok(())
+                    walk.items(value, |walk, page| {
+                        if page.is_string() {
+                            walk.text(page, Text::Prose)
+                        } else {
+                            walk.text_fields(page, PATCHOULI_FIELDS, Text::Prose)
                         }
-                        _ => walk.text(page, Text::Prose),
                     })
                 })?,
                 "components" => self.field(key, |walk| {
@@ -157,21 +126,21 @@ impl Walk<'_> {
 
     fn tinkers(&mut self, root: &mut Object) -> WalkResult {
         for (key, value) in root {
-            if !TINKERS_FIELDS.contains(&key.as_str()) {
-                continue;
-            }
-            self.field(key, |walk| {
-                if !value.is_array() {
-                    return walk.text(value, Text::Prose);
+            match key.as_str() {
+                "text" if value.is_array() => self.field(key, |walk| {
+                    walk.items(value, |walk, paragraph| {
+                        if paragraph.is_string() {
+                            walk.text(paragraph, Text::Prose)
+                        } else {
+                            walk.text_fields(paragraph, TINKERS_FIELDS, Text::Prose)
+                        }
+                    })
+                })?,
+                key if TINKERS_FIELDS.contains(&key) => {
+                    self.field(key, |walk| walk.lines(value, Text::Prose))?;
                 }
-                walk.items(value, |walk, paragraph| {
-                    if paragraph.is_string() {
-                        walk.text(paragraph, Text::Prose)
-                    } else {
-                        walk.text_fields(paragraph, &["text", "title"], Text::Prose)
-                    }
-                })
-            })?;
+                _ => {}
+            }
         }
         Ok(())
     }
@@ -379,26 +348,8 @@ impl Walk<'_> {
     }
 
     fn vault(&mut self, root: &mut Object) -> WalkResult {
-        for (key, value) in root {
-            match key.as_str() {
-                "quests" | "legacyQuests" => {
-                    self.field(key, |walk| walk.items(value, Self::vault_quest))?;
-                }
-                "chapters" => self.field(key, |walk| {
-                    walk.items(value, |walk, chapter| {
-                        walk.text_fields(chapter, &["title", "tab"], Text::Prose)?;
-                        let Some(subjects) = chapter.get_mut("subjects") else {
-                            return Ok(());
-                        };
-                        walk.field("subjects", |walk| {
-                            walk.items(subjects, |walk, subject| {
-                                walk.text_fields(subject, &["title"], Text::Prose)
-                            })
-                        })
-                    })
-                })?,
-                _ => {}
-            }
+        if let Some(quests) = root.get_mut("quests") {
+            self.field("quests", |walk| walk.items(quests, Self::vault_quest))?;
         }
         Ok(())
     }
@@ -408,9 +359,6 @@ impl Walk<'_> {
             for (key, value) in quest {
                 match key.as_str() {
                     "name" => self.slot(key, value, Text::Prose)?,
-                    "presentation" => {
-                        self.field(key, |walk| walk.text_fields(value, &["goal"], Text::Prose))?
-                    }
                     "descriptionData" => {
                         if let Some(description) = value.get_mut("description") {
                             self.field(key, |walk| {

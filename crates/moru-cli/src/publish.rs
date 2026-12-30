@@ -9,7 +9,7 @@ use clap::Args;
 use moru_runtime::PackName;
 use moru_runtime::pictures::FontShelf;
 use moru_translate::JobDir;
-use moru_web_client::{CancellationToken, DesktopToken, PackMetadata, Site, WebClient};
+use moru_web_client::{CancellationToken, DesktopToken, PackMetadata, WebClient};
 
 #[derive(Args)]
 pub struct PublishArgs {
@@ -22,10 +22,8 @@ pub struct PublishArgs {
     modpack_version: Option<String>,
     #[arg(long)]
     curseforge_id: Option<u32>,
-    /// The site to share on, `https://moru.gg`. Only a released moru takes
-    /// that by itself; MORU_SITE names one for all commands.
-    #[arg(long)]
-    web: Option<String>,
+    #[arg(long, default_value = "https://moru.gg")]
+    web: String,
     /// Read a moru desktop API token from stdin (anonymous otherwise).
     #[arg(long)]
     token_stdin: bool,
@@ -47,12 +45,8 @@ pub fn run(args: PublishArgs) -> Result<ExitCode, String> {
     } else {
         None
     };
-    let version = env!("CARGO_PKG_VERSION");
-    let web = match &args.web {
-        Some(address) => WebClient::new(address, version, token),
-        None => WebClient::of(&Site::told(version), version, token),
-    }
-    .map_err(|e| e.to_string())?;
+    let web =
+        WebClient::new(&args.web, env!("CARGO_PKG_VERSION"), token).map_err(|e| e.to_string())?;
     let rt = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -82,12 +76,7 @@ pub fn run(args: PublishArgs) -> Result<ExitCode, String> {
         };
         let done = rt
             .block_on(moru_runtime::publish_job(
-                &job,
-                FontShelf::of(&data),
-                metadata,
-                &web,
-                &cancel,
-                None,
+                &job, metadata, &web, &cancel, None,
             ))
             .map_err(|error| error.to_string())?;
         (serde_json::json!(done.receipt), done.withheld)

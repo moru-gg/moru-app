@@ -3,15 +3,12 @@
 //! from a sample, and every translator and reviewer gets the same one.
 
 use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
 use std::fs;
 use std::io;
 
-use indexmap::IndexMap;
 use moru_core::entry::{EntryAction, classify_entry};
 use moru_core::placeholder;
 use moru_core::scene::{SAID_BY, Scene, SceneKind};
-use moru_core::world;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -30,25 +27,13 @@ const BRIEF_FILE: &str = "brief.json";
 
 /// Fewer rows than this explain each other.
 const MIN_ROWS: usize = 20;
+const SAMPLE_CHARS: usize = 14_000;
 const ROW_CHARS: usize = 300;
 const ROWS_PER_SCENE: usize = 8;
-/// Of what somebody says, who may have a hundred lines.
-const LINES_PER_SPEAKER: usize = 8;
-const SAID_CHARS: usize = 160;
-/// Speakers who are heard, as a part of the sample.
-const CAST_SHARE: usize = 3;
 const MAX_ABOUT_CHARS: usize = 700;
 const MAX_LINE_CHARS: usize = 200;
-/// The voices of a job, and those of one where many people talk.
-const VOICES: usize = 14;
-const MANY_VOICES: usize = 26;
+const MAX_VOICES: usize = 14;
 const MAX_RULES: usize = 4;
-const MAX_WORDS: usize = 16;
-/// Ordinary words the lead model is told of, and how many rows have one that
-/// comes up all over.
-const COMMON_WORDS: usize = 40;
-const COMMON_CHARS: usize = 70;
-const COMMON_ROWS: usize = 4;
 const TRIES: usize = 2;
 
 /// How someone, or a kind of text, sounds in the target language.
@@ -75,9 +60,6 @@ pub struct Brief {
     /// What holds everywhere, such as how chapter titles are written.
     #[serde(default)]
     pub rules: Vec<String>,
-    /// Ordinary words that come up all over, and the one word for each.
-    #[serde(default, skip_serializing_if = "IndexMap::is_empty")]
-    pub words: IndexMap<String, String>,
     /// What the pack is, for the person: a sentence in the target language,
     /// empty when nobody wrote one.
     #[serde(default)]
@@ -124,20 +106,16 @@ impl Brief {
             .iter()
             .map(|voice| format!("- {}: {}", voice.who, voice.how));
         let rules = self.rules.iter().map(|rule| format!("- {rule}"));
-        let words = self.words.iter().map(|(word, to)| format!("{word}: {to}"));
-        let words = words.collect::<Vec<_>>().join(", ");
-        let words = (!words.is_empty()).then(|| format!("- One word everywhere for: {words}"));
         std::iter::once(self.about.clone())
             .chain(voices)
             .chain(rules)
-            .chain(words)
             .filter(|line| !line.is_empty())
             .collect::<Vec<_>>()
             .join("\n")
     }
 
     /// What a model answered, held to a size every prompt can carry.
-    fn read(answer: &str, most: usize) -> Result<Brief, ParseError> {
+    fn read(answer: &str) -> Result<Brief, ParseError> {
         let object = prompt::parse_object(answer)?;
         let line = |value: &Value, most: usize| -> Option<String> {
             let line = clean_line(value.as_str()?, most);
@@ -159,7 +137,7 @@ impl Brief {
                 .filter_map(|voice| {
                     let said = |name: &str, most| line(voice.get(name)?, most);
                     Some(Voice {
-                        who: said("who", 160)?,
+                        who: said("who", 80)?,
                         how: match (said("level", 80), said("how", MAX_LINE_CHARS)) {
                             (Some(level), Some(how)) => format!("{level}. {how}"),
                             (level, how) => level.or(how)?,
@@ -168,19 +146,11 @@ impl Brief {
                         tone: said("tone", 80).unwrap_or_default(),
                     })
                 })
-                .take(most)
+                .take(MAX_VOICES)
                 .collect(),
             rules: items("rules")
                 .filter_map(|rule| line(rule, MAX_LINE_CHARS))
                 .take(MAX_RULES)
-                .collect(),
-            words: object
-                .get("words")
-                .and_then(Value::as_object)
-                .into_iter()
-                .flatten()
-                .filter_map(|(word, to)| Some((clean_line(word, 40), line(to, 40)?)))
-                .take(MAX_WORDS)
                 .collect(),
             told: object
                 .get("told")
@@ -230,8 +200,7 @@ pub async fn write(job: &JobDir, run: BriefRun<'_>) -> Result<Option<Brief>, Pau
         record.options.speech_level,
         record.options.term_style,
     );
-    let pair = (record.source.as_str(), record.target.as_str());
-    let messages = prompt::brief(pair, &style, sample.voices, &sample.text);
+    let messages = prompt::brief(&record.source, &record.target, &style, &sample.text);
     let caller = Caller::new(
         job,
         run.model,
@@ -255,7 +224,7 @@ pub async fn write(job: &JobDir, run: BriefRun<'_>) -> Result<Option<Brief>, Pau
     for _ in 0..TRIES {
         match caller.ask(&messages).await {
             Some(Ok(answer)) => {
-                brief = Brief::read(&answer, sample.voices).ok();
+                brief = Brief::read(&answer).ok();
                 if brief.is_some() {
                     break;
                 }
@@ -292,16 +261,9 @@ pub async fn write(job: &JobDir, run: BriefRun<'_>) -> Result<Option<Brief>, Pau
     Ok(Some(brief))
 }
 
-/// How much of a job with so many `rows` is read for its brief.
-pub(crate) fn sample_chars(rows: usize) -> usize {
-    (rows * 4).clamp(14_000, 40_000)
-}
-
 struct Sample {
     text: String,
     rows: usize,
-    /// How many voices the brief may tell apart.
-    voices: usize,
     first: Vec<RequestSample>,
 }
 
@@ -333,36 +295,21 @@ fn sample(run: &BriefRun<'_>, target: &str) -> Option<Sample> {
         (classify_entry(target, key, text, existing) == EntryAction::Translate)
             .then(|| clean_line(&placeholder::outline(text), ROW_CHARS))
     };
-    // The signs of a map tell its story, those in the buildings of a pack
-    // hardly anything.
-    let kind_of = |scene: &Scene| match scene.kind {
-        SceneKind::World if !world::is_rows(&scene.rows[0].file) => SceneKind::Interface,
-        kind => kind,
-    };
     let mut kinds: Vec<(SceneKind, Vec<&Scene>)> = Vec::new();
     let mut rows = 0;
-    let mut words: HashMap<String, Common> = HashMap::new();
     for scene in run.scenes {
-        let lines = scene.rows.iter().filter_map(|at| row(&at.file, &at.key));
-        let mut pending = 0;
-        for line in lines {
-            pending += 1;
-            for word in plain_words(&line) {
-                let word = words.entry(word).or_default();
-                word.rows += 1;
-                // The first line and the last are the farthest apart.
-                let place = usize::from(word.rows > 1);
-                word.lines[place].clone_from(&line);
-            }
-        }
+        let pending = scene
+            .rows
+            .iter()
+            .filter(|at| row(&at.file, &at.key).is_some())
+            .count();
         rows += pending;
-        let own = kind_of(scene);
-        if pending == 0 || share(own) == 0 {
+        if pending == 0 || share(scene.kind) == 0 {
             continue;
         }
-        match kinds.iter_mut().find(|(kind, _)| *kind == own) {
+        match kinds.iter_mut().find(|(kind, _)| *kind == scene.kind) {
             Some((_, scenes)) => scenes.push(scene),
-            None => kinds.push((own, vec![scene])),
+            None => kinds.push((scene.kind, vec![scene])),
         }
     }
     if rows < MIN_ROWS || kinds.is_empty() {
@@ -374,22 +321,17 @@ fn sample(run: &BriefRun<'_>, target: &str) -> Option<Sample> {
     }
     kinds.sort_by_key(|(kind, _)| std::cmp::Reverse(share(*kind)));
     let shares: usize = kinds.iter().map(|(kind, _)| share(*kind)).sum();
-    let whole = sample_chars(rows);
-    let said = cast(run.scenes, row);
-    let voices = (VOICES / 2 + said.len()).clamp(VOICES, MANY_VOICES);
-    let told = text.len();
-    text.push_str(&heard(&said, whole / CAST_SHARE));
-    text.push_str(&common(words));
-    let whole = whole - (text.len() - told).min(whole / CAST_SHARE);
     let mut first = Vec::new();
     for (kind, scenes) in kinds {
-        let most = whole * share(kind) / shares;
-        // Evenly over the job, not only its beginning.
+        let most = SAMPLE_CHARS * share(kind) / shares;
+        // Everybody who talks, and the rest evenly over the job, not only its
+        // beginning.
+        let heard = speakers(&scenes);
         let wanted = (most / 900).clamp(1, scenes.len());
+        let spread = (0..wanted).map(|at| (scenes[at * scenes.len() / wanted], ROWS_PER_SCENE * 2));
         let mut used = 0;
         let mut shown: HashSet<&str> = HashSet::new();
-        for scene in (0..wanted).map(|at| scenes[at * scenes.len() / wanted]) {
-            let rows = ROWS_PER_SCENE * 2;
+        for (scene, rows) in heard.into_iter().map(|scene| (scene, 2)).chain(spread) {
             if used >= most {
                 break;
             }
@@ -420,106 +362,20 @@ fn sample(run: &BriefRun<'_>, target: &str) -> Option<Sample> {
             text.push('\n');
         }
     }
-    Some(Sample {
-        text,
-        rows,
-        voices,
-        first,
-    })
+    Some(Sample { text, rows, first })
 }
 
-/// The words of a line that are written small, each once.
-fn plain_words(line: &str) -> HashSet<String> {
-    let words = line.split(|c: char| !c.is_alphabetic() && c != '\'');
-    let words =
-        words.filter(|word| word.chars().count() > 3 && word.chars().all(char::is_lowercase));
-    words.map(str::to_owned).collect()
-}
-
-/// How often an ordinary word comes up, and two lines that have it: a
-/// platform is where a train stops and what one jumps on.
-#[derive(Default)]
-struct Common {
-    rows: usize,
-    lines: [String; 2],
-}
-
-/// The words that come up most, for whoever settles which of them need one
-/// word everywhere.
-fn common(words: HashMap<String, Common>) -> String {
-    let mut words: Vec<(String, Common)> = words.into_iter().collect();
-    words.retain(|(word, of)| of.rows >= COMMON_ROWS && !FILLERS.contains(&word.as_str()));
-    words.sort_by(|(a, one), (b, other)| other.rows.cmp(&one.rows).then_with(|| a.cmp(b)));
-    words.truncate(COMMON_WORDS);
-    if words.is_empty() {
-        return String::new();
-    }
-    let mut text = String::from("## Words that come up often, and in how many rows\n");
-    for (word, Common { rows, lines }) in &words {
-        let [first, last] = lines.each_ref().map(|line| clean_line(line, COMMON_CHARS));
-        let _ = writeln!(text, "{word} {rows}: \"{first}\" / \"{last}\"");
-    }
-    text.push('\n');
-    text
-}
-
-/// Words that say nothing about what a text is about.
-const FILLERS: &[&str] = &[
-    "about", "after", "again", "against", "all", "also", "always", "another", "because", "been",
-    "before", "being", "between", "both", "came", "cannot", "come", "comes", "could", "does",
-    "down", "each", "even", "ever", "every", "from", "gave", "give", "goes", "going", "have",
-    "here", "into", "itself", "just", "know", "like", "made", "make", "many", "might", "more",
-    "most", "much", "must", "never", "only", "other", "over", "same", "seem", "should", "some",
-    "still", "such", "take", "than", "that", "their", "them", "then", "there", "these", "they",
-    "this", "those", "through", "till", "under", "until", "upon", "very", "were", "what", "when",
-    "which", "with", "your",
-];
-
-/// Everyone who talks in `scenes` with all their lines, whoever says the most
-/// first. `row` gives a line that is to be translated.
-fn cast(scenes: &[Scene], row: impl Fn(&str, &str) -> Option<String>) -> Vec<(&str, Vec<String>)> {
-    let mut cast: IndexMap<&str, Vec<String>> = IndexMap::new();
-    for scene in scenes {
-        for (at, note) in scene.rows.iter().zip(&scene.notes) {
-            let who = note.strip_prefix(SAID_BY);
-            if let Some(who) = who.and_then(|who| who.split([',', ';']).next())
-                && let Some(line) = row(&at.file, &at.key)
-            {
-                cast.entry(who).or_default().push(line);
-            }
-        }
-    }
-    let mut cast: Vec<(&str, Vec<String>)> = cast.into_iter().collect();
-    cast.sort_by_key(|(_, lines)| std::cmp::Reverse(lines.len()));
-    cast
-}
-
-/// The `cast` with some lines of each, from the first to the last, in at most
-/// `most` bytes; who has no room there is only named.
-fn heard(cast: &[(&str, Vec<String>)], most: usize) -> String {
-    let mut text = String::new();
-    let mut unheard = Vec::new();
-    for (who, lines) in cast {
-        let count = lines.len().min(LINES_PER_SPEAKER);
-        let mut part = format!("{who}, {} lines:\n", lines.len());
-        for at in 0..count {
-            let line = &lines[at * lines.len() / count];
-            let _ = writeln!(part, "- {}", clean_line(line, SAID_CHARS));
-        }
-        if text.len() + part.len() <= most {
-            text.push_str(&part);
-        } else {
-            unheard.push(format!("{who} ({})", lines.len()));
-        }
-    }
-    if text.is_empty() {
-        return text;
-    }
-    if !unheard.is_empty() {
-        let unheard = clean_line(&unheard.join(", "), 1_000);
-        let _ = writeln!(text, "Others with their lines: {unheard}");
-    }
-    format!("## Who talks\n{text}\n")
+/// The first scene of everyone who has lines of their own in `scenes`.
+fn speakers<'s>(scenes: &[&'s Scene]) -> Vec<&'s Scene> {
+    let mut seen = HashSet::new();
+    let first = scenes.iter().copied().filter(|scene| {
+        let who = scene
+            .notes
+            .first()
+            .and_then(|note| note.strip_prefix(SAID_BY));
+        who.is_some_and(|who| seen.insert(who.split([',', ';']).next()))
+    });
+    first.collect()
 }
 
 /// What the pack says about itself, in a few lines.

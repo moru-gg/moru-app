@@ -1,23 +1,21 @@
-//! Items with a name, lore or pages of their own: those of loot tables and
-//! item modifiers, by the item functions that give them, and those a command
-//! makes. IDs, conditions, counts and book authors stay. Keys follow the JSON
-//! path of each slot (`pools.0.entries.1.functions.0.name`).
+//! Loot tables and item modifiers: the item functions that name an item, give
+//! it lore or fill a book. IDs, conditions, counts and book authors stay.
+//! Keys follow the JSON path of each slot (`pools.0.entries.1.functions.0.name`).
 //! https://minecraft.wiki/w/Loot_table
 //! https://minecraft.wiki/w/Item_modifier
 
 use std::fmt::Write as _;
 
 use super::{
-    FileKind, Walk,
-    command::{Argument, SourceMap},
-    structure::shows_name,
+    Walk,
+    command::SourceMap,
     value::{self, Kind, Parse, Value},
 };
 
 /// Values in the JSON file itself, outside any string token.
 const FILE: SourceMap<'static> = SourceMap::Direct(0);
 
-pub(super) fn visit<E>(root: Value<'_>, kind: FileKind, walk: &mut Walk<E>) -> Parse<()>
+pub(super) fn visit<E>(root: Value<'_>, modifier: bool, walk: &mut Walk<E>) -> Parse<()>
 where
     E: FnMut(&str, &str, Value<'_>, SourceMap<'_>),
 {
@@ -25,39 +23,14 @@ where
         walk,
         path: String::new(),
     };
-    match kind {
-        FileKind::ItemModifier => loot.field("modifier", |loot| loot.modifiers(root)),
-        FileKind::Dialog => loot.dialog(root, FILE),
-        _ => loot.table(root),
+    if modifier {
+        loot.field("modifier", |loot| loot.modifiers(root))
+    } else {
+        loot.table(root)
     }
 }
 
-/// What the command in line `number` says, gives, puts somewhere or summons.
-pub(super) fn of_command<E>(
-    number: usize,
-    argument: Argument<'_>,
-    map: SourceMap<'_>,
-    walk: &mut Walk<E>,
-) -> Parse<()>
-where
-    E: FnMut(&str, &str, Value<'_>, SourceMap<'_>),
-{
-    let mut loot = Loot {
-        walk,
-        path: format!("line.{number}"),
-    };
-    let read = match argument {
-        Argument::Text(text) => return loot.emit(text, map),
-        Argument::Item(item, at) => loot.argument(item, at, map),
-        Argument::Entity(id, entity) => loot.entity(id, entity, map),
-        Argument::Name(name) => loot.field("CustomName", |loot| loot.component(name, map)),
-        Argument::Dialog(dialog) => loot.field("dialog", |loot| loot.dialog(dialog, map)),
-    };
-    // From where this reader can't follow, an item stays as it is.
-    read.or(Ok(()))
-}
-
-pub(super) struct Loot<'w, E> {
+struct Loot<'w, E> {
     walk: &'w mut Walk<E>,
     path: String,
 }
@@ -128,9 +101,7 @@ where
                 ("set_book_cover", "title") => self.field(key, |loot| {
                     loot.filterable(value, |loot, title| loot.text(title, FILE))
                 }),
-                ("set_components", "components") => self.field(key, |loot| {
-                    value.members(|key, value| loot.item_component(&key, value, FILE))
-                }),
+                ("set_components", "components") => self.field(key, |loot| loot.components(value)),
                 ("set_nbt", "tag") => self.field(key, |loot| loot.snbt(value)),
                 ("sequence", "functions") => {
                     self.field(key, |loot| loot.list(value, Self::function))
@@ -143,92 +114,37 @@ where
         })
     }
 
-    /// An item the way commands write it, from `at` in its line: what it has
-    /// is in brackets since Java 1.20.5, and in braces before.
-    fn argument(&mut self, item: &str, at: usize, map: SourceMap<'_>) -> Parse<()> {
-        let Some(start) = item.find(['[', '{']) else {
-            return Ok(());
-        };
-        let (data, at) = (&item[start..], at + start);
-        if data.starts_with('{') {
-            let tag = value::parse_command(data, at)?;
-            return self.tag(tag, map);
-        }
-        value::components(data, at, |name, value| {
-            self.item_component(name, value, map)
-        })
-    }
-
-    /// What an entity is called, what it holds and wears, and who rides it.
-    fn entity(&mut self, id: Option<&str>, entity: Value<'_>, map: SourceMap<'_>) -> Parse<()> {
-        let id = id.map(|id| id.strip_prefix("minecraft:").unwrap_or(id));
-        let is_named = shows_name(id, entity)?;
-        entity.members(|key, value| {
-            let key = key.as_ref();
-            match key {
-                "CustomName" if is_named => self.field(key, |loot| loot.component(value, map)),
-                "text" if id == Some("text_display") => {
-                    self.field(key, |loot| loot.component(value, map))
-                }
-                "Item" | "item" => self.field(key, |loot| loot.item(value, map)),
-                "HandItems" | "ArmorItems" | "Items" => self.field(key, |loot| {
-                    loot.list(value, |loot, item| loot.item(item, map))
+    /// Item components since Java 1.20.5. A `!` key removes a component.
+    fn components(&mut self, components: Value<'_>) -> Parse<()> {
+        components.members(|key, value| {
+            let name = key.strip_prefix("minecraft:").unwrap_or(&key);
+            match name {
+                "custom_name" | "item_name" => self.field(name, |loot| loot.component(value, FILE)),
+                "lore" => self.field(name, |loot| {
+                    loot.list(value, |loot, line| loot.component(line, FILE))
                 }),
-                "equipment" => self.field(key, |loot| {
-                    value.members(|slot, item| loot.field(&slot, |loot| loot.item(item, map)))
-                }),
-                "Passengers" => self.field(key, |loot| {
-                    loot.list(value, |loot, rider| {
-                        let [id] = rider.fields(["id"])?;
-                        let id = id.map(Value::text).transpose()?.flatten();
-                        loot.entity(id.as_deref(), rider, map)
-                    })
-                }),
+                "written_book_content" => self.field(name, |loot| loot.book(value, true)),
+                "writable_book_content" => self.field(name, |loot| loot.book(value, false)),
                 _ => Ok(()),
             }
         })
     }
 
-    /// An item in the data of something else.
-    pub(super) fn item(&mut self, item: Value<'_>, map: SourceMap<'_>) -> Parse<()> {
-        item.members(|key, value| match key.as_ref() {
-            "tag" => self.field("tag", |loot| loot.tag(value, map)),
-            "components" => self.field("components", |loot| {
-                value.members(|key, value| loot.item_component(&key, value, map))
-            }),
-            _ => Ok(()),
-        })
-    }
-
-    /// An item component since Java 1.20.5. A `!` key removes one.
-    fn item_component(&mut self, key: &str, value: Value<'_>, map: SourceMap<'_>) -> Parse<()> {
-        let name = key.strip_prefix("minecraft:").unwrap_or(key);
-        match name {
-            "custom_name" | "item_name" => self.field(name, |loot| loot.component(value, map)),
-            "lore" => self.field(name, |loot| {
-                loot.list(value, |loot, line| loot.component(line, map))
-            }),
-            "written_book_content" => self.field(name, |loot| loot.book(value, true, map)),
-            "writable_book_content" => self.field(name, |loot| loot.book(value, false, map)),
-            _ => Ok(()),
-        }
-    }
-
-    fn book(&mut self, content: Value<'_>, written: bool, map: SourceMap<'_>) -> Parse<()> {
+    fn book(&mut self, content: Value<'_>, written: bool) -> Parse<()> {
         content.members(|key, value| match key.as_ref() {
             "pages" => self.field("pages", |loot| {
                 loot.list(value, |loot, page| {
                     loot.filterable(page, |loot, page| {
                         if written {
-                            loot.component(page, map)
+                            loot.component(page, FILE)
                         } else {
-                            loot.text(page, map)
+                            loot.text(page, FILE)
                         }
                     })
                 })
             }),
             "title" if written => self.field("title", |loot| {
-                loot.filterable(value, |loot, title| loot.text(title, map))
+                loot.filterable(value, |loot, title| loot.text(title, FILE))
             }),
             _ => Ok(()),
         })
@@ -243,12 +159,8 @@ where
         let Ok(root) = value::parse_command(&layer.text, 0) else {
             return Ok(());
         };
-        self.tag(root, SourceMap::Nested(&layer))
-    }
-
-    /// The tag of an item before Java 1.20.5.
-    fn tag(&mut self, tag: Value<'_>, map: SourceMap<'_>) -> Parse<()> {
-        tag.members(|key, value| match key.as_ref() {
+        let map = SourceMap::Nested(&layer);
+        root.members(|key, value| match key.as_ref() {
             "display" => self.field("display", |loot| {
                 value.members(|key, value| match key.as_ref() {
                     "Name" => loot.field("Name", |loot| loot.legacy(value, map)),
@@ -304,17 +216,7 @@ where
         if let Some(layer) = value.layer(map) {
             let text = layer.text.trim_start();
             if text.starts_with(['"', '{', '[']) {
-                // A name can begin with a bracket: `[Boss] Golem`.
-                let list = text.strip_prefix('[').map(str::trim_start);
-                let is_json = list.map_or(text.starts_with('{'), |list| {
-                    list.starts_with(['"', '{', '['])
-                });
-                let json = if is_json {
-                    value::parse_file(&layer.text, 0)
-                } else {
-                    value::parse_json(&layer.text, 0)
-                };
-                if let Ok(json) = json {
+                if let Ok(json) = value::parse_json(&layer.text, 0) {
                     return self.emit(json, SourceMap::Nested(&layer));
                 }
                 if text.starts_with('{') {
@@ -334,16 +236,12 @@ where
         }
     }
 
-    pub(super) fn emit(&mut self, value: Value<'_>, map: SourceMap<'_>) -> Parse<()> {
+    fn emit(&mut self, value: Value<'_>, map: SourceMap<'_>) -> Parse<()> {
         self.walk
             .component(format_args!("{}", self.path), value, map)
     }
 
-    pub(super) fn field(
-        &mut self,
-        name: &str,
-        visit: impl FnOnce(&mut Self) -> Parse<()>,
-    ) -> Parse<()> {
+    fn field(&mut self, name: &str, visit: impl FnOnce(&mut Self) -> Parse<()>) -> Parse<()> {
         let len = self.path.len();
         if len > 0 {
             self.path.push('.');
@@ -354,7 +252,7 @@ where
         result
     }
 
-    pub(super) fn list(
+    fn list(
         &mut self,
         list: Value<'_>,
         mut visit: impl FnMut(&mut Self, Value<'_>) -> Parse<()>,

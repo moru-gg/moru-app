@@ -1,6 +1,6 @@
 use std::fs;
 use std::net::Ipv4Addr;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use moru_web_client::DesktopToken;
@@ -11,10 +11,7 @@ use tokio::net::TcpListener;
 use tokio::sync::mpsc;
 
 use super::*;
-use crate::taken::SharedPack;
-use crate::{
-    Environment, FolderPurpose, LauncherId, LauncherInstance, Shell, ToolPickKind, lock, path_text,
-};
+use crate::{Environment, FolderPurpose, Shell, ToolPickKind, lock};
 
 /// Records the pages it is asked to open; a lookup never picks or asks.
 #[derive(Default)]
@@ -102,13 +99,6 @@ impl Seen {
 
 /// A local moru.gg that answers every lookup with `reply`, or never answers.
 async fn site(reply: Option<Value>) -> (Url, mpsc::UnboundedReceiver<Seen>) {
-    site_that(move |_| reply.clone()).await
-}
-
-/// The same with an answer for each path.
-async fn site_that(
-    reply: impl Fn(&str) -> Option<Value> + Send + 'static,
-) -> (Url, mpsc::UnboundedReceiver<Seen>) {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let origin = Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
@@ -136,7 +126,6 @@ async fn site_that(
                     headers,
                 }
             };
-            let reply = reply(request.target.split('?').next().unwrap());
             let _ = sender.send(request);
             let Some(reply) = &reply else {
                 // Holds the connection open and never answers.
@@ -244,10 +233,10 @@ async fn otherwise_the_newest_older_version_is_offered_and_never_a_newer_one() {
         })
     );
 
-    // Nobody knows whether this one is older.
+    // Nothing older than an unorderable version can be known.
     let unordered = fixture.wb.offer(
         origin.as_str(),
-        "winter edition".into(),
+        "1.11.0-hotfix".into(),
         "ko_kr".into(),
         serde_json::from_value(json!([published("ancient", "1.9.0", &page("ancient"))])).unwrap(),
     );
@@ -255,103 +244,27 @@ async fn otherwise_the_newest_older_version_is_offered_and_never_a_newer_one() {
 }
 
 #[test]
-fn a_release_is_the_same_however_it_is_written() {
+fn versions_match_as_moru_gg_spells_them_and_order_only_as_numbers() {
     for (a, b) in [
         ("1.20.1-ETA-3-HOTFIX-2", "1.20.1 ETA 3 HOTFIX 2"),
-        ("winter edition", "Winter-Edition"),
-        ("1.8.1-CF", "1.8.1"),
         ("4.01.2", "4.1.2"),
-        ("1.10", "1.10.0"),
+        ("2.32", "2.32"),
     ] {
         assert!(same_release(a, b), "{a} = {b}");
     }
-    for (a, b) in [
-        ("1.2.10", "1.21.0"),
-        ("3.2b", "3.2"),
-        ("4.0.1hf", "4.0.1"),
-        ("winter edition", "1.0"),
-        ("", ""),
-    ] {
+    for (a, b) in [("1.2.10", "1.21.0"), ("3.2b", "3.2"), ("1.10", "1.10.0")] {
         assert!(!same_release(a, b), "{a} ≠ {b}");
     }
-}
-
-#[test]
-fn a_new_translation_starts_from_what_comes_nearest() {
-    use MadeFor::{Newer, Older, This, Unknown};
-    let page = "https://moru.gg/ko/pack/any";
-    let listed = |version: &&str| Listed {
-        candidate: serde_json::from_value(published("any", version, page)).unwrap(),
-        version: (*version).to_owned(),
-        page: Url::parse(page).unwrap(),
-    };
-    for (installed, all, made_for, wanted) in [
-        (
-            "1.8.1-CF",
-            &["1.8.2", "1.7.42", "1.8.1-CF"][..],
-            This,
-            &[2][..],
-        ),
-        // The Modrinth one of a version has the other one's lines, too.
-        ("1.8.1", &["1.8", "1.8.1-CF"], This, &[1]),
-        ("1.8.1-CF", &["1.8.1", "1.8.1-CF"], This, &[1]),
-        ("1.8.2-CF", &["1.7.42", "1.8.1-CF", "1.9"], Older, &[1]),
-        ("1.1.1e", &["1.1.1c", "1.1.2", "1.1.1d"], Older, &[2]),
-        ("v3.0-beta2", &["2.9", "3.0", "3.0-beta1"], Older, &[2]),
-        // Of two the one that more people have taken.
-        (
-            "1.11.0",
-            &["1.9.0", "1.10.1", "1.10.1", "1.12"],
-            Older,
-            &[1],
-        ),
-        ("winter edition", &["2.1.6", "2.0.4"], Unknown, &[0, 1]),
-        ("1.0", &["2.0", "unknown"], Unknown, &[1]),
-        ("1.0", &["3.0", "2.0", "2.1"], Newer, &[1]),
-    ] {
-        let all: Vec<Listed> = all.iter().map(listed).collect();
-        let found = nearest(installed, &all);
-        assert_eq!(found, Some((made_for, wanted.to_vec())), "{installed}");
+    assert_eq!(release("1.10.1"), Some(vec![1, 10, 1]));
+    for unordered in ["3.2b", "1.20.1-3.2b", "v4", "1..2", "1234567.0", ""] {
+        assert_eq!(release(unordered), None, "{unordered}");
     }
-    assert_eq!(nearest("1.0", &[]), None);
-}
-
-#[tokio::test]
-async fn where_no_name_says_it_the_last_translation_is_started_from() {
-    let page = |id: &str| format!("https://moru.gg/ko/pack/{id}");
-    let (origin, mut seen) = site_that(move |path| {
-        let Some(id) = path.strip_prefix("/api/packs/") else {
-            return Some(json!({"candidates": [
-                counted("popular", "first cut", &page("popular"), 1, 900, true),
-                counted("last", "second cut", &page("last"), 1, 5, true),
-                counted("lockless", "third cut", &page("lockless"), 1, 700, false),
-            ]}));
-        };
-        let day = if id == "last" { 24 } else { 11 };
-        Some(
-            json!({"id": id, "kind": "modpack", "url": page(id), "name": "FTB Evolution",
-            "target_lang": "ko_kr", "modpack_version": "any", "by": "model",
-            "updated_at": format!("2026-12-{day}T08:00:00.000Z")}),
-        )
-    })
-    .await;
-    let fixture = fixture(Some(&origin));
-    let base = fixture.wb.base_at(fixture.pack.clone(), "ko_kr".into());
     assert_eq!(
-        base.await,
-        Ok(Some(Base {
-            pack_id: "last".into(),
-            version: "second cut".into(),
-            made_for: MadeFor::Unknown,
-        }))
+        choose("1.11.0", &["1.9.0", "1.10.1", "1.10.1", "1.12"]),
+        Some((1, false))
     );
-    // Whoever has no lines to give isn't asked.
-    let mut asked = Vec::new();
-    while let Ok(request) = seen.try_recv() {
-        asked.push(request.target.split('?').next().unwrap().to_owned());
-    }
-    let packs = ["/api/packs/popular", "/api/packs/last"];
-    assert_eq!(asked[1..], packs);
+    assert_eq!(choose("1.11.0", &["1.12", "1.11.0"]), Some((1, true)));
+    assert_eq!(choose("1.11.0", &["1.12", "2.0"]), None);
 }
 
 #[tokio::test]
@@ -450,12 +363,12 @@ async fn a_private_job_sends_only_the_pack_identity_and_the_language() {
         assert!(!sent.contains(private), "{private} in {sent}");
     }
 
-    // One from Modrinth goes by its name there, and not by what somebody here calls it.
+    // Without a CurseForge id the launcher's name for the pack is asked instead.
     let modrinth = fixture.pack.with_file_name("bob-modrinth");
     fs::create_dir(&modrinth).unwrap();
-    let config = "ManagedPack=true\nManagedPackType=modrinth\nManagedPackID=1KVo5zza\n\
-        ManagedPackName=Fabulously Optimized\nManagedPackVersionName=v6.4.0\nname=Bob's evenings\n";
-    fs::write(modrinth.join("instance.cfg"), config).unwrap();
+    let index = json!({"formatVersion": 1, "game": "minecraft", "versionId": "v6.4.0",
+        "name": "Fabulously Optimized", "files": [], "dependencies": {"minecraft": "1.21.1"}});
+    fs::write(modrinth.join("modrinth.index.json"), index.to_string()).unwrap();
     let lookup = fixture.wb.existing_translation_at(modrinth, "ja_jp".into());
     assert_eq!(lookup.await, Ok(None));
     assert_eq!(
@@ -466,45 +379,6 @@ async fn a_private_job_sends_only_the_pack_identity_and_the_language() {
             ("modpack_version".into(), "6.4.0".into()),
         ]
     );
-}
-
-/// A pack that somebody has made here, with the index any tool writes for one.
-fn own_pack(fixture: &Fixture) -> PathBuf {
-    let own = fixture.pack.with_file_name("own");
-    fs::create_dir(&own).unwrap();
-    let index = json!({"formatVersion": 1, "game": "minecraft", "versionId": "1.0.0",
-        "name": "Alice and Bob", "files": [], "dependencies": {"minecraft": "1.21.1"}});
-    fs::write(own.join("modrinth.index.json"), index.to_string()).unwrap();
-    own
-}
-
-#[tokio::test]
-async fn a_pack_nobody_is_asked_about_keeps_no_other_from_being_found() {
-    let (origin, mut seen) = site(Some(json!({"candidates": []}))).await;
-    let fixture = fixture(Some(&origin));
-    let own = own_pack(&fixture);
-    let instance = |id: &str, path: &Path, version: &str| LauncherInstance {
-        id: id.into(),
-        launcher: LauncherId::Prism,
-        name: id.into(),
-        path: path_text(path),
-        version: Some(version.into()),
-        minecraft_version: None,
-        loader: None,
-        icon: None,
-        played_ms: None,
-    };
-    let all = vec![
-        instance("own", &own, "1.0.0"),
-        instance("evolution", &fixture.pack, "1.11.0"),
-    ];
-    let found = Mutex::new(Vec::new());
-    let tell = |pack: SharedPack| lock(&found).push(pack.id);
-    fixture.wb.shared_among(all, "ko_kr", tell).await.unwrap();
-    assert_eq!(*lock(&found), ["evolution"]);
-    let asked = seen.recv().await.unwrap().query();
-    assert_eq!(asked[1], ("curseforge_id".into(), "1107203".into()));
-    assert!(seen.try_recv().is_err());
 }
 
 #[tokio::test]
@@ -527,22 +401,6 @@ async fn nothing_is_asked_when_the_lookup_is_off_or_nothing_identifies_the_pack(
         .change_settings(|settings| settings.check_existing = true)
         .unwrap();
 
-    // A pack somebody made has a name that nobody else needs to know.
-    let own = own_pack(&fixture);
-    let game = fixture.pack.with_file_name("own-ab2c").join("game");
-    fs::create_dir_all(&game).unwrap();
-    let source = json!({"site": "file", "project": null, "version": null,
-        "name": "Alice and Bob", "versionName": "1.0.0"});
-    let record =
-        json!({"name": "Our evenings", "game": "1.21.1", "loader": null, "source": source});
-    fs::write(game.with_file_name("instance.json"), record.to_string()).unwrap();
-    for pack in [&own, &game] {
-        let lookup = fixture
-            .wb
-            .existing_translation_at(pack.clone(), "ko_kr".into());
-        assert_eq!(lookup.await, Err(ON_NO_SITE.into()));
-    }
-
     // A folder no launcher describes has no version to match.
     let bare = fixture.pack.with_file_name("bare");
     fs::create_dir(&bare).unwrap();
@@ -558,37 +416,6 @@ async fn nothing_is_asked_when_the_lookup_is_off_or_nothing_identifies_the_pack(
         .wb
         .existing_translation_at(offline.pack.clone(), "ko_kr".into());
     assert_eq!(lookup.await, Err("No web origin is configured.".into()));
-}
-
-#[tokio::test]
-async fn a_pack_of_ones_own_is_asked_about_by_its_name_once_somebody_wants_that() {
-    let (origin, mut seen) = site(Some(json!({"candidates": []}))).await;
-    let fixture = fixture(Some(&origin));
-    let own = own_pack(&fixture);
-    let folder = fixture.wb.select(own.clone(), false).unwrap();
-    let by_name = async |folder: &str| {
-        let lookup = fixture.wb.existing_by_name(folder.into(), "ko_kr".into());
-        lookup.await
-    };
-    // What is pressed for one pack says nothing about another.
-    assert!(by_name("another").await.is_err());
-    let lookup = async || {
-        let lookup = fixture
-            .wb
-            .existing_translation(folder.clone(), "ko_kr".into());
-        lookup.await
-    };
-    assert_eq!(lookup().await, Err(ON_NO_SITE.into()));
-    assert!(seen.try_recv().is_err());
-
-    assert_eq!(by_name(&folder).await, Ok(None));
-    let named = ("modpack_name".into(), "Alice and Bob".into());
-    assert_eq!(seen.recv().await.unwrap().query()[1], named);
-    // It holds for as long as the pack is open.
-    assert_eq!(lookup().await, Ok(None));
-    assert_eq!(seen.recv().await.unwrap().query()[1], named);
-    fixture.wb.select(own, false).unwrap();
-    assert_eq!(lookup().await, Err(ON_NO_SITE.into()));
 }
 
 #[tokio::test]

@@ -21,7 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::job::{Checkpoint, UsageTotals};
 use crate::model::{BoxFuture, TranslationModel, fallback::ModelSwitch};
-pub use estimate::{Estimate, Part, Preset, Price, Reads, Strength, Work, estimate, pace};
+pub use estimate::{Estimate, Part, Preset, Price, Reads, Strength, Work, estimate};
 
 /// Float noise a reservation that exactly fills the cap may carry.
 const EPSILON: f64 = 1e-9;
@@ -308,7 +308,7 @@ impl Budget {
 // --- metering -------------------------------------------------------------------------
 
 /// Whose work a call is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
     Translate,

@@ -21,11 +21,10 @@ use moru_llm::auth::secret::{MemoryBackend, SecretBackend};
 use moru_llm::auth::state::{LoginMeta, ProviderState, State};
 use moru_llm::auth::{
     AuthError, AuthPrompt, AuthStore, KeySource, LoginOptions, LoginSummary, LoginSupport,
-    OAuthCredentials, Pacing, SourceStatus,
+    OAuthCredentials, Pacing, SourceStatus, pkce,
 };
 use moru_llm::wire::openai_codex;
 use moru_llm::{Event, Message, RegistryError, Request, UserContent};
-use moru_login::pkce;
 
 // --- a routing mock server
 
@@ -460,33 +459,12 @@ async fn a_device_sign_in_outlives_a_bad_connection() {
     .await;
     assert!(matches!(
         device_login(&mock).await.err(),
-        Some(AuthError::Denied(reason)) if reason.contains("400")
+        Some(AuthError::Http {
+            status: Some(400),
+            ..
+        })
     ));
     assert_eq!(mock.requests("/api/accounts/deviceauth/token").len(), 1);
-}
-
-#[tokio::test]
-async fn a_device_code_openai_calls_expired_ends_the_wait() {
-    let mock = Mock::start(|seen, index| match (seen.path.as_str(), index) {
-        ("/api/accounts/deviceauth/usercode", _) => json_reply(
-            200,
-            json!({"device_auth_id": "dev-1", "user_code": "ABCD-1234", "interval": "1"}),
-        ),
-        (_, 0) => json_reply(
-            403,
-            json!({"error": {"code": "deviceauth_authorization_pending"}}),
-        ),
-        _ => json_reply(
-            403,
-            json!({"error": {"code": "deviceauth_user_code_expired"}}),
-        ),
-    })
-    .await;
-    assert!(matches!(
-        device_login(&mock).await.err(),
-        Some(AuthError::Timeout(_))
-    ));
-    assert_eq!(mock.requests("/api/accounts/deviceauth/token").len(), 2);
 }
 
 /// A keychain that can be read but not written while it is locked.

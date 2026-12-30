@@ -17,7 +17,6 @@ use std::{fs, path::Path};
 use serde_json::{Map, Value};
 use xxhash_rust::xxh3::xxh3_64;
 
-use crate::handlers::handler_for;
 use crate::lines;
 use crate::parsers::Entries;
 
@@ -257,12 +256,6 @@ impl Lock {
 
     pub fn entry_count(&self) -> usize {
         self.files.values().map(|file| file.entries.len()).sum()
-    }
-
-    /// [`plan`] for the one file called `id`; `None` when it is not in the
-    /// lock.
-    pub fn plan_file(&self, id: &str, file: &SourceFile) -> Option<FilePlan> {
-        Some(FilePlan::of(id, file, Some(self.files.get(id)?)))
     }
 
     /// What goes along in a resource pack: which text each of its lines was
@@ -614,47 +607,10 @@ pub struct FilePlan {
 }
 
 impl FilePlan {
-    fn of(id: &str, file: &SourceFile, locked: Option<&FileLock>) -> Self {
-        let unchanged =
-            matches!((file.hash, locked), (Some(hash), Some(locked)) if hash == locked.source);
-        let mut plan = FilePlan {
-            unchanged,
-            ..FilePlan::default()
-        };
-        for (key, text) in &file.entries {
-            match locked.and_then(|locked| locked.entries.get(key)) {
-                None => {
-                    plan.new.insert(key.clone());
-                }
-                // Identical file bytes mean identical source texts; hashing
-                // each one again would only cost time.
-                Some(entry) if unchanged || entry.source == hash(text.as_bytes()) => {
-                    plan.reuse.insert(key.clone(), entry.translation.clone());
-                }
-                Some(entry) => {
-                    plan.changed.insert(key.clone(), entry.translation.clone());
-                }
-            }
-        }
-        if let Some(locked) = locked {
-            plan.whole_texts(id, &file.entries, locked);
-            plan.gone = locked
-                .entries
-                .keys()
-                .filter(|key| !file.entries.contains_key(key.as_str()))
-                .cloned()
-                .collect();
-        }
-        plan
-    }
-
     /// Settle the texts of several lines: one entry stands for all lines of
     /// its text, and lines that were each locked on their own stand only
     /// when every one of their text does.
     fn whole_texts(&mut self, id: &str, entries: &Entries, locked: &FileLock) {
-        // The first segment of a file's name says which archive has it.
-        let path = id.split_once('/').map_or(id, |(_, path)| path);
-        let handler = handler_for(path);
         let several: Vec<(&String, &LockEntry)> = locked
             .entries
             .iter()
@@ -665,10 +621,12 @@ impl FilePlan {
         let mut places: HashMap<(&str, u64), &String> = HashMap::new();
         for (first, entry) in several {
             if places.is_empty() {
-                let keys = entries.keys();
-                places.extend(keys.filter_map(|key| Some((lines::line_of(handler, key)?, key))));
+                places.extend(entries.keys().filter_map(|key| match lines::numbered(key) {
+                    (field, Some(line)) => Some(((field, line), key)),
+                    _ => None,
+                }));
             }
-            let Some((field, line)) = lines::line_of(handler, first) else {
+            let (field, Some(line)) = lines::numbered(first) else {
                 continue;
             };
             let translated: Vec<&str> = entry.translation.split('\n').collect();
@@ -690,6 +648,8 @@ impl FilePlan {
                 self.lines.insert(key.clone(), first.clone());
             }
         }
+        // The first segment of a file's name says which archive has it.
+        let path = id.split_once('/').map_or(id, |(_, path)| path);
         let rows = entries
             .iter()
             .map(|(key, text)| (key.as_str(), text.as_str()));
@@ -734,7 +694,38 @@ pub fn plan<'a, K: AsRef<str>>(
     let mut plans = BTreeMap::new();
     for (id, file) in current {
         let id = id.as_ref();
-        plans.insert(id.to_owned(), FilePlan::of(id, file, lock.files.get(id)));
+        let locked = lock.files.get(id);
+        let unchanged =
+            matches!((file.hash, locked), (Some(hash), Some(locked)) if hash == locked.source);
+        let mut plan = FilePlan {
+            unchanged,
+            ..FilePlan::default()
+        };
+        for (key, text) in &file.entries {
+            match locked.and_then(|locked| locked.entries.get(key)) {
+                None => {
+                    plan.new.insert(key.clone());
+                }
+                // Identical file bytes mean identical source texts; hashing
+                // each one again would only cost time.
+                Some(entry) if unchanged || entry.source == hash(text.as_bytes()) => {
+                    plan.reuse.insert(key.clone(), entry.translation.clone());
+                }
+                Some(entry) => {
+                    plan.changed.insert(key.clone(), entry.translation.clone());
+                }
+            }
+        }
+        if let Some(locked) = locked {
+            plan.whole_texts(id, &file.entries, locked);
+            plan.gone = locked
+                .entries
+                .keys()
+                .filter(|key| !file.entries.contains_key(key.as_str()))
+                .cloned()
+                .collect();
+        }
+        plans.insert(id.to_owned(), plan);
     }
     for (id, locked) in &lock.files {
         if !plans.contains_key(id) {
@@ -1251,22 +1242,6 @@ mod tests {
             &told(["Bring the lamp to", "the new mill.", "It is dark."]),
         );
         assert_eq!(other.reuse.keys().collect::<Vec<_>>(), ["description[2]"]);
-    }
-
-    /// The number at the end of such a key counts the texts in one line.
-    #[test]
-    fn a_sign_in_a_building_is_one_entry_too() {
-        const BUILDING: &str = "overrides/datapacks/mill/data/mill/structure/mill.nbt";
-        let mut lock = Lock::new("en_us", "ko_kr");
-        let model = |source: &str, text: &str| LockEntry::new(source, text, Origin::Model, None);
-        let sign = model("Mind\nthe wheel", "바퀴를\n조심하세요");
-        lock.insert_file(BUILDING, b"", [("sign.7.front.1.0001".to_owned(), sign)]);
-        let file = SourceFile::without_bytes(entries(&[
-            ("sign.7.front.1.0001", "Mind"),
-            ("sign.7.front.2.0001", "the wheel"),
-        ]));
-        let plans = plan([(BUILDING, &file)], &lock, "en_us", "ko_kr").unwrap();
-        assert_eq!(plans[BUILDING].reuse["sign.7.front.2.0001"], "조심하세요");
     }
 
     #[test]

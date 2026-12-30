@@ -116,8 +116,8 @@ fn read_over(
         record.options.review_model = Some(model).filter(|id| *id != record.model);
     }
     // What a map's lines belong to is only in the map.
-    let scan = job.record.options.map;
-    let scan = scan.then(|| job.scanner().scan(Path::new(&job.record.modpack)));
+    let scan = record.options.map;
+    let scan = scan.then(|| record.scanner().scan(Path::new(&record.modpack)));
     let scenes = match scan {
         Some(Ok(scan)) => scan.scenes,
         _ => Vec::new(),
@@ -251,7 +251,9 @@ fn run_inner(args: ReviewArgs, modpack_root: Option<&Path>) -> Result<ExitCode, 
         ReviewCommand::Batches => print(&review.batches().map_err(err)?),
         ReviewCommand::Undo { batch } => print(&review.undo(batch).map_err(err)?),
         ReviewCommand::Export { out } if job.record.options.map => {
-            crate::map::save(&job, &data, None, Some(&out))
+            let exported = moru_runtime::export_map(&job, FontShelf::of(&data), &out, &|_| ())?;
+            crate::print_withheld(&exported.withheld);
+            print(&exported)
         }
         ReviewCommand::Export { out } => {
             let exported = moru_runtime::export_job(&job, FontShelf::of(&data), &out)?;

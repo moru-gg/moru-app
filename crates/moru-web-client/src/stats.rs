@@ -1,6 +1,5 @@
 use std::collections::BTreeMap;
 
-use moru_core::mangchi::Kind;
 use serde::ser::SerializeMap;
 use serde::{Serialize, Serializer};
 
@@ -14,11 +13,6 @@ pub struct PackStats {
     pub translated_entries: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_entries: Option<u64>,
-    /// Lines that aren't in it because the game has them from another
-    /// translation on the site. With this, 0 too, `coverage_percent` counts
-    /// everything as missing that isn't in it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub elsewhere_entries: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coverage_percent: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -61,9 +55,6 @@ pub struct StatsV2 {
     pub run: Option<RunStats>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cost: Option<CostStats>,
-    /// Translated lines that show with the game mod alone, by their kind.
-    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
-    pub mangchi_only: BTreeMap<Kind, usize>,
 }
 
 #[derive(Clone, Copy, Serialize)]

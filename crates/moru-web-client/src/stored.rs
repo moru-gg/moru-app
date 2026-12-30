@@ -108,7 +108,6 @@ impl WebClient {
             .and_then(|value| value.to_str().ok())
             .ok_or_else(|| protocol(operation, "the redirect has no location"))?;
         let url = self
-            .site
             .origin
             .join(location)
             .map_err(|_| protocol(operation, "invalid redirect location"))?;
@@ -134,7 +133,7 @@ impl WebClient {
 
 /// An id as moru.gg makes them, safe inside a path.
 pub(crate) fn public_id(id: &str) -> Result<&str, WebError> {
-    let valid = (1..=100).contains(&id.len())
+    let valid = (1..=64).contains(&id.len())
         && id
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_');

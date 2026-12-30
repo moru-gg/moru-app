@@ -8,7 +8,6 @@
 //! row's identity is its source plus its key scope: one source term may
 //! carry several readings, one per key space.
 
-use std::collections::HashSet;
 use std::fmt;
 use std::fs;
 use std::io;
@@ -18,8 +17,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 
 use super::{
-    LangPair, TermOrigin, TermRule, csv, filter, is_key_scope_pattern, normalize_key_scope,
-    one_word, vanilla,
+    LangPair, TermOrigin, TermRule, csv, filter, is_key_scope_pattern, normalize_key_scope, vanilla,
 };
 pub use crate::handlers::is_locale;
 
@@ -67,7 +65,7 @@ fn same_identity(a: &TermRule, b: &TermRule) -> bool {
 }
 
 /// Parse one stored row; `None` for rows a past build wrote malformed.
-pub(super) fn row(value: &Value) -> Option<TermRule> {
+fn row(value: &Value) -> Option<TermRule> {
     let source = value.get("source")?.as_str()?;
     let target = value.get("target")?.as_str()?;
     let origin = match value.get("origin") {
@@ -79,47 +77,6 @@ pub(super) fn row(value: &Value) -> Option<TermRule> {
         Some(scope) => serde_json::from_value(scope.clone()).ok()?,
     };
     Some(TermRule::new(source, target, origin).with_scope(scope))
-}
-
-pub(super) fn saved(term: &TermRule) -> Value {
-    json!({
-        "source": term.source,
-        "target": term.target,
-        "origin": term.origin,
-        "key_scope": term.key_scope,
-    })
-}
-
-pub(super) fn check_scopes<'a>(
-    terms: impl IntoIterator<Item = &'a TermRule>,
-) -> Result<(), StoreError> {
-    let mut bad: Vec<String> = terms
-        .into_iter()
-        .flat_map(|term| &term.key_scope)
-        .filter(|pattern| !is_key_scope_pattern(pattern))
-        .cloned()
-        .collect();
-    if bad.is_empty() {
-        return Ok(());
-    }
-    bad.sort();
-    bad.dedup();
-    Err(StoreError::InvalidKeyScope(bad))
-}
-
-/// Puts `doc` in the place of the document at `path`.
-pub(super) fn write(path: &Path, doc: &Value) -> Result<(), StoreError> {
-    let text = serde_json::to_string_pretty(doc).expect("glossary document serializes");
-    let put = || {
-        fs::create_dir_all(path.parent().expect("it is in a folder"))?;
-        let tmp = path.with_extension("json.tmp");
-        fs::write(&tmp, text)?;
-        fs::rename(&tmp, path)
-    };
-    put().map_err(|error| StoreError::Io {
-        path: path.to_owned(),
-        error,
-    })
 }
 
 /// Check between buffered reads, including inside a single large array.
@@ -200,10 +157,39 @@ impl GlossaryStore {
 
     /// Replace the document of `pair` atomically.
     pub fn save(&self, pair: &LangPair, terms: &[TermRule]) -> Result<(), StoreError> {
-        check_scopes(terms)?;
-        let rows: Vec<Value> = terms.iter().map(saved).collect();
+        let mut bad: Vec<String> = terms
+            .iter()
+            .flat_map(|term| &term.key_scope)
+            .filter(|pattern| !is_key_scope_pattern(pattern))
+            .cloned()
+            .collect();
+        if !bad.is_empty() {
+            bad.sort();
+            bad.dedup();
+            return Err(StoreError::InvalidKeyScope(bad));
+        }
+        let path = self.path(pair)?;
+        let rows: Vec<Value> = terms
+            .iter()
+            .map(|term| {
+                json!({
+                    "source": term.source,
+                    "target": term.target,
+                    "origin": term.origin,
+                    "key_scope": term.key_scope,
+                })
+            })
+            .collect();
         let doc = json!({ "source_lang": pair.source, "target_lang": pair.target, "terms": rows });
-        write(&self.path(pair)?, &doc)
+        let text = serde_json::to_string_pretty(&doc).expect("glossary document serializes");
+        let io_error = |error| StoreError::Io {
+            path: path.clone(),
+            error,
+        };
+        fs::create_dir_all(&self.dir).map_err(io_error)?;
+        let tmp = path.with_extension("json.tmp");
+        fs::write(&tmp, text).map_err(io_error)?;
+        fs::rename(&tmp, &path).map_err(io_error)
     }
 
     /// Every pair with a document, sorted.
@@ -303,7 +289,7 @@ impl GlossaryStore {
         T: AsRef<str>,
     {
         let mut terms = self.load(pair);
-        let mut seen: HashSet<String> = terms
+        let mut seen: std::collections::HashSet<String> = terms
             .iter()
             .map(|term| term.source.trim().to_lowercase())
             .collect();
@@ -422,18 +408,13 @@ impl GlossaryStore {
     /// Use the resolved game's vanilla terms, not the unversioned vanilla
     /// rows a community snapshot may have stored. Selection still applies
     /// the same precedence to manual, vanilla, community and extracted rows.
-    /// `pack` is the name of the modpack the run is for, as its maker gave it.
     pub fn run_with_resolved(
         &self,
         pair: &LangPair,
-        pack: Option<&str>,
         vanilla: Option<Arc<Vec<TermRule>>>,
         stop: &dyn Fn() -> bool,
     ) -> Option<RunGlossary> {
         let mut rules = self.run_rules(pair, false, stop)?;
-        if let Some(pack) = pack {
-            self.add_pack(pair, pack, &mut rules);
-        }
         if let Some(vanilla) = vanilla {
             if rules.is_empty() {
                 return Some(RunGlossary::from_shared(pair.clone(), vanilla));
@@ -529,20 +510,6 @@ impl RunGlossary {
         &self.all
     }
 
-    /// Takes out what the person's earlier jobs called by one word. It was
-    /// settled for another pack, and [`one_word::confined`] tells what of it
-    /// may hold in this one.
-    pub fn take_one_word(&mut self) -> Vec<TermRule> {
-        let theirs =
-            |rule: &TermRule| rule.origin == TermOrigin::Extracted && one_word::is_one_word(rule);
-        if !self.rules().iter().any(theirs) {
-            return Vec::new();
-        }
-        let (taken, rest) = self.rules().iter().cloned().partition(theirs);
-        *self = RunGlossary::new(self.pair.clone(), rest);
-        taken
-    }
-
     /// Name harvesting changes the vocabulary. A clone retained by another
     /// consumer still refers to its original rules and matching index.
     pub fn append_harvested(&mut self, rules: Vec<TermRule>) {
@@ -571,20 +538,11 @@ impl RunGlossary {
 /// The rules a run prompts with: a vanilla row only when it is the game's
 /// name for content. Its interface strings (`Hold` → `홀드`, `Right` →
 /// `오른손`) are words mod text uses in other senses, so binding them
-/// misled the model and flagged good lines. They still keep a mined name off
-/// the game's own word. `None` when nothing is left out, or when no bundled
-/// lang file of the source locale can tell.
+/// misled the model and flagged good lines. `None` when nothing is left
+/// out, or when no bundled lang file of the source locale can tell.
 fn prompt_rules(pair: &LangPair, rules: &[TermRule]) -> Option<Vec<TermRule>> {
     let game = vanilla::game(&pair.source)?;
-    let games = rules.iter().filter(|r| r.origin == TermOrigin::Vanilla);
-    let words: HashSet<String> = games.map(|rule| rule.source.to_lowercase()).collect();
-    let keep = |rule: &TermRule| match rule.origin {
-        TermOrigin::Vanilla => game.names(&rule.source),
-        TermOrigin::Extracted if rule.key_scope.is_empty() => {
-            !words.contains(&rule.source.to_lowercase())
-        }
-        _ => true,
-    };
+    let keep = |rule: &TermRule| rule.origin != TermOrigin::Vanilla || game.names(&rule.source);
     if rules.iter().all(keep) {
         return None;
     }
