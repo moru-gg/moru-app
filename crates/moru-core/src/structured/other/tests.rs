@@ -314,6 +314,65 @@ fn a_line_stays_what_the_mod_takes_it_for() {
     assert_eq!(refused(&wrong).len(), 5);
 }
 
+/// Korean has the verb behind what ended the line in English.
+#[test]
+fn a_colour_ends_where_it_did() {
+    let lines = [
+        (
+            "Find §e==§0red§e==",
+            "§e==§0빨강§e==을 찾기",
+            "§e==§0빨강§e==§r을 찾기",
+        ),
+        (
+            "Light a lamp with §3§lF7",
+            "§3§lF7을 눌러 등불 켜기",
+            "§3§lF7§r을 눌러 등불 켜기",
+        ),
+        (
+            "Find §e==§0blue§e==",
+            "찾기: §e==§0파랑§e==",
+            "찾기: §e==§0파랑§e==",
+        ),
+        (
+            "§1--==§0Age of Lamps§1==--",
+            "§1--==§0등불의 시대§1==--",
+            "§1--==§0등불의 시대§1==--",
+        ),
+        (
+            "Ask §9the keeper§r",
+            "§9등불지기§r에게 묻기",
+            "§9등불지기§r에게 묻기",
+        ),
+        // Where the last words of a colour are nobody can tell once they are others.
+        (
+            "Stay §5far from the gate",
+            "§5문에서 멀리 있기",
+            "§5문에서 멀리 있기",
+        ),
+    ];
+    let page = lines.map(|(source, ..)| source).join("\n");
+    let sources: Entries = tasks(&page).into_iter().collect();
+    let translated = lines.iter().map(|&(source, translated, _)| {
+        let row = sources.iter().find(|(_, text)| *text == source);
+        (
+            row.expect("a line of the page").0.clone(),
+            translated.to_owned(),
+        )
+    });
+    let translated: Entries = translated.collect();
+    let written = apply(
+        Handler::Other,
+        TASKS,
+        page.as_bytes(),
+        &translated,
+        &sources,
+    )
+    .unwrap();
+    assert_eq!(written.refused, []);
+    let wanted = lines.map(|(.., wanted)| wanted).join("\n");
+    assert_eq!(String::from_utf8(written.contents).unwrap(), wanted);
+}
+
 #[test]
 fn settings_and_what_is_for_makers_are_no_pages() {
     let page = "Light a lamp\nFeed the fire\nHang it up\n";

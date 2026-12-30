@@ -491,6 +491,20 @@ fn a_page_its_mod_reads_itself_goes_by_its_lines() {
     assert!(made.mods.values().all(|texts| texts.pages.is_empty()));
 }
 
+/// The file has the same line, see [`crate::structured::ended`].
+#[test]
+fn a_colour_of_a_page_ends_where_it_did() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = "Find §e==§0red§e==";
+    let task = ("page.1.0", source, "§e==§0빨강§e==을 찾기");
+    let files = [rows("config/lamps/pages/a.txt", "", &[task])];
+    let made = Translation::of(&config(tmp.path()), &files);
+    let coloured = shown(&made, source);
+    assert_eq!(coloured.as_deref(), Some("§e==§0빨강§e==§r을 찾기"));
+    let bare = shown(&made, "Find ==red==");
+    assert_eq!(bare.as_deref(), Some("==빨강==을 찾기"));
+}
+
 /// The overrides have a language file as a whole and the resource pack only
 /// what is new in it.
 #[test]

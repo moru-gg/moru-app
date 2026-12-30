@@ -405,7 +405,7 @@ impl Slot {
             Kind::Description => yaml_scalar(&restore_inline(translated, false), self.style),
             Kind::Cell => restore_inline(translated, true),
             Kind::Json => Value::from(translated.replace(['\r', '\n'], " ")).to_string(),
-            Kind::Line => plain::written(translated),
+            Kind::Line => plain::written(&plain::ended(&self.source, translated)),
             Kind::Node => plain::written_node(translated),
             // A bracket would end the words.
             Kind::Caption => restore_inline(translated, false).replace(['[', ']'], ""),

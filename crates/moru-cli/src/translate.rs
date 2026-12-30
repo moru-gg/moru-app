@@ -15,7 +15,8 @@ use moru_translate::job::now_ms;
 use moru_translate::prompt::{SpeechLevel, TermStyle};
 use moru_translate::scope;
 use moru_translate::{
-    JobDir, JobOptions, JobRecord, JobState, PackFacts, Pictures, Quality, ReviewDepth, Stop,
+    Elsewhere, JobDir, JobOptions, JobRecord, JobState, PackFacts, Pictures, Quality, ReviewDepth,
+    Stop,
 };
 use serde_json::json;
 
@@ -271,6 +272,10 @@ pub fn run(args: TranslateArgs) -> Result<ExitCode, String> {
             record.options.scope.get_or_insert_default().way = way;
         }
         scope::check_way(&ways, record.options.map_way())?;
+    }
+    if scan.map.is_none() {
+        let elsewhere = Elsewhere::find(&scan, &files, |_| None);
+        record.options.elsewhere = Some(elsewhere);
     }
     // A resumed job may leave parts of the pack out.
     let parted = scope::part(

@@ -97,7 +97,7 @@ async fn a_pack_of_modrinths_has_its_list_and_what_goes_over_it() {
     let kept = pack.archive.clone().unwrap();
     let again = place.launcher.open_kept(&kept).await.unwrap();
     assert_eq!(again.pieces, pack.pieces);
-    assert_eq!(pack.fetches(place.launcher.store()).unwrap().len(), 1);
+    assert_eq!(pack.fetches(&place.launcher).unwrap().len(), 1);
 }
 
 #[tokio::test]

@@ -8,6 +8,7 @@ use std::sync::Mutex;
 
 use moru_core::world::{Left, MadeKind, Originals};
 use moru_runtime::PublishError;
+use moru_translate::elsewhere::Lines;
 use moru_translate::review::IN_USE;
 use moru_web_client::{RefusalReason, WebError};
 use serde::Deserialize;
@@ -99,6 +100,9 @@ struct Step {
 struct Found {
     failed: usize,
     unsupported: usize,
+    /// Lines the translation goes without, as only another one in the game
+    /// has them.
+    elsewhere: Lines,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -107,8 +111,8 @@ struct After {
     files: Step,
     place: Step,
     share: Step,
-    /// It would be shared by itself, but somebody has to read first whom its
-    /// page names.
+    /// It would be shared by itself, but somebody has to see first how much
+    /// of the pack it is, or whom its page names.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     asks_first: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -192,6 +196,9 @@ pub struct AfterView {
     /// The others are shared by themselves, but nobody has said yet whether
     /// this one is.
     pub asks_first: bool,
+    /// Lines of the pack that only another translation in the game has: this
+    /// one goes without them.
+    pub elsewhere: Lines,
     /// What the job wrote for its map.
     pub made: Vec<Made>,
     /// Texts of the map that are in the source language in that.
@@ -438,7 +445,10 @@ impl Workbench {
         let options = &job.record.options;
         let mine = !self.is_example(job);
         let shares = mine && self.shares(job);
-        let asks_first = shares && self.names_another(job);
+        let is_part = !options.map && run.stats.coverage_percent < Stats::WHOLE;
+        // One that is there already is only brought up to date.
+        let has_page = matches!(self.receipt(job), Ok(Some(_)));
+        let asks_first = shares && !has_page && (is_part || self.names_another(job));
         self.keep_after(
             job,
             &After {
@@ -450,6 +460,7 @@ impl Workbench {
                 found: Some(Found {
                     failed: run.stats.failed_entries,
                     unsupported: run.unsupported.len(),
+                    elsewhere: run.stats.elsewhere,
                 }),
                 ..After::default()
             },
@@ -578,6 +589,7 @@ impl Workbench {
             place: view(&after.place, FinishStep::Place),
             share: view(&after.share, FinishStep::Share),
             asks_first: after.asks_first && is_off && self.shares(job),
+            elsewhere: after.found.unwrap_or_default().elsewhere,
             pictures: after.pictures,
             only_mod: after.only_mod,
             made,

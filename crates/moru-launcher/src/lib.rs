@@ -62,6 +62,7 @@ mod worlds;
 
 pub use account::{AccountError, Accounts, Later, Player, Refusal};
 pub use asks::{Asked, Asks};
+pub use base::Brought;
 pub use blocked::{ByHand, has_curseforge_app};
 pub use catalog::{
     Blocked, Channel, Difference, Found, Inside, Kind, Project, Query, Release, Sort, Written,
@@ -105,8 +106,8 @@ pub use setup::{Besides, Version};
 pub use shortcut::Shortcut;
 pub use sites::Site;
 pub use speech::{
-    By, Choice, Languages, Lines, Maker, Offered, Purpose, Reviews, Sources, Speaker, Speech,
-    Stands, Stayed, Stays, Voices, What, Whose, Wording, percent,
+    By, Choice, Languages, Lines, Maker, Offered, Purpose, Reviews, Shown, Sources, Speaker,
+    Speech, Stands, Stayed, Stays, Voices, What, Whose, Wording, percent,
 };
 pub use tokio_util::sync::CancellationToken;
 pub use trash::{Removed, Thing, Thrown};

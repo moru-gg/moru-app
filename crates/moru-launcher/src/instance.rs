@@ -13,7 +13,7 @@ use serde_json::{Map, Value};
 use crate::Launcher;
 use crate::defaults::Window;
 use crate::download::worker;
-use crate::elsewhere::Other;
+use crate::elsewhere::{Other, is_theirs};
 use crate::error::Error;
 use crate::files;
 use crate::loader::LoaderVersion;
@@ -415,11 +415,14 @@ impl Launcher {
         let _hold = self.0.store.hold()?;
         let (from, home) = (self.home(&first.id)?, self.home(&copy.id)?);
         let game = self.game_folder(first);
+        let is_linked = first.place.is_some();
         let record = self.record(&copy)?;
         worker(move || {
             let part = files::part(&home);
             let done = (|| {
-                let wanted = |name: &str| !is_trace(name) && wanted(name);
+                // What the other launcher keeps there about its own pack.
+                let is_note = |name: &str| is_trace(name) || is_linked && is_theirs(name);
+                let wanted = |name: &str| !is_note(name) && wanted(name);
                 files::copy_folder(&game, &part.join(GAME), &wanted)?;
                 for beside in [LOOK, SHARED] {
                     let there = from.join(beside);

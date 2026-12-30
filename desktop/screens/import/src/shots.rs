@@ -36,6 +36,7 @@ pub fn all() -> Vec<Shot<Sample>> {
         }),
         state("import-given").data(|sample| sample.give(Path::new("Prominence II v4.3.0.zip"))),
         state("import-refused").data(Sample::refuse),
+        state("import-unanswered").data(Sample::go_unanswered),
         state("import-nothing").data(|sample| sample.change(|found| found.shelves.clear())),
     ]
 }

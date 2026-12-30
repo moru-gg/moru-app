@@ -167,6 +167,9 @@ pub fn state(row: &Row) -> Word {
         RowStatus::PreviousVersion => {
             Word("이전 버전의 번역을 썼어요", "From the previous version")
         }
+        RowStatus::Skipped if row.text.is_none() => {
+            Word("moru.gg 번역이 나와요", "Shown from moru.gg")
+        }
         RowStatus::Skipped => Word("건너뛰었어요", "Skipped"),
         RowStatus::Pending => Word("차례를 기다리고 있어요", "Waiting in line"),
     }

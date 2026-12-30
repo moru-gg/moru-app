@@ -5,7 +5,8 @@
 //! recurring label name in
 //! a job ([`rules`]), the term desk that curates a job's vocabulary and
 //! settles the questions its lanes raise ([`terms`]), the rows a pack update
-//! keeps from the previous version's translation ([`previous`]), slow
+//! keeps from the previous version's translation ([`previous`]), the ones
+//! that another translation in the game has ([`elsewhere`]), slow
 //! mode's rounds through a provider's batch endpoint ([`slow`]), the review
 //! that ends every run ([`finish`]), and the durable job record that makes
 //! pause, quota stops and resume lose nothing ([`job`]). [`run`] puts them
@@ -20,6 +21,7 @@ pub mod brief;
 pub mod budget;
 mod caller;
 pub mod context;
+pub mod elsewhere;
 pub mod finish;
 pub mod golden;
 pub mod graph;
@@ -47,6 +49,7 @@ mod warmup;
 
 pub use brief::Brief;
 pub use budget::{Budget, Meter, Metered, Preset, Role};
+pub use elsewhere::Elsewhere;
 pub use finish::{Quality, ReviewDepth};
 pub use job::{
     JobBudget, JobControl, JobDir, JobOptions, JobRecord, JobState, Pause, PauseReason, UsageTotals,

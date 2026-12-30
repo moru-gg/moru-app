@@ -17,6 +17,8 @@ const LARGEST: u64 = 64 * 1024 * 1024;
 /// What lies between two parts is taken along up to here: to ask once more
 /// takes longer.
 const GAP: u64 = 128 * 1024;
+/// What stands instead of a number that is somewhere else.
+const ELSEWHERE: u64 = u32::MAX as u64;
 /// Before each stands its name once more, and what nobody can know the length
 /// of beforehand.
 const HEAD: u64 = 30 + 1024;
@@ -138,16 +140,42 @@ fn entries(bytes: &[u8], list: &List) -> Option<Vec<Entry>> {
             return None;
         }
         let name = short(bytes, at + 28)? as usize;
+        let more = short(bytes, at + 30)? as usize;
+        let (name, rest) = bytes.get(at + 46..at + 46 + name + more)?.split_at(name);
+        let mut large = large(rest).as_chunks().0.iter();
+        let mut number = |place: usize| match long(bytes, at + place)? {
+            // One that really is so large is none of ours.
+            ELSEWHERE => large
+                .next()
+                .map(|number| u64::from_le_bytes(*number))
+                .filter(|number| *number < ELSEWHERE),
+            number => Some(number),
+        };
         all.push(Entry {
-            name: String::from_utf8_lossy(bytes.get(at + 46..at + 46 + name)?).into_owned(),
-            size: long(bytes, at + 24)?,
-            packed: long(bytes, at + 20)?,
-            at: long(bytes, at + 42)?,
+            size: number(24)?,
+            packed: number(20)?,
+            at: number(42)?,
+            name: String::from_utf8_lossy(name).into_owned(),
             is_deflated: short(bytes, at + 10)? != 0,
         });
-        at += 46 + name + (short(bytes, at + 30)? + short(bytes, at + 32)?) as usize;
+        at += 46 + name.len() + more + short(bytes, at + 32)? as usize;
     }
     Some(all)
+}
+
+/// The numbers for which there was no room in an entry: some write them there
+/// however small they are. `rest` is all that comes after its name.
+fn large(mut rest: &[u8]) -> &[u8] {
+    while let (Some(kind), Some(bytes)) = (short(rest, 0), short(rest, 2)) {
+        let Some((field, after)) = rest[4..].split_at_checked(bytes as usize) else {
+            break;
+        };
+        if kind == 1 {
+            return field;
+        }
+        rest = after;
+    }
+    &[]
 }
 
 impl Entry {
@@ -187,5 +215,26 @@ mod tests {
         assert!(place_of_list(&[], 0, 0).is_none());
         let cut = &zip[..zip.len() - 1];
         assert!(place_of_list(cut, 0, size).is_none());
+    }
+
+    #[test]
+    fn sizes_may_stand_behind_the_name() {
+        let zip = zipped(&[("a", b"some words")]);
+        let list = place_of_list(&zip, 0, zip.len() as u64).unwrap();
+        let mut own = zip[list.at as usize..][..list.bytes as usize].to_vec();
+        let plain = &entries(&own, &list).unwrap()[0];
+        assert_eq!(plain.size, 10);
+        let numbers = [plain.size, plain.packed].map(u64::to_le_bytes).concat();
+        // Before them there may be something else.
+        let more = [&b"UT\x01\x00\x03\x01\x00\x10\x00"[..], &numbers].concat();
+        own[20..28].fill(0xff);
+        own[30] += more.len() as u8;
+        own.splice(47..47, more);
+        let moved = &entries(&own, &list).unwrap()[0];
+        assert_eq!((moved.size, moved.packed), (plain.size, plain.packed));
+        assert_eq!((moved.at, &*moved.name), (plain.at, "a"));
+        // Without them nobody knows how long it is.
+        own[52] = 2;
+        assert!(entries(&own, &list).is_none());
     }
 }

@@ -358,17 +358,29 @@ impl ScanResult {
     pub fn target_paths<'a>(
         &'a self,
         pair: &'a LanguageFilePair,
-    ) -> Box<dyn Iterator<Item = Option<&'a str>> + 'a> {
+    ) -> impl Iterator<Item = Option<&'a str>> + 'a {
+        self.target_lines(pair).map(|line| line.path)
+    }
+
+    /// Where the target line of each source line is from that the pair owns,
+    /// in [`ScanResult::lane_entries`]' order.
+    pub fn target_lines<'a>(
+        &'a self,
+        pair: &'a LanguageFilePair,
+    ) -> Box<dyn Iterator<Item = TargetLine<'a>> + 'a> {
         let path = |index: usize| self.translation_files[index].input_path.as_str();
         let Some(entries) = self.source_file(pair).entries.as_ref() else {
             return Box::new(std::iter::empty());
         };
         let paired = self.paired_target(pair);
-        let beside = move |key: &String| {
-            paired
-                .is_some_and(|rows| rows.contains_key(key))
-                .then(|| pair.target_index.map(path))
-                .flatten()
+        let beside = move |key: &'a String| {
+            let own = paired.and_then(|rows| rows.get(key)).map(String::as_str);
+            let own = own.zip(pair.target_index.map(path));
+            TargetLine {
+                key,
+                path: own.map(|(_, path)| path),
+                beside: own,
+            }
         };
         let Some(resolution) = self.language_resolution.get(&pair.source_index) else {
             return Box::new(entries.keys().map(beside));
@@ -378,11 +390,29 @@ impl ScanResult {
             owned_rows(entries, resolution)
                 .enumerate()
                 .filter_map(move |(i, row)| {
-                    let (key, _) = row?;
+                    let line = beside(row?.0);
                     let over = overlay.next_if(|(source, _)| *source == i);
-                    Some(over.map_or_else(|| beside(key), |(_, at)| Some(path(at.file))))
+                    Some(match over {
+                        Some((_, at)) => TargetLine {
+                            path: Some(path(at.file)),
+                            ..line
+                        },
+                        None => line,
+                    })
                 }),
         )
+    }
+
+    /// The files in the target language that lines of the pair may come from
+    /// though the game can't read them. Nobody sees those lines before our pack
+    /// brings them along, or a mod reads the files line by line.
+    pub fn unreadable_targets(&self, pair: &LanguageFilePair) -> Vec<&str> {
+        if !self.passed_over.contains(&pair.namespace) {
+            return Vec::new();
+        }
+        let files = self.translation_files.iter();
+        let files = files.filter(|file| file.parse_error.is_some() && file.entries.is_some());
+        files.map(|file| file.input_path.as_str()).collect()
     }
 
     fn paired_target(&self, pair: &LanguageFilePair) -> Option<&Entries> {
@@ -483,6 +513,16 @@ impl ScanResult {
                 .map(move |note| (file.input_path.as_str(), note.as_str()))
         })
     }
+}
+
+/// Where the game reads a line in the target language.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct TargetLine<'a> {
+    pub key: &'a str,
+    /// The file it is from; none when no file has it.
+    pub path: Option<&'a str>,
+    /// What the file beside the source says, whichever one wins, and its path.
+    pub beside: Option<(&'a str, &'a str)>,
 }
 
 type TableRow<'a> = (&'a String, &'a String);

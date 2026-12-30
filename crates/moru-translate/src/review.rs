@@ -96,6 +96,14 @@ pub struct ReviewRow {
     pub corrected: Option<Correction>,
 }
 
+impl ReviewRow {
+    /// Whether the game shows it in the words of another translation, which
+    /// this one goes without.
+    pub fn is_shown(&self) -> bool {
+        self.status == EntryStatus::Skipped && self.translated_text.is_none()
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Correction {
     /// `None` for a row without a translation before.
@@ -233,6 +241,20 @@ impl Withheld {
     /// Every row of the job that keeps its source text.
     pub fn count(&self) -> usize {
         self.failed() + self.pending()
+    }
+
+    /// The new rows of the `given` files that nothing holds back.
+    pub fn delivered<'g>(
+        &self,
+        given: &'g [FileOutput],
+    ) -> impl Iterator<Item = (&'g FileOutput, &'g str)> {
+        let files: HashSet<&str> = self.files.iter().map(|file| file.file.as_str()).collect();
+        let rows = self.rows.iter().map(|row| (&*row.id.file, &*row.id.key));
+        let rows: HashSet<(&str, &str)> = rows.collect();
+        let given = given.iter();
+        let given = given.filter(move |file| !files.contains(file.source_path.as_str()));
+        let all = given.flat_map(|file| file.fresh.keys().map(move |key| (file, key.as_str())));
+        all.filter(move |(file, key)| !rows.contains(&(&*file.source_path, *key)))
     }
 
     /// The lines the job knows nothing of, all together.

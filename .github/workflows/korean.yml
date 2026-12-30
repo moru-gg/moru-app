@@ -1,0 +1,36 @@
+name: Korean Windows
+
+# 한국어 Windows의 한글 사용자 이름에서 Java, Forge 설치, 게임 실행 테스트
+on:
+  push:
+    branches: [try/korean]
+
+permissions:
+  contents: read
+
+jobs:
+  korean:
+    # Windows 11과 같은 세대부터 프로그램마다 코드 페이지를 정할 수 있음
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Disable line ending conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - name: Build test
+        env:
+          # Windows의 첫 스레드는 스택이 1MB
+          RUSTFLAGS: -Clink-arg=/STACK:16777216
+        run: cargo build --locked -p moru-launcher --features test-player --example play
+      - name: Test
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/try-korean.ps1 -Program target/debug/examples/play.exe -Out pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: korean
+          path: pictures

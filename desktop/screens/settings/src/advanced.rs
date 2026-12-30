@@ -93,7 +93,7 @@ impl Widths {
         let width = f32::from(window.viewport_size().width);
         let (content, role, ai, effort, gap, sides) = match Breadth::Settings.of(window) {
             Some((_, content)) => (content, 164., 190., 164., 24., 18.),
-            None if width <= 1060. => ((width - 202.).min(880.), 94., 105., 105., 10., 14.),
+            None if width <= 1060. => ((width - 202.).min(880.), 102., 105., 105., 7., 14.),
             None => ((width - 244.).min(880.), 132., 142., 134., 16., 18.),
         };
         Self {

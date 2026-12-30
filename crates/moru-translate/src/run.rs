@@ -688,7 +688,7 @@ impl Stages<'_> {
         // finished one always does: nothing of it goes to a translator again.
         let settled = match self.fresh {
             true => None,
-            false => result::settled(&self.job, files)?,
+            false => result::settled(&self.job, files, previous.as_ref())?,
         };
         let before = match (replayed.state.completed, &settled) {
             (false, _) => Before::Unfinished,

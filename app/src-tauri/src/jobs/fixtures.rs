@@ -16,7 +16,7 @@ use url::Url;
 
 use super::privacy_tests::FixtureShell;
 use super::*;
-use crate::{Environment, Publication};
+use crate::{Environment, Publication, Shown};
 
 impl Workbench {
     /// Share `id` the way its last step does, with the receipt for an answer.
@@ -497,6 +497,8 @@ pub(crate) struct InGame {
     pub(crate) language: Mutex<Option<String>>,
     /// What the launcher lays down where the game never ran.
     pub(crate) options: Mutex<Option<&'static str>>,
+    /// What the mod has from moru.gg by itself.
+    pub(crate) from_site: Mutex<Vec<Shown>>,
 }
 
 impl InGame {

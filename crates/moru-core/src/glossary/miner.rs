@@ -35,10 +35,11 @@ static NAME_KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// First segments of keys that name nothing, whatever they are about:
-/// `gui.modid.item.uses`, `advancements.modid.biome.found`.
+/// `gui.modid.item.uses`, `advancements.modid.biome.found`. An affix goes
+/// around the name of an item: `of Health`.
 static OTHER_KEY_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)^(?:gui|screen|tooltip|message|msg|chat|container|info|jei|rei|emi|toast|death|subtitle|command|config|configuration|key|keybind|advancement|sound|stat|argument)s?[._/:]",
+        r"(?i)^(?:gui|screen|tooltip|message|msg|chat|container|info|jei|rei|emi|toast|death|subtitle|command|config|configuration|key|keybind|advancement|sound|stat|argument|affixe?)s?[._/:]",
     )
     .expect("other key pattern compiles")
 });

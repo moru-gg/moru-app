@@ -436,7 +436,7 @@ impl Finishing<'_> {
             ..Stats::of(
                 &entries,
                 outcome.stats.total_files,
-                self.job.record.options.left_out.lines,
+                &self.job.record.options,
                 UsageTotals::default(),
                 std::time::Instant::now(),
             )

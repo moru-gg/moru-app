@@ -3759,7 +3759,7 @@ dependencies = [
 
 [[package]]
 name = "moru-accounts"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3771,7 +3771,7 @@ dependencies = [
 
 [[package]]
 name = "moru-agent"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "futures-util",
  "moru-llm",
@@ -3785,7 +3785,7 @@ dependencies = [
 
 [[package]]
 name = "moru-browse"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3797,7 +3797,7 @@ dependencies = [
 
 [[package]]
 name = "moru-check"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3809,7 +3809,7 @@ dependencies = [
 
 [[package]]
 name = "moru-cli"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "clap",
  "flate2",
@@ -3830,7 +3830,7 @@ dependencies = [
 
 [[package]]
 name = "moru-core"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "atomicwrites",
  "base64",
@@ -3861,7 +3861,7 @@ dependencies = [
 
 [[package]]
 name = "moru-create"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3871,7 +3871,7 @@ dependencies = [
 
 [[package]]
 name = "moru-desktop"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "base64",
  "dunce",
@@ -3903,7 +3903,7 @@ dependencies = [
 
 [[package]]
 name = "moru-downloads"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3915,7 +3915,7 @@ dependencies = [
 
 [[package]]
 name = "moru-engine"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "futures-util",
  "gpui",
@@ -3954,7 +3954,7 @@ dependencies = [
 
 [[package]]
 name = "moru-export"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3966,7 +3966,7 @@ dependencies = [
 
 [[package]]
 name = "moru-first"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3978,7 +3978,7 @@ dependencies = [
 
 [[package]]
 name = "moru-frame"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -3992,7 +3992,7 @@ dependencies = [
 
 [[package]]
 name = "moru-home"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -4005,7 +4005,7 @@ dependencies = [
 
 [[package]]
 name = "moru-import"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -4017,7 +4017,7 @@ dependencies = [
 
 [[package]]
 name = "moru-launcher"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "base64",
  "encoding_rs",
@@ -4031,6 +4031,7 @@ dependencies = [
  "jiff",
  "json5",
  "lzma-rust2",
+ "md-5",
  "minisign-verify",
  "moru-core",
  "moru-login",
@@ -4057,7 +4058,7 @@ dependencies = [
 
 [[package]]
 name = "moru-llm"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "base64",
  "form_urlencoded",
@@ -4079,7 +4080,7 @@ dependencies = [
 
 [[package]]
 name = "moru-login"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "base64",
  "getrandom 0.4.4",
@@ -4092,7 +4093,7 @@ dependencies = [
 
 [[package]]
 name = "moru-open"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -4102,7 +4103,7 @@ dependencies = [
 
 [[package]]
 name = "moru-pack"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -4115,7 +4116,7 @@ dependencies = [
 
 [[package]]
 name = "moru-picture"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "fontique",
  "parley",
@@ -4126,7 +4127,7 @@ dependencies = [
 
 [[package]]
 name = "moru-rate"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -4138,7 +4139,7 @@ dependencies = [
 
 [[package]]
 name = "moru-recipe"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "moru-core",
  "moru-picture",
@@ -4148,7 +4149,7 @@ dependencies = [
 
 [[package]]
 name = "moru-runtime"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "futures-util",
  "indexmap",
@@ -4170,7 +4171,7 @@ dependencies = [
 
 [[package]]
 name = "moru-settings"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -4180,7 +4181,7 @@ dependencies = [
 
 [[package]]
 name = "moru-translate"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "base64",
  "futures-util",
@@ -4200,7 +4201,7 @@ dependencies = [
 
 [[package]]
 name = "moru-ui"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",
@@ -4216,7 +4217,7 @@ dependencies = [
 
 [[package]]
 name = "moru-web-client"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "form_urlencoded",
  "futures-util",
@@ -4235,7 +4236,7 @@ dependencies = [
 
 [[package]]
 name = "moru-window"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "embed-resource",
  "env_logger",
@@ -4271,7 +4272,7 @@ dependencies = [
 
 [[package]]
 name = "moru-workbench"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "anyhow",
  "gpui",

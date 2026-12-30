@@ -1,15 +1,19 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use moru_translate::elsewhere::Lines;
 use moru_translate::job::now_ms;
 use moru_translate::review::{ManualEdit, ReviewFilter};
 use moru_translate::{JobState, TextKind};
 use tempfile::TempDir;
 
 use super::{Kind, Previous, Scope, ScopePreview, Workbench, closest_older, same_name};
-use crate::jobs::fixtures::{ModelServer, Refusal, Site, Told, open, open_told, run, write_pack};
+use crate::jobs::fixtures::{
+    InGame, ModelServer, Refusal, Site, Told, go_on, mod_jar, open, open_in, run, write_pack,
+};
 use crate::jobs::{FinishStep, Keep, Order, Tone};
-use crate::{lock, path_text};
+use crate::{Shown, lock, path_text};
 
 fn found(versions: &[&str]) -> impl Iterator<Item = (PathBuf, String)> {
     versions
@@ -83,18 +87,19 @@ async fn kept(wb: &Workbench, scope: &Scope) -> Option<(usize, usize)> {
         .await
         .unwrap();
     let (source, target) = pair();
-    let kept = wb
-        .translated_here(source, target)
-        .await
-        .unwrap()?
-        .previous?;
+    let page = wb.translated_here(source, target).await.unwrap()?;
     // Its mods and places say the same together as the page does.
-    let files = kept.units.iter().flat_map(|unit| &unit.files);
-    let lines = files
-        .flat_map(|file| &file.purposes)
-        .map(|(_, lines)| lines);
-    assert_eq!(lines.sum::<usize>(), kept.translate);
+    let lines = in_units(&page);
+    let kept = page.previous?;
+    assert_eq!(lines, kept.translate);
     Some((kept.reused, kept.translate))
+}
+
+/// Lines to translate in the mods and places of a page that has some already.
+fn in_units(page: &ScopePreview) -> usize {
+    let files = page.units.iter().flat_map(|unit| &unit.files);
+    let purposes = files.flat_map(|file| &file.purposes);
+    purposes.map(|(_, lines)| lines).sum()
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -126,11 +131,41 @@ struct Trail {
     root: TempDir,
     server: ModelServer,
     told: Told,
+    game: Arc<InGame>,
     wb: Workbench,
+}
+
+/// A line of the mod `id` as 망치 has it from moru.gg.
+fn from_site(id: &str, key: &str, source: &str, words: Option<&str>) -> Shown {
+    Shown {
+        file: format!("mods/{id}-1.0.jar!/assets/{id}/lang/en_us.json"),
+        key: key.to_owned(),
+        source: moru_core::lock::hash(source.as_bytes()),
+        words: words.map(str::to_owned),
+    }
 }
 
 impl Trail {
     async fn new(version: &str, site: &Site) -> Self {
+        Self::with(version, site, Arc::default()).await
+    }
+
+    /// The same with 망치 in the pack, which has two of its lines from the site.
+    async fn with_mod(version: &str, site: &Site) -> Self {
+        let forest = "twilightforest";
+        let game = InGame::default();
+        game.put_mod(true);
+        *lock(&game.from_site) = vec![
+            from_site(forest, "boss.hydra", "Many Heads", Some("여러 머리")),
+            from_site("create", "gui.create.gear", "Turn the gear", None),
+            // The forest has its own word for that, and the shaft another text by now.
+            from_site(forest, "boss.naga", "Forest Snake", Some("숲의 뱀")),
+            from_site("create", "gui.create.shaft", "Place a shaft", Some("축")),
+        ];
+        Self::with(version, site, Arc::new(game)).await
+    }
+
+    async fn with(version: &str, site: &Site, game: Arc<InGame>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let pack = root.path().join("pack");
         write_pack(&pack);
@@ -139,12 +174,21 @@ impl Trail {
         fs::write(pack.join("manifest.json"), manifest.to_string()).unwrap();
         let server = ModelServer::start().await;
         let (told, model) = (Told::default(), "ollama/fixture");
-        let wb = open_told(root.path(), &server, model, told.clone(), Some(site)).await;
+        let site = Some(site);
+        let wb = open_in(
+            root.path(),
+            &server,
+            model,
+            told.clone(),
+            site,
+            game.clone(),
+        );
         Self {
+            wb: wb.await,
             root,
             server,
             told,
-            wb,
+            game,
         }
     }
 
@@ -311,6 +355,138 @@ async fn nobody_is_asked_for_lines_that_are_all_there() {
     let quests = "pack/config/ftbquests/quests/chapters/one.snbt";
     let quests = fs::read_to_string(trail.root.path().join(quests)).unwrap();
     assert!(quests.contains("번역 Punch a tree"), "{quests}");
+}
+
+/// Whatever a page says of lines is without them, nobody pays for them, and the
+/// translation says that they are somewhere else.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_the_mod_has_from_the_site_is_no_work() {
+    let site = site_with(&only_quests()).await;
+    let trail = Trail::with_mod("1.2", &site).await;
+    // Kept, shown by the mod, left to translate, and paid for.
+    let seen = |page: &ScopePreview| {
+        let kept = page.previous.as_ref().map_or(0, |kept| kept.reused);
+        assert_eq!(page.existing, 1 + page.shown);
+        let left = page.pending - kept;
+        if kept + page.shown > 0 {
+            assert_eq!(in_units(page), left);
+        }
+        (kept, page.shown, left, page.offers[0].quote.lines)
+    };
+    let usual = async || seen(&trail.counted(Keep::Usual).await);
+    assert_eq!(usual().await, (0, 2, 3, 3));
+    assert_eq!(seen(&trail.page().await.unwrap()), (1, 2, 2, 2));
+    assert_eq!(seen(&trail.counted(Keep::Nothing).await), (0, 0, 5, 5));
+    // The settings are only about earlier translations.
+    let reuses = async |on: bool| {
+        let patch = serde_json::json!({"translation": {"reuse_previous": on}});
+        let patch = patch.as_object().unwrap().clone();
+        trail.wb.patch_settings(patch).await.unwrap();
+    };
+    reuses(false).await;
+    assert_eq!(usual().await, (0, 2, 3, 3));
+    reuses(true).await;
+    assert_eq!(usual().await, (1, 2, 2, 2));
+
+    let id = run(&trail.wb, all_of_it()).await.id;
+    let sent = ["Place the shaft", "Show the tooltip"].map(str::to_owned);
+    assert_eq!(trail.server.take_lines(), sent.into());
+    trail.wb.finish_due(now_ms()).await;
+    let after = trail.wb.view_of(id.clone()).await.unwrap().after.unwrap();
+    assert!(after.asks_first && site.registered().is_empty());
+    assert_eq!(after.elsewhere, Lines::on_site(2));
+    trail.wb.publish_job(id.clone()).await.unwrap();
+    let told = &site.registered()[0]["stats"];
+    assert_eq!(told["coverage_percent"], 60.0, "{told}");
+    assert_eq!(told["elsewhere_entries"], 2, "{told}");
+    assert_eq!(told["failed_entries"], 0, "{told}");
+    let record = String::from_utf8(trail.record(&id)).unwrap();
+    assert!(
+        record.contains("gui.create.shaft") && !record.contains("boss.hydra"),
+        "{record}"
+    );
+}
+
+/// Nobody has looked at a page before, and whoever wants all of it anew gets
+/// that.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_run_finds_by_itself_what_the_mod_has() {
+    let site = Site::start().await;
+    for (reuses, anew) in [(true, false), (false, false), (true, true)] {
+        let trail = Trail::with_mod("1.2", &site).await;
+        let mut settings = trail.wb.settings();
+        settings.translation.reuse_previous = reuses;
+        trail.wb.save_settings(settings).await.unwrap();
+        let order = Order {
+            anew,
+            ..all_of_it()
+        };
+        run(&trail.wb, order).await;
+        let sent = trail.server.take_lines();
+        let is_there = ["Many Heads", "Turn the gear"].map(|text| sent.contains(text));
+        assert_eq!(is_there, [anew; 2], "{reuses}: {sent:?}");
+        assert_eq!(sent.len(), if anew { 5 } else { 3 }, "{reuses}: {sent:?}");
+    }
+}
+
+/// A pack gets new lines, and mods come and go, after its translation is
+/// through. What the mod shows by then is no more work than it was before.
+#[tokio::test(flavor = "multi_thread")]
+async fn what_is_left_goes_by_what_the_mod_shows_now() {
+    let site = Site::start().await;
+    let trail = Trail::with_mod("1.2", &site).await;
+    let id = run(&trail.wb, all_of_it()).await.id;
+    assert_eq!(trail.server.take_lines().len(), 3);
+    let left = async || {
+        let rest = trail.wb.rest_offers(id.clone(), None).await.unwrap();
+        assert!(
+            rest.offers
+                .iter()
+                .all(|offer| offer.quote.lines == rest.lines)
+        );
+        rest.lines
+    };
+    let go_on = async || {
+        go_on(&trail.wb, &id, Order::default()).await;
+        trail.server.take_lines().into_iter().collect::<Vec<_>>()
+    };
+    assert_eq!(left().await, 0);
+
+    // The site has one of two new lines, and by now one that was translated here.
+    let words = r#"{"gui.create.gear":"Turn the gear","gui.create.shaft":"Place the shaft",
+        "gui.create.belt":"Lay a belt","gui.create.crank":"Turn the crank"}"#;
+    mod_jar(
+        &trail.root.path().join("pack"),
+        "create",
+        "Create",
+        words,
+        None,
+    );
+    let more = [
+        ("gui.create.belt", "Lay a belt", "벨트를 깔아요"),
+        ("gui.create.shaft", "Place the shaft", "축을 놓아요"),
+    ];
+    let more = more.map(|(key, source, words)| from_site("create", key, source, Some(words)));
+    lock(&trail.game.from_site).extend(more);
+    assert_eq!(left().await, 1);
+    assert_eq!(go_on().await, ["Turn the crank"]);
+    let rows = trail.wb.review_rows(id.clone(), ReviewFilter::All);
+    let rows = rows.await.unwrap();
+    let text = |source: &str| {
+        let row = rows.iter().find(|row| row.source_text == source);
+        row.unwrap().translated_text.clone()
+    };
+    assert_eq!(
+        text("Place the shaft").as_deref(),
+        Some("번역 Place the shaft")
+    );
+    assert_eq!(text("Lay a belt"), None);
+
+    // Without the mod nobody sees any of the site's.
+    trail.game.put_mod(false);
+    assert_eq!(left().await, 3);
+    assert_eq!(go_on().await, ["Lay a belt", "Many Heads", "Turn the gear"]);
+    assert_eq!(left().await, 0);
 }
 
 /// Taking moru.gg's translation makes nobody its translator: what it lacks is

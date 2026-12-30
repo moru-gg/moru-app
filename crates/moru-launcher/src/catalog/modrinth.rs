@@ -3,12 +3,11 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{Channel, File, Found, Kind, Project, Query, Release, Sort, escaped, runs_with};
-use crate::download::{Checksum, Fetch};
 use crate::error::Error;
 use crate::files::{self, single};
 use crate::instance::Source;
@@ -26,7 +25,7 @@ const AT_ONCE: usize = 500;
 const FRESH: Duration = Duration::from_secs(5 * 60);
 
 /// What a file is that somebody has.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct Known {
     pub item: Item,
     /// The version its maker gave it, and what it runs in.
@@ -221,6 +220,7 @@ impl Listed {
                 url: Some(file.url),
                 sha1: file.hashes.sha1,
                 sha512: file.hashes.sha512,
+                other: None,
                 size: file.size,
             }),
         }
@@ -548,26 +548,5 @@ impl Launcher {
             );
         }
         Ok(all)
-    }
-}
-
-impl File {
-    pub(crate) fn fetch(&self, store: &crate::store::Store) -> Result<Fetch, Error> {
-        let bad = || Error::unreadable(&self.name, "a bad checksum");
-        let sha1 = Checksum::parse(&self.sha1).ok_or_else(bad)?;
-        let mut checksums = vec![sha1];
-        if let Some(sha512) = &self.sha512 {
-            checksums.push(Checksum::parse(sha512).ok_or_else(bad)?);
-        }
-        Ok(Fetch {
-            urls: self.url.iter().cloned().collect(),
-            path: store.file(&self.sha1),
-            size: Some(self.size),
-            checksums,
-            packed: None,
-            executable: false,
-            called: Some(self.name.as_str().into()),
-            is_counted: true,
-        })
     }
 }

@@ -26,6 +26,8 @@ use crate::setup::Version;
 use crate::sites::Site;
 use crate::{CancellationToken, Launcher, LoaderVersion};
 
+pub(crate) use records::is_theirs;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Other {
@@ -325,7 +327,7 @@ impl Launcher {
         self.look_for_theirs(roots).await
     }
 
-    async fn look_for_theirs(&self, roots: Vec<PathBuf>) -> Result<Elsewhere, Error> {
+    pub(crate) async fn look_for_theirs(&self, roots: Vec<PathBuf>) -> Result<Elsewhere, Error> {
         let here = self.instances().await?.all;
         worker(move || {
             let mut found = look_in(&roots);
@@ -380,7 +382,7 @@ impl Launcher {
             let done = (|| {
                 let all: Vec<String> = files::all_in(&from)
                     .into_iter()
-                    .filter(|name| !is_trace(name) && !records::is_theirs(name))
+                    .filter(|name| !is_trace(name) && !is_theirs(name))
                     .collect();
                 let (count, of) = (AtomicU32::new(0), all.len() as u32);
                 let game = part.join(GAME);

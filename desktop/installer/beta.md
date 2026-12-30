@@ -28,8 +28,10 @@
 ### 번역
 - 모드 코드에 하드코딩된 텍스트를 번역합니다. [망치 모드](https://github.com/moru-gg/mangchi)를 추가한 모드팩에 표시됩니다.
 - 망치 모드가 포함되어 있습니다. 모드팩을 처음 실행할 때 추가할지 선택합니다. 기본 동작은 설정 → 게임 → "망치 모드"에서 변경합니다.
+- 모드가 화면에 표시하는 텍스트 파일(할 일 목록, 로딩 팁)과 모드 전용 데이터 파일을 번역합니다.
+- moru.gg에 번역이 있으면 원문이 같은 줄은 그대로 사용하고 나머지만 번역합니다. 모루 2.0 이상에서 등록한 번역만 사용합니다.
 - 맵의 번역은 사본에 저장됩니다. 원본 월드를 선택하면 월드에 직접 적용하며 되돌릴 수 있습니다.
-- moru.gg에 번역을 등록하기 전에 확인합니다.
+- moru.gg에 번역을 등록하기 전에 확인합니다. 모드팩의 90% 미만을 번역한 경우 번역한 줄 수와 빠지는 줄 수를 표시하고, 50% 미만인 번역은 "보충"으로 등록합니다.
 
 ## 지원하지 않는 기능
 
@@ -37,7 +39,7 @@
 - 앱 언어: 일본어, 중국어
 - 대화로 번역 실행, 1.x 번역 메모리 가져오기
 - xAI, Mistral, Groq 등의 API 키 추가. 2.2.0에 저장한 키는 계속 사용합니다.
-- CurseForge에서 모드팩 다운로드, CurseForge ZIP 가져오기. CurseForge 앱에서 받은 모드팩은 모루에 표시되며 실행할 수 있습니다.
+- CurseForge에서 모드팩 다운로드, CurseForge ZIP 가져오기. CurseForge의 승인을 기다리는 중입니다. CurseForge 앱에서 받은 모드팩은 모루에 표시되며 실행할 수 있습니다.
 
 ## 알려진 문제
 
@@ -63,7 +65,8 @@ The first beta of moru 3. Windows only.
 - Lists modpacks of other launchers, downloads modpacks from Modrinth and starts them
 - Starts the game directly after signing in with a Microsoft account. Without signing in, the official launcher opens
 - Translates text hardcoded in mods. The [Mangchi mod](https://github.com/moru-gg/mangchi) is included and displays it in the game
+- Uses the matching lines of a translation on moru.gg and translates only the rest. Requires a translation published with moru 2.0 or later
 - Installed in place of moru 2. Translation jobs, settings and sign-ins are kept
-- Not supported: macOS, Linux, Japanese and Chinese as app languages, downloading modpacks from CurseForge
+- Not supported: macOS, Linux, Japanese and Chinese as app languages, downloading modpacks from CurseForge (awaiting approval from CurseForge)
 
 To return to 2.2.0, run the [2.2.0 installer](https://github.com/moru-gg/moru-app/releases/download/v2.2.0/moru_2.2.0_x64-setup.exe) and leave "Delete translations and settings too" unchecked in the uninstaller of moru 3. Microsoft accounts are signed out.

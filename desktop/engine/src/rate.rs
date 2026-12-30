@@ -67,6 +67,14 @@ impl Tally {
         let more = self.free.filter(|free| *free > 0)?;
         moru_launcher::percent(self.done + more, self.all)
     }
+
+    /// Whether that one wouldn't bring a percent more.
+    pub fn has_offer(self) -> bool {
+        self.free.is_some()
+            && self
+                .with_offer()
+                .is_none_or(|then| self.percent() == Some(then))
+    }
 }
 
 #[derive(Default)]
@@ -243,6 +251,12 @@ impl Engine {
         let rates = &self.rates;
         let is_now = rates.now.as_ref().is_some_and(|now| now.id == id);
         !is_now && !rates.waiting.iter().any(|wanted| wanted.id == id)
+    }
+
+    /// What moru.gg's best translation of a pack has, once that was read.
+    pub(crate) fn known_offer(&self, id: &str) -> Option<&Offered> {
+        let (_, offer) = self.rates.known.get(id)?.offer.as_ref()?;
+        Some(offer)
     }
 
     pub(crate) fn speech_of(&self, id: &str) -> Option<&Arc<Speech>> {
@@ -448,5 +462,26 @@ impl Engine {
             known.offer = Some((offer, offered));
             engine.count_first(&id, cx);
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_brings_no_percent_is_in_there_already() {
+        let has = |done, free| {
+            let tally = Tally {
+                all: 57_107,
+                done,
+                free,
+            };
+            tally.has_offer()
+        };
+        assert!(has(57_107, Some(0)) && has(49_211, Some(40)));
+        assert!(!has(19_648, Some(33_510)));
+        // Nobody knows yet what is in it.
+        assert!(!has(49_211, None));
     }
 }

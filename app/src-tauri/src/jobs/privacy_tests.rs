@@ -13,7 +13,7 @@ use url::Url;
 use super::fixtures::{Heard, InGame, Told, go_on, listen, now, react, run, stats};
 use super::*;
 use crate::models::Role;
-use crate::{Environment, Shell, ToolPickKind};
+use crate::{Environment, Shell, Shown, ToolPickKind};
 
 pub(super) struct FixtureShell {
     pub(super) folder: PathBuf,
@@ -67,6 +67,13 @@ impl Shell for FixtureShell {
             std::fs::write(options, text).unwrap();
         }
         Ok(())
+    }
+
+    fn shown(&self, game: &Path, _: &str, _: &str) -> Option<Vec<Shown>> {
+        (game == self.folder).then(|| match self.game.has_mod() {
+            true => lock(&self.game.from_site).clone(),
+            false => Vec::new(),
+        })
     }
 
     fn shows(&self, game: &Path) -> bool {

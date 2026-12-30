@@ -74,7 +74,6 @@ impl Workbench {
             // out of what somebody has agreed to.
             let scanned = lock(&this.0.scanned).take();
             let scanned = scanned.filter(|scanned| scanned.is_of(selection.source(), &pair));
-            let counted_out = scanned.and_then(|scanned| scanned.previous);
             let starting = lock(&this.0.starting);
             if let Some(job) = this.under_way(&selection.path, &pair) {
                 return this.view(&job, true);
@@ -98,6 +97,7 @@ impl Workbench {
                     && zip.is_none_or(|zip| zip.missing_mods == 0)
                     && this.web_origin().is_some(),
                 reuse_previous: settings.translation.reuse_previous && !order.anew,
+                anew: order.anew,
                 ..crew.options(&settings, order.slow)
             };
             this.check_price(&this.chains(&crew.translate, &options)?, &order)?;
@@ -131,8 +131,15 @@ impl Workbench {
             if let Some(patch) = keep {
                 Workbench::start_from(&job, &patch)?;
             }
-            let is_reused = job.record.options.reuse_previous && !map;
-            if let Some(counted_out) = counted_out.filter(|_| is_reused) {
+            // Whatever is only there when an earlier translation was asked for
+            // is found by the run, too.
+            let options = &job.record.options;
+            let counted_out = scanned.filter(|_| !map && !options.anew);
+            let counted_out = counted_out.and_then(|scanned| match options.reuse_previous {
+                true => scanned.previous,
+                false => scanned.shown,
+            });
+            if let Some(counted_out) = counted_out {
                 counted_out.save(&job.dir).map_err(detail)?;
             }
             approved.save(&job.dir)?;
@@ -802,6 +809,7 @@ impl Run<'_> {
         }
         let options = &mut job.record.options;
         options.left_out.clone_from(&scan.left_out);
+        options.elsewhere.clone_from(&scan.elsewhere);
         options.minecraft_version.clone_from(&scan.version);
         options.loader.clone_from(&scan.loader);
         job.save().map_err(detail)?;
@@ -811,7 +819,8 @@ impl Run<'_> {
 
     /// Decide which rows the job keeps from an earlier translation, unless the
     /// start page has: once, before it asks to spend anything, and kept with it
-    /// so a resume keeps exactly those. `false` once the run stops.
+    /// so a resume keeps exactly those. Only what the game shows without them
+    /// is looked up each time. `false` once the run stops.
     fn keep_previous(
         &self,
         job: &JobDir,
@@ -819,7 +828,14 @@ impl Run<'_> {
         folder: &Path,
         pair: &LangPair,
     ) -> Result<bool, String> {
-        if self.wb.is_example(job) || Previous::load(&job.dir).map_err(detail)?.is_some() {
+        if self.wb.is_example(job) {
+            return Ok(true);
+        }
+        if let Some(decided) = Previous::load(&job.dir).map_err(detail)? {
+            let kept = self.wb.kept_of(job, scan)?;
+            if let Some(kept) = kept.filter(|kept| *kept != decided) {
+                kept.save(&job.dir).map_err(detail)?;
+            }
             return Ok(true);
         }
         // The memory answers for the lines of a map's earlier version.
@@ -829,7 +845,14 @@ impl Run<'_> {
             }
             return Ok(true);
         }
+        if job.record.options.anew {
+            return Ok(true);
+        }
+        let shown = self.wb.shown_of(folder, pair, scan);
         if !job.record.options.reuse_previous {
+            if let Some(shown) = shown {
+                shown.save(&job.dir).map_err(detail)?;
+            }
             return Ok(true);
         }
         self.phase("previous");
@@ -867,6 +890,10 @@ impl Run<'_> {
             Previous::decide(&sources, scan.everything(), &naming, || self.stopped())
         else {
             return Ok(false);
+        };
+        let decided = match &shown {
+            Some(shown) => decided.and(shown),
+            None => decided,
         };
         decided.save(&job.dir).map_err(detail)?;
         Ok(true)

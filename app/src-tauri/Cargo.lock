@@ -2928,7 +2928,7 @@ dependencies = [
 
 [[package]]
 name = "moru-agent"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "futures-util",
  "moru-llm",
@@ -2942,7 +2942,7 @@ dependencies = [
 
 [[package]]
 name = "moru-cli"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "clap",
  "flate2",
@@ -2963,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "moru-core"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "atomicwrites",
  "base64 0.23.1",
@@ -2994,7 +2994,7 @@ dependencies = [
 
 [[package]]
 name = "moru-desktop"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "aws-lc-rs",
  "base64 0.23.1",
@@ -3037,7 +3037,7 @@ dependencies = [
 
 [[package]]
 name = "moru-llm"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "base64 0.23.1",
  "form_urlencoded",
@@ -3059,7 +3059,7 @@ dependencies = [
 
 [[package]]
 name = "moru-login"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "base64 0.23.1",
  "getrandom 0.4.3",
@@ -3072,7 +3072,7 @@ dependencies = [
 
 [[package]]
 name = "moru-picture"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "fontique",
  "parley",
@@ -3083,7 +3083,7 @@ dependencies = [
 
 [[package]]
 name = "moru-recipe"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "moru-core",
  "moru-picture",
@@ -3093,7 +3093,7 @@ dependencies = [
 
 [[package]]
 name = "moru-runtime"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "futures-util",
  "indexmap 2.14.2",
@@ -3115,7 +3115,7 @@ dependencies = [
 
 [[package]]
 name = "moru-translate"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "base64 0.23.1",
  "futures-util",
@@ -3135,7 +3135,7 @@ dependencies = [
 
 [[package]]
 name = "moru-web-client"
-version = "3.0.0-beta.1"
+version = "3.0.0-dev"
 dependencies = [
  "form_urlencoded",
  "futures-util",

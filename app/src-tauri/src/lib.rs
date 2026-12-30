@@ -78,6 +78,8 @@ pub use models::{
 pub use moru_core::world::look::RowLook;
 pub use moru_core::world::{ChangedSince, IfChanged, MadeKind, MapUndo};
 pub use moru_runtime::looks::Draft;
+pub use moru_translate::elsewhere::Came;
+pub use moru_translate::previous::Shown;
 pub use moru_translate::review::Headway;
 pub use opening::{DropEvent, FromZip, Given, PackAt, What};
 pub use pictures::Picture;
@@ -206,6 +208,10 @@ impl ProviderPage {
     }
 }
 
+/// Who has put something into a game, asked by its path in there. `None` for
+/// what nobody knows of.
+pub type WhoPut = Box<dyn Fn(&str) -> Option<Came>>;
+
 /// Trusted shell operations, never supplied by command input.
 pub trait Shell: Send + Sync + 'static {
     fn pick_folder(&self, purpose: FolderPurpose, title: &str) -> Result<Option<PathBuf>, String>;
@@ -222,6 +228,16 @@ pub trait Shell: Send + Sync + 'static {
     /// so that a translation can be turned on in them before.
     fn lay_options(&self, _game: &Path) -> Result<(), String> {
         Ok(())
+    }
+    /// What is known of the game in this folder.
+    fn who_put(&self, _game: &Path) -> WhoPut {
+        Box::new(|_| None)
+    }
+    /// The lines that the game of this folder shows in `target` though none of
+    /// its files has them, as a mod knows the translations of moru.gg. `None`
+    /// where nobody can tell.
+    fn shown(&self, _game: &Path, _source: &str, _target: &str) -> Option<Vec<Shown>> {
+        None
     }
     /// Whether a mod shows translations in the game of this folder, so that
     /// no file of it has to change for one.

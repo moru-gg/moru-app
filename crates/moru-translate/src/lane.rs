@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use crate::brief::Brief;
 use crate::budget::{Role, RunModel};
 use crate::context::{self, QuestOrder};
+use crate::elsewhere;
 use crate::graph::{GraphFile, TranslationGraph};
 use crate::job::{
     Checkpoint, CheckpointState, JobControl, JobOptions, Pause, PauseReason, UsageTotals,
@@ -150,6 +151,8 @@ pub enum EntryStatus {
     /// Kept from an earlier version's translation ([`crate::previous`]).
     #[serde(rename = "previous_version")]
     Previous,
+    /// Nothing was to do. It has a text, unless the game shows the words of
+    /// another translation for it, which stay with that.
     Skipped,
     /// Never reached the model: the job paused or was cancelled first.
     Pending,
@@ -163,6 +166,13 @@ pub struct EntryResult {
     pub translated_text: Option<String>,
     pub status: EntryStatus,
     pub errors: Vec<String>,
+}
+
+impl EntryResult {
+    /// Whether the game shows it in the words of another translation.
+    pub fn is_shown(&self) -> bool {
+        self.status == EntryStatus::Skipped && self.translated_text.is_none()
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -181,6 +191,10 @@ pub struct Stats {
     /// coverage counts as not translated.
     #[serde(default)]
     pub left_out_entries: usize,
+    /// Lines that only another translation in the game has. For the coverage
+    /// of this one they aren't translated either.
+    #[serde(default)]
+    pub elsewhere: elsewhere::Lines,
     /// This run's model calls.
     pub usage: UsageTotals,
     pub duration_seconds: f64,
@@ -189,10 +203,17 @@ pub struct Stats {
 }
 
 impl Stats {
+    /// From this [`Stats::coverage_percent`] on it is a translation of the
+    /// whole pack, as far as one speaks of it.
+    pub const WHOLE: f64 = 90.0;
+    /// Below this moru.gg has it as a supplement to one: it goes by the same
+    /// line.
+    pub const SUPPLEMENT: f64 = 50.0;
+
     pub(crate) fn of(
         entries: &[EntryResult],
         files: usize,
-        left_out: usize,
+        options: &JobOptions,
         usage: UsageTotals,
         started: Instant,
     ) -> Stats {
@@ -203,7 +224,10 @@ impl Stats {
         let skipped = count(EntryStatus::Skipped);
         let failed = count(EntryStatus::Failed);
         let done = translated + tm_hits + previous;
-        let translatable = (entries.len().saturating_sub(skipped) + left_out).max(1);
+        let left_out = options.left_out.lines;
+        let elsewhere = missing(entries, options);
+        let work = entries.len().saturating_sub(skipped);
+        let translatable = (work + left_out + elsewhere.all).max(1);
         let checked = done + failed;
         let round = |value: f64, places: i32| {
             let scale = 10f64.powi(places);
@@ -219,6 +243,7 @@ impl Stats {
             skipped_entries: skipped,
             pending_entries: count(EntryStatus::Pending),
             left_out_entries: left_out,
+            elsewhere,
             usage,
             duration_seconds: round(started.elapsed().as_secs_f64(), 2),
             coverage_percent: round(100.0 * done as f64 / translatable as f64, 2),
@@ -229,6 +254,27 @@ impl Stats {
             },
         }
     }
+}
+
+/// The lines the translation of these rows goes without, as only another one
+/// in the game has them.
+fn missing(entries: &[EntryResult], options: &JobOptions) -> elsewhere::Lines {
+    let shown = entries.iter().filter(|entry| entry.is_shown()).count();
+    let shown = elsewhere::Lines::on_site(shown);
+    let found = options.elsewhere.as_ref();
+    let Some(found) = found.filter(|found| !found.is_empty()) else {
+        return shown;
+    };
+    let done = entries.iter().filter(|entry| match entry.status {
+        EntryStatus::Passed | EntryStatus::Warning | EntryStatus::TmHit | EntryStatus::Previous => {
+            true
+        }
+        EntryStatus::Failed | EntryStatus::Skipped | EntryStatus::Pending => false,
+    });
+    let files: HashSet<&str> = done.map(|entry| entry.file.as_str()).collect();
+    let mut all = found.missing(|file| files.contains(file));
+    all += shown;
+    all
 }
 
 /// How a run ended.
@@ -937,8 +983,24 @@ impl<'a> Lane<'a> {
                     }
                     EntryAction::Literal(existing) => existing.unwrap_or(text),
                     EntryAction::Translate => {
-                        prepared.work_total += row.count();
                         let previous = self.previous.and_then(|previous| previous.text(row));
+                        let previous = match previous {
+                            // What the job has done itself stays its own.
+                            Some((_, true)) if self.has_done(row) => None,
+                            Some((said, true)) => {
+                                if use_graph && said != *text {
+                                    prepared.known.insert(key.clone(), said.clone());
+                                }
+                                prepared.finals.insert(key.clone(), said);
+                                let (rel, status) = (prepared.rel, EntryStatus::Skipped);
+                                let untouched = entry(rel, key, text, None, status, Vec::new());
+                                prepared.entries.push(untouched);
+                                continue;
+                            }
+                            Some((said, false)) => Some(said),
+                            None => None,
+                        };
+                        prepared.work_total += row.count();
                         if let Some(said) = previous.filter(|said| fits(row, said)) {
                             if use_graph {
                                 prepared.known.insert(key.clone(), said.clone());
@@ -1040,6 +1102,18 @@ impl<'a> Lane<'a> {
             });
         }
         Some(prepared)
+    }
+
+    /// Whether an earlier run of the job has translated all lines of `row`.
+    fn has_done(&self, row: texts::Row<'_>) -> bool {
+        let is_done = |state: &CheckpointState| {
+            let mut lines = row.rows();
+            lines.all(|(key, source)| {
+                let hit = state.matches(row.file, key, &source_digest(source));
+                hit.is_some()
+            })
+        };
+        self.resume.is_some_and(is_done)
     }
 
     /// What the memory has of `rows` (`key, source`), by key.
@@ -2142,8 +2216,7 @@ impl<'a> Lane<'a> {
         }
         let mut usage = self.spent;
         usage.add(&self.own_usage());
-        let left_out = self.config.options.left_out.lines;
-        let mut stats = Stats::of(&entries, files, left_out, usage, started);
+        let mut stats = Stats::of(&entries, files, &self.config.options, usage, started);
         stats.total_entries = rows;
         LaneOutcome {
             stats,

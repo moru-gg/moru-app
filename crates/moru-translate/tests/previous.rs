@@ -18,9 +18,10 @@ use moru_core::lock::{Lock, LockEntry, Origin};
 use moru_core::output::{self, OutputConfig};
 use moru_core::placeholder::shield;
 use moru_core::scanner::Scanner;
+use moru_translate::elsewhere::Lines;
 use moru_translate::job::{JobDir, JobRecord, JobState, now_ms};
 use moru_translate::model::echo;
-use moru_translate::previous::{self, Kind, Previous, Source};
+use moru_translate::previous::{self, Kind, Previous, Shown, Source};
 use moru_translate::prompt::{Messages, answer, asked};
 use moru_translate::review::Review;
 use moru_translate::sources::harvest_into;
@@ -163,7 +164,7 @@ fn asked_of(model: &ScriptedModel) -> HashSet<String> {
 }
 
 /// `text` as a model is asked for it.
-fn shown(text: &str) -> String {
+fn shown_as(text: &str) -> String {
     shield(text).protected.trim().to_owned()
 }
 
@@ -230,7 +231,7 @@ async fn kept_rows_skip_the_model_and_the_memory_and_the_rest_are_translated() {
 
     let sent = asked_of(&model);
     for text in only_kept(&files, &kept) {
-        assert!(!sent.contains(&shown(text)), "{text} reached the model");
+        assert!(!sent.contains(&shown_as(text)), "{text} reached the model");
     }
     for ((file, key), (source, translation)) in &kept {
         let row = outcome
@@ -250,7 +251,7 @@ async fn kept_rows_skip_the_model_and_the_memory_and_the_rest_are_translated() {
         .find(|file| file.path == changed.0)
         .unwrap()
         .source[&changed.1];
-    assert!(sent.contains(&shown(text)));
+    assert!(sent.contains(&shown_as(text)));
 
     let stats = &outcome.stats;
     assert_eq!(stats.previous_version, kept.len());
@@ -264,6 +265,74 @@ async fn kept_rows_skip_the_model_and_the_memory_and_the_rest_are_translated() {
     let saved: serde_json::Value =
         serde_json::from_slice(&std::fs::read(job.dir.join("result.json")).unwrap()).unwrap();
     assert_eq!(saved["stats"]["previous_version"], kept.len());
+}
+
+/// Of a line that the game shows in the words of another translation the model
+/// hears nothing, and neither has the job a text for it. What it kept from
+/// before comes first.
+#[tokio::test]
+async fn what_the_game_shows_already_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut job = new_job(dir.path());
+    let files = scanned();
+    let (lock, kept, _) = earlier_lock(&files);
+    let decided = decide(&job, &files, lock);
+    let rows = files.iter().flat_map(|file| {
+        let rows = file.source.iter();
+        rows.map(move |(key, text)| (file, key, text))
+    });
+    // Every third line, among them some that are kept or in the pack itself.
+    let shown = rows.step_by(3).map(|(file, key, text)| Shown {
+        file: file.path.clone(),
+        key: key.clone(),
+        source: moru_core::lock::hash(text.as_bytes()),
+        words: (key.len() % 2 == 0).then(|| format!("남의 말: {text}")),
+    });
+    let mut shown: Vec<Shown> = shown.collect();
+    shown[0].source += 1;
+    let others = Previous::of_shown(&shown, &files, "ko_kr").unwrap();
+    let previous = decided.clone().and(&others);
+    let added = previous.reused() - decided.reused();
+    assert!(0 < added && added < others.reused());
+    assert_eq!(previous.sources.last().unwrap().kind, Kind::Shown);
+    previous.save(&job.dir).unwrap();
+    assert_eq!(Previous::load(&job.dir).unwrap().unwrap(), previous);
+
+    let model = ScriptedModel::new(MODEL, echo);
+    let outcome = run_job(
+        &mut job,
+        JobRun {
+            files: &files,
+            model: &model,
+            terms: &StaticTerms::default(),
+            memory: None,
+            control: &JobControl::new(),
+            events: &|_| {},
+            transport: TransportPolicy::default(),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(outcome.stop, Stop::Completed);
+    let (left, done): (Vec<_>, Vec<_>) = outcome.entries.iter().partition(|row| row.is_shown());
+    assert_eq!(left.len(), added);
+    let done: HashSet<&str> = done.iter().map(|row| row.source_text.as_str()).collect();
+    let sent = asked_of(&model);
+    for row in left {
+        assert!(others.covers(&row.file, &row.key));
+        assert!(!kept.contains_key(&(row.file.clone(), row.key.clone())));
+        let is_sent = sent.contains(&shown_as(&row.source_text));
+        let has_twin = done.contains(row.source_text.as_str());
+        assert!(!is_sent || has_twin, "{row:?}");
+    }
+
+    let stats = &outcome.stats;
+    assert_eq!(stats.elsewhere, Lines::on_site(added));
+    assert_eq!(stats.previous_version, kept.len());
+    let done = stats.translated_entries + stats.previous_version;
+    assert_eq!(done, translatable(&files) - added);
+    let percent = 100.0 * done as f64 / translatable(&files) as f64;
+    assert!((stats.coverage_percent - percent).abs() < 0.01, "{stats:?}");
 }
 
 #[tokio::test]
@@ -321,7 +390,7 @@ async fn a_resume_keeps_the_decided_rows() {
     .unwrap();
     assert_eq!(resumed.stop, Stop::Completed);
     for text in only_kept(&files, &kept) {
-        let text = shown(text);
+        let text = shown_as(text);
         assert!(!asked_of(&first).contains(&text) && !asked_of(&second).contains(&text));
     }
     assert_eq!(resumed.stats.previous_version, kept.len());

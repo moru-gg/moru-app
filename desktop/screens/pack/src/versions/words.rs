@@ -86,6 +86,10 @@ pub const NOT_A_PACK: Word = Word(
     "모드팩 파일이 아니에요. 다른 파일을 골라 주세요.",
     "This isn’t a modpack file. Choose another file.",
 );
+pub const NO_ZIP: Word = Word(
+    "CurseForge ZIP은 바로 열 수 없어요",
+    "Can’t open CurseForge ZIPs directly",
+);
 pub const AS_NEW: Word = Word("새 모드팩으로 가져오기", "Import as a separate modpack");
 pub const MAKE_NEW: Word = Word("모드팩 가져오기", "Import modpack");
 pub const THIS_PACK: Word = Word("지금 모드팩", "Current modpack");

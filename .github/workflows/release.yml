@@ -4,7 +4,7 @@ name: Release
 # 초안은 테스트 스크린샷을 확인한 후 직접 게시. 게시된 릴리스는 moru.gg의 /api/app/latest.json을 통해 업데이트로 제공
 #
 # 프리릴리스 태그(v3.0.0-beta.1): 프리릴리스로 생성. 프리릴리스 사용자에게만 업데이트 제공
-# release/<버전> 브랜치: 초안 생성을 제외한 전체 과정 확인. secret을 사용하지 않으며, 빌드한 앱은 업데이트 확인과 번역 등록을 하지 않음
+# release/<버전> 브랜치: 초안 생성을 제외한 전체 과정 확인. 빌드한 앱은 업데이트 확인과 번역 등록을 하지 않음
 # 이전 버전은 해당 커밋의 워크플로로 빌드
 #
 # 1.x는 GitHub의 latest 릴리스로 업데이트하므로 v1.6.0을 latest로 유지. 이후 버전은 --latest=false로 게시
@@ -14,6 +14,7 @@ name: Release
 #   secret   TAURI_SIGNING_PRIVATE_KEY           tauri signer generate로 생성한 개인 키
 #   secret   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  개인 키의 비밀번호
 #   variable MORU_UPDATER_PUBKEY                 .pub 파일의 내용. 앱에 포함
+#   secret   MORU_CURSEFORGE_API_KEY             CurseForge API 키. 테스트에 성공한 빌드에만 포함
 #
 # 망치 모드: desktop/mangchi.sha256에 지정한 릴리스를 앱에 포함. 최신 버전이 아니면 태그 빌드 실패
 #   version=0.1.0
@@ -73,8 +74,32 @@ jobs:
             exit 1
           fi
 
+  # 실제 CurseForge에서 검색, 다운로드, 설치. 실패하면 API 키 없이 빌드하고, 앱에서 CurseForge를 사용할 수 없음
+  curseforge:
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 20
+    outputs:
+      works: ${{ steps.test.outcome == 'success' }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - name: Build test
+        run: cargo build --locked -p moru-launcher --example curseforge
+      - name: Test CurseForge
+        id: test
+        env:
+          MORU_CURSEFORGE_API_KEY: ${{ secrets.MORU_CURSEFORGE_API_KEY }}
+        run: |
+          key="$RUNNER_TEMP/curseforge-key"
+          (umask 077 && printf %s "$MORU_CURSEFORGE_API_KEY" > "$key")
+          unset MORU_CURSEFORGE_API_KEY
+          MORU_CURSEFORGE_KEY_FILE=$key target/debug/examples/curseforge
+
   build:
-    needs: systems
+    needs: [systems, curseforge]
+    if: ${{ !cancelled() && needs.systems.result == 'success' }}
     strategy:
       fail-fast: false
       matrix:
@@ -104,10 +129,7 @@ jobs:
         run: |
           rustup toolchain install
           rustup target add ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: desktop
-          key: ${{ matrix.target }}
+      # API 키가 남지 않도록 캐시를 사용하지 않음
       - name: Install NSIS
         if: runner.os == 'Windows'
         run: |
@@ -138,6 +160,17 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then jar=$(cygpath -w "$jar"); fi
           echo "MORU_MANGCHI=$jar" >> "$GITHUB_ENV"
 
+      - name: Add CurseForge API key
+        if: needs.curseforge.outputs.works == 'true'
+        env:
+          MORU_CURSEFORGE_API_KEY: ${{ secrets.MORU_CURSEFORGE_API_KEY }}
+        run: |
+          # cargo는 환경 변수의 값을 빌드 기록에 저장하므로 파일로 전달
+          key="$RUNNER_TEMP/curseforge-key"
+          printf %s "$MORU_CURSEFORGE_API_KEY" > "$key"
+          if [ "$RUNNER_OS" = Windows ]; then key=$(cygpath -w "$key"); fi
+          echo "MORU_CURSEFORGE_KEY_FILE=$key" >> "$GITHUB_ENV"
+
       - name: Build
         working-directory: desktop
         env:
@@ -166,6 +199,22 @@ jobs:
             installer/bundle.sh "$program" "$VERSION" "$name"
           fi
           ls -l "$out"
+
+      # 앱과 빌드 기록에 API 키가 그대로 있으면 업로드하지 않음
+      - name: Check for exposed CurseForge API key
+        if: needs.curseforge.outputs.works == 'true'
+        run: |
+          key="$RUNNER_TEMP/curseforge-key"
+          export LC_ALL=C
+          # 검색이 동작하는지 확인
+          grep -qaF -f "$key" "$key"
+          code=0
+          grep -rlaF -f "$key" desktop/target "$RUNNER_TEMP/assets" || code=$?
+          rm "$key"
+          if [ "$code" != 1 ]; then
+            echo "::error::The CurseForge API key is exposed in the files above."
+            exit 1
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: moru-${{ matrix.target }}

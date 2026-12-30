@@ -88,8 +88,7 @@ impl Workbench {
     /// Whether the page that `job` gets would name another translation. One
     /// like that doesn't go up by itself, or nobody would have read its note.
     pub(crate) fn names_another(&self, job: &JobDir) -> bool {
-        let has_page = matches!(self.receipt(job), Ok(Some(_)));
-        NAMES_BASIS && !has_page && taken_from(job).is_ok_and(|pack| pack.is_some())
+        NAMES_BASIS && taken_from(job).is_ok_and(|pack| pack.is_some())
     }
 
     /// What somebody wants its page to say.

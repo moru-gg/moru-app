@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui::{App, Context, Entity, SharedString};
-use moru_frame::Desk;
+use moru_frame::{Desk, NoCurseForge};
 use moru_import::data::{Act, Found, Pack as Row, Refusal, Shelf, Source, Way};
 use moru_launcher::{CancellationToken, Error, Launcher, Pack, Site, Theirs, Version};
 
@@ -45,7 +45,7 @@ enum Thing {
 }
 
 pub fn import(engine: &Entity<Engine>, cx: &mut App) -> Entity<Desk<dyn Source>> {
-    let of = &[Changed::Elsewhere, Changed::Import];
+    let of = &[Changed::Elsewhere, Changed::Import, Changed::Network];
     connect::<dyn Source, _>(engine, cx, of, found, |shows, ask| {
         Box::new(Import { shows, ask })
     })
@@ -126,6 +126,16 @@ pub(crate) async fn open_file(launcher: &Launcher, path: &Path) -> Result<Pack, 
     Ok(pack)
 }
 
+/// Why nothing came of the file at `path`. Of all there is in one, only the numbers of CurseForge's have to be asked for.
+fn refusal(error: &Error, path: PathBuf) -> Refusal {
+    match words::no_curseforge(error) {
+        Some(NoCurseForge::Closed) => Refusal::CurseForgeArchive,
+        Some(why) => Refusal::NoAnswer(why, path),
+        None if matches!(error, Error::Unreadable { .. }) => Refusal::NotAPack,
+        None => Refusal::Broken,
+    }
+}
+
 fn row(theirs: &Theirs) -> Row {
     let (minecraft, loader) = runs_on(&theirs.version);
     Row {
@@ -174,8 +184,8 @@ impl Engine {
         cx.emit(Changed::Import);
         for path in paths {
             let launcher = self.launcher.clone();
-            let look = async move || open(&launcher, &path).await;
-            self.work(look, cx, |engine, opened, cx| {
+            let look = async move || (open(&launcher, &path).await, path);
+            self.work(look, cx, |engine, (opened, path), cx| {
                 let importing = &mut engine.importing;
                 importing.looks -= 1;
                 match opened {
@@ -186,12 +196,8 @@ impl Engine {
                         importing.given.extend(all);
                     }
                     Err(error) => {
-                        let why = match &error {
-                            Error::NoAccess { .. } => Refusal::CurseForgeArchive,
-                            Error::Unreadable { .. } => Refusal::NotAPack,
-                            _ => Refusal::Broken,
-                        };
-                        importing.refused = Some((why, error.to_string()));
+                        importing.refused = Some((refusal(&error, path), error.to_string()));
+                        engine.met(&error, cx);
                     }
                 }
                 cx.emit(Changed::Import);
@@ -282,8 +288,14 @@ fn found(engine: &Engine, _: &App) -> Found {
     Found {
         shelves,
         is_looking: *looks > 0,
-        refused: refused
-            .as_ref()
-            .map(|(why, details)| (*why, details.clone().into())),
+        refused: refused.as_ref().map(|(why, details)| {
+            let why = match why {
+                Refusal::NoAnswer(why, file) => {
+                    Refusal::NoAnswer(engine.by_now(*why), file.clone())
+                }
+                why => why.clone(),
+            };
+            (why, details.clone().into())
+        }),
     }
 }

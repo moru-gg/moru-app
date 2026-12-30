@@ -1,10 +1,11 @@
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
 use moru_core::archive::Overlay;
+use moru_core::entry::why_literal;
 use moru_core::glossary::{LangPair, store::is_locale};
 use moru_core::scanner::{
     ControlledScanError, ModJar, ScanOptions, ScanPhase, ScanProgress, ScanResult, Scanner,
@@ -13,6 +14,7 @@ use moru_core::scanner::{
 use moru_core::scene::Scene;
 use moru_core::world::{self, MapInfo, MapSource, MapWay, Originals};
 use moru_translate::context::Values;
+use moru_translate::elsewhere::Came;
 use moru_translate::job::now_ms;
 use moru_translate::model::fallback::ModelSwitch;
 use moru_translate::pictures::Drawn;
@@ -22,8 +24,8 @@ use moru_translate::review::{
 };
 use moru_translate::scope::{TextKind, Unit};
 use moru_translate::{
-    Budget, JobControl, JobDir, JobOptions, JobRecord, JobState, LaneEvent, LaneFile, LeftOut,
-    Preset, Scope, Stats, TermMessage, TranslationModel, TransportPolicy,
+    Budget, Elsewhere, JobControl, JobDir, JobOptions, JobRecord, JobState, LaneEvent, LaneFile,
+    LeftOut, Preset, Scope, Stats, TermMessage, TranslationModel, TransportPolicy,
 };
 use serde::Serialize;
 use uuid::Uuid;
@@ -81,7 +83,13 @@ pub struct ScanSummary {
     pub target: String,
     pub files: usize,
     pub entries: usize,
+    /// Lines that are in the target language already.
     pub existing: usize,
+    /// Those of them that only a mod shows in it.
+    pub shown: usize,
+    /// Lines that are translated in a file the game can't read, and that come
+    /// along with the translation.
+    pub mended: usize,
     /// Lines a run sends to the model, before memory or an earlier run answers them.
     pub pending: usize,
     /// The files nobody could read, whose texts stay as they are. A copy of one
@@ -96,6 +104,9 @@ pub struct ScanSummary {
     /// The whole pack by mod and kind; the numbers above are without what
     /// `scope` leaves out.
     pub units: Vec<Unit>,
+    /// The same without what is `shown`. Empty where that is nothing.
+    #[serde(skip)]
+    pub units_left: Vec<Unit>,
     pub scope: Scope,
     pub left_out: LeftView,
     /// What a map holds, when one was scanned.
@@ -198,6 +209,8 @@ pub(crate) struct Scan {
     pub(crate) files: Vec<LaneFile>,
     pub(crate) left: Vec<LaneFile>,
     pub(crate) left_out: LeftOut,
+    /// Of the whole pack. None for a map.
+    elsewhere: Option<Elsewhere>,
     pub(crate) unsupported: Vec<String>,
     left_unsupported: Vec<String>,
     unread: Vec<Unread>,
@@ -217,6 +230,11 @@ pub(crate) struct Scan {
     /// what of it the job leaves out.
     pictures: Vec<Drawn>,
     left_pictures: Vec<Drawn>,
+    /// Lines on whole pages that somebody has translated, by their files. None
+    /// of them is in `files`.
+    pages: Vec<(String, usize)>,
+    /// The keys of the lines whose translation is where the game can't read it.
+    mended: HashMap<String, HashSet<String>>,
     lines: Lines,
 }
 
@@ -225,6 +243,8 @@ pub(crate) struct Scan {
 struct Lines {
     all: usize,
     existing: usize,
+    /// Those of the existing that the game can't read.
+    mended: usize,
     pending: usize,
 }
 
@@ -235,7 +255,7 @@ impl Scan {
         version: Option<String>,
         scope: Option<&Scope>,
     ) -> Self {
-        Self::from_result_controlled(scan, version, None, None, scope, &|| false)
+        Self::from_result_controlled(scan, version, None, None, scope, |_| None, &|| false)
             .expect("uninterrupted scan")
     }
 
@@ -245,6 +265,7 @@ impl Scan {
         loader: Option<String>,
         overlay: Option<Overlay>,
         scope: Option<&Scope>,
+        who_put: impl Fn(&str) -> Option<Came>,
         stop: &impl Fn() -> bool,
     ) -> Option<Self> {
         let (files, unsupported) = moru_translate::run::lane_files_controlled(
@@ -254,6 +275,25 @@ impl Scan {
             stop,
         )?;
         let units = moru_translate::scope::units(&scan, &files, stop)?;
+        let is_pack = scan.map.is_none();
+        let elsewhere = is_pack.then(|| Elsewhere::find(&scan, &files, who_put));
+        let pages = scan.translated_pages().filter_map(|(page, _)| {
+            let lines = page.entries.as_ref()?.iter();
+            let lines = lines.filter(|(key, text)| why_literal(key, text).is_none());
+            Some((page.input_path.clone(), lines.count()))
+        });
+        let pages = pages.collect();
+        let mut mended = HashMap::new();
+        for pair in scan.all_translation_pairs() {
+            let unreadable = scan.unreadable_targets(pair);
+            if unreadable.is_empty() {
+                continue;
+            }
+            let lines = scan.target_lines(pair);
+            let lines = lines.filter(|line| line.path.is_some_and(|at| unreadable.contains(&at)));
+            let keys: HashSet<String> = lines.map(|line| line.key.to_owned()).collect();
+            mended.insert(pair.source_path.clone(), keys);
+        }
         let unread = scan.unread();
         let unread = unread
             .map(|(file, _, of)| Unread {
@@ -274,6 +314,9 @@ impl Scan {
         });
         let mut scanned = Self {
             files,
+            elsewhere,
+            pages,
+            mended,
             pictures,
             unsupported,
             unread,
@@ -353,32 +396,30 @@ impl Workbench {
                 scan = look(&selection)?;
             }
             let mut scanned = this.keep_scanned(selection.source(), pair.clone(), scan);
-            let offers = this.offers(&scanned);
-            let ways = this.way_views(
-                &mut scanned,
-                &offers,
-                selection.in_place(MapWay::Overwrite, None),
-            );
+            let in_place = selection.in_place(MapWay::Overwrite, None);
+            let counted = this.preview(&mut scanned, in_place);
             let scan = &scanned.scan;
-            let (files, entries, existing, pending) = scan.counts();
             let summary = ScanSummary {
                 folder: path_text(&selection.path),
                 source: pair.source.clone(),
                 target: pair.target.clone(),
-                files,
-                entries,
-                existing,
-                pending,
+                files: counted.files,
+                entries: counted.entries,
+                existing: counted.existing,
+                shown: counted.shown,
+                mended: counted.mended,
+                pending: counted.pending,
                 unsupported: scan.unread.iter().map(|file| file.path.clone()).collect(),
                 unread: scan.unread.clone(),
                 minecraft_version: scan.version.clone(),
                 manual_review: scan.manual_review.clone(),
-                offers,
+                offers: counted.offers,
                 units: scan.units.clone(),
-                left_out: (&scan.left_out).into(),
-                scope: scanned.scope.clone(),
+                units_left: counted.units,
+                left_out: counted.left_out,
+                scope: counted.scope,
                 map: scan.map.clone(),
-                ways,
+                ways: counted.ways,
                 pack: scan
                     .map
                     .as_ref()
@@ -461,6 +502,7 @@ impl Workbench {
             loader,
             originals,
             scope,
+            self.0.shell.who_put(folder),
             &stop,
         ))
     }

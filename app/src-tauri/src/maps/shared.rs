@@ -125,7 +125,8 @@ impl Workbench {
         let (lines, of) = blocking(move || {
             this.with_scan(map.source(), &pair, |scan| {
                 let previous = kept_of(&theirs, scan, &pair);
-                (scan.kept_by(&previous, &pair.target), scan.counts().3)
+                let kept = scan.settled_by(&previous, &pair.target).reused;
+                (kept, scan.counts().3)
             })
         })
         .await?;

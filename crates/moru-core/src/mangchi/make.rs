@@ -1,6 +1,7 @@
 //! Makes the file of the rows of a job, and tells which of them the mod would
 //! not show in the pack they are of.
 
+use std::borrow::Cow;
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -27,7 +28,7 @@ use crate::parsers;
 use crate::quality::is_answer;
 use crate::script::has_letter_of;
 use crate::structured::datapack::component::may_lead_into;
-use crate::structured::{self, datapack, ftb, said};
+use crate::structured::{self, datapack, ended, ftb, other, said};
 
 /// What becomes of the rows of a file.
 #[derive(Debug, PartialEq, Eq)]
@@ -260,6 +261,7 @@ impl Part {
         let refused = refused(file);
         let of_text = whole_texts(file, |key| refused.contains(key));
         let speaker = speaker(&file.source_path);
+        let is_page = other::is_page(&file.source_path, &file.source);
         for (key, translation) in &file.full {
             let Some(source) = file.source.get(key) else {
                 continue;
@@ -276,6 +278,10 @@ impl Part {
             let rows = whole.into_iter().chain([(&**source, &**translation)]);
             for (source, translation) in rows.chain(broken(source, translation)) {
                 let (source, translation) = (said(source), said(translation));
+                let translation = match is_page {
+                    true => ended(&source, &translation),
+                    false => Cow::Borrowed(&*translation),
+                };
                 let (source, translation) = (&*source, &*translation);
                 let said = text::clean(translation);
                 let is_line = line.is_some() && translation != source;

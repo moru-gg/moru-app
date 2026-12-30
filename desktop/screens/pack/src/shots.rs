@@ -6,7 +6,7 @@ mod translation;
 
 use gpui::{AnyView, App, AppContext as _, Context, WeakEntity, Window};
 use moru_frame::{
-    Both, Desk, Place, Shell, Tab,
+    Both, Desk, NoCurseForge, Place, Shell, Tab,
     shots::{Shot, shot},
 };
 use moru_rate::{
@@ -17,7 +17,7 @@ use moru_rate::{
 
 use crate::{
     PackScreen, VersionsScreen,
-    data::{Act, Down, Game, Gift, Kind, Languages, Pack, Source as _, State, Work},
+    data::{Act, Down, Dropped, Game, Gift, Kind, Languages, Pack, Source as _, State, Work},
     mods::{Filter, Mods},
     sample::{CRAFT, FABULOUS, PROMINENCE, Sample},
 };
@@ -204,6 +204,20 @@ fn all_versions() -> Vec<Shot<Sample>> {
             sample.act(PROMINENCE, Act::LookAtFile(file.into()));
         })
     };
+    // A CurseForge ZIP, while CurseForge doesn't say what is in it.
+    let unread = |name, why| {
+        page(name).data(move |sample| {
+            let file = "Prominence II v4.3.0.zip";
+            sample.versions.file = Some(Dropped::NoAnswer {
+                file: file.into(),
+                why,
+                from: file.into(),
+            });
+        })
+    };
+    let theirs = |sample: &mut Sample| {
+        sample.pack_mut(PROMINENCE).launcher = Some("CurseForge".into());
+    };
     vec![
         page("versions"),
         end(page("versions-end")),
@@ -215,6 +229,10 @@ fn all_versions() -> Vec<Shot<Sample>> {
         picked("versions-earlier", "v4.1.12"),
         page("versions-looking").data(|sample| sample.versions.state = State::Looking),
         page("versions-unanswered").data(|sample| sample.versions.state = State::Failed),
+        page("versions-curseforge-closed")
+            .data(|sample| sample.versions.go_unanswered(NoCurseForge::Closed)),
+        page("versions-curseforge-busy")
+            .data(|sample| sample.versions.go_unanswered(NoCurseForge::Busy)),
         review("versions-preview"),
         review("versions-preview-ai")
             .then(|screen: &mut Screen, _, cx| screen.translate_new(true, cx)),
@@ -255,6 +273,11 @@ fn all_versions() -> Vec<Shot<Sample>> {
         ),
         file("versions-other", "/tmp/All the Mods 10 - 2.41.mrpack"),
         file("versions-unknown", "/tmp/notes.txt"),
+        unread("versions-dropped-closed", NoCurseForge::Closed),
+        unread("versions-dropped-busy", NoCurseForge::Busy),
+        // One that the CurseForge app keeps.
+        page("versions-theirs").data(theirs),
+        review("versions-preview-theirs").data(theirs),
     ]
 }
 

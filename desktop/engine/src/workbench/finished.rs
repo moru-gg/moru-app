@@ -7,13 +7,14 @@ use moru_frame::Seen;
 use moru_launcher::Door;
 use moru_runtime::ExportKind;
 use moru_translate::{
-    EntryStatus, Preset, ReviewDepth, TextKind,
+    EntryStatus, Preset, ReviewDepth, Stats, TextKind,
+    elsewhere::Lines,
     review::{PreviewChange, ReviewFilter, ReviewRow, RowId},
 };
 use moru_workbench::{
     data::{
-        self, Applied, Asked, Behind, Follow, Left, Quality, Rereading, Retry, Sampled, Shown,
-        UnreadPictures,
+        self, Applied, Asked, Behind, Brings, Follow, Left, Quality, Rereading, Retry, Sampled,
+        Shown, UnreadPictures,
     },
     kept_files, reason,
 };
@@ -83,6 +84,24 @@ impl Finished {
     pub(super) fn ways_left(&self) -> &[WayLeft] {
         &self.prices.ways
     }
+}
+
+/// How much of its pack it is, where that isn't about all of it. A map has no other translation that would have the rest.
+fn brings(job: &Job) -> Option<Brings> {
+    let (after, quality) = (job.after.as_ref()?, job.quality.as_ref()?);
+    let Lines { all, on_site } = after.elsewhere;
+    let failed = quality.kept_source;
+    let lines = quality.rows.saturating_sub(failed);
+    let whole = lines + failed + all + job.left_out.lines;
+    let percent = 100. * lines as f64 / whole.max(1) as f64;
+    (!job.is_map && percent < Stats::WHOLE).then(|| Brings {
+        lines,
+        is_supplement: percent < Stats::SUPPLEMENT,
+        on_site,
+        elsewhere: all - on_site,
+        left_out: job.left_out.lines,
+        failed,
+    })
 }
 
 /// What is agreed to by pressing the button a price stands on.
@@ -347,6 +366,7 @@ impl Engine {
                 && of_file.is_none_or(|of| of.missing_mods == 0),
             share: follow(after.map(|after| &after.share)),
             asks_first: after.is_some_and(|after| after.asks_first),
+            brings: brings(job),
             named: job.display_name.is_some() || has_name(),
             account: account.map(|name| name.to_owned().into()),
             joins: self.joins.is_some(),

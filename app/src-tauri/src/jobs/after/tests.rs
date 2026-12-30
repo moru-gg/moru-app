@@ -7,7 +7,7 @@ use serde_json::Value;
 use tokio::runtime::Handle;
 
 use super::super::fixtures::{
-    Heard, InGame, ModelServer, Refusal, Site, Told, go_on, listen, mod_jar, now, open_in,
+    Heard, InGame, ModelServer, Refusal, Site, Told, go_on, jar, listen, mod_jar, now, open_in,
     open_told, react, run, unpriced, write_pack,
 };
 use super::super::lock::JobLock;
@@ -39,11 +39,21 @@ struct Finished {
 }
 
 impl Finished {
+    /// Nothing is left out of it: a part doesn't go up by itself.
     async fn new() -> Self {
-        Self::with(Order::default()).await
+        Self::with(Order {
+            scope: Some(Scope::default()),
+            ..Order::default()
+        })
+        .await
     }
 
     async fn with(order: Order) -> Self {
+        Self::of(order, |_| {}).await
+    }
+
+    /// `change`s the pack before anybody looks at it.
+    async fn of(order: Order, change: impl FnOnce(&Path)) -> Self {
         let root = tempfile::tempdir().unwrap();
         let pack = root.path().canonicalize().unwrap().join("pack");
         write_pack(&pack);
@@ -55,6 +65,7 @@ impl Finished {
         fs::write(pack.join("options.txt"), OPTIONS).unwrap();
         fs::create_dir_all(pack.join("logs")).unwrap();
         fs::write(pack.join("logs/latest.log"), "[main/INFO]: Stopping!\n").unwrap();
+        change(&pack);
         let (server, site) = (ModelServer::start().await, Site::start().await);
         let told = Told::default();
         let wb = open_told(root.path(), &server, MODEL, told.clone(), Some(&site)).await;
@@ -576,6 +587,12 @@ async fn a_finished_job_that_translated_more_since_is_delivered_again() {
             })
     };
     assert!(!translated());
+    // Nobody finds three lines of five on the site who hasn't put them there.
+    assert_eq!(done.stand()[1], ("off", None));
+    assert!(now(&done.wb, &done.id).after.unwrap().asks_first);
+    assert!(done.site.registered().is_empty());
+    let share = done.wb.take_step(done.id.clone(), FinishStep::Share, false);
+    share.await.unwrap();
     let applied = |job: &Job| (job.applied, job.publication.as_ref().unwrap().changed);
     assert_eq!(applied(&now(&done.wb, &done.id)), (true, false));
 
@@ -605,6 +622,38 @@ async fn a_finished_job_that_translated_more_since_is_delivered_again() {
     let state = done.wb.apply_state(done.id.clone()).await.unwrap();
     let state = serde_json::to_value(state).unwrap();
     assert_eq!(state["applied"]["behind"], true);
+}
+
+/// Two of the lines are in the game only because of somebody else's resource
+/// pack, and this one goes without them.
+#[tokio::test(flavor = "multi_thread")]
+async fn beside_another_translation_it_goes_up_only_once_somebody_said_so() {
+    let gears = r#"{"gui.create.gear":"톱니를 돌려요","gui.create.shaft":"축을 놓아요"}"#;
+    let whole = Order {
+        scope: Some(Scope::default()),
+        ..Order::default()
+    };
+    let done = Finished::of(whole, |pack| {
+        let theirs = pack.join("resourcepacks/Theirs.zip");
+        jar(&theirs, &[("assets/create/lang/ko_kr.json", gears)]);
+        let on = OPTIONS.replace("\"vanilla\"", "\"vanilla\",\"file/Theirs.zip\"");
+        fs::write(pack.join("options.txt"), on).unwrap();
+    })
+    .await;
+    assert!(!done.server.take_lines().contains("Turn the gear"));
+    done.wb.finish_due(now_ms()).await;
+    assert_eq!(done.stand(), [("done", None), ("off", None)]);
+    assert!(done.site.registered().is_empty());
+    let after = now(&done.wb, &done.id).after.unwrap();
+    assert!(after.asks_first);
+    let missing = Lines { all: 2, on_site: 0 };
+    assert_eq!(after.elsewhere, missing);
+
+    let share = done.wb.take_step(done.id.clone(), FinishStep::Share, false);
+    share.await.unwrap();
+    let told = &done.site.registered()[0]["stats"];
+    assert_eq!(told["coverage_percent"], 60.0, "{told}");
+    assert_eq!(told["elsewhere_entries"], 0);
 }
 
 #[tokio::test(flavor = "multi_thread")]

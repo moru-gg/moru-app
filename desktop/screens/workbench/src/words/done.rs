@@ -277,6 +277,22 @@ pub const INTO_GAME_FOLDER: Word = Word(
 // --- moru.gg ---
 
 pub const SHARE_ASK: Word = Word("moru.gg에 올릴까요?", "Upload to moru.gg?");
+/// So few lines that they only go with another translation. What the page of one on moru.gg says, too.
+pub const SUPPLEMENT: Word = Word(
+    "보충 · 번역한 {n}줄",
+    "Supplement · {n} translated {n|line|lines}",
+);
+pub const PART: Word = Word("번역한 {n}줄", "{n} translated {n|line|lines}");
+pub const REST_IS_ON_SITE: Word = Word(
+    "나머지 {n}줄은 moru.gg에 있어요",
+    "The other {n} {n|line is|lines are} on moru.gg",
+);
+pub const REST_IS_ELSEWHERE: Word = Word(
+    "게임에 이미 있던 번역 {n}줄은 빠져요",
+    "{n} {n|line|lines} from another translation {n|isn’t|aren’t} included",
+);
+pub const REST_WAS_LEFT_OUT: Word = Word("번역하지 않은 {n}줄", "{n} not translated");
+pub const REST_FAILED: Word = Word("번역하지 못한 {n}줄", "{n} failed");
 pub const EVERYBODY_GETS_IT: Word = Word(
     "누구나 번역 파일을 받을 수 있어요",
     "Anyone can download the translation",

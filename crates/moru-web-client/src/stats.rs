@@ -14,6 +14,11 @@ pub struct PackStats {
     pub translated_entries: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub failed_entries: Option<u64>,
+    /// Lines that aren't in it because the game has them from another
+    /// translation on the site. With this, 0 too, `coverage_percent` counts
+    /// everything as missing that isn't in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub elsewhere_entries: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub coverage_percent: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]

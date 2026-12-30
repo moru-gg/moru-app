@@ -12,6 +12,7 @@ use moru_pack::data::{ByName, Gift, Given, Obstacle};
 
 use crate::{
     Changed, Engine, Pack,
+    rate::Tally,
     shared::{self, Meant, Note, Offer},
     words,
 };
@@ -137,8 +138,8 @@ impl Engine {
                     shared::Obstacle::Disk => Obstacle::Disk,
                 }),
             }),
-            // Where nothing of it is missing any more it is in there already, whoever put it there.
-            _ if self.tally(pack.id()).and_then(|tally| tally.free) == Some(0) => None,
+            // Where all of it, or nearly, is in there already it doesn't matter who put it there.
+            _ if self.tally(pack.id()).is_some_and(Tally::has_offer) => None,
             _ => offers.first().map(|best| Gift::Offered(given_of(best))),
         }
     }

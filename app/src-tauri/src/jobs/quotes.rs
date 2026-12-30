@@ -376,13 +376,15 @@ impl Workbench {
 
     /// What is left of `job` in `scan`, without its pictures.
     pub(super) fn work_left(&self, job: &JobDir, scan: &Scan, again: bool) -> Result<Work, String> {
-        let previous = Previous::load(&job.dir).map_err(detail)?;
-        let installed = installed(scan, previous.as_ref());
+        let kept = self.kept_of(job, scan)?;
+        let installed = installed(scan, kept.as_ref());
         let names = installed.as_deref().unwrap_or(&scan.files);
         let pack = identity::called(Path::new(&job.record.modpack));
         let names = names.iter().chain(&scan.left);
         let memory = moru_runtime::job_memory(&self.0.data, job, pack.as_deref(), names)?;
-        Work::left(job, &scan.files, &scan.scenes, memory.as_ref(), again).map_err(detail)
+        let (files, scenes) = (&scan.files, &scan.scenes);
+        let left = Work::left_beside(kept.as_ref(), job, files, scenes, memory.as_ref(), again);
+        left.map_err(detail)
     }
 
     /// The memory as a run over a scanned pack would ask it. Unreadable, it

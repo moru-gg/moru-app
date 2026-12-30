@@ -27,10 +27,6 @@ pub const STOP_ASK: Word = Word(
 pub const KEEP: Word = Word("계속 받기", "Keep downloading");
 
 /// What the person gets himself.
-pub const ONLY_THERE: Word = Word(
-    "만든 사람이 CurseForge에서만 받도록 한 파일이에요",
-    "The authors only allow downloads from CurseForge",
-);
 pub const OPEN_PAGE: Word = Word("받는 곳 열기", "Open file page");
 pub const FOUND: Word = Word("찾았어요", "Found");
 pub const SAVE_THEM: Word = Word(
@@ -273,6 +269,20 @@ pub fn by_hand(files: &ByHand, cx: &App) -> SharedString {
             cx,
             || format!("CurseForge에서 파일 {files}개를 받아 주세요"),
             || format!("Download {files} files from CurseForge"),
+        ),
+    }
+}
+
+/// Why it is asked of the person at all.
+pub fn not_by_moru(files: &ByHand) -> Word {
+    match files.missing() {
+        1 => Word(
+            "모루가 대신 받을 수 없는 파일이에요",
+            "moru can’t download this file for you",
+        ),
+        _ => Word(
+            "모루가 대신 받을 수 없는 파일이에요",
+            "moru can’t download these files for you",
         ),
     }
 }

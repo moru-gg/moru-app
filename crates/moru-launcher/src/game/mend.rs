@@ -170,9 +170,12 @@ impl Launcher {
         tell: Tell<'_>,
         cancel: &CancellationToken,
     ) -> Result<bool, Error> {
-        let is_back = self.put_own_back(instance, missing, tell, cancel).await?;
+        let back = self.put_own_back(instance, missing, tell, cancel);
+        let (is_back, left) = back.await?;
         let added = self.add_missing(instance, tell, cancel).await?;
-        let is_added = is_back || !added.is_empty();
+        // The person is asked for them when nobody else has anything for it.
+        let is_got = self.have_own_got(instance, left, tell, cancel).await?;
+        let is_added = is_back || is_got || !added.is_empty();
         let mut old = self.contents(instance, Kind::Mod).await?;
         old.retain(|one| {
             let is_it = |need: &MissingMod| need.has.is_some() && one.ids.contains(&need.id);

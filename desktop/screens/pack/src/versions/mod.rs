@@ -17,7 +17,7 @@ use std::{cell::Cell, collections::HashSet, rc::Rc};
 use gpui::{
     AnyElement, App, Context, Entity, ExternalPaths, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Render, ScrollHandle, SharedString, Styled, Subscription, WeakEntity, Window,
-    div, point, prelude::FluentBuilder, px,
+    div, point, px,
 };
 use moru_frame::{Desk, Pick, Place, Shell, Tab, say};
 use moru_ui::{Breadth, Room, page};
@@ -304,7 +304,7 @@ impl VersionsScreen {
         let version = versions.version(&to);
         match plan {
             Planned::Looking => review::not_yet(cx),
-            Planned::Failed => review::unknown(&to, cx),
+            Planned::Failed(why) => review::unknown(&to, why, cx),
             Planned::Here(plan) if plan.down && plan.played.is_some() => {
                 down::down(self, pack, &plan, window, cx)
             }
@@ -322,13 +322,14 @@ impl Render for VersionsScreen {
         div()
             .size_full()
             .group(GROUP)
-            .when(!busy, |all| {
-                all.on_drop(cx.listener(|screen, files: &ExternalPaths, _, cx| {
-                    if let [file, ..] = files.paths() {
-                        screen.act(Act::LookAtFile(file.clone()), cx)
-                    }
-                }))
-            })
+            .on_drop(cx.listener(move |screen, files: &ExternalPaths, _, cx| {
+                let files = files.paths();
+                let taken = screen.shell.update(cx, |shell, cx| shell.takes(files, cx));
+                let is_free = !busy && !taken.unwrap_or(false);
+                if let Some(file) = files.first().filter(|_| is_free) {
+                    screen.act(Act::LookAtFile(file.clone()), cx)
+                }
+            }))
             .child(
                 page("versions", &self.scroll)
                     .broad(Breadth::Table)

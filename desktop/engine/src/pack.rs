@@ -54,6 +54,7 @@ pub fn pack(engine: &Entity<Engine>, cx: &mut App) -> Entity<Desk<dyn Source>> {
         Changed::Games,
         Changed::Pictures,
         Changed::Translating,
+        Changed::Network,
     ];
     connect::<dyn Source, _>(engine, cx, of, shown, |shows, ask| {
         Box::new(Screen { shows, ask })
@@ -199,7 +200,7 @@ fn shown(engine: &Engine, cx: &App) -> Shown {
             offers: Kind::ALL.map(|kind| Arc::new(engine.offers(page, kind))),
             choices: Arc::new(engine.choices(pack)),
             versions: Arc::new(page.releases.shown(engine, pack, cx)),
-            plans: page.releases.plans(),
+            plans: page.releases.plans(engine),
         });
         (id, Arc::new(show(engine, pack, page, cx)), sheets)
     });

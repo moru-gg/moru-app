@@ -391,13 +391,11 @@ fn read(
     let texts = rows.iter().map(|(key, text)| (key.as_str(), text.as_str()));
     let together = lines::texts(source, texts);
     let mut theirs = found.target_paths(pair);
-    // What nobody sees without Mangchi: the lines of a file that the game refuses.
-    let mut refused = Vec::new();
-    if !how.shows && found.passed_over.contains(&pair.namespace) {
-        let files = found.translation_files.iter();
-        let files = files.filter(|file| file.parse_error.is_some() && file.entries.is_some());
-        refused.extend(files.map(|file| file.input_path.as_str()));
-    }
+    // Mangchi reads those line by line.
+    let refused = match how.shows {
+        true => Vec::new(),
+        false => found.unreadable_targets(pair),
+    };
     let answers = made.of(source, &pair.namespace, &rows);
     let rows = rows.into_iter().map(|(key, source_text)| {
         let their = theirs.next().flatten();
@@ -537,7 +535,7 @@ impl Launcher {
             })
             .collect();
         let asked = missing.iter().map(|(name, piece)| async move {
-            let jar = self.words_of(piece, &how.languages, cancel).await;
+            let jar = self.words_of(name, piece, &how.languages, cancel).await;
             (name.clone(), jar)
         });
         let mut words = Vec::with_capacity(missing.len());
@@ -597,11 +595,13 @@ impl Launcher {
     /// A jar with nothing but the words of the one at the first address.
     async fn words_of(
         &self,
+        path: &str,
         piece: &Piece,
         languages: &Languages,
         cancel: &CancellationToken,
     ) -> Result<Option<Vec<u8>>, Error> {
-        let Some(url) = piece.urls.first() else {
+        let addresses = self.addresses(path, piece);
+        let Some(url) = addresses.first() else {
             return Ok(None);
         };
         if piece.size <= SMALL {

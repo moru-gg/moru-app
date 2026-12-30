@@ -30,6 +30,9 @@ static MARKUP: LazyLock<Regex> = LazyLock::new(|| {
 });
 static ENTITY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"&(?:#(\d+)|#x([0-9a-fA-F]+)|(\w+));").expect("entity pattern"));
+/// Colours and styles in a row: `§3§l`.
+static STYLES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new("(?i)(?:§[0-9a-fk-or])+").expect("style pattern"));
 
 struct Mark {
     range: Range<usize>,
@@ -192,6 +195,26 @@ fn unescaped(text: &str) -> Cow<'_, str> {
             .or_else(|| number(2, 16))
             .map_or_else(|| found[0].to_owned(), String::from)
     })
+}
+
+/// `Find §e==§0red§e==` ends in its colour, and what comes behind that in
+/// another language would have it too.
+pub(crate) fn ended<'t>(source: &str, translated: &'t str) -> Cow<'t, str> {
+    let last = |text: &str| STYLES.find_iter(text).last().map(|styles| styles.range());
+    let ended = || {
+        let plain = &source[..STYLES.find(source)?.start()];
+        let styles = last(source)?;
+        let coloured = source[styles.end..].trim();
+        let rest = translated[last(translated)?.end..].strip_prefix(coloured)?;
+        let is_open = !coloured.is_empty() && !source[styles].ends_with(['r', 'R']);
+        let in_word = |c: char| c.is_ascii_alphanumeric();
+        let is_cut = coloured.ends_with(in_word) && rest.starts_with(in_word);
+        let has_letter = |text: &str| text.contains(char::is_alphabetic);
+        let before = &translated[..translated.len() - rest.len()];
+        (is_open && !is_cut && has_letter(plain) && has_letter(rest))
+            .then(|| format!("{before}§r{rest}"))
+    };
+    ended().map_or(Cow::Borrowed(translated), Cow::Owned)
 }
 
 /// A translated line as its page has it.
