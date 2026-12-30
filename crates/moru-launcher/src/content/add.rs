@@ -703,6 +703,8 @@ impl Launcher {
             return Ok(Vec::new());
         }
         let mut there = self.contents(instance, Kind::Mod).await?;
+        // A pack of CurseForge's has its mods by the numbers they have there.
+        let mut seen: HashSet<String> = projects_on(&there).collect();
         // What came with a pack's file is not known by any name yet.
         let unknown: Vec<Content> = there
             .iter()
@@ -720,11 +722,7 @@ impl Launcher {
                 content.item = Some(known.item.clone());
             }
         }
-        let mut seen: HashSet<String> = there
-            .iter()
-            .filter(|content| content.is_on)
-            .filter_map(|content| Some(content.item.as_ref()?.project.clone()))
-            .collect();
+        seen.extend(projects_on(&there));
         seen.extend(releases.iter().map(|release| release.item.project.clone()));
         let loader = instance.loader.as_ref().map(|loader| loader.kind);
         let mut next: Vec<Item> = releases.iter().flat_map(|one| one.needs.clone()).collect();
@@ -1031,6 +1029,12 @@ fn rename_choice(
         }
         _ => Ok(()),
     }
+}
+
+/// The projects of those that are switched on.
+fn projects_on(contents: &[Content]) -> impl Iterator<Item = String> {
+    let on = contents.iter().filter(|content| content.is_on);
+    on.filter_map(|content| Some(content.item.as_ref()?.project.clone()))
 }
 
 /// Whether a file is named after the mod others call `id`:

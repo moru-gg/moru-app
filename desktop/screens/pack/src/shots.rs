@@ -339,6 +339,15 @@ fn mods_states() -> Vec<Shot<Sample>> {
             },
         ),
         mods(state("mods-add"), |mods, cx| mods.open_drawer(true, cx)),
+        mods(
+            state("mods-add-curseforge").data(|sample| sample.open_curseforge(None)),
+            |mods, cx| mods.open_drawer(true, cx),
+        ),
+        mods(
+            state("mods-add-curseforge-silent")
+                .data(|sample| sample.open_curseforge(Some(NoCurseForge::Silent))),
+            |mods, cx| mods.open_drawer(true, cx),
+        ),
         letting_go(in_worlds("mods-disable"), &["mmorpg"], false),
         letting_go(in_worlds("mods-disable-looking"), &["mmorpg"], false).data(|sample| {
             let pack = sample.pack_mut(CRAFT);
@@ -383,6 +392,12 @@ fn mods_states() -> Vec<Shot<Sample>> {
         mods(kind("mods-shaders-add", Kind::Shaders), |mods, cx| {
             mods.open_drawer(true, cx)
         }),
+        // The longest title there is.
+        mods(
+            kind("mods-resourcepacks-add-curseforge", Kind::ResourcePacks)
+                .data(|sample| sample.open_curseforge(None)),
+            |mods, cx| mods.open_drawer(true, cx),
+        ),
         kind("mods-shaders-empty", Kind::Shaders).data(Sample::empty),
     ]
 }

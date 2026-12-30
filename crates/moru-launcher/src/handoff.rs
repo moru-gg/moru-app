@@ -309,7 +309,7 @@ fn profile(
         "icon": "Crafting_Table",
     });
     if let Some(java) = java {
-        profile[JAVA] = json!(crate::platform::started_as(&java.program));
+        profile[JAVA] = json!(java.program);
     }
     if let Window::Size { width, height } = ways.window {
         profile[SIZE] = json!({"width": width, "height": height});

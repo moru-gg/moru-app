@@ -65,13 +65,13 @@ moru is a desktop app that translates Minecraft modpacks and maps. It finds the 
 </p>
 
 ### Launcher (3.0 beta)
-- Search and download of Modrinth modpacks
-- Finds modpacks of CurseForge, Modrinth App, Prism Launcher, FTB App, ATLauncher and GDLauncher and starts them from their original folder. For MultiMC, the folder is selected once
+- Search and download of CurseForge and Modrinth modpacks and mods
+- Finds modpacks of the CurseForge app, Modrinth App, Prism Launcher, FTB App, ATLauncher and GDLauncher and starts them from their original folder. For MultiMC, the folder is selected once
 - Starts the game directly after signing in with a Microsoft account. Without signing in, the game starts through the official launcher
 - Installs Forge, NeoForge, Fabric, Quilt and Java
-- Adding, updating and turning off mods
+- Updating and turning off mods
 - Changing the version of modpacks downloaded with moru, and reverting it. Worlds are backed up first
-- Creating, importing and exporting modpacks (`.mrpack`, ZIPs of Prism Launcher and MultiMC)
+- Creating, importing and exporting modpacks (`.mrpack`, ZIPs of Prism Launcher and MultiMC). CurseForge ZIPs can only be imported
 
 ## Installation
 
@@ -138,7 +138,6 @@ Translations published on moru.gg can be downloaded by anyone for free. An accou
 
 ## Known Issues
 
-- The 3.0 beta cannot download modpacks directly from CurseForge. Modpacks downloaded with the CurseForge app can be started.
 - Text that scripts assemble at run time is not translated. It is shown in the list.
 - Text in structures that have already been generated is not translated.
 - Bedrock Edition worlds and worlds saved with versions before Minecraft 1.2 are not supported.
@@ -156,7 +155,7 @@ cargo build --release -p moru-cli             # Creates target/release/moru
 (cd app && bun install && bun x tauri dev)    # Runs moru 2
 ```
 
-Apps built from source do not publish translations on moru.gg.
+Apps built from source do not connect to CurseForge and do not publish translations on moru.gg.
 
 ## Project Structure
 

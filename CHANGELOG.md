@@ -8,11 +8,11 @@
 
 ### 런처
 - Microsoft 계정으로 로그인하여 게임 실행, 공식 런처로 실행
-- CurseForge, Modrinth App, Prism Launcher, MultiMC, FTB App, ATLauncher, GDLauncher의 모드팩 실행
-- Modrinth 모드팩 검색, 다운로드
+- CurseForge 앱, Modrinth App, Prism Launcher, MultiMC, FTB App, ATLauncher, GDLauncher의 모드팩 실행
+- CurseForge, Modrinth의 모드팩과 모드 검색, 다운로드
 - Forge, NeoForge, Fabric, Quilt, Java 자동 설치
-- 모드 추가, 업데이트, 끄기, 모드팩 버전 변경, 월드 백업
-- 모드팩 만들기, 가져오기, 내보내기
+- 모드 업데이트, 끄기, 모드팩 버전 변경, 월드 백업
+- 모드팩 만들기, 가져오기, 내보내기. CurseForge ZIP 가져오기
 
 ### 번역
 - 하드코딩된 텍스트 번역, 망치 모드 포함

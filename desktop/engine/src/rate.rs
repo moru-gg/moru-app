@@ -424,6 +424,15 @@ impl Engine {
         self.count_next(cx);
     }
 
+    /// Nothing is offered any more, and the lines that it would have brought are left like all others.
+    pub(crate) fn forget_free(&mut self, cx: &mut Context<Self>) {
+        let known = self.rates.known.iter_mut();
+        let had = known.filter_map(|(id, known)| known.offer.take().map(|_| id.clone()));
+        for id in had.collect::<Vec<_>>() {
+            self.count_first(&id, cx);
+        }
+    }
+
     /// Finds out which lines the best translation has that moru.gg offers for a pack, where it says so.
     pub(crate) fn look_into_offer(&mut self, id: &str, cx: &mut Context<Self>) {
         let best = self.translations_offered(id);
@@ -455,7 +464,9 @@ impl Engine {
             let Some((id, offer, offered)) = read else {
                 return;
             };
-            if engine.pack(&id).is_none() {
+            let best = engine.translations_offered(&id);
+            let best = best.and_then(|offers| offers.first());
+            if engine.pack(&id).is_none() || best.is_none_or(|best| best.id != offer) {
                 return;
             }
             let known = engine.rates.known.entry(id.clone()).or_default();

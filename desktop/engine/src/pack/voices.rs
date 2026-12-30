@@ -117,6 +117,9 @@ impl Engine {
         match self.translations_offered(id) {
             Some(_) => State::Here,
             None if self.asked_in_vain(id) => State::Failed,
+            None if self.translating.is_settled() && !self.translating.finds_shared() => {
+                State::Here
+            }
             // There is nothing to translate into in English, and nobody asks about a pack of one's own.
             None if !moru_frame::is_korean(cx) || !self.is_on_a_site(id) => State::Here,
             None => State::Looking,

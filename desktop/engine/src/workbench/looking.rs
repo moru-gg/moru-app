@@ -1716,7 +1716,11 @@ impl Engine {
                 match kept {
                     Ok(settings) => {
                         let refresh_roles = engine.roles_need_refresh(&settings);
+                        let found_shared = engine.translating.finds_shared();
                         engine.translating.settings = settings;
+                        if engine.translating.finds_shared() != found_shared {
+                            engine.turn_finding(cx);
+                        }
                         if refresh_roles {
                             engine.look_at_roles(cx);
                         }

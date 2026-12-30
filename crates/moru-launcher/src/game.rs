@@ -302,7 +302,7 @@ impl Launcher {
         let _ = fs::rename(&said, home.join(LAST_LOG));
         let out = File::create(&said).map_err(|error| Error::file(&said, error))?;
         let err = out.try_clone().map_err(|error| Error::file(&said, error))?;
-        let mut command = tokio::process::Command::new(crate::platform::started_as(&java.program));
+        let mut command = tokio::process::Command::new(&java.program);
         command
             .args(crate::platform::said(
                 &[&inner.root, &game],

@@ -9,16 +9,20 @@ use std::{
 };
 
 use gpui::{Context, SharedString};
-use moru_frame::{Both, words::QUIT_TO_BACK_UP};
+use moru_frame::{Both, NoCurseForge, Site, words::QUIT_TO_BACK_UP};
 use moru_launcher::{
     self as launcher, CancellationToken, Error, Instance, Item, Launcher, Lot, Origin, Project,
-    Put, Query, Removed, Site, Sort, Speech as Counted, Step, Tell,
+    Put, Query, Removed, Sort, Speech as Counted, Step, Tell,
 };
 use moru_pack::data::{self, Added, Kind, Offer, Offers, Speech, State, Work};
 use tokio::time::sleep;
 
 use super::{MB, Page, Part, places::Places, words};
-use crate::{Changed, Engine, Job, JobId, showing::Settling};
+use crate::{
+    Changed, Engine, Job, JobId,
+    finding::{there, why_nothing},
+    showing::Settling,
+};
 
 /// How long nobody has typed for the words to be whole.
 const TYPED: Duration = Duration::from_millis(250);
@@ -34,6 +38,8 @@ pub(super) struct Contents {
     pub all: Vec<launcher::Content>,
     /// The same as the screen has it.
     pub shown: Arc<Vec<data::Content>>,
+    /// The projects the pack itself says its files are from, where Modrinth may say something else later.
+    noted: HashSet<String>,
     /// Files with their pictures, by their paths.
     icons: HashMap<String, SharedString>,
     /// Those that came, or were switched on, after the words of the pack were counted last.
@@ -50,6 +56,7 @@ pub(super) struct Contents {
 #[derive(Default)]
 pub(super) struct Search {
     state: State,
+    why: Option<NoCurseForge>,
     words: String,
     found: Vec<Project>,
     cancel: CancellationToken,
@@ -311,9 +318,14 @@ impl Page {
 
     /// What somebody looked for to add when no answer came.
     pub(super) fn failed_searches(&self) -> impl Iterator<Item = (Kind, String)> {
-        let searches = Kind::ALL.into_iter().zip(&self.searches);
+        let searches = &self.searches[self.site.unwrap_or_default() as usize];
+        let searches = Kind::ALL.into_iter().zip(searches);
         let failed = searches.filter(|(_, search)| search.state == State::Failed);
         failed.map(|(kind, search)| (kind, search.words.clone()))
+    }
+
+    fn search_mut(&mut self, site: Site, kind: Kind) -> &mut Search {
+        &mut self.searches[site as usize][kind as usize]
     }
 }
 
@@ -321,6 +333,9 @@ impl Contents {
     /// Takes what was read just now. What the sites said about files that are still the same stays.
     fn take(&mut self, mut all: Vec<launcher::Content>) -> bool {
         let mut is_known = true;
+        let noted = all.iter().filter_map(|content| content.item.as_ref());
+        let noted = noted.filter(|item| item.site == launcher::Site::CurseForge);
+        self.noted = noted.map(|item| item.project.clone()).collect();
         let before = self.all.iter().map(|before| (before.path.as_str(), before));
         let before: HashMap<&str, &launcher::Content> = before.collect();
         for content in &mut all {
@@ -345,9 +360,25 @@ impl Contents {
         is_known
     }
 
-    fn has(&self, project: &Project) -> bool {
-        let mut items = self.all.iter().filter_map(|content| content.item.as_ref());
-        items.any(|item| item.site == project.site && item.project == project.id)
+    /// What of a site is there. `by_name`: also what came from elsewhere, as far as it is called the same.
+    fn those_of(&self, site: Site, by_name: bool) -> Those<'_> {
+        let mut those = Those::default();
+        if site == Site::CurseForge {
+            those.projects.extend(self.noted.iter().map(String::as_str));
+        }
+        for content in &self.all {
+            match &content.item {
+                Some(item) if item.site == there(site) => {
+                    those.projects.insert(&item.project);
+                }
+                _ if by_name => {
+                    let names = content.ids.first().into_iter().chain([&content.name]);
+                    those.names.extend(names.map(|name| plain(name)));
+                }
+                _ => {}
+            }
+        }
+        those
     }
 
     /// Which one lies right under this one, of those that are on.
@@ -356,6 +387,40 @@ impl Contents {
         on.find(|content| content.path == path)?;
         on.next().map(|content| content.path.clone())
     }
+}
+
+/// What a pack has of what a site has.
+#[derive(Default)]
+struct Those<'a> {
+    projects: HashSet<&'a str>,
+    names: HashSet<String>,
+}
+
+impl Those<'_> {
+    fn has(&self, project: &Project) -> bool {
+        self.projects.contains(&*project.id) || self.has_name(&project.name, &project.page)
+    }
+
+    fn has_name(&self, name: &str, page: &str) -> bool {
+        if self.names.is_empty() {
+            return false;
+        }
+        // 「Cloth Config API (Fabric/Forge/NeoForge)」
+        let name = match name.rsplit_once(" (") {
+            Some((name, more)) if more.ends_with(')') => name,
+            _ => name,
+        };
+        let slug = page.rsplit('/').next().unwrap_or_default();
+        let names = [name, slug].map(plain);
+        let mut names = names.iter().filter(|name| !name.is_empty());
+        names.any(|name| self.names.contains(name))
+    }
+}
+
+/// 「farmersdelight」, of 「Farmer's Delight」 as well as of `farmers-delight`.
+fn plain(name: &str) -> String {
+    let letters = name.chars().filter(|letter| letter.is_alphanumeric());
+    letters.flat_map(char::to_lowercase).collect()
 }
 
 impl Bench {
@@ -899,13 +964,14 @@ impl Engine {
         let Some(page) = self.page_mut(id) else {
             return;
         };
-        let search = &mut page.searches[kind as usize];
-        if !search.coming.insert(project.to_string()) {
+        let site = page.site.unwrap_or_default();
+        let coming = &mut page.search_mut(site, kind).coming;
+        if !coming.insert(project.to_string()) {
             return;
         }
         cx.emit(Changed::Page);
         let item = Item {
-            site: Site::Modrinth,
+            site: there(site),
             project: project.to_string(),
             version: None,
         };
@@ -922,7 +988,7 @@ impl Engine {
             cx,
             move |engine, id, puts, cx| {
                 if let Some(page) = engine.page_mut(id) {
-                    page.searches[kind as usize].coming.remove(&*project);
+                    page.search_mut(site, kind).coming.remove(&*project);
                 }
                 engine.has_added(id, kind, puts, cx);
             },
@@ -966,19 +1032,38 @@ impl Engine {
         }
     }
 
+    /// Where there is something to add to a pack: on the site somebody has chosen, or else on the one the pack is from.
+    fn site_of(&self, page: &Page) -> Site {
+        page.site.unwrap_or_else(|| {
+            let source = self.pack(&page.id);
+            let source = source.and_then(|pack| pack.record.source.as_ref());
+            let mut sites = Site::ALL.into_iter();
+            let own = source.and_then(|source| sites.find(|site| there(*site) == source.site));
+            own.filter(|site| self.is_open(*site)).unwrap_or_default()
+        })
+    }
+
+    /// `chosen`: the site, where somebody has just chosen one.
     pub(super) fn find_offers(
         &mut self,
         id: &str,
+        chosen: Option<Site>,
         kind: Kind,
         words: &str,
         cx: &mut Context<Self>,
     ) {
-        let Some(page) = self.page_mut(id) else {
+        let own = self.page(id).map(|page| self.site_of(page));
+        let (Some(site), Some(page)) = (chosen.or(own), self.page_mut(id)) else {
             return;
         };
-        let search = &mut page.searches[kind as usize];
+        // From now on it stays the one, even if it closes.
+        page.site = Some(site);
+        if chosen.is_some() {
+            cx.emit(Changed::Page);
+        }
+        let search = page.search_mut(site, kind);
         let words = words.trim().to_owned();
-        let is_typing = search.words != words && !words.is_empty();
+        let is_typing = chosen.is_none() && search.words != words && !words.is_empty();
         if search.words == words && search.state != State::Failed && !search.found.is_empty() {
             return;
         }
@@ -1008,7 +1093,7 @@ impl Engine {
                     offset: 0,
                     limit: OFFERED,
                 };
-                launcher.search(Site::Modrinth, &query, &cancel).await
+                launcher.search(there(site), &query, &cancel).await
             },
             cx,
             move |engine, id, found, cx| {
@@ -1016,7 +1101,7 @@ impl Engine {
                     engine.met(error, cx);
                 }
                 let page = engine.page_mut(id).filter(|_| !asked.is_cancelled());
-                let Some(search) = page.map(|page| &mut page.searches[kind as usize]) else {
+                let Some(search) = page.map(|page| page.search_mut(site, kind)) else {
                     return;
                 };
                 match found {
@@ -1027,6 +1112,7 @@ impl Engine {
                     Err(error) => {
                         log::info!("nothing to add to {id}: {error}");
                         search.state = State::Failed;
+                        search.why = why_nothing(site, &error);
                         search.found.clear();
                     }
                 }
@@ -1036,7 +1122,11 @@ impl Engine {
 
     /// What of a kind there is to add to a pack.
     pub(super) fn offers(&self, page: &Page, kind: Kind) -> Offers {
-        let (contents, search) = (&page.contents[kind as usize], &page.searches[kind as usize]);
+        let site = self.site_of(page);
+        let has_choice = self.has_choice(site);
+        let search = &page.searches[site as usize][kind as usize];
+        let by_name = has_choice && kind == Kind::Mods && !search.found.is_empty();
+        let those = page.contents[kind as usize].those_of(site, by_name);
         let offer = |project: &Project| Offer {
             id: project.id.clone().into(),
             name: project.name.clone().into(),
@@ -1048,12 +1138,15 @@ impl Engine {
             speech: None,
             icon: project.icon.as_ref().and_then(|url| self.picture(url)),
             needs: Vec::new(),
-            installed: contents.has(project),
+            installed: those.has(project),
             coming: search.coming.contains(&project.id),
         };
         Offers {
+            site,
+            has_choice,
             list: search.found.iter().map(offer).collect(),
             state: search.state,
+            why: search.why,
         }
     }
 
@@ -1184,5 +1277,31 @@ impl Engine {
             },
             cx,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_mod_from_elsewhere_is_known_by_its_name() {
+        let names = ["farmersdelight", "clothconfigv15", "clothconfig", "sodium"];
+        let those = Those {
+            names: names.map(str::to_owned).into(),
+            ..Those::default()
+        };
+        let has = |name: &str, slug: &str| {
+            let page = format!("https://www.curseforge.com/minecraft/mc-mods/{slug}");
+            those.has_name(name, &page)
+        };
+        assert!(has("Farmer's Delight", "farmers-delight-mod"));
+        assert!(has(
+            "Cloth Config API (Fabric/Forge/NeoForge)",
+            "cloth-config"
+        ));
+        assert!(!has("Sodium Extra", "sodium-extra"));
+        // Nothing of these is left to go by.
+        assert!(!has("!!", "-"));
     }
 }

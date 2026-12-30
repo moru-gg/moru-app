@@ -200,7 +200,9 @@ impl Engine {
     }
 
     fn ask_moru(&mut self, id: &str, by_name: bool, cx: &mut Context<Self>) {
-        let Some(languages) = self.languages(cx) else {
+        // Whoever presses for it is answered in any case.
+        let is_wanted = move |engine: &Self| by_name || engine.translating.finds_shared();
+        let Some(languages) = self.languages(cx).filter(|_| is_wanted(self)) else {
             return;
         };
         let Some(pack) = self.pack(id).filter(|pack| !pack.is_new()) else {
@@ -226,9 +228,10 @@ impl Engine {
             let found = shared::offers(&site, &question, &record, &cancel).await;
             (record.id, languages, found)
         };
-        self.work(ask, cx, |engine, (id, languages, found), cx| {
+        self.work(ask, cx, move |engine, (id, languages, found), cx| {
             // Somebody has chosen another language in the meantime, and for that one it is asked anew.
-            if engine.languages(cx).is_none_or(|now| now != languages) {
+            let is_another = engine.languages(cx).is_none_or(|now| now != languages);
+            if is_another || !is_wanted(engine) {
                 return;
             }
             let share = engine.shares.0.entry(id.clone()).or_default();

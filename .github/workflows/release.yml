@@ -35,12 +35,15 @@ permissions:
 env:
   # 모루 3은 macOS에서 테스트하지 않아 제외. true: macOS용 빌드와 테스트 포함
   MAC: "false"
+  # true: CurseForge를 테스트하고 API 키를 포함. 릴리스 노트(desktop/installer/beta.md)와 함께 변경
+  CURSEFORGE: "true"
 
 jobs:
   systems:
     runs-on: ubuntu-latest
     outputs:
       systems: ${{ steps.systems.outputs.systems }}
+      curseforge: ${{ env.CURSEFORGE }}
     steps:
       - name: Select platforms
         id: systems
@@ -75,12 +78,18 @@ jobs:
           fi
 
   # 실제 CurseForge에서 검색, 다운로드, 설치. 실패하면 API 키 없이 빌드하고, 앱에서 CurseForge를 사용할 수 없음
+  # 태그에서 실패하면 빌드하지 않음
   curseforge:
-    runs-on: ubuntu-latest
-    continue-on-error: true
-    timeout-minutes: 20
+    needs: systems
+    if: needs.systems.outputs.curseforge == 'true'
+    runs-on: windows-latest
+    continue-on-error: ${{ github.ref_type != 'tag' }}
+    timeout-minutes: 30
     outputs:
       works: ${{ steps.test.outcome == 'success' }}
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
       - name: Install Rust toolchain
@@ -95,11 +104,22 @@ jobs:
           key="$RUNNER_TEMP/curseforge-key"
           (umask 077 && printf %s "$MORU_CURSEFORGE_API_KEY" > "$key")
           unset MORU_CURSEFORGE_API_KEY
-          MORU_CURSEFORGE_KEY_FILE=$key target/debug/examples/curseforge
+          export MORU_CURSEFORGE_KEY_FILE=$key
+          # 일시적인 네트워크 오류에 대비해 한 번 더 시도
+          target/debug/examples/curseforge || { sleep 60; target/debug/examples/curseforge; }
+      - name: Report failed test
+        if: failure()
+        run: |
+          result="Built without CurseForge"
+          if [ "$GITHUB_REF_TYPE" = tag ]; then result="Stopped: no build, no draft"; fi
+          echo "::error title=CurseForge test failed::$result"
+          echo "## CurseForge test failed. $result" >> "$GITHUB_STEP_SUMMARY"
 
   build:
     needs: [systems, curseforge]
-    if: ${{ !cancelled() && needs.systems.result == 'success' }}
+    if: >-
+      ${{ !cancelled() && needs.systems.result == 'success' &&
+      (needs.curseforge.outputs.works == 'true' || needs.curseforge.result == 'skipped' || github.ref_type != 'tag') }}
     strategy:
       fail-fast: false
       matrix:
@@ -221,12 +241,14 @@ jobs:
           path: ${{ runner.temp }}/assets
           if-no-files-found: error
 
+  # curseforge가 실패하거나 생략되면 기본 조건으로는 이후 작업도 생략됨
   try:
     needs: build
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     uses: ./.github/workflows/try.yml
 
   draft:
-    if: github.ref_type == 'tag'
+    if: ${{ !cancelled() && github.ref_type == 'tag' && needs.build.result == 'success' && needs.try.result == 'success' }}
     needs: [build, try]
     runs-on: ubuntu-latest
     permissions:

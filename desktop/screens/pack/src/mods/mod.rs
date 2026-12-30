@@ -9,10 +9,10 @@ use std::{collections::HashSet, path::PathBuf, rc::Rc, sync::Arc};
 
 use gpui::{
     AnyElement, App, AppContext, Context, Div, Edges, Entity, InteractiveElement, IntoElement,
-    KeyDownEvent, ParentElement, PathPromptOptions, Render, ScrollHandle, SharedString, Styled,
-    Subscription, WeakEntity, Window, div, prelude::FluentBuilder, px,
+    KeyDownEvent, ParentElement, PathPromptOptions, Point, Render, ScrollHandle, SharedString,
+    Styled, Subscription, WeakEntity, Window, div, prelude::FluentBuilder, px,
 };
-use moru_frame::{Desk, Place, Shell, Word};
+use moru_frame::{Desk, Place, Shell, Site, Word};
 use moru_ui::{
     Blank, Breadth, Button, Colors, Drawer, Field, FieldEvent, Icon, Type, blank, button,
     icon_button, one_of, page_button, rows, text,
@@ -300,13 +300,25 @@ impl Mods {
         cx.notify();
     }
 
-    /// Asks Modrinth for what the words in the drawer say.
+    /// Asks the site for what the words in the drawer say.
     pub fn find_offers(&mut self, cx: &mut Context<Self>) {
-        let words = self.offer_search.read(cx).words().trim().to_owned();
-        self.act(Act::FindOffers(self.kind, words.into()), cx);
+        let words = self.offer_words(cx);
+        self.act(Act::FindOffers(self.kind, words), cx);
     }
 
-    /// What wasn't found in the pack may be on Modrinth.
+    /// The same on the other site.
+    pub fn find_on(&mut self, site: Site, cx: &mut Context<Self>) {
+        self.offers_scroll.set_offset(Point::default());
+        let words = self.offer_words(cx);
+        self.act(Act::FindOn(site, self.kind, words), cx);
+    }
+
+    fn offer_words(&self, cx: &App) -> SharedString {
+        let words = self.offer_search.read(cx).words();
+        words.trim().to_owned().into()
+    }
+
+    /// What wasn't found in the pack may be on a site.
     fn find_elsewhere(&mut self, cx: &mut Context<Self>) {
         let words = self.search.read(cx).words().to_owned();
         self.offer_search
@@ -483,8 +495,9 @@ impl Mods {
                 .icon(Icon::Refresh)
                 .on_click(cx.listener(|mods, _, _, cx| mods.act(Act::UpdateAll, cx)))
         });
-        let find = page_button(button("open-add", words::FIND_ELSEWHERE.say(cx)), window)
-            .named(words::add(self.kind).say(cx))
+        let site = self.desk.read(cx).offers(&self.id, self.kind).site;
+        let find = page_button(button("open-add", words::find_on(site, None, cx)), window)
+            .named(words::find_on(site, Some(self.kind), cx))
             .icon(Icon::Search)
             .on_click(cx.listener(|mods, _, _, cx| mods.open_drawer(true, cx)));
         div()
@@ -659,7 +672,8 @@ impl Mods {
     }
 
     fn elsewhere(&self, cx: &mut Context<Self>) -> Button {
-        button("find-elsewhere", words::FIND_ELSEWHERE.say(cx))
+        let site = self.desk.read(cx).offers(&self.id, self.kind).site;
+        button("find-elsewhere", words::find_on(site, None, cx))
             .icon(Icon::Search)
             .on_click(cx.listener(|mods, _, _, cx| mods.find_elsewhere(cx)))
     }
@@ -755,7 +769,7 @@ fn alone(window: &Window) -> Div {
 }
 
 impl Mods {
-    /// What Modrinth has for this pack, beside the page.
+    /// What a site has for this pack, beside the page.
     pub fn drawer(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Drawer {
         let offers = self.desk.read(cx).offers(&self.id, self.kind);
         add::adding(self, &self.pack(cx), &offers, window, cx)

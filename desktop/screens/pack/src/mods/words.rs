@@ -1,7 +1,7 @@
 //! What the list of mods says.
 
 use gpui::{App, SharedString};
-use moru_frame::{Word, is_korean, words::MODS};
+use moru_frame::{Site, Word, is_korean, words::MODS};
 use moru_ui::grouped;
 
 use crate::data::{Content, Kind};
@@ -34,7 +34,6 @@ pub const DOWN: Word = Word("아래로 옮기기", "Move down");
 pub const IN_USE: Word = Word("게임에서 쓰기", "Use in game");
 pub const FIND_HERE: Word = Word("이 목록에서 찾기", "Search these files");
 pub const CLEAR_SEARCH: Word = Word("검색어 지우기", "Clear search");
-pub const FIND_ELSEWHERE: Word = Word("Modrinth에서 찾기", "Find on Modrinth");
 pub const SHOW_ALL: Word = Word("모두 보기", "Show all");
 pub const NONE_LIKE_THIS: Word = Word("조건에 맞는 모드가 없어요", "No mods match this filter");
 pub const NO_ANSWER: Word = Word("Modrinth가 답하지 않아요", "Modrinth isn’t responding");
@@ -202,16 +201,23 @@ pub fn kind(kind: Kind) -> Word {
     }
 }
 
-pub fn add(kind: Kind) -> Word {
+pub fn find(kind: Kind) -> Word {
     match kind {
-        Kind::Mods => Word("Modrinth에서 모드 찾기", "Find mods on Modrinth"),
-        Kind::Shaders => Word("Modrinth에서 셰이더 찾기", "Find shaders on Modrinth"),
-        Kind::ResourcePacks => Word(
-            "Modrinth에서 리소스팩 찾기",
-            "Find resource packs on Modrinth",
-        ),
-        Kind::DataPacks => Word("Modrinth에서 데이터팩 찾기", "Find data packs on Modrinth"),
+        Kind::Mods => Word("모드 찾기", "Find mods"),
+        Kind::Shaders => Word("셰이더 찾기", "Find shaders"),
+        Kind::ResourcePacks => Word("리소스팩 찾기", "Find resource packs"),
+        Kind::DataPacks => Word("데이터팩 찾기", "Find data packs"),
     }
+}
+
+/// 「Modrinth에서 찾기」, 「Modrinth에서 모드 찾기」
+pub fn find_on(site: Site, kind: Option<Kind>, cx: &App) -> SharedString {
+    let (site, find) = (site.name(), kind.map_or(Word("찾기", "Find"), find).say(cx));
+    match is_korean(cx) {
+        true => format!("{site}에서 {find}"),
+        false => format!("{find} on {site}"),
+    }
+    .into()
 }
 
 pub fn none(kind: Kind) -> Word {

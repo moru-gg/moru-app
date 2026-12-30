@@ -11,7 +11,7 @@ use std::{
 
 use gpui::SharedString;
 pub use moru_frame::ByName;
-use moru_frame::{Both, Far, Folder, Seen, Translating, Wanted, starting};
+use moru_frame::{Both, Far, Folder, NoCurseForge, Seen, Site, Translating, Wanted, starting};
 use serde::Deserialize;
 
 pub use self::{game::*, settings::*, translation::*};
@@ -111,7 +111,7 @@ pub struct Content {
     pub has_things: bool,
 }
 
-/// Something on Modrinth that fits the pack.
+/// Something on a site that fits the pack.
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Offer {
     pub id: SharedString,
@@ -134,8 +134,14 @@ pub struct Offer {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Offers {
+    /// Where they are.
+    pub site: Site,
+    /// Whether there is another site to look at.
+    pub has_choice: bool,
     pub list: Vec<Offer>,
     pub state: State,
+    /// Once it has failed, and wasn't Modrinth.
+    pub why: Option<NoCurseForge>,
 }
 
 /// What is being done to the pack's content.
@@ -429,6 +435,8 @@ pub enum Act {
     Move(SharedString, bool),
     /// Looks for something to add, by these words.
     FindOffers(Kind, SharedString),
+    /// The same on this site, and there from now on.
+    FindOn(Site, Kind, SharedString),
     Add(Kind, SharedString),
     /// Files from the computer.
     AddFiles(Kind, Vec<PathBuf>),

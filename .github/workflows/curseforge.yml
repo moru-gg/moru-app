@@ -1,37 +1,32 @@
 name: CurseForge
 
-# 실제 CurseForge에서 검색, 다운로드, 설치 테스트
+# 빌드한 설치 파일을 설치하고 앱에서 CurseForge 모드팩 열기
 on:
   push:
     branches: [try/curseforge]
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  curseforge:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest]
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
-    defaults:
-      run:
-        shell: bash
+  installed:
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
-      - name: Disable line ending conversion
-        run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - name: Install Rust toolchain
-        run: rustup toolchain install
-      - name: Build test
-        run: cargo build --locked -p moru-launcher --example curseforge
-      - name: Test CurseForge
+      - name: Download installer
+        shell: bash
         env:
-          MORU_CURSEFORGE_API_KEY: ${{ secrets.MORU_CURSEFORGE_API_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh run download 52683388490 -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
+      - name: Test installed app
+        shell: pwsh
         run: |
-          key="$RUNNER_TEMP/curseforge-key"
-          (umask 077 && printf %s "$MORU_CURSEFORGE_API_KEY" > "$key")
-          unset MORU_CURSEFORGE_API_KEY
-          MORU_CURSEFORGE_KEY_FILE=$key target/debug/examples/curseforge "$(cygpath -w "$USERPROFILE/moru-plain-name")"
+          scripts/try-windows.ps1 -Version 3.0.0-beta.1 -Out pictures -Seconds 15 `
+            -Installer (Get-Item new/*_x64-setup.exe).FullName
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed
+          path: pictures

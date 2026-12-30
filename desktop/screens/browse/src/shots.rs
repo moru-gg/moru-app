@@ -2,7 +2,7 @@
 
 use gpui::{AnyView, App, AppContext as _, WeakEntity, Window};
 use moru_frame::{
-    Desk, Place, Shell,
+    Desk, NoCurseForge, Place, Shell,
     shots::{Shot, shot},
 };
 
@@ -56,6 +56,11 @@ pub fn all() -> Vec<Shot<Sample>> {
         state("browse-looking").data(|sample| sample.become_state(State::Looking)),
         state("browse-first").data(Sample::know_nothing),
         state("browse-failed").data(|sample| sample.become_state(State::Failed)),
+        state("browse-curseforge").data(Sample::at_curseforge),
+        state("browse-curseforge-busy")
+            .data(|sample| sample.without_curseforge(NoCurseForge::Busy)),
+        state("browse-curseforge-closed")
+            .data(|sample| sample.without_curseforge(NoCurseForge::Closed)),
         state("browse-coming").data(Sample::install_first),
         state("browse-thousands")
             .data(Sample::thousands)

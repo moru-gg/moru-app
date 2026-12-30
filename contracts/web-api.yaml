@@ -255,7 +255,9 @@ paths:
         `coverage_percent` below 50) revises no whole translation, and a whole
         one no supplement, not even with pack_id. The call registers a pack of
         its own then, or revises the caller's other one of that release: the
-        answer's `pack_id` is the one to go on with.
+        answer's `pack_id` is the one to go on with. Without pack_id a
+        supplement revises only one that it still has at least half of, by the
+        files in both. Another part of the modpack gets a pack of its own.
       security: [{ apiToken: [] }]
       requestBody:
         required: true
@@ -1218,7 +1220,9 @@ components:
         total_entries:
           type: integer
           nullable: true
-          description: entries the pack contains; absent on packs registered without stats
+          description: >-
+            entries the pack contains; of a supplement (v16) the lines that are
+            in it. Absent on packs registered without stats
         categories:
           type: object
           nullable: true

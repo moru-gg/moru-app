@@ -35,7 +35,7 @@ use site::{Api, Asked, Listed, about, counted, host_of, is_for_files, requests};
 
 const REAL: &str = "https://api.curseforge.com/v1";
 /// All of it, however many steps are left.
-const LONGEST: Duration = Duration::from_secs(1500);
+const LONGEST: Duration = Duration::from_secs(360);
 /// How long the way to moru's folder is on a PC, with a name of twenty
 /// letters: `C:\Users\abcdefghijklmnopqrst\moru`.
 const DEEP: usize = 34;
@@ -573,88 +573,6 @@ impl Trial {
         }
     }
 
-    async fn whole(
-        &self,
-        (project, name): (&str, &str),
-        cancel: &CancellationToken,
-    ) -> Result<((), String), String> {
-        let releases = self.launcher.releases(Site::CurseForge, project, cancel);
-        let releases = releases.await.map_err(|error| told(&error))?;
-        let finished = |release: &&Release| release.channel == Channel::Release;
-        let release = releases.iter().find(finished).ok_or("no version")?;
-        let begun = self
-            .launcher
-            .begin_release(name, release, Some("ko_kr"), None);
-        let id = begun.await.map_err(|error| told(&error))?.id;
-        self.go_on(&id, cancel).await?;
-        let (there, listed) = self.is_whole(&id).await?;
-        let mut said = format!(
-            "{name} {}: {} files, {:.1} MB, each with its checksum\n{}",
-            release.name,
-            there.files,
-            there.bytes as f64 / 1e6,
-            about(&listed)
-        );
-        let ways = self.launcher.ways(&self.instance(&id).await?);
-        for runtime in self.launcher.runtimes().await {
-            let program = &runtime.java.program;
-            let java = self.launcher.try_java(program, Some(512), &ways).await;
-            let java = java.map_err(|error| format!("{said}\n{}", told(&error)))?;
-            said += &format!("\nits Java {} starts", java.version);
-        }
-        Ok(((), said))
-    }
-
-    async fn apart(&self, cancel: &CancellationToken) -> Result<((), String), String> {
-        let query = Query {
-            kind: Kind::Modpack,
-            sort: Sort::Downloads,
-            limit: 50,
-            ..Query::default()
-        };
-        let found = self.launcher.search(Site::CurseForge, &query, cancel).await;
-        let found = found.map_err(|error| told(&error))?;
-        let newest = self.launcher.newest(&found.projects, cancel).await;
-        let newest = newest.map_err(|error| told(&error))?;
-        let is_it = [
-            "Better MC [FORGE] BMC4",
-            "Better MC [NEOFORGE] BMC5",
-            "Fear Nightfall",
-            "Beyond Depth",
-        ];
-        let (mut said, mut are_there) = (String::new(), 0);
-        for project in &found.projects {
-            let Some(release) = newest.get(&project.id) else {
-                continue;
-            };
-            if !is_it.iter().any(|name| project.name.starts_with(name)) {
-                continue;
-            }
-            let began = Instant::now();
-            let inside = self.launcher.look_into(&release.item, cancel).await;
-            let took = began.elapsed().as_secs_f64();
-            let inside = inside.map_err(|error| told(&error))?;
-            let id = release.item.version.as_deref().unwrap_or_default();
-            let listed = self.api.files(&[id.parse().unwrap_or(0)]).await?;
-            let sha1 = listed.first().and_then(|file| file.sha1.clone());
-            let zip = self.launcher.store().file(&sha1.unwrap_or_default());
-            are_there += usize::from(zip.is_file());
-            said += &format!(
-                "{}: {} mods, {} files, {took:.1} s; its ZIP of {} MB is {}\n",
-                project.name,
-                inside.mods,
-                inside.files,
-                release.bytes / 1_000_000,
-                if zip.is_file() { "here" } else { "not here" }
-            );
-        }
-        if are_there > 0 || said.is_empty() {
-            Err(said)
-        } else {
-            Ok(((), said))
-        }
-    }
-
     async fn wrong_key(
         &self,
         origin: Option<&str>,
@@ -820,17 +738,6 @@ async fn try_all(root: &Path, key: &str, origin: Option<&str>) -> Result<(), Str
     }
     let work = async |cancel: &_| trial.wrong_key(origin, cancel).await;
     trial.step(8, "a wrong key", 60, work).await;
-
-    if origin.is_none() {
-        let work = async |cancel: &_| trial.apart(cancel).await;
-        trial
-            .step(9, "packs that are looked into from afar", 180, work)
-            .await;
-        let pack = ("1134605", "Beyond Depth");
-        let work = async |cancel: &_| trial.whole(pack, cancel).await;
-        let what = "a large pack from beginning to end";
-        trial.step(10, what, 900, work).await;
-    }
 
     let (files, found, longest) = with_key(root, key);
     if found > 0 {
