@@ -1,46 +1,59 @@
-name: Build
+name: Stop game
 
-# 게임 종료 테스트에 사용할 프로그램 빌드
+# 월드에서 모루의 버튼으로 게임을 끄고, 월드가 저장되었는지 확인
 on:
   push:
     branches: [try/curseforge]
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
-  app:
+  stop:
+    strategy:
+      fail-fast: false
+      matrix:
+        # 일곱 번째 연습의 프로그램에서는 실패해야 함
+        app: [seventh, mended]
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 90
+    defaults:
+      run:
+        shell: bash
     steps:
       - name: Disable line ending conversion
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - name: Install Rust toolchain
-        run: rustup toolchain install
-      - name: Build app
-        working-directory: desktop
-        run: cargo build --locked -p moru-window
-      - uses: actions/upload-artifact@v4
-        with:
-          name: app
-          path: desktop/target/debug/moru.exe
-
-  player:
-    runs-on: windows-2025
-    timeout-minutes: 30
-    steps:
-      - name: Disable line ending conversion
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@v4
-      - name: Install Rust toolchain
-        run: rustup toolchain install
-      - name: Build test player
+      - name: Download programs and graphics driver
         env:
-          # Windows의 첫 스레드는 스택이 1MB
-          RUSTFLAGS: -Clink-arg=/STACK:16777216
-        run: cargo build --locked -p moru-launcher --features test-player --example play
+          GH_TOKEN: ${{ github.token }}
+          WHICH: ${{ matrix.app }}
+        run: |
+          gh run download 52715678572 -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
+          gh run download 52729880884 -R "$GITHUB_REPOSITORY" -n player -D built/player
+          if [ "$WHICH" = mended ]; then
+            # 아직 빌드 중이면 기다림
+            until gh run download 52729880884 -R "$GITHUB_REPOSITORY" -n app -D built/app; do sleep 20; done
+          fi
+          find built new -type f
+          # 프로세서로 그리는 그래픽 드라이버
+          gh release download -R pal1000/mesa-dist-win -p '*-release-msvc.7z' -O mesa.7z
+          7z x mesa.7z -omesa -y > /dev/null
+          pip install --quiet pillow
+          # 월드를 저장하기 전에 기다리게 하는 자바 에이전트
+          mkdir hold
+          "$JAVA_HOME_17_X64/bin/javac" --release 8 -d hold scripts/try-stop/Hold.java
+          echo "Premain-Class: Hold" > hold/manifest.txt
+          (cd hold && "$JAVA_HOME_17_X64/bin/jar" cfm hold.jar manifest.txt Hold*.class)
+      - name: Stop games
+        env:
+          PYTHONUTF8: 1
+          GALLIUM_DRIVER: llvmpipe
+          APP: ${{ matrix.app == 'mended' && 'built/app/moru.exe' || '' }}
+        run: python scripts/try-stop/stop.py built/player/play.exe new/*_x64-setup.exe mesa/x64 pictures hold/hold.jar ${APP:+"$APP"}
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: player
-          path: target/debug/examples/play.exe
+          name: stopped-${{ matrix.app }}
+          path: pictures
