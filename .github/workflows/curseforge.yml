@@ -12,7 +12,7 @@ permissions:
 jobs:
   played:
     runs-on: windows-2025
-    timeout-minutes: 75
+    timeout-minutes: 90
     steps:
       - name: Disable line ending conversion
         run: git config --global core.autocrlf false
@@ -80,6 +80,17 @@ jobs:
               [Window]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
               Start-Sleep -Milliseconds 300
           }
+          # 초록색 버튼의 가운데 높이. 글이 두 줄이면 버튼이 내려감
+          function Find-Button([int] $X, [int] $From, [int] $To) {
+              $picture = [Drawing.Bitmap]::FromFile((Get-ChildItem pictures | Sort-Object LastWriteTime | Select-Object -Last 1).FullName)
+              $rows = @($From..$To | Where-Object {
+                  $colour = $picture.GetPixel($X + 8, $_ + 31)
+                  $colour.G -gt 180 -and $colour.R -gt 140 -and $colour.R -lt 200 -and $colour.B -lt 150
+              })
+              $picture.Dispose()
+              if ($rows.Count -lt 8) { throw "no green button at $X between $From and $To" }
+              [int] (($rows[0] + $rows[-1]) / 2)
+          }
           function Get-Packs { @(Get-ChildItem "$root\i" -Directory -ErrorAction SilentlyContinue) }
 
           # 둘러보기 → CurseForge → 검색 → 첫 모드팩 받기
@@ -95,7 +106,7 @@ jobs:
               Save-Picture "$Name-found"
               $had = @(Get-Packs | ForEach-Object Name)
               $began = Get-Date
-              Press 722 568
+              Press 640 (Find-Button 640 480 599)
               $pack = $null
               $files = $same = 0
               $isSeen = $false
@@ -105,6 +116,7 @@ jobs:
                   if ($seconds -gt 900) { Save-Picture "$Name-late"; throw "$Name`: not there after $seconds s" }
                   if (-not $isSeen) { Save-Picture "$Name-coming"; $isSeen = $true }
                   $pack = Get-Packs | Where-Object Name -NotIn $had | Select-Object -First 1
+                  if (-not $pack -and $seconds -gt 30) { throw "$Name`: the download has not begun" }
                   $now = @(Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue).Count
                   $isWhole = $pack -and -not (Test-Path "$pack\coming.json") -and -not (Get-Process java, javaw -ErrorAction SilentlyContinue)
                   if ($isWhole -and $now -eq $files) { $same++ } else { $same = 0; $last = $seconds }
@@ -135,7 +147,8 @@ jobs:
           Save-Picture 'begin'
 
           [void] (Install-Pack 'fabulously optimized' 'fabric')
-          $project = Install-Pack 'zombie invade 100 days' 'forge'
+          [void] (Install-Pack 'rlcraft' 'forge-1.12.2')
+          $project = Install-Pack 'jojo vs scp-610' 'forge-1.20.1'
 
           # Microsoft 로그인 없이 "플레이"
           function Start-Pack([string] $Name) {
@@ -190,6 +203,7 @@ jobs:
               [Drawing.Graphics]::FromImage($screen).CopyFromScreen(0, 0, 0, 0, $screen.Size)
               $screen.Save("$PWD\pictures\$Name.png")
           }
+          Get-Process moru2 -ErrorAction SilentlyContinue | Stop-Process -Force
           # 프로세서로 그리는 그래픽 드라이버
           $mesa = gh api repos/pal1000/mesa-dist-win/releases/latest --jq '.assets[] | select(.name | endswith("-release-msvc.7z")) | .browser_download_url'
           Invoke-WebRequest $mesa -OutFile "$env:RUNNER_TEMP\mesa.7z"
@@ -206,7 +220,7 @@ jobs:
               $game = Start-Process target\debug\examples\play.exe -ArgumentList $words -PassThru -NoNewWindow `
                   -RedirectStandardOutput "pictures\$pack.txt" -RedirectStandardError "pictures\$pack-errors.txt"
               [void] $game.Handle # Keeps the exit code.
-              for ($turn = 0; -not $game.WaitForExit(5000) -and $turn -lt 150; $turn++) {
+              for ($turn = 0; -not $game.WaitForExit(5000) -and $turn -lt 132; $turn++) {
                   $isReady = Select-String "pictures\$pack.txt" -Pattern '\] Ready' -Quiet
                   if ($isReady -or $turn % 8 -eq 7) { Save-Screen "$number-$pack-$(if ($isReady) { 'menu' } else { 'loading' })-$turn" }
               }
