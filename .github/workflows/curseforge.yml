@@ -1,6 +1,6 @@
 name: CurseForge
 
-# 빌드한 설치 파일의 앱에서 CurseForge 모드팩 설치, 검색
+# 빌드한 설치 파일의 앱에서 CurseForge 모드팩을 찾아 설치하고, 설치한 모드팩을 실행
 on:
   push:
     branches: [try/curseforge]
@@ -10,16 +10,26 @@ permissions:
   actions: read
 
 jobs:
-  pressed:
-    runs-on: windows-latest
-    timeout-minutes: 20
+  played:
+    runs-on: windows-2025
+    timeout-minutes: 75
     steps:
+      - name: Disable line ending conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - name: Build test player
+        env:
+          # Windows의 첫 스레드는 스택이 1MB
+          RUSTFLAGS: -Clink-arg=/STACK:16777216
+        run: cargo build --locked -p moru-launcher --features test-player --example play
       - name: Download installer
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh run download 52683388490 -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
-      - name: Install and search modpacks
+      - name: Install modpacks in the app
         shell: pwsh
         run: |
           Set-StrictMode -Version Latest
@@ -38,7 +48,7 @@ jobs:
               [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
           }
           '@
-          $number = 0
+          $script:number = 10
           function Save-Picture([string] $Name) {
               $box = New-Object Window+Box
               [void] [Window]::GetWindowRect($app.MainWindowHandle, [ref] $box)
@@ -47,18 +57,68 @@ jobs:
               $device = $canvas.GetHdc()
               [void] [Window]::PrintWindow($app.MainWindowHandle, $device, 2)
               $canvas.ReleaseHdc($device)
-              $script:number++
               $picture.Save("$PWD\pictures\$number-$Name.png")
-              Write-Host "$number-$Name`: $($picture.Width)x$($picture.Height) at $($box.Left),$($box.Top)"
+              $script:number++
           }
-          # 창 안쪽 900x600 기준 위치
+          function Save-Screen([string] $Name) {
+              foreach ($place in -2, 1) { [void] [Window]::SetWindowPos($app.MainWindowHandle, [IntPtr] $place, 0, 0, 0, 0, 19) }
+              Start-Sleep 1
+              $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $screen = New-Object Drawing.Bitmap $area.Width, $area.Height
+              [Drawing.Graphics]::FromImage($screen).CopyFromScreen(0, 0, 0, 0, $screen.Size)
+              $screen.Save("$PWD\pictures\$number-$Name.png")
+              $script:number++
+          }
+          # 창 안쪽 900x600 기준 위치. 다른 창에 가리지 않도록 맨 위에 둠
           function Press([int] $X, [int] $Y) {
+              [void] [Window]::SetWindowPos($app.MainWindowHandle, [IntPtr] (-1), 0, 0, 0, 0, 19)
+              [void] [Window]::SetForegroundWindow($app.MainWindowHandle)
               [void] [Window]::SetCursorPos($X + 8, $Y + 31)
               Start-Sleep -Milliseconds 300
               [Window]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
               Start-Sleep -Milliseconds 80
               [Window]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
               Start-Sleep -Milliseconds 300
+          }
+          function Get-Packs { @(Get-ChildItem "$root\i" -Directory -ErrorAction SilentlyContinue) }
+
+          # 둘러보기 → CurseForge → 검색 → 첫 모드팩 받기
+          function Install-Pack([string] $Words, [string] $Name) {
+              Press 368 24
+              Start-Sleep 4
+              Press 269 84
+              Start-Sleep 5
+              Press 280 130
+              [Windows.Forms.SendKeys]::SendWait('^a')
+              [Windows.Forms.SendKeys]::SendWait($Words)
+              Start-Sleep 9
+              Save-Picture "$Name-found"
+              $had = @(Get-Packs | ForEach-Object Name)
+              $began = Get-Date
+              Press 722 568
+              $pack = $null
+              $files = $same = 0
+              $isSeen = $false
+              while ($same -lt 4) {
+                  Start-Sleep 3
+                  $seconds = [int] ((Get-Date) - $began).TotalSeconds
+                  if ($seconds -gt 900) { Save-Picture "$Name-late"; throw "$Name`: not there after $seconds s" }
+                  if (-not $isSeen) { Save-Picture "$Name-coming"; $isSeen = $true }
+                  $pack = Get-Packs | Where-Object Name -NotIn $had | Select-Object -First 1
+                  $now = @(Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue).Count
+                  $isWhole = $pack -and -not (Test-Path "$pack\coming.json") -and -not (Get-Process java, javaw -ErrorAction SilentlyContinue)
+                  if ($isWhole -and $now -eq $files) { $same++ } else { $same = 0; $last = $seconds }
+                  $files = $now
+              }
+              Save-Picture "$Name-done"
+              [Windows.Forms.SendKeys]::SendWait('{ESC}')
+              Start-Sleep 1
+              $about = Get-Content "$pack\instance.json" -Raw | ConvertFrom-Json
+              $mods = @(Get-ChildItem "$pack\game\mods" -Filter *.jar -ErrorAction SilentlyContinue)
+              Write-Host "$($about.name): Minecraft $($about.game), $($about.loader.kind) $($about.loader.version), $($about.source | ConvertTo-Json -Compress)"
+              Write-Host "    $($mods.Count) mods, $([int] (($mods | Measure-Object Length -Sum).Sum / 1MB)) MB, there after $last s"
+              Add-Content packs.txt $pack.Name
+              [string] $about.source.project
           }
 
           $setup = Start-Process (Get-Item new/*_x64-setup.exe).FullName -ArgumentList '/S' -PassThru -Wait
@@ -67,57 +127,101 @@ jobs:
           $root = Join-Path $env:USERPROFILE 'moru'
           New-Item -ItemType Directory -Force $root | Out-Null
           '{"language":"ko","side":"play"}' | Set-Content "$root\settings.json"
-          $app = Start-Process "$folder\moru2.exe" -ArgumentList '--open', 'moru://pack/curseforge/396246' -PassThru
-          Start-Sleep 15
+          $app = Start-Process "$folder\moru2.exe" -PassThru
+          Start-Sleep 10
           $app.Refresh()
           [void] [Window]::SetWindowPos($app.MainWindowHandle, [IntPtr]::Zero, 0, 0, 916, 639, 0)
-          [void] [Window]::SetForegroundWindow($app.MainWindowHandle)
           Start-Sleep 2
-          Save-Picture 'pack'
+          Save-Picture 'begin'
 
-          # "바로 플레이" 끄고 설치
-          Press 289 382
-          Save-Picture 'without-play'
-          Press 80 382
-          Start-Sleep 4
-          Save-Picture 'installing'
-          $began = Get-Date
-          $files = $same = 0
-          while ($same -lt 5 -and ((Get-Date) - $began).TotalSeconds -lt 420) {
-              Start-Sleep 5
-              $now = @(Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue).Count
-              if ($now -eq $files -and $now -gt 3000) { $same++ } else { $same = 0 }
-              $files = $now
-          }
-          Write-Host "$files files after $([int] ((Get-Date) - $began).TotalSeconds) s"
-          foreach ($pack in Get-ChildItem "$root\i" -Directory) {
-              $mods = @(Get-ChildItem "$pack\game\mods" -Filter *.jar -ErrorAction SilentlyContinue)
-              Write-Host "$($pack.Name): $($mods.Count) mods, $([int] (($mods | Measure-Object Length -Sum).Sum / 1MB)) MB"
-          }
-          Save-Picture 'installed'
+          [void] (Install-Pack 'fabulously optimized' 'fabric')
+          $project = Install-Pack 'zombie invade 100 days' 'forge'
 
-          Press 368 24
-          Start-Sleep 6
-          Save-Picture 'browse'
-          Press 269 84
-          Start-Sleep 8
-          Save-Picture 'curseforge'
-          Press 280 130
-          [Windows.Forms.SendKeys]::SendWait('better mc')
-          Start-Sleep 8
-          Save-Picture 'search'
-          Press 722 568
-          Start-Sleep 12
-          Save-Picture 'download'
+          # Microsoft 로그인 없이 "플레이"
+          function Start-Pack([string] $Name) {
+              Start-Process "moru://pack/curseforge/$project"
+              Start-Sleep 7
+              Save-Picture "$Name-page"
+              Press 69 381
+              Start-Sleep 3
+              Save-Picture "$Name-asks"
+              Press 592 377
+              Start-Sleep 25
+              Save-Picture "$Name-play"
+              Save-Screen "$Name-screen"
+          }
+          Start-Pack 'nobody'
+          Get-Process msedge, chrome, firefox -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+
+          # 공식 런처가 있을 때
+          Invoke-WebRequest https://launcher.mojang.com/download/MinecraftInstaller.msi -OutFile launcher.msi
+          $setup = Start-Process msiexec -ArgumentList '/i', 'launcher.msi', '/qn' -PassThru -Wait
+          Write-Host "the official launcher: $($setup.ExitCode)"
+          New-Item -ItemType Directory -Force "$env:APPDATA\.minecraft" | Out-Null
+          $list = "$env:APPDATA\.minecraft\launcher_profiles.json"
+          '{"profiles":{},"settings":{},"version":3}' | Set-Content $list
+          Start-Pack 'official'
+          Start-Sleep 45
+          Save-Screen 'official-screen'
+          (Get-Content $list -Raw | ConvertFrom-Json).profiles.PSObject.Properties | ForEach-Object {
+              Write-Host "in its list: $($_.Name), $($_.Value.name), $($_.Value.lastVersionId)"
+          }
+          Get-Process MinecraftLauncher, Minecraft -ErrorAction SilentlyContinue | Stop-Process -Force
 
           $app.Refresh()
           if ($app.HasExited) { throw 'the app has ended' }
-          Stop-Process $app
+          [void] $app.CloseMainWindow()
+          if (-not $app.WaitForExit(15000)) { $app.Kill() }
           Copy-Item "$folder\moru2.log" pictures
           Get-Content "$folder\moru2.log" -Tail 30 | Write-Host
           if (Select-String "$folder\moru2.log" -Pattern 'panicked at' -Quiet) { throw 'panicked' }
+      - name: Start the installed modpacks
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GALLIUM_DRIVER: llvmpipe
+        run: |
+          Set-StrictMode -Version Latest
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          function Save-Screen([string] $Name) {
+              $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $screen = New-Object Drawing.Bitmap $area.Width, $area.Height
+              [Drawing.Graphics]::FromImage($screen).CopyFromScreen(0, 0, 0, 0, $screen.Size)
+              $screen.Save("$PWD\pictures\$Name.png")
+          }
+          # 프로세서로 그리는 그래픽 드라이버
+          $mesa = gh api repos/pal1000/mesa-dist-win/releases/latest --jq '.assets[] | select(.name | endswith("-release-msvc.7z")) | .browser_download_url'
+          Invoke-WebRequest $mesa -OutFile "$env:RUNNER_TEMP\mesa.7z"
+          7z x "$env:RUNNER_TEMP\mesa.7z" "-o$env:RUNNER_TEMP\mesa" -y | Out-Null
+          $root = Join-Path $env:USERPROFILE 'moru'
+          foreach ($java in Get-Item "$root\store\runtimes\java-*\bin") {
+              Get-ChildItem "$env:RUNNER_TEMP\mesa\x64\*.dll" |
+                  Where-Object Name -In 'opengl32.dll', 'libgallium_wgl.dll', 'libglapi.dll', 'dxil.dll' | Copy-Item -Destination $java
+          }
+          $missing = 0
+          $number = 40
+          foreach ($pack in Get-Content packs.txt) {
+              $words = $root, '--pack', $pack, '--wait', '25', '--picture', "$env:RUNNER_TEMP\none.png"
+              $game = Start-Process target\debug\examples\play.exe -ArgumentList $words -PassThru -NoNewWindow `
+                  -RedirectStandardOutput "pictures\$pack.txt" -RedirectStandardError "pictures\$pack-errors.txt"
+              [void] $game.Handle # Keeps the exit code.
+              for ($turn = 0; -not $game.WaitForExit(5000) -and $turn -lt 150; $turn++) {
+                  $isReady = Select-String "pictures\$pack.txt" -Pattern '\] Ready' -Quiet
+                  if ($isReady -or $turn % 8 -eq 7) { Save-Screen "$number-$pack-$(if ($isReady) { 'menu' } else { 'loading' })-$turn" }
+              }
+              if (-not $game.HasExited) { $game.Kill($true) }
+              $number++
+              Get-ChildItem "$root\i\$pack\game" -Recurse -Include latest.log, 'crash-*.txt' -ErrorAction SilentlyContinue |
+                  ForEach-Object { Copy-Item $_.FullName "pictures\$pack-$($_.Name)" }
+              Write-Host "======== $pack"
+              Get-Content "pictures\$pack.txt", "pictures\$pack-errors.txt" | Where-Object { $_ -match '^\[|error' } | Select-Object -Last 25 | Write-Host
+              if (Select-String "pictures\$pack.txt" -Pattern '\] Ready' -Quiet) { Write-Host "$pack`: the main menu is there" }
+              else { Write-Host "$pack`: NO main menu"; $missing++ }
+          }
+          if ($missing) { throw "$missing modpacks without a main menu" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: pressed
+          name: played
           path: pictures
