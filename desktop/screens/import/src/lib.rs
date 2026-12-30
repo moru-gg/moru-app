@@ -15,7 +15,7 @@ use gpui::{
     ScrollHandle, SharedString, Styled, Subscription, WeakEntity, Window, div,
     prelude::FluentBuilder, px,
 };
-use moru_frame::{Desk, Pick, Place, Shell, handed, news::heading, say, words as common};
+use moru_frame::{Desk, Pick, Place, Shell, Word, handed, news::heading, say, words as common};
 use moru_ui::{
     Button, Colors, Icon, Room, Type, button, fact, facts, form, outcome, page, page_button,
     page_main, stuck, text, waits, way, ways,
@@ -193,16 +193,28 @@ impl Import {
 
     fn refused(&self, found: &Found, cx: &mut Cx) -> Option<impl IntoElement + use<>> {
         let (why, details) = found.refused.clone()?;
-        let (word, pick) = match why {
-            // Its folder is what it can be brought in from.
-            Refusal::CurseForgeArchive => (words::PICK_FOLDER, Pick::Folder),
-            Refusal::NotAPack | Refusal::Broken => (words::PICK_FILES, Pick::File),
+        let other = |word: Word, pick: Pick| {
+            button("pick-other", word.say(cx))
+                .on_click(cx.listener(move |screen, _, _, cx| screen.pick(pick, cx)))
         };
-        let other = button("pick-other", word.say(cx))
-            .on_click(cx.listener(move |screen, _, _, cx| screen.pick(pick, cx)));
-        let refused = stuck("refused", Icon::Alert, words::refusal(why).say(cx))
+        let does = match &why {
+            // Its folder is what it can be brought in from.
+            Refusal::CurseForgeArchive => other(words::PICK_FOLDER, Pick::Folder),
+            Refusal::NoAnswer(why, file) if why.may_answer() => {
+                let file = file.clone();
+                button("again", common::RETRY.say(cx))
+                    .icon(Icon::Refresh)
+                    .on_click(cx.listener(move |screen, _, _, cx| {
+                        screen.look(vec![file.clone()], cx);
+                    }))
+            }
+            Refusal::NotAPack | Refusal::Broken | Refusal::NoAnswer(..) => {
+                other(words::PICK_FILES, Pick::File)
+            }
+        };
+        let refused = stuck("refused", Icon::Alert, words::refusal(&why, cx))
             .in_line()
-            .action(other)
+            .action(does)
             .raw_cause(common::DETAILS.say(cx), details);
         Some(refused)
     }

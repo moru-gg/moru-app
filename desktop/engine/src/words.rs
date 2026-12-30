@@ -1,8 +1,8 @@
 //! What the engine has to say itself: why something didn't work, and what would help.
 
 use gpui::{App, SharedString};
-use moru_frame::{Both, Folder, Word, is_korean};
-use moru_launcher::{AccountError, Error, Unfit};
+use moru_frame::{Both, Folder, NoCurseForge, Word, is_korean};
+use moru_launcher::{AccountError, Error, Site, Unfit};
 
 use crate::{Waits, accounts::refused, play::NoStart};
 
@@ -89,14 +89,6 @@ const NO_ACCESS: Word = Word(
     "이 사이트에서는 아직 받을 수 없어요",
     "moru can’t download from this site yet",
 );
-const KEY_REFUSED: Word = Word(
-    "지금은 CurseForge에서 받을 수 없어요",
-    "CurseForge isn’t available in moru right now",
-);
-const TOO_OFTEN: Word = Word(
-    "CurseForge에 요청이 몰렸어요. 잠시 뒤 다시 해 보세요.",
-    "CurseForge is getting too many requests. Try again in a moment.",
-);
 const ELSEWHERE: Word = Word(
     "다른 런처의 모드팩이에요. 복제한 뒤 복사본을 바꿔 주세요.",
     "It’s another launcher’s modpack. Edit a copy instead.",
@@ -117,7 +109,26 @@ pub(crate) fn both(ko: impl Into<SharedString>, en: impl Into<SharedString>) -> 
     }
 }
 
-/// Short, for the line at the bottom of the window. What it is exactly is in the log.
+pub fn site(site: Site) -> &'static str {
+    match site {
+        Site::Modrinth => "Modrinth",
+        Site::CurseForge => "CurseForge",
+        Site::Ftb => "FTB",
+        Site::File => "",
+    }
+}
+
+/// Why CurseForge gave nothing. None for what may go wrong with any site.
+pub fn no_curseforge(error: &Error) -> Option<NoCurseForge> {
+    match error {
+        Error::NoAccess { .. } | Error::KeyRefused { .. } => Some(NoCurseForge::Closed),
+        Error::TooOften { .. } => Some(NoCurseForge::Busy),
+        Error::Offline { .. } | Error::NoAnswer { .. } => Some(NoCurseForge::Silent),
+        Error::Gone { .. } => Some(NoCurseForge::Gone),
+        _ => None,
+    }
+}
+
 /// 「Modrinth가 답하지 않아요」
 pub fn no_answer(who: &str, cx: &App) -> SharedString {
     both(
@@ -127,6 +138,7 @@ pub fn no_answer(who: &str, cx: &App) -> SharedString {
     .say(cx)
 }
 
+/// Short, for the line at the bottom of the window. What it is exactly is in the log.
 pub fn error(error: &Error, cx: &App) -> SharedString {
     log::warn!("{error}");
     why(error, cx)
@@ -168,6 +180,7 @@ pub fn why(error: &Error, cx: &App) -> SharedString {
         Error::WrongFile { .. } => BROKEN.say(cx),
         Error::Unreadable { .. } => UNREADABLE.say(cx),
         Error::NoVersion { .. } => NO_VERSION.say(cx),
+        Error::Gone { files, names } => gone(*files, names).say(cx),
         Error::UnfitJava { has, needs, why } => unfit(*why, *has, Some(*needs)).say(cx),
         Error::JavaRefused { said } => both(
             format!("자바가 이렇게는 켜지지 않아요: {}", first_line(said)),
@@ -206,8 +219,8 @@ pub fn why(error: &Error, cx: &App) -> SharedString {
             .say(cx)
         }
         Error::NoAccess { .. } => NO_ACCESS.say(cx),
-        Error::KeyRefused { .. } => KEY_REFUSED.say(cx),
-        Error::TooOften { .. } => TOO_OFTEN.say(cx),
+        Error::KeyRefused { .. } => NoCurseForge::Closed.say(cx),
+        Error::TooOften { .. } => NoCurseForge::Busy.say(cx),
         Error::Elsewhere => ELSEWHERE.say(cx),
         Error::Installer { .. } => NO_LOADER.say(cx),
     }
@@ -230,6 +243,26 @@ pub fn unfit(why: Unfit, has: u32, needs: Option<u32>) -> Both {
             "It's a 32-bit Java, which can't use more than 1.5GB",
         ),
     }
+}
+
+/// Which files of a pack CurseForge doesn't have any more: how many, unless all their names are known.
+fn gone(files: usize, names: &[String]) -> Both {
+    const NAMED: usize = 3;
+    if names.len() < files {
+        return both(
+            format!("CurseForge에서 지워진 파일이 {files}개 있어 설치할 수 없어요"),
+            format!("This modpack can’t be installed: CurseForge has removed {files} of its files"),
+        );
+    }
+    let first = names[..files.min(NAMED)].join(", ");
+    let (ko, en) = match files.saturating_sub(NAMED) {
+        0 => (String::new(), String::new()),
+        more => (format!(" 외 {more}개"), format!(" and {more} more")),
+    };
+    both(
+        format!("CurseForge에서 지워진 파일이 있어 설치할 수 없어요: {first}{ko}"),
+        format!("This modpack can’t be installed: CurseForge has removed {first}{en}"),
+    )
 }
 
 /// Of what a program said, without the rest that is for a bug report.

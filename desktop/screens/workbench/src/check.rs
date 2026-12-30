@@ -58,7 +58,9 @@ pub fn view(screen: &Workbench, check: &Check, window: &mut Window, cx: &mut Cx)
                 ))
                 .child(identity(file, window, cx))
                 .children(problem.as_ref().map(|problem| trouble(problem, cx)));
-            page.child(install(*mods, *comes, cx))
+            // What the mods are may have to be asked for first.
+            let comes = comes.or(screen.installs().then_some(0));
+            page.child(install(*mods, comes, cx))
         }
         Looked::SharedMap {
             shared,
@@ -250,7 +252,7 @@ fn install(mods: usize, comes: Option<u8>, cx: &mut Cx) -> Div {
     let whole = button("install", words::INSTALL_FIRST.say(cx))
         .icon(Icon::Download)
         .submit()
-        .on_click(cx.listener(|screen, _, window, cx| screen.install(window, cx)));
+        .on_click(cx.listener(|screen, _, _, cx| screen.install(cx)));
     let alone = button("file-only", words::ONLY_THE_FILE.say(cx))
         .ghost()
         .on_click(cx.listener(|screen, _, _, cx| screen.act(Act::TranslateFile, cx)));

@@ -80,7 +80,7 @@ pub struct Job {
     given_up: Option<After>,
     failed: Option<Failure>,
     pub(crate) cancel: CancellationToken,
-    /// Whether the CurseForge app was asked for what nobody else may hand out.
+    /// Whether the CurseForge app was asked for what nobody else gives us.
     pub(crate) is_in_app: bool,
     /// Whether its work is being done, or is still coming to its end after it was stopped.
     is_at_work: bool,

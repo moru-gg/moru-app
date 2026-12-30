@@ -47,6 +47,12 @@ pub enum Error {
     NoVersion {
         what: String,
     },
+    /// So many files of a pack its site doesn't list any more. `names` are what
+    /// their projects are called, as far as it says.
+    Gone {
+        files: usize,
+        names: Vec<String>,
+    },
     /// The site only answers who has a key, and there is none.
     NoAccess {
         site: Site,
@@ -133,6 +139,7 @@ impl Error {
             Self::WrongFile { .. } => "wrong-file",
             Self::Unreadable { .. } => "unreadable",
             Self::NoVersion { .. } => "no-version",
+            Self::Gone { .. } => "gone",
             Self::NoAccess { .. } => "no-access",
             Self::KeyRefused { .. } => "key-refused",
             Self::TooOften { .. } => "too-often",
@@ -220,6 +227,9 @@ impl fmt::Display for Error {
             Self::WrongFile { url } => write!(f, "{url} is not the promised file"),
             Self::Unreadable { what, why } => write!(f, "{what}: {why}"),
             Self::NoVersion { what } => write!(f, "there is no {what}"),
+            Self::Gone { files, names } => {
+                write!(f, "{files} files are gone, of {}", names.join(", "))
+            }
             Self::NoAccess { site } => write!(f, "no key for {site:?}"),
             Self::KeyRefused { site } => write!(f, "{site:?} doesn't take the key"),
             Self::TooOften { site } => write!(f, "{site:?} was asked too often"),

@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui::{App, Context, SharedString};
-use moru_frame::Now;
+use moru_frame::{NoCurseForge, Now};
 use moru_launcher::{
     self as launcher, CancellationToken, Coming, Error, Inside, Instance, Kin, LastChange,
     Launcher, Preview, Release, Site, Voices, Worlds,
@@ -29,6 +29,8 @@ use crate::{Changed, Engine, Job, JobId, Progress, rate, shared};
 
 pub(super) struct Releases {
     state: State,
+    /// Why it failed, where that is known.
+    unanswered: Option<NoCurseForge>,
     /// Somebody has asked, and there is no answer yet.
     is_asking: bool,
     /// The newest first.
@@ -74,6 +76,7 @@ impl Default for Releases {
     fn default() -> Self {
         Self {
             state: State::Looking,
+            unanswered: None,
             is_asking: false,
             all: Vec::new(),
             looks: HashMap::new(),
@@ -136,13 +139,10 @@ fn told_apart(all: Vec<Release>, record: &Instance) -> Vec<Release> {
     told
 }
 
-/// Whose versions they are.
-fn site_of(pack: &crate::Pack) -> &'static str {
-    match pack.record.source.as_ref().map(|source| source.site) {
-        Some(Site::CurseForge) => "CurseForge",
-        Some(Site::Ftb) => "FTB",
-        _ => "Modrinth",
-    }
+/// Why a site said nothing. Of the others there is no more to say than that.
+fn unanswered(site: Site, error: &Error) -> Option<NoCurseForge> {
+    let error = (site == Site::CurseForge).then_some(error);
+    error.and_then(crate::words::no_curseforge)
 }
 
 /// The work that brings a pack to another version, whoever began it.
@@ -196,7 +196,7 @@ impl Releases {
         };
         let unread = self.all.iter().filter(is_unread);
         let unplanned = self.plans.iter();
-        let unplanned = unplanned.filter(|(_, plan)| matches!(plan, Planned::Failed));
+        let unplanned = unplanned.filter(|(_, plan)| matches!(plan, Planned::Failed(_)));
         (
             unread.map(|release| release.name.clone().into()).collect(),
             unplanned.map(|(name, _)| name.clone()).collect(),
@@ -223,7 +223,13 @@ impl Releases {
                 .map(|(place, release)| self.version(release, at == Some(place), pack))
                 .collect(),
             state: self.state,
-            from: site_of(pack).into(),
+            unanswered: self.unanswered,
+            from: {
+                let source = pack.record.source.as_ref();
+                let site = source.map(|source| source.site);
+                let site = site.filter(|site| *site != Site::File);
+                crate::words::site(site.unwrap_or(Site::Modrinth)).into()
+            },
             change: self.changing(engine, pack, cx),
             way_back: self.way_back(engine, pack),
             beside: self.beside.clone(),
@@ -525,7 +531,7 @@ impl Engine {
                 Ok::<_, Error>(told_apart(all, &record))
             },
             cx,
-            |engine, id, all, cx| {
+            move |engine, id, all, cx| {
                 if let Err(error) = &all {
                     engine.met(error, cx);
                 }
@@ -542,6 +548,7 @@ impl Engine {
                         log::info!("nobody says which versions {id} has: {error}");
                         if releases.all.is_empty() {
                             releases.state = State::Failed;
+                            releases.unanswered = unanswered(site, &error);
                         }
                     }
                 }
@@ -635,6 +642,7 @@ impl Engine {
         let there = releases.all.iter().position(|release| release.name == to);
         let down = there.zip(here).is_some_and(|(there, here)| there > here);
         let item = releases.find(&to).map(|release| release.item.clone());
+        let site = item.as_ref().map_or(Site::File, |item| item.site);
         let opened = releases.opened.get(&to).cloned();
 
         let Some(releases) = self.page_mut(id).map(|page| &mut page.releases) else {
@@ -646,7 +654,8 @@ impl Engine {
         if opened.is_none() && item.is_none() {
             match releases.state {
                 State::Looking => releases.wanted = Some(to),
-                State::Here | State::Failed => releases.set_plan(&to, Planned::Failed),
+                State::Here => releases.set_plan(&to, Planned::Failed(None)),
+                State::Failed => releases.set_plan(&to, Planned::Failed(releases.unanswered)),
             }
             return cx.emit(Changed::Page);
         }
@@ -685,7 +694,7 @@ impl Engine {
                     }
                     Err(error) => {
                         log::info!("nobody says what {to} would change in {id}: {error}");
-                        releases.set_plan(&to, Planned::Failed);
+                        releases.set_plan(&to, Planned::Failed(unanswered(site, &error)));
                     }
                 }
             },
@@ -951,6 +960,7 @@ impl Engine {
         };
         releases.file = Some(Dropped::Looking { file: name.clone() });
         cx.emit(Changed::Page);
+        let from = file.clone();
         self.ask_about(
             id,
             async move |launcher: Launcher, record: Instance| {
@@ -969,8 +979,18 @@ impl Engine {
                 Ok((Kin::Other, pack)) => engine.take_other(id, name, pack, cx),
                 Err(error) => {
                     log::info!("{name} is no pack: {error}");
+                    engine.met(&error, cx);
+                    // Of what is in a file only the numbers of CurseForge's have to be asked for.
+                    let file = match crate::words::no_curseforge(&error) {
+                        Some(why) => Dropped::NoAnswer {
+                            file: name,
+                            why,
+                            from,
+                        },
+                        None => Dropped::Unknown { file: name },
+                    };
                     if let Some(page) = engine.page_mut(id) {
-                        page.releases.file = Some(Dropped::Unknown { file: name });
+                        page.releases.file = Some(file);
                     }
                 }
             },

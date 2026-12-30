@@ -107,6 +107,8 @@ pub struct Workbench {
     ais: Entity<Ais>,
     /// What is set for this one translation stands beside the page.
     shows_details: bool,
+    /// Somebody has asked for the mods of a pack's file, and none of them is on its way yet.
+    installs: bool,
     /// The lines, while somebody goes over them.
     review: Option<Entity<Reviewing>>,
     /// What stands open beside the page.
@@ -211,6 +213,7 @@ impl Workbench {
             what: None,
             ais,
             shows_details: false,
+            installs: false,
             review: None,
             beside: None,
             focus,
@@ -263,7 +266,18 @@ impl Workbench {
         }
         let installed = match &stage {
             Stage::Check(check) => match &check.looked {
-                Looked::File { installed, .. } => installed.clone(),
+                Looked::File {
+                    installed,
+                    comes,
+                    problem,
+                    ..
+                } => {
+                    if comes.is_some() && self.installs {
+                        self.show_downloads(window, cx);
+                    }
+                    self.installs &= comes.is_none() && problem.is_none();
+                    installed.clone()
+                }
                 _ => None,
             },
             _ => None,
@@ -352,12 +366,26 @@ impl Workbench {
         cx.notify();
     }
 
-    /// Has the mods of a pack's file come, which is to be seen where everything else comes.
-    pub(crate) fn install(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Has the mods of a pack's file come.
+    pub(crate) fn install(&mut self, cx: &mut Context<Self>) {
+        self.installs = true;
         self.act(Act::Install, cx);
-        self.shell
-            .update(cx, |shell, cx| shell.show_downloads(true, window, cx))
-            .ok();
+        cx.notify();
+    }
+
+    pub(crate) fn installs(&self) -> bool {
+        self.installs
+    }
+
+    /// They are to be seen where everything else comes.
+    fn show_downloads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let shell = self.shell.clone();
+        // The desk is still in the middle of telling everybody.
+        window.defer(cx, move |window, cx| {
+            shell
+                .update(cx, |shell, cx| shell.show_downloads(true, window, cx))
+                .ok();
+        });
     }
 
     /// What it means that a translation stops before it has cost so much. `pays`: who is paid for it.

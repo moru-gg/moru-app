@@ -14,9 +14,10 @@ use std::time::{Duration, Instant};
 use moru_core::jar::curseforge_fingerprint;
 use rayon::prelude::*;
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
+use super::label::{Named, versions};
 use super::{Channel, File, Found, Kind, Known, Project, Query, Release, Sort, escaped, runs_with};
 use crate::base::whereabouts;
 use crate::download::{Checksum, worker};
@@ -48,12 +49,6 @@ const KNOWN: &str = "curseforge-files.json";
 /// After so many milliseconds it may know one that it did not.
 const AGAIN: u64 = 7 * 24 * 60 * 60 * 1000;
 
-/// For one trial: the files a pack names that are not listed, those without
-/// a `downloadUrl`, and how many files there were.
-pub static GONE: std::sync::Mutex<Vec<(u32, u32)>> = std::sync::Mutex::new(Vec::new());
-pub static CLOSED: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Vec::new());
-pub static ALL: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 /// What it calls each kind of project.
 const KINDS: [(u32, Kind); 5] = [
     (6, Kind::Mod),
@@ -72,7 +67,22 @@ const LOADERS: [(u32, LoaderKind); 4] = [
 #[derive(Deserialize)]
 struct Answer<T> {
     data: T,
+}
+
+/// A page of a list. What is in it is kept on its own as well.
+#[derive(Deserialize)]
+#[serde(bound = "T: Deserialize<'de>")]
+struct Page<T> {
+    #[serde(deserialize_with = "shared")]
+    data: Vec<Arc<T>>,
     pagination: Option<Pages>,
+}
+
+fn shared<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    from: D,
+) -> Result<Vec<Arc<T>>, D::Error> {
+    let all = Vec::deserialize(from)?.into_iter();
+    Ok(all.map(Arc::new).collect())
 }
 
 #[derive(Deserialize)]
@@ -153,6 +163,10 @@ struct Listed {
     download_count: f64,
     /// None where its maker lets nobody else hand it out.
     download_url: Option<String>,
+    is_available: Option<bool>,
+    is_server_pack: Option<bool>,
+    /// The file it is only a part of.
+    parent_project_file_id: Option<u32>,
     #[serde(default)]
     game_versions: Vec<String>,
     #[serde(default)]
@@ -197,7 +211,7 @@ pub(crate) struct Answers {
     files: HashMap<u32, Arc<Listed>>,
     /// These two with the time they came.
     projects: HashMap<u32, (Instant, Arc<Whole>)>,
-    /// An [`Answer`] each, by their addresses.
+    /// An [`Answer`] or a [`Page`] each, by their addresses.
     lists: HashMap<String, (Instant, Arc<dyn Any + Send + Sync>)>,
 }
 
@@ -269,6 +283,20 @@ impl Listed {
         }
     }
 
+    /// What servers need is a file of the project too.
+    fn is_version(&self) -> bool {
+        let is_part = self.parent_project_file_id.is_some_and(|id| id > 0);
+        self.is_available != Some(false) && self.is_server_pack != Some(true) && !is_part
+    }
+
+    fn named(&self) -> Named<'_> {
+        Named {
+            file: &self.file_name,
+            shown: &self.display_name,
+            games: &self.game_versions,
+        }
+    }
+
     /// `files` is where files without an address are.
     fn release(&self, files: &str) -> Release {
         let (sha1, other) = self.sums();
@@ -281,11 +309,7 @@ impl Listed {
         let needs = needs.filter(|needed| needed.relation_type == REQUIRED);
         Release {
             item: self.item(),
-            name: if self.display_name.is_empty() {
-                self.file_name.clone()
-            } else {
-                self.display_name.clone()
-            },
+            name: self.named().version().to_owned(),
             games,
             loaders: loaders.filter_map(|name| LoaderKind::parse(name)).collect(),
             loader_version: None,
@@ -422,14 +446,14 @@ impl Launcher {
         &self,
         path: &str,
         cancel: &CancellationToken,
-    ) -> Result<Arc<Answer<T>>, Error> {
+    ) -> Result<Arc<T>, Error> {
         let url = self.curseforge(path);
         let kept = self.said().lists.get(path).cloned();
         if let Some(answer) = kept.and_then(|(_, answer)| answer.downcast().ok()) {
             return Ok(answer);
         }
         let bytes = self.0.downloads.text(&url, cancel).await?;
-        let answer: Arc<Answer<T>> = Arc::new(files::json(&bytes, &url)?);
+        let answer: Arc<T> = Arc::new(files::json(&bytes, &url)?);
         let mut said = self.said();
         if said.lists.len() >= LISTS {
             said.lists.clear();
@@ -630,11 +654,14 @@ impl Launcher {
                 }
             });
         }
-        let answer = self.curseforge_get::<Vec<Whole>>(&path, cancel).await?;
-        let total = answer.pagination.as_ref().map(|pages| pages.total_count);
+        let page = self.curseforge_get::<Page<Whole>>(&path, cancel).await?;
+        let projects = page.data.iter();
+        let known = projects.map(|project| (project.id, (Instant::now(), project.clone())));
+        self.said().projects.extend(known);
+        let total = page.pagination.as_ref().map(|pages| pages.total_count);
         Ok(Found {
-            total: total.unwrap_or(answer.data.len()).min(MOST),
-            projects: answer.data.iter().map(Whole::project).collect(),
+            total: total.unwrap_or(page.data.len()).min(MOST),
+            projects: page.data.iter().map(|project| project.project()).collect(),
         })
     }
 
@@ -649,8 +676,8 @@ impl Launcher {
         if let Some((_, known)) = known {
             return Ok(known.project());
         }
-        let answer = self.curseforge_get::<Whole>(&path, cancel).await?;
-        Ok(answer.data.project())
+        let answer = self.curseforge_get::<Answer<Whole>>(&path, cancel);
+        Ok(answer.await?.data.project())
     }
 
     /// The releases with these numbers, by their projects.
@@ -672,40 +699,45 @@ impl Launcher {
         only: Option<(&str, Option<LoaderKind>)>,
         cancel: &CancellationToken,
     ) -> Result<Vec<Release>, Error> {
-        let mut all: Vec<Release> = Vec::new();
+        let (mut pages, mut seen) = (Vec::new(), 0);
         // It can only be asked for one of them.
         let loaders = only.and_then(|(game, loader)| Some(runs_with(loader?, game)));
         let loaders = loaders.unwrap_or_default();
-        let files = &self.0.sites.curseforge_files;
         loop {
-            let mut path = format!(
-                "mods/{}/files?index={}&pageSize={PAGE}",
-                single(project)?,
-                all.len()
-            );
+            let project = single(project)?;
+            let mut path = format!("mods/{project}/files?index={seen}&pageSize={PAGE}");
             if let Some((game, _)) = only {
                 path.push_str(&format!("&gameVersion={}", escaped(game)));
             }
             if let [loader] = loaders[..] {
                 path.push_str(&format!("&modLoaderType={}", number(loader)));
             }
-            let answer = self.curseforge_get::<Vec<Listed>>(&path, cancel).await?;
-            let is_empty = answer.data.is_empty();
-            all.extend(answer.data.iter().map(|file| file.release(files)));
-            let total = answer.pagination.as_ref();
+            let page = self.curseforge_get::<Page<Listed>>(&path, cancel).await?;
+            let known = page.data.iter().map(|file| (file.id, file.clone()));
+            self.said().files.extend(known);
+            seen += page.data.len();
+            let total = page.pagination.as_ref();
             let total = total.map_or(0, |pages| pages.total_count);
             // For one version of the game the newest page is enough.
-            if is_empty || all.len() >= total.min(MOST - PAGE) || only.is_some() {
-                if loaders.len() > 1 {
-                    let runs = |release: &Release| {
-                        let mut own = release.loaders.iter();
-                        own.any(|loader| loaders.contains(loader))
-                    };
-                    all.retain(runs);
-                }
-                return Ok(all);
+            let is_all = page.data.is_empty() || seen >= total.min(MOST - PAGE) || only.is_some();
+            pages.push(page);
+            if is_all {
+                break;
             }
         }
+        let all = pages.iter().flat_map(|page| &page.data);
+        let all: Vec<&Arc<Listed>> = all.filter(|file| file.is_version()).collect();
+        let named: Vec<Named> = all.iter().map(|file| file.named()).collect();
+        let files = &self.0.sites.curseforge_files;
+        let releases = all.into_iter().zip(versions(&named)).map(|(file, name)| {
+            let release = file.release(files);
+            Release { name, ..release }
+        });
+        let runs = |release: &Release| {
+            let mut own = release.loaders.iter();
+            loaders.len() < 2 || own.any(|loader| loaders.contains(loader))
+        };
+        Ok(releases.filter(runs).collect())
     }
 
     pub(super) async fn curseforge_release(
@@ -722,8 +754,8 @@ impl Launcher {
             return Ok(known.release(files));
         }
         let path = format!("mods/{project}/files/{file}");
-        let listed = self.curseforge_get::<Listed>(&path, cancel).await?;
-        Ok(listed.data.release(files))
+        let answer = self.curseforge_get::<Answer<Listed>>(&path, cancel);
+        Ok(answer.await?.data.release(files))
     }
 
     pub(super) async fn curseforge_changes(
@@ -733,8 +765,8 @@ impl Launcher {
     ) -> Result<String, Error> {
         let (project, file) = (single(&of.project)?, file_id(of)?);
         let path = format!("mods/{project}/files/{file}/changelog");
-        let answer = self.curseforge_get::<String>(&path, cancel).await?;
-        Ok(answer.data.clone())
+        let answer = self.curseforge_get::<Answer<String>>(&path, cancel);
+        Ok(answer.await?.data.clone())
     }
 
     pub(super) async fn curseforge_pack(
@@ -770,6 +802,17 @@ impl Launcher {
         let files = self.curseforge_files(&ids, cancel);
         let projects = self.curseforge_projects(&projects, cancel);
         let (files, projects) = futures_util::future::try_join(files, projects).await?;
+        let gone = numbers
+            .iter()
+            .filter(|number| !files.contains_key(&number.file));
+        let gone: Vec<_> = gone.map(|number| projects.get(&number.project)).collect();
+        if !gone.is_empty() {
+            let named = gone.iter().flatten();
+            return Err(Error::Gone {
+                files: gone.len(),
+                names: named.map(|project| project.name.clone()).collect(),
+            });
+        }
         let site = &self.0.sites.curseforge_files;
         for Number {
             project,
@@ -777,15 +820,7 @@ impl Launcher {
             is_off,
         } in numbers
         {
-            ALL.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            let Some(listed) = files.get(&file) else {
-                GONE.lock().unwrap().push((project, file));
-                continue;
-            };
-            if listed.download_url.is_none() {
-                let name = listed.file_name.clone();
-                CLOSED.lock().unwrap().push((file, name));
-            }
+            let listed = &files[&file];
             let of = projects.get(&project);
             let kind = of.and_then(|project| project.kind());
             let folder = kind.unwrap_or(Kind::Mod).folder();

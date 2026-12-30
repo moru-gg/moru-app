@@ -2,7 +2,7 @@
 
 use gpui::{App, SharedString};
 use moru_frame::{
-    Language, Word,
+    Language, NoCurseForge, Word, curseforge,
     words::{self as common, language},
 };
 
@@ -696,6 +696,10 @@ const PROBLEMS: &[(&str, Word)] = &[
             "You’ve reached the AI usage limit. Wait for it to reset or continue with another AI.",
         ),
     ),
+    ("curseforge-closed", curseforge::ZIP),
+    ("curseforge-busy", NoCurseForge::Busy.word()),
+    ("curseforge-silent", NoCurseForge::Silent.word()),
+    ("curseforge-gone", NoCurseForge::Gone.word()),
     (
         "network",
         Word(

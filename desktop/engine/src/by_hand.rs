@@ -40,7 +40,7 @@ impl Engine {
         self.jobs.has_app && self.known_to_the_app(job).is_some()
     }
 
-    /// Has the app install the whole pack. What nobody else may hand out is taken from there as it comes.
+    /// Has the app install the whole pack. What nobody else gives us is taken from there as it comes.
     pub(crate) fn ask_the_app(&mut self, id: JobId, cx: &mut Context<Self>) {
         let known = self.job(id).and_then(|job| self.known_to_the_app(job));
         let (Some((item, link)), Some(job)) = (known, self.job_mut(id)) else {

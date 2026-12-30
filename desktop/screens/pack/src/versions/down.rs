@@ -1,8 +1,12 @@
 //! 「이전 버전으로 내리기」, where a world was played with the newer version: beside this pack, or with the worlds as they
 //! were before.
 
-use gpui::{AnyElement, App, ClickEvent, IntoElement, ParentElement, Styled, Window, div, px};
-use moru_ui::{Colors, Icon, Mood, Type, button, fact, line_icon, notice, pill, text, way, ways};
+use gpui::{
+    AnyElement, App, ClickEvent, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
+};
+use moru_ui::{
+    Button, Colors, Icon, Mood, Type, button, fact, line_icon, notice, pill, text, way, ways,
+};
 
 use super::{
     VersionsScreen, change_to,
@@ -48,15 +52,14 @@ pub fn down(
             None,
         ));
     }
-    let files = match plan.download_mb > 0. {
-        true => words::size(plan, cx),
-        false => words::NOTHING_TO_FETCH.say(cx),
-    };
-    rows.push((words::FILES.say(cx), files, None));
+    rows.push((words::FILES.say(cx), files(plan, cx), None));
     let left = stack()
         .child(ways)
         .child(calm(Some(words::stays(plan, cx)), rows, is_narrow, cx));
-    let right = summary(pack, plan, world, down, window, cx);
+    let right = match (down, &world.backup) {
+        (Down::Restore, Some(backup)) => restore_it(plan, backup, window, cx).into_any_element(),
+        _ => beside_it(pack, plan, window, cx).into_any_element(),
+    };
     vec![
         head.into_any_element(),
         warning(plan, world, cx).into_any_element(),
@@ -123,44 +126,65 @@ fn choice(
     ways(std::iter::once(copy).chain(restore).collect(), is_narrow)
 }
 
-fn summary(
+/// What has to come for it.
+pub fn files(plan: &Plan, cx: &App) -> SharedString {
+    match plan.download_mb > 0. {
+        true => words::size(plan, cx),
+        false => words::NOTHING_TO_FETCH.say(cx),
+    }
+}
+
+/// Another pack with that version, which leaves this one as it is.
+pub fn beside_it(
     pack: &Pack,
     plan: &Plan,
-    world: &PlayedWorld,
+    window: &Window,
+    cx: &mut Cx,
+) -> impl IntoElement + use<> {
+    let (from, to) = (&plan.from, &plan.to);
+    let title = format!("{} ({to})", words::short(&pack.name));
+    let facts = [
+        words::COPY_SHORT.say(cx),
+        words::KEPT.say(cx),
+        words::untouched(from, cx),
+    ];
+    let go = button("change", words::copy_do(to, cx)).icon(Icon::Copy);
+    summary(plan, Down::Copy, title, facts, go, window, cx)
+}
+
+/// This pack, with its worlds as they were at the time of `backup`.
+fn restore_it(plan: &Plan, backup: &str, window: &Window, cx: &mut Cx) -> impl IntoElement + use<> {
+    let (from, to) = (&plan.from, &plan.to);
+    let title = format!("{from} → {to}");
+    let facts = [
+        words::RESTORE_SHORT.say(cx),
+        words::restored(backup, cx),
+        words::kept_state(from, cx),
+    ];
+    let go = button("change", words::RESTORE_DO.say(cx)).icon(Icon::Undo);
+    summary(plan, Down::Restore, title, facts, go, window, cx)
+}
+
+/// `facts`: how it goes there, what becomes of the worlds, and how one comes back.
+fn summary(
+    plan: &Plan,
     down: Down,
+    title: String,
+    [way, worlds, back]: [SharedString; 3],
+    go: Button,
     window: &Window,
     cx: &mut Cx,
 ) -> impl IntoElement + use<> {
     let act = change_to(plan, Some(down), false);
-    let (from, to) = (&plan.from, &plan.to);
-    let (title, way, worlds, back, label, icon) = match (down, &world.backup) {
-        (Down::Restore, Some(date)) => (
-            format!("{from} → {to}"),
-            words::RESTORE_SHORT.say(cx),
-            words::restored(date, cx),
-            words::kept_state(from, cx),
-            words::RESTORE_DO.say(cx),
-            Icon::Undo,
-        ),
-        _ => (
-            format!("{} ({to})", words::short(&pack.name)),
-            words::COPY_SHORT.say(cx),
-            words::KEPT.say(cx),
-            words::untouched(from, cx),
-            words::copy_do(to, cx),
-            Icon::Copy,
-        ),
-    };
-    let go = button("change", label)
+    let go = go
         .primary()
-        .icon(icon)
         .on_click(cx.listener(move |screen, _, _, cx| screen.act(act.clone(), cx)));
     let cancel = cancel(cx);
     let game = words::game(&plan.minecraft.1, &plan.loader, cx);
     let rows = vec![
         fact(words::GAME.say(cx), game),
         fact(words::WAY.say(cx), way),
-        fact(words::world_of(from, cx), worlds),
+        fact(words::world_of(&plan.from, cx), worlds),
         fact(words::WAY_BACK.say(cx), back),
     ];
     does(title.into(), rows, go, cancel, window)

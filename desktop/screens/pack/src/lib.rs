@@ -358,6 +358,10 @@ impl PackScreen {
 
     /// A pack is another version of this one or a pack of its own; anything else is for the tab that is open.
     fn drop_files(&mut self, files: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
+        let taken = self.shell.update(cx, |shell, cx| shell.takes(files, cx));
+        if taken.unwrap_or(false) {
+            return;
+        }
         let pack = files.iter().find(|file| {
             file.extension()
                 .is_some_and(|ending| ending.eq_ignore_ascii_case("mrpack"))

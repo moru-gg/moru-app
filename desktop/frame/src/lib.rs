@@ -3,6 +3,7 @@
 
 mod art;
 mod by_name;
+pub mod curseforge;
 mod desk;
 mod far;
 mod folder;
@@ -35,6 +36,7 @@ use moru_ui::Tone;
 
 pub use art::Art;
 pub use by_name::{ByName, by_name};
+pub use curseforge::NoCurseForge;
 pub use desk::{Desk, Said, Undo, say};
 pub use far::{Far, Now, clock, lasting, size, speed};
 pub use folder::Folder;

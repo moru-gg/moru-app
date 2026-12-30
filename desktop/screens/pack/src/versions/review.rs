@@ -4,7 +4,7 @@ use gpui::{
     AnyElement, App, ClickEvent, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::FluentBuilder, px,
 };
-use moru_frame::words as common;
+use moru_frame::{NoCurseForge, words as common};
 use moru_ui::{
     Colors, Icon, Mood, Type, button, fact, line_icon, mix, notice, pill, spinner, text,
 };
@@ -12,6 +12,7 @@ use moru_ui::{
 use super::{
     VersionsScreen, change_to,
     data::{Fate, Plan, Setting, Settled, Version},
+    down::{beside_it, files},
     is_compact,
     parts::{
         Cx, beside, calm, cancel, does, fold, from_to, group, head, line, stack, strip, translation,
@@ -40,19 +41,22 @@ pub fn not_yet(cx: &mut Cx) -> Vec<AnyElement> {
     vec![head.into_any_element(), looking(words::COMPARING, cx)]
 }
 
-pub fn unknown(to: &SharedString, cx: &mut Cx) -> Vec<AnyElement> {
+pub fn unknown(to: &SharedString, why: Option<NoCurseForge>, cx: &mut Cx) -> Vec<AnyElement> {
     let head = head(words::REVIEW.say(cx), back(cx), None, cx);
     let again = Act::PlanVersion(to.clone());
-    vec![head.into_any_element(), no_answer(again, cx)]
+    vec![head.into_any_element(), no_answer(why, again, cx)]
 }
 
-/// Whoever has the versions said nothing; `again` asks once more.
-pub fn no_answer(again: Act, cx: &mut Cx) -> AnyElement {
-    let again = button("versions-again", common::RETRY.say(cx))
-        .danger()
-        .small()
-        .icon(Icon::Refresh)
-        .on_click(cx.listener(move |screen, _, _, cx| screen.act(again.clone(), cx)));
+/// Whoever has the versions said nothing; `again` asks once more, where that can help.
+pub fn no_answer(why: Option<NoCurseForge>, again: Act, cx: &mut Cx) -> AnyElement {
+    let again = why.is_none_or(NoCurseForge::may_answer).then(|| {
+        button("versions-again", common::RETRY.say(cx))
+            .danger()
+            .small()
+            .icon(Icon::Refresh)
+            .on_click(cx.listener(move |screen, _, _, cx| screen.act(again.clone(), cx)))
+    });
+    let why = why.map_or_else(|| words::NO_ANSWER.say(cx), |why| why.say(cx));
     let p = cx.colors();
     notice(Mood::Danger)
         .centered()
@@ -62,9 +66,9 @@ pub fn no_answer(again: Act, cx: &mut Cx) -> AnyElement {
                 .items_center()
                 .gap(px(8.))
                 .child(line_icon(Icon::Alert, 16., p.danger, Type::ROW))
-                .child(text(words::NO_ANSWER.say(cx)).style(Type::ROW).wrap()),
+                .child(text(why).style(Type::ROW).wrap()),
         )
-        .action(again)
+        .when_some(again, |notice, again| notice.action(again))
         .into_any_element()
 }
 
@@ -111,21 +115,28 @@ pub fn review(
     if let Some(settings) = words::my_settings(plan, cx) {
         rows.push((words::MY_SETTINGS.say(cx), settings, None));
     }
+    // What another launcher keeps is that one's to change.
+    let is_theirs = pack.launcher.is_some();
+    if is_theirs {
+        rows.push((words::FILES.say(cx), files(plan, cx), None));
+    }
     let translation = plan.translated.map(|(before, after)| {
         let besides = (plan.my_lines > 0).then(|| words::carries_over(plan.my_lines, cx));
         let ai = by_ai(screen, plan, cx);
         translation(Some(before), after, plan.new_lines, besides, ai, cx)
     });
+    let stays = match is_theirs {
+        true => words::copy_does(&plan.from, &plan.to, cx),
+        false => words::stays(plan, cx),
+    };
     let left = stack()
-        .child(calm(
-            Some(words::stays(plan, cx)),
-            rows,
-            is_compact(window),
-            cx,
-        ))
+        .child(calm(Some(stays), rows, is_compact(window), cx))
         .children(translation)
         .children(lists(screen, plan, window, cx));
-    let right = summary(screen, plan, window, cx);
+    let right = match is_theirs {
+        true => beside_it(pack, plan, window, cx).into_any_element(),
+        false => summary(screen, plan, window, cx).into_any_element(),
+    };
     [
         Some(head.into_any_element()),
         known,

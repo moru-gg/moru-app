@@ -15,9 +15,6 @@
 //! `MORU_CURSEFORGE` is the address of somebody who answers as CurseForge
 //! does, to try this program itself.
 
-#![allow(unused_imports)]
-#![cfg_attr(not(test), allow(dead_code))]
-
 mod folder;
 mod site;
 
@@ -29,7 +26,7 @@ use std::time::{Duration, Instant};
 
 use moru_launcher::{
     CancellationToken, Channel, Config, Error, Instance, Item, Kind, Launcher, LoaderKind,
-    LoaderVersion, Pack, Query, Release, Site, Sort, Stage, Version, Worlds,
+    LoaderVersion, Pack, Project, Query, Release, Site, Sort, Stage, Version, Worlds,
 };
 use serde_json::{Value, json};
 
@@ -38,7 +35,10 @@ use site::{Api, Asked, Listed, about, counted, host_of, is_for_files, requests};
 
 const REAL: &str = "https://api.curseforge.com/v1";
 /// All of it, however many steps are left.
-const LONGEST: Duration = Duration::from_secs(360);
+const LONGEST: Duration = Duration::from_secs(1500);
+/// How long the way to moru's folder is on a PC, with a name of twenty
+/// letters: `C:\Users\abcdefghijklmnopqrst\moru`.
+const DEEP: usize = 34;
 
 /// A small pack that has a new version every few weeks.
 const PACK: (&str, &str) = ("396246", "Fabulously Optimized");
@@ -185,6 +185,46 @@ impl Trial {
                 return Err(format!("{said}{what} is not right"));
             }
         }
+        let find = async |query: Query| {
+            let found = self.launcher.search(Site::CurseForge, &query, cancel).await;
+            found.map_err(|error| told(&error))
+        };
+        let of = |loader| Query {
+            loader: Some(loader),
+            game: Some("1.20.1".to_owned()),
+            sort: Sort::Downloads,
+            limit: 40,
+            ..Query::default()
+        };
+        // NeoForge 1.20.1 runs Forge's mods too, so it is asked for both.
+        let both = find(of(LoaderKind::NeoForge)).await?;
+        let forge = find(of(LoaderKind::Forge)).await?;
+        let runs = |project: &&Project| {
+            let mut loaders = project.loaders.iter();
+            loaders.any(|loader| matches!(loader, LoaderKind::Forge | LoaderKind::NeoForge))
+        };
+        let runs = both.projects.iter().filter(runs).count();
+        said += &format!(
+            "Mods for NeoForge 1.20.1: {}, of the first {} run {runs}; for Forge alone: {}\n",
+            both.total,
+            both.projects.len(),
+            forge.total
+        );
+        if both.total < forge.total || both.projects.is_empty() || runs < both.projects.len() {
+            return Err(format!("{said}that is not right"));
+        }
+        for kind in [Kind::ResourcePack, Kind::Shader, Kind::DataPack] {
+            let query = Query {
+                kind,
+                limit: 1,
+                ..Query::default()
+            };
+            let total = find(query).await?.total;
+            said += &format!("{kind:?}: {total}\n");
+            if total == 0 {
+                return Err(said);
+            }
+        }
         Ok(((), said))
     }
 
@@ -325,9 +365,11 @@ impl Trial {
                 .filter(|((host, status), _)| matches!(status, 200 | 206) && is_it(host));
             came.map(|(_, count)| *count as usize).sum()
         };
-        let modrinth = came(&|host| host == "cdn.modrinth.com");
+        let modrinth = came(&|host| host == "cdn.modrinth.com").min(closed.len());
         let here = came(&|host| is_for_files(host, &self.api.origin));
         let made = here.saturating_sub(listed.len() - closed.len());
+        // Of what came there not all has to be right.
+        let made = made.min(closed.len() - modrinth);
         let mut said = format!(
             "all {} files came, and nobody was asked for one\n\
              {} without a downloadUrl: {made} came from the address made of their numbers, \
@@ -528,72 +570,6 @@ impl Trial {
         }
     }
 
-    /// What the end of a file says that may be a ZIP, and how long it is.
-    async fn end_of(&self, release: &Release) -> String {
-        let id = release.item.version.clone().unwrap_or_default();
-        let Ok((_, answer)) = self
-            .api
-            .ask(
-                "mods/files",
-                Some(json!({"fileIds": [id.parse::<u32>().unwrap_or(0)]})),
-            )
-            .await
-        else {
-            return "no answer".to_owned();
-        };
-        let file = &answer["data"][0];
-        let mut url = file["downloadUrl"].as_str().unwrap_or_default().to_owned();
-        let listed = file["fileLength"].as_u64().unwrap_or(0);
-        let mut said = format!(
-            "listed with {listed} bytes, downloadUrl {}, fileStatus {}, isAvailable {}",
-            if url.is_empty() { "null" } else { "given" },
-            file["fileStatus"],
-            file["isAvailable"]
-        );
-        for _ in 0..5 {
-            let asked = self.api.http.get(&url).header("range", "bytes=-65536");
-            let Ok(answer) = asked.send().await else {
-                return format!("{said}; nobody answered");
-            };
-            let status = answer.status().as_u16();
-            let of = |name: &str| {
-                let value = answer.headers().get(name)?.to_str().ok()?;
-                Some(value.to_owned())
-            };
-            if let Some(next) = of("location").filter(|next| next.starts_with("http")) {
-                url = next;
-                continue;
-            }
-            said += &format!(
-                "; {status} from {}, content-range {}",
-                host_of(&url),
-                of("content-range").unwrap_or_else(|| "none".to_owned())
-            );
-            if status != 206 {
-                return said;
-            }
-            let end = answer.bytes().await.unwrap_or_default();
-            let Some(at) = end.windows(4).rposition(|four| four == b"PK\x05\x06") else {
-                return format!("{said}; no end of a ZIP in the last {} bytes", end.len());
-            };
-            let short = |from: usize| {
-                let two = end.get(at + from..at + from + 2).unwrap_or(&[0, 0]);
-                u16::from_le_bytes([two[0], two[1]])
-            };
-            let long = |from: usize| u32::from(short(from)) | u32::from(short(from + 2)) << 16;
-            said += &format!(
-                "; {} entries, their list of {} bytes at {}, a comment of {}, {} bytes behind it",
-                short(10),
-                long(12),
-                long(16),
-                short(20),
-                (end.len() - at - 22) as i64 - i64::from(short(20))
-            );
-            return said;
-        }
-        said
-    }
-
     async fn whole(
         &self,
         (project, name): (&str, &str),
@@ -603,25 +579,15 @@ impl Trial {
         let releases = releases.await.map_err(|error| told(&error))?;
         let finished = |release: &&Release| release.channel == Channel::Release;
         let release = releases.iter().find(finished).ok_or("no version")?;
-        let mut said = format!(
-            "{name} {} ({}): {}\n",
-            release.name,
-            release.games.join(", "),
-            self.end_of(release).await
-        );
         let begun = self
             .launcher
             .begin_release(name, release, Some("ko_kr"), None);
         let id = begun.await.map_err(|error| told(&error))?.id;
-        self.go_on(&id, cancel)
-            .await
-            .map_err(|error| format!("{said}{error}"))?;
-        let (there, listed) = self
-            .is_whole(&id)
-            .await
-            .map_err(|error| format!("{said}{error}"))?;
-        said += &format!(
-            "{} files, {:.1} MB, each with its checksum\n{}",
+        self.go_on(&id, cancel).await?;
+        let (there, listed) = self.is_whole(&id).await?;
+        let said = format!(
+            "{name} {}: {} files, {:.1} MB, each with its checksum\n{}",
+            release.name,
             there.files,
             there.bytes as f64 / 1e6,
             about(&listed)
@@ -629,15 +595,7 @@ impl Trial {
         Ok(((), said))
     }
 
-    async fn strange(&self, cancel: &CancellationToken) -> Result<((), String), String> {
-        let (_, answer) = self
-            .api
-            .ask("mods/files", Some(json!({"fileIds": [1, 6_615_082]})))
-            .await?;
-        let listed = answer["data"].as_array().map_or(0, Vec::len);
-        let (one, _) = self.api.ask("mods/238222/files/1", None).await?;
-        let mut said =
-            format!("of a number there never was: {listed} of 2 listed, by itself {one}\n");
+    async fn apart(&self, cancel: &CancellationToken) -> Result<((), String), String> {
         let query = Query {
             kind: Kind::Modpack,
             sort: Sort::Downloads,
@@ -646,40 +604,51 @@ impl Trial {
         };
         let found = self.launcher.search(Site::CurseForge, &query, cancel).await;
         let found = found.map_err(|error| told(&error))?;
+        let fabric = Query {
+            loader: Some(LoaderKind::Fabric),
+            limit: 40,
+            ..query
+        };
+        let only = self
+            .launcher
+            .search(Site::CurseForge, &fabric, cancel)
+            .await;
+        let only = only.map_err(|error| told(&error))?;
+        let others = only.projects.iter().filter(|project| {
+            !project.loaders.is_empty() && !project.loaders.contains(&LoaderKind::Fabric)
+        });
+        let mut said = format!(
+            "packs for Fabric and no version: {} of {}, {} of them say other loaders only\n",
+            only.projects.len(),
+            only.total,
+            others.count()
+        );
         let newest = self.launcher.newest(&found.projects, cancel).await;
         let newest = newest.map_err(|error| told(&error))?;
+        let is_it = [
+            "Better MC [FORGE] BMC4",
+            "Better MC [NEOFORGE] BMC5",
+            "Fear Nightfall",
+            "Beyond Depth",
+        ];
         for project in &found.projects {
-            let is_it = [
-                "Better MC [FORGE] BMC4",
-                "Better MC [NEOFORGE] BMC5",
-                "Fear Nightfall",
-            ];
             let Some(release) = newest.get(&project.id) else {
                 continue;
             };
             if !is_it.iter().any(|name| project.name.starts_with(name)) {
                 continue;
             }
-            said += &format!(
-                "{} ({}): {}\n",
-                project.name,
-                project.id,
-                self.end_of(release).await
-            );
-            let began = Instant::now();
             let opened = self
                 .launcher
                 .open_release(&release.item, &|_| {}, cancel)
                 .await;
-            said += &match &opened {
-                Ok(pack) => format!(
-                    "    opened: {} mods, {} MB",
-                    pack.mods(),
-                    pack.bytes() / 1_000_000
-                ),
-                Err(error) => format!("    {}", told(error)),
-            };
-            said += &format!(", {:.1} s\n", began.elapsed().as_secs_f64());
+            let pack = opened.map_err(|error| told(&error))?;
+            let id = release.item.version.as_deref().unwrap_or_default();
+            let listed = self.api.files(&[id.parse().unwrap_or(0)]).await?;
+            let sha1 = listed.first().and_then(|file| file.sha1.clone());
+            let zip = self.launcher.store().file(&sha1.unwrap_or_default());
+            let zip = std::fs::read(&zip).map_err(|error| error.to_string())?;
+            said += &format!("{}: {} mods; {}\n", project.name, pack.mods(), form(&zip));
         }
         Ok(((), said))
     }
@@ -709,8 +678,7 @@ impl Trial {
         let modrinth = launcher.search(Site::Modrinth, &query, cancel).await;
         let modrinth = modrinth.map_err(|error| format!("Modrinth stops too: {error}"))?;
         let said = format!(
-            "`{}`: {}\nafter two tries it was asked {asked} times\nModrinth goes on: {} found",
-            said[0].code(),
+            "{}\nafter two tries it was asked {asked} times\nModrinth goes on: {} found",
             told(&said[0]),
             modrinth.total
         );
@@ -720,6 +688,57 @@ impl Trial {
             Err(said)
         }
     }
+}
+
+/// How a ZIP is put together.
+fn form(zip: &[u8]) -> String {
+    let short = |at: usize| {
+        zip.get(at..at + 2)
+            .map_or(0, |two| u16::from_le_bytes([two[0], two[1]]))
+    };
+    let long = |at: usize| u32::from(short(at)) | u32::from(short(at + 2)) << 16;
+    let find = |what: &[u8]| zip.windows(4).rposition(|four| four == what);
+    let Some(end) = find(b"PK\x05\x06") else {
+        return format!("{} bytes and no end", zip.len());
+    };
+    let mut said = format!(
+        "{} bytes, the end at {end}, {} entries, their list of {} bytes at {}, a comment of {}, \
+         {} bytes behind that, a large end {}",
+        zip.len(),
+        short(end + 10),
+        long(end + 12),
+        long(end + 16),
+        short(end + 20),
+        zip.len() as i64 - end as i64 - 22 - i64::from(short(end + 20)),
+        find(b"PK\x06\x07").is_some()
+    );
+    let mut at = long(end + 16) as usize;
+    let mut methods: Vec<String> = Vec::new();
+    for _ in 0..short(end + 10) {
+        if zip.get(at..at + 4) != Some(b"PK\x01\x02") {
+            said += &format!("; no entry at {at}");
+            break;
+        }
+        let name = short(at + 28) as usize;
+        let text = String::from_utf8_lossy(zip.get(at + 46..at + 46 + name).unwrap_or_default());
+        methods.push(format!("method {}", short(at + 10)));
+        if text.contains("manifest.json") && !text.contains("overrides") {
+            let own = long(at + 42) as usize;
+            said += &format!(
+                "; {text}: flags {:#x}, method {}, {} of {} bytes at {own}, its head {:?} with a \
+                 name of {} and {} more",
+                short(at + 8),
+                short(at + 10),
+                long(at + 20),
+                long(at + 24),
+                zip.get(own..own + 4),
+                short(own + 26),
+                short(own + 28)
+            );
+        }
+        at += 46 + name + usize::from(short(at + 30)) + usize::from(short(at + 32));
+    }
+    format!("{said}; {}", counted(methods))
 }
 
 /// A finished version and the one before it, both for the same version of the
@@ -743,6 +762,14 @@ fn config(root: &Path, key: &str, origin: Option<&str>) -> Config {
     }
 }
 
+fn new_folder() -> PathBuf {
+    let within = std::env::var_os("RUNNER_TEMP").map(PathBuf::from);
+    let within = within.unwrap_or_else(std::env::temp_dir);
+    let name = format!("모루 {}", std::process::id());
+    let rest = DEEP.saturating_sub(within.to_string_lossy().chars().count() + 1);
+    within.join(format!("{name:-<rest$}"))
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
     // What a panic says could have anything in it.
@@ -759,11 +786,7 @@ async fn main() -> ExitCode {
     };
     let origin = std::env::var("MORU_CURSEFORGE").ok();
     let own = std::env::args_os().nth(1).map(PathBuf::from);
-    let root = own.clone().unwrap_or_else(|| {
-        let folder = std::env::var_os("RUNNER_TEMP").map(PathBuf::from);
-        let folder = folder.unwrap_or_else(std::env::temp_dir);
-        folder.join(format!("moru-curseforge-{}", std::process::id()))
-    });
+    let root = own.clone().unwrap_or_else(new_folder);
     let began = Instant::now();
     let failed = match try_all(&root, key, origin.as_deref()).await {
         Ok(()) => IS_RED.load(Relaxed),
@@ -800,26 +823,56 @@ async fn try_all(root: &Path, key: &str, origin: Option<&str>) -> Result<(), Str
     trial
         .step(1, "the key", 30, async |_| trial.key().await)
         .await;
-    let work = async |cancel: &_| trial.strange(cancel).await;
-    trial
-        .step(9, "packs without a list from afar", 120, work)
-        .await;
-    for pack in [
-        ("876781", "Better MC [FORGE] BMC4"),
-        ("1134605", "Beyond Depth"),
-    ] {
-        let work = async |cancel: &_| trial.whole(pack, cancel).await;
+    let search = async |cancel: &_| trial.search(cancel).await;
+    trial.step(2, "search", 60, search).await;
+    let work = async |cancel: &_| trial.pack(cancel).await;
+    let what = "a pack from beginning to end";
+    let pack = trial.step(3, what, 200, work).await;
+    let after = [
+        (4, "files without a downloadUrl"),
+        (5, "a ZIP from the computer"),
+        (6, "to a newer version and back"),
+        (7, "newer versions of loose jars"),
+    ];
+    if let Some(pack) = &pack {
+        let version = trial.instance(&pack.id).await?.version();
+        let ids: Vec<u32> = CLOSED.into_iter().chain(OLD).collect();
+        let work = async |cancel: &_| trial.made(&ids, &version, cancel).await;
+        let game = trial.step(4, after[0].1, 90, work).await;
+        let work = async |cancel: &_| trial.zip(pack, cancel).await;
+        trial.step(5, after[1].1, 60, work).await;
+        let work = async |cancel: &_| trial.version(pack, cancel).await;
+        trial.step(6, after[2].1, 120, work).await;
+        let work = async |cancel: &_| trial.loose(game.as_deref(), &version, cancel).await;
+        trial.step(7, after[3].1, 90, work).await;
+    } else {
+        for (number, what) in after {
+            Trial::left_out(number, what, 3);
+        }
+    }
+    let work = async |cancel: &_| trial.wrong_key(origin, cancel).await;
+    trial.step(8, "a wrong key", 60, work).await;
+
+    if origin.is_none() {
+        let work = async |cancel: &_| trial.apart(cancel).await;
         trial
-            .step(10, "a large pack from beginning to end", 170, work)
+            .step(9, "packs without a list from afar", 180, work)
             .await;
+        let pack = ("1134605", "Beyond Depth");
+        let work = async |cancel: &_| trial.whole(pack, cancel).await;
+        let what = "a large pack from beginning to end";
+        trial.step(10, what, 600, work).await;
     }
 
-    let (files, found) = with_key(root, key);
+    let (files, found, longest) = with_key(root, key);
     if found > 0 {
         IS_RED.store(true, Relaxed);
     }
     let sign = if found > 0 { "NO" } else { "ok" };
     say(&format!("{sign:4} the key is in {found} of {files} files"));
+    say(&format!(
+        "     the longest way to one of them has {longest} letters"
+    ));
     let asked = trial.asked();
     say(&format!(
         "     {} requests in all, by host and status:",

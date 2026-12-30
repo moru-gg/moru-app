@@ -10,7 +10,7 @@ use std::{
 
 use gpui::{App, Context, SharedString};
 use moru_core::{purpose::Purpose, scanner::normalize_mod_id, world::MapWay};
-use moru_frame::{Both, ByName, Language, is_korean};
+use moru_frame::{Both, ByName, Language, NoCurseForge, is_korean};
 use moru_launcher::{CancellationToken, Instance, Languages, Launcher, Offered, Sources};
 use moru_pack::data::{Estimate, Gift};
 use moru_rate::data::Of;
@@ -37,7 +37,7 @@ use super::{
     maps::{self, Lies, With},
     say, working,
 };
-use crate::{Changed, Engine, JobId, accounts, import, rate};
+use crate::{Changed, Engine, JobId, accounts, import, rate, words};
 
 /// How often it is shown how far the mods of a file are.
 const FAR: Duration = Duration::from_millis(500);
@@ -1863,11 +1863,15 @@ impl Engine {
 
     /// Has the mods of a pack's file come. What it becomes is translated from there on like any other pack.
     fn take_in_file(&mut self, cx: &mut Context<Self>) {
-        let look = self.translating.look.as_ref();
+        let look = self.translating.look.as_mut();
         let Some(look) = look.filter(|look| look.comes.is_none()) else {
             return;
         };
+        if let Looked::File { problem, .. } = &mut look.looked {
+            *problem = None;
+        }
         let (turn, file) = (look.turn, PathBuf::from(&*look.page));
+        self.show_translating(cx);
         let launcher = self.launcher.clone();
         let open = async move || import::open_file(&launcher, &file).await;
         self.work(open, cx, move |engine, opened, cx| {
@@ -1888,10 +1892,21 @@ impl Engine {
                     engine.follow_file(turn, job, cx);
                 }
                 Err(error) => {
-                    let code = "failed".into();
+                    engine.met(&error, cx);
+                    // Of what is in a file only the numbers of CurseForge's have to be asked for.
+                    let code = match words::no_curseforge(&error) {
+                        Some(NoCurseForge::Closed) => "curseforge-closed",
+                        Some(NoCurseForge::Busy) => "curseforge-busy",
+                        Some(NoCurseForge::Silent) => "curseforge-silent",
+                        Some(NoCurseForge::Gone) => "curseforge-gone",
+                        None => "failed",
+                    };
                     let detail = SharedString::from(error.to_string());
                     if let Some(look) = engine.look_at_turn(turn) {
-                        look.fail(data::Problem { code, detail });
+                        look.fail(data::Problem {
+                            code: code.into(),
+                            detail,
+                        });
                     }
                 }
             }

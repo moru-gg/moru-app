@@ -83,15 +83,21 @@ impl Curse {
             if request.header("x-api-key") != Some(KEY) {
                 return Reply::new(403, "");
             }
+            let all = |about: fn(&One) -> Value| {
+                let all: Vec<_> = listed.iter().map(about).collect();
+                Reply::ok(json!({"data": all}).to_string())
+            };
             let asked: Value = serde_json::from_str(&request.body).unwrap_or_default();
             let of = |ids: &str, about: fn(&One) -> Value| {
                 let ids = asked[ids].as_array().unwrap();
                 let those = listed.iter().filter(|one| ids.contains(&json!(one.id)));
                 Reply::ok(json!({"data": those.map(about).collect::<Vec<_>>()}).to_string())
             };
-            match request.path.as_str() {
+            match request.path.split('?').next().unwrap() {
                 "/mods/files" => of("fileIds", One::listed),
                 "/mods" => of("modIds", One::project),
+                "/mods/search" => all(One::project),
+                path if path.ends_with("/files") => all(One::listed),
                 _ => Reply::new(404, ""),
             }
         })
@@ -257,6 +263,25 @@ async fn what_curseforge_does_not_give_comes_from_modrinth_and_then_from_a_perso
 }
 
 #[tokio::test]
+async fn what_came_in_a_list_is_not_asked_about_once_more() {
+    let curse = Curse::with(vec![One::new(10_001, "a.jar")], |_| Reply::new(404, "")).await;
+    let (launcher, cancel) = (&curse.launcher(Some(KEY)), CancellationToken::new());
+    let query = Query::default();
+    // Somebody goes through the packs, looks at one, and goes on.
+    for _ in 0..2 {
+        let found = launcher.search(Site::CurseForge, &query, &cancel);
+        let one = found.await.unwrap().projects.remove(0);
+        let same = launcher.project(Site::CurseForge, &one.id, &cancel);
+        assert_eq!(same.await.unwrap().name, one.name);
+        let releases = launcher.releases(Site::CurseForge, &one.id, &cancel);
+        let newest = releases.await.unwrap().remove(0);
+        let same = launcher.curseforge_release(&newest.item, &cancel);
+        assert_eq!(same.await.unwrap().bytes, newest.bytes);
+    }
+    assert_eq!(curse.api.asked().len(), 2);
+}
+
+#[tokio::test]
 async fn a_broken_file_of_another_launchers_pack_comes_again_or_is_asked_for() {
     let one = One::new(10_001, "theirs.jar");
     let curse = Curse::with(vec![one.clone()], |one| Reply::ok(one.bytes.clone())).await;
@@ -284,9 +309,26 @@ async fn a_broken_file_of_another_launchers_pack_comes_again_or_is_asked_for() {
     assert!(fs::read(&path).unwrap() == one.bytes);
     assert_eq!(paths(&curse.door), [one.place()]);
 
+    // Somebody has deleted it: only its name says which one others miss.
+    let kept = launcher.store().file(&sha1(&one.bytes));
+    fs::remove_file(&path).unwrap();
+    fs::remove_file(&kept).unwrap();
+    let missing = crate::MissingMod {
+        id: "theirs".to_owned(),
+        name: None,
+        needed_by: vec!["user".to_owned()],
+        range: "*".to_owned(),
+        has: None,
+    };
+    let missing = crate::Trouble::MissingMods(vec![missing]);
+    let mended = launcher.mend(&instance.id, &missing, &|_| {}, &cancel);
+    assert!(mended.await.unwrap());
+    assert!(fs::read(&path).unwrap() == one.bytes);
+    assert_eq!(curse.door.asked().len(), 2);
+
     // Without a key nobody is asked but the person.
     let launcher = curse.launcher(None);
-    fs::remove_file(launcher.store().file(&sha1(&one.bytes))).unwrap();
+    fs::remove_file(&kept).unwrap();
     fs::write(&path, "broken").unwrap();
     assert!(launcher.remedy(&instance, &trouble).await.is_some());
     let (told, waits) = tokio::sync::watch::channel(None);
@@ -313,7 +355,7 @@ async fn a_broken_file_of_another_launchers_pack_comes_again_or_is_asked_for() {
     let mended = tokio::time::timeout(Duration::from_secs(30), mended).await;
     assert!(mended.unwrap().0.unwrap());
     assert!(fs::read(&path).unwrap() == one.bytes);
-    assert_eq!(curse.door.asked().len(), 1);
+    assert_eq!(curse.door.asked().len(), 2);
 }
 
 #[tokio::test]
@@ -376,6 +418,50 @@ async fn a_key_that_is_no_good_any_more_closes_curseforge_and_nothing_else() {
     let twin = [sha1(&One::new(30_003, "twin.jar").bytes)];
     let known = launcher.known(&twin, &cancel).await;
     assert_eq!(known.unwrap().len(), 1);
+}
+
+#[test]
+fn files_for_servers_are_no_versions_of_a_pack() {
+    let is_version = |more: Value| {
+        let mut file = One::new(10_001, "Craft-1.0.zip").listed();
+        let more = more.as_object().unwrap().clone();
+        file.as_object_mut().unwrap().extend(more);
+        serde_json::from_value::<Listed>(file).unwrap().is_version()
+    };
+    for own in [
+        json!({}),
+        json!({"isServerPack": null, "parentProjectFileId": 0}),
+    ] {
+        assert!(is_version(own));
+    }
+    for other in [
+        json!({"isServerPack": true}),
+        json!({"parentProjectFileId": 10_002}),
+        json!({"isAvailable": false}),
+    ] {
+        assert!(!is_version(other));
+    }
+}
+
+#[tokio::test]
+async fn a_pack_says_which_of_its_files_curseforge_has_no_more() {
+    let curse = Curse::with(vec![One::new(10_001, "here.jar")], |one| {
+        Reply::ok(one.bytes.clone())
+    })
+    .await;
+    let launcher = curse.launcher(Some(KEY));
+    let open = async |ids: &[u32]| {
+        let path = curse.pack(ids);
+        let opened = launcher.open_file(&path, &CancellationToken::new()).await;
+        opened.map(|pack| pack.mods())
+    };
+    assert_eq!(open(&[10_001]).await.unwrap(), 1);
+    let gone = open(&[10_001, 20_002, 40_004]).await.unwrap_err();
+    // Nobody says what their projects are called.
+    let Error::Gone { files: 2, names } = gone else {
+        panic!("{gone}");
+    };
+    assert!(names.is_empty());
 }
 
 #[test]

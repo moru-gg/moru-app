@@ -162,19 +162,21 @@ pub(crate) fn write_zip(path: &Path, manifest: &str) -> zip::result::ZipResult<(
     Ok(())
 }
 
-/// How many files below a folder have the key in them.
-pub(crate) fn with_key(folder: &Path, key: &str) -> (usize, usize) {
-    let (mut all, mut found) = (0, 0);
+/// How many files there are below a folder, how many of them have the key in
+/// them, and how long the longest way to one is.
+pub(crate) fn with_key(folder: &Path, key: &str) -> (usize, usize, usize) {
+    let (mut all, mut found, mut longest) = (0, 0, 0);
     for entry in std::fs::read_dir(folder).into_iter().flatten().flatten() {
         let path = entry.path();
         if path.is_dir() {
-            let (more, others) = with_key(&path, key);
-            (all, found) = (all + more, found + others);
+            let (more, others, long) = with_key(&path, key);
+            (all, found, longest) = (all + more, found + others, longest.max(long));
         } else if let Ok(bytes) = std::fs::read(&path) {
             all += 1;
+            longest = longest.max(path.to_string_lossy().chars().count());
             let mut parts = bytes.windows(key.len());
             found += usize::from(parts.any(|part| part == key.as_bytes()));
         }
     }
-    (all, found)
+    (all, found, longest)
 }

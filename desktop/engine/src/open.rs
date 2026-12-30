@@ -3,7 +3,7 @@
 use std::{cmp::Ordering, sync::Arc, time::Duration};
 
 use gpui::{App, Context, Entity, SharedString};
-use moru_frame::{Answer, Desk, Now, stage::Mark};
+use moru_frame::{Answer, Desk, NoCurseForge, Now, stage::Mark};
 use moru_launcher::{
     self as launcher, CancellationToken, Channel, Door, Error, Item, Launcher, Link, LoaderKind,
     LoaderVersion, Lots, Project, Query, Release, Site, Theirs, Version, Written,
@@ -108,7 +108,7 @@ enum To {
 struct Known {
     translation: Option<Box<PublishedPack>>,
     about: About,
-    /// None where only the CurseForge app gets it.
+    /// None where the CurseForge app gets it.
     project: Option<Project>,
     site: Site,
     /// What the site calls it.
@@ -189,19 +189,11 @@ enum Missed {
     NoPack,
     Later,
     NoAnswer(&'static str),
+    NoCurseForge(NoCurseForge),
     Offline(Error),
 }
 
 const MORU: &str = "moru.gg";
-
-fn site_name(site: Site) -> &'static str {
-    match site {
-        Site::Modrinth => "Modrinth",
-        Site::CurseForge => "CurseForge",
-        Site::Ftb => "FTB",
-        Site::File => "",
-    }
-}
 
 /// Somebody doesn't answer. It is his fault only if another one does.
 async fn silent(launcher: &Launcher, who: &'static str, cancel: &CancellationToken) -> Missed {
@@ -222,9 +214,10 @@ async fn missed(
     cancel: &CancellationToken,
 ) -> Missed {
     log::info!("a link leads nowhere: {error}");
-    match error {
-        Error::Refused { status: 404, .. } => Missed::NoPack,
-        _ => silent(launcher, site_name(site), cancel).await,
+    match (&error, words::no_curseforge(&error)) {
+        (Error::Refused { status: 404, .. }, _) => Missed::NoPack,
+        (_, Some(why)) if why != NoCurseForge::Silent => Missed::NoCurseForge(why),
+        _ => silent(launcher, words::site(site), cancel).await,
     }
 }
 
@@ -256,26 +249,30 @@ async fn find(
             }
         }
     };
-    if !launcher.is_open(*site) {
-        let translation = translation.await?.ok_or(Missed::NoPack)?;
-        return by_app(launcher, web, project, translation, cancel).await;
-    }
     let listed = async {
-        match launcher.project(*site, project, cancel).await {
-            Ok(project) => Ok(project),
-            Err(error) => Err(missed(launcher, *site, error, cancel).await),
-        }
+        let listed = launcher.project(*site, project, cancel).await?;
+        let releases = launcher.releases(*site, &listed.id, cancel).await?;
+        Ok((listed, releases))
     };
-    let (translation, project) = tokio::try_join!(translation, listed)?;
-    let releases = match launcher.releases(*site, &project.id, cancel).await {
-        Ok(releases) => releases,
-        Err(error) => return Err(missed(launcher, *site, error, cancel).await),
+    let listed = async { Ok::<Result<_, Error>, _>(listed.await) };
+    let (translation, listed) = tokio::try_join!(translation, listed)?;
+    let (project, releases) = match listed {
+        Ok(listed) => listed,
+        Err(error) => match (translation, words::no_curseforge(&error)) {
+            // What moru.gg knows is enough for the app.
+            (Some(translation), Some(NoCurseForge::Closed)) => {
+                return by_app(launcher, web, project, translation, cancel).await;
+            }
+            _ => return Err(missed(launcher, *site, error, cancel).await),
+        },
     };
     let mut choices = of_site(translation.as_deref(), releases);
     let is_missing = choices.iter().all(|choice| choice.is_meant != Some(true));
-    // Not every version goes to every site. The app may have the very one.
-    if let Some(pack) = translation.as_deref().filter(|_| is_missing)
-        && let Some(own) = at_app(launcher, web, pack, cancel).await
+    // Not every version goes to every site. CurseForge may have the very one.
+    if let Some(pack) = translation.as_deref()
+        && is_missing
+        && *site != Site::CurseForge
+        && let Some(own) = at_curseforge(launcher, web, pack, cancel).await
     {
         choices.insert(0, own);
     }
@@ -367,8 +364,15 @@ fn of_site(translation: Option<&PublishedPack>, releases: Vec<Release>) -> Vec<C
         .cloned();
     let mut all: Vec<Release> = own.into_iter().chain(newest).collect();
     all.dedup_by(|one, other| one.item == other.item);
-    all.into_iter()
-        .map(|release| Choice {
+    let all = all.into_iter();
+    all.map(|release| Choice::of(release, translation))
+        .collect()
+}
+
+impl Choice {
+    /// One that moru gets itself.
+    fn of(release: Release, translation: Option<&PublishedPack>) -> Self {
+        Self {
             item: release.item.clone(),
             name: release.name.clone().into(),
             is_meant: translation.and_then(|pack| {
@@ -377,8 +381,8 @@ fn of_site(translation: Option<&PublishedPack>, releases: Vec<Release>) -> Vec<C
             }),
             way: Way::Site(Box::new(release)),
             look: Look::NotYet,
-        })
-        .collect()
+        }
+    }
 }
 
 /// Whether two names mean one version. None where that can't be told.
@@ -391,6 +395,23 @@ fn written(version: &CurseForgeVersion) -> Written<'_> {
         name: &version.version,
         games: &version.minecraft_versions,
         is_finished: version.release_type == 1,
+    }
+}
+
+/// The version of CurseForge's that the translation was made for. Where moru can't ask for it, the app gets it.
+async fn at_curseforge(
+    launcher: &Launcher,
+    web: &WebClient,
+    translation: &PublishedPack,
+    cancel: &CancellationToken,
+) -> Option<Choice> {
+    let project = translation.curseforge.as_ref()?.project.to_string();
+    match launcher.releases(Site::CurseForge, &project, cancel).await {
+        Ok(all) => {
+            let own = Release::called(&translation.modpack_version, &all)?;
+            Some(Choice::of(own.clone(), Some(translation)))
+        }
+        Err(_) => at_app(launcher, web, translation, cancel).await,
     }
 }
 
@@ -536,11 +557,18 @@ impl Known {
         if let Some(id) = &self.pack {
             return engine.pack(id);
         }
+        // One of the versions may be from another site than the link.
+        let is_it = |site: Site, project: &str| {
+            let is_got = |choice: &Choice| {
+                let item = matches!(choice.way, Way::Site(_)).then_some(&choice.item);
+                item.is_some_and(|item| item.site == site && item.project == project)
+            };
+            site == self.site && project == self.id || self.choices.iter().any(is_got)
+        };
         engine.packs().iter().find(|pack| {
             let source = pack.record.source.as_ref();
-            source.is_some_and(|source| {
-                source.site == self.site && source.project.as_ref() == Some(&self.id)
-            })
+            let source = source.and_then(|source| Some((source.site, source.project.as_ref()?)));
+            source.is_some_and(|(site, project)| is_it(site, project))
         })
     }
 
@@ -609,7 +637,7 @@ impl Led {
         Opened::Found(Box::new(Found {
             name: known.about.name.clone(),
             author: known.about.author.clone(),
-            site: site_name(choice.item.site).into(),
+            site: words::site(choice.item.site).into(),
             version: choice.name.clone(),
             icon: picture(&known.about.icon).map(|path| Mark { path, clear: false }),
             cover: picture(&known.about.cover).as_ref().map(art),
@@ -850,6 +878,7 @@ impl Engine {
                 Err(Missed::NoAnswer(who)) => {
                     To::Nowhere(Nowhere::NoAnswer(words::no_answer(who, cx)))
                 }
+                Err(Missed::NoCurseForge(why)) => To::Nowhere(Nowhere::NoCurseForge(why)),
                 Err(Missed::Offline(error)) => {
                     engine.met(&error, cx);
                     To::Offline

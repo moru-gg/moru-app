@@ -29,7 +29,7 @@ const THEIRS: [&str; 6] = [
     ".ftbapp/",
 ];
 
-pub(super) fn is_theirs(name: &str) -> bool {
+pub(crate) fn is_theirs(name: &str) -> bool {
     THEIRS.iter().any(|start| name.starts_with(start))
 }
 

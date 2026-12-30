@@ -3,6 +3,7 @@
 use std::path::Path;
 
 use gpui::SharedString;
+use moru_frame::NoCurseForge;
 use serde::Deserialize;
 
 use super::data::*;
@@ -21,6 +22,7 @@ struct Drawn {
 pub struct Sample {
     drawn: Drawn,
     pub state: State,
+    pub unanswered: Option<NoCurseForge>,
     pub change: Change,
     pub way_back: Option<WayBack>,
     pub file: Option<Dropped>,
@@ -32,6 +34,7 @@ impl Default for Sample {
         Self {
             drawn: serde_json::from_str(drawn).expect("the fixture is checked in"),
             state: State::default(),
+            unanswered: None,
             change: Change::default(),
             way_back: None,
             file: None,
@@ -40,6 +43,11 @@ impl Default for Sample {
 }
 
 impl Sample {
+    /// Nobody says which versions there are.
+    pub fn go_unanswered(&mut self, why: NoCurseForge) {
+        (self.state, self.unanswered) = (State::Failed, Some(why));
+    }
+
     pub fn up(&self) -> Plan {
         self.drawn.up.clone()
     }
@@ -129,6 +137,7 @@ impl Sample {
         Versions {
             list,
             state: self.state,
+            unanswered: self.unanswered,
             from: "Modrinth".into(),
             change: self.change.clone(),
             way_back: self.way_back.clone(),

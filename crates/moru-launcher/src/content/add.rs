@@ -1102,3 +1102,23 @@ fn kind_of(path: &Path) -> Option<Option<Kind>> {
         None
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::is_called;
+
+    #[test]
+    fn a_file_goes_by_the_name_of_its_mod_and_not_by_a_part_of_it() {
+        for (file, id, is_it) in [
+            ("cloth-config-11.1.136-forge.jar", "cloth_config", true),
+            ("curios-forge-5.14.1+1.20.1.jar", "curios", true),
+            ("sodium-fabric-mc1.20.1-0.5.8.jar", "sodium", true),
+            ("kotlinforforge-4.11.0-all.jar", "kotlinforforge", true),
+            ("fabric-api-0.92.6+1.20.1.jar", "fabric-api", true),
+            ("fabric-api-0.92.6+1.20.1.jar", "fabric", false),
+            ("create-stuff-additions-2.0.5.jar", "create", false),
+        ] {
+            assert_eq!(is_called(&format!("mods/{file}"), id), is_it, "{file} {id}");
+        }
+    }
+}
