@@ -528,7 +528,116 @@ impl Trial {
         }
     }
 
-    async fn popular(&self, cancel: &CancellationToken) -> Result<((), String), String> {
+    /// What the end of a file says that may be a ZIP, and how long it is.
+    async fn end_of(&self, release: &Release) -> String {
+        let id = release.item.version.clone().unwrap_or_default();
+        let Ok((_, answer)) = self
+            .api
+            .ask(
+                "mods/files",
+                Some(json!({"fileIds": [id.parse::<u32>().unwrap_or(0)]})),
+            )
+            .await
+        else {
+            return "no answer".to_owned();
+        };
+        let file = &answer["data"][0];
+        let mut url = file["downloadUrl"].as_str().unwrap_or_default().to_owned();
+        let listed = file["fileLength"].as_u64().unwrap_or(0);
+        let mut said = format!(
+            "listed with {listed} bytes, downloadUrl {}, fileStatus {}, isAvailable {}",
+            if url.is_empty() { "null" } else { "given" },
+            file["fileStatus"],
+            file["isAvailable"]
+        );
+        for _ in 0..5 {
+            let asked = self.api.http.get(&url).header("range", "bytes=-65536");
+            let Ok(answer) = asked.send().await else {
+                return format!("{said}; nobody answered");
+            };
+            let status = answer.status().as_u16();
+            let of = |name: &str| {
+                let value = answer.headers().get(name)?.to_str().ok()?;
+                Some(value.to_owned())
+            };
+            if let Some(next) = of("location").filter(|next| next.starts_with("http")) {
+                url = next;
+                continue;
+            }
+            said += &format!(
+                "; {status} from {}, content-range {}",
+                host_of(&url),
+                of("content-range").unwrap_or_else(|| "none".to_owned())
+            );
+            if status != 206 {
+                return said;
+            }
+            let end = answer.bytes().await.unwrap_or_default();
+            let Some(at) = end.windows(4).rposition(|four| four == b"PK\x05\x06") else {
+                return format!("{said}; no end of a ZIP in the last {} bytes", end.len());
+            };
+            let short = |from: usize| {
+                let two = end.get(at + from..at + from + 2).unwrap_or(&[0, 0]);
+                u16::from_le_bytes([two[0], two[1]])
+            };
+            let long = |from: usize| u32::from(short(from)) | u32::from(short(from + 2)) << 16;
+            said += &format!(
+                "; {} entries, their list of {} bytes at {}, a comment of {}, {} bytes behind it",
+                short(10),
+                long(12),
+                long(16),
+                short(20),
+                (end.len() - at - 22) as i64 - i64::from(short(20))
+            );
+            return said;
+        }
+        said
+    }
+
+    async fn whole(
+        &self,
+        (project, name): (&str, &str),
+        cancel: &CancellationToken,
+    ) -> Result<((), String), String> {
+        let releases = self.launcher.releases(Site::CurseForge, project, cancel);
+        let releases = releases.await.map_err(|error| told(&error))?;
+        let finished = |release: &&Release| release.channel == Channel::Release;
+        let release = releases.iter().find(finished).ok_or("no version")?;
+        let mut said = format!(
+            "{name} {} ({}): {}\n",
+            release.name,
+            release.games.join(", "),
+            self.end_of(release).await
+        );
+        let begun = self
+            .launcher
+            .begin_release(name, release, Some("ko_kr"), None);
+        let id = begun.await.map_err(|error| told(&error))?.id;
+        self.go_on(&id, cancel)
+            .await
+            .map_err(|error| format!("{said}{error}"))?;
+        let (there, listed) = self
+            .is_whole(&id)
+            .await
+            .map_err(|error| format!("{said}{error}"))?;
+        said += &format!(
+            "{} files, {:.1} MB, each with its checksum\n{}",
+            there.files,
+            there.bytes as f64 / 1e6,
+            about(&listed)
+        );
+        Ok(((), said))
+    }
+
+    async fn strange(&self, cancel: &CancellationToken) -> Result<((), String), String> {
+        let (_, answer) = self
+            .api
+            .ask("mods/files", Some(json!({"fileIds": [1, 6_615_082]})))
+            .await?;
+        let listed = answer["data"].as_array().map_or(0, Vec::len);
+        let (one, _) = self.api.ask("mods/238222/files/1", None).await?;
+        let mut said =
+            format!("of a number there never was: {listed} of 2 listed, by itself {one}\n");
         let query = Query {
             kind: Kind::Modpack,
             sort: Sort::Downloads,
@@ -539,66 +648,39 @@ impl Trial {
         let found = found.map_err(|error| told(&error))?;
         let newest = self.launcher.newest(&found.projects, cancel).await;
         let newest = newest.map_err(|error| told(&error))?;
-        let (mut gone, mut closed) = (Vec::new(), std::collections::BTreeMap::new());
-        let (mut opened, mut lacking) = (0, 0);
         for project in &found.projects {
+            let is_it = [
+                "Better MC [FORGE] BMC4",
+                "Better MC [NEOFORGE] BMC5",
+                "Fear Nightfall",
+            ];
             let Some(release) = newest.get(&project.id) else {
-                say(&format!("       {}: no version", project.name));
                 continue;
             };
-            let began = Instant::now();
-            moru_launcher::ALL.store(0, Relaxed);
-            let looked = self.launcher.look_into(&release.item, cancel).await;
-            let its: Vec<_> = std::mem::take(&mut *moru_launcher::GONE.lock().unwrap());
-            let shut: Vec<_> = std::mem::take(&mut *moru_launcher::CLOSED.lock().unwrap());
-            let said = match &looked {
-                Ok(inside) => format!("{} files", inside.files),
-                Err(error) => told(error),
-            };
-            say(&format!(
-                "       {} ({}, {} MB): {said}; {} by number, {} not listed, {} without a downloadUrl; {:.1} s",
-                project.name,
-                release.games.first().map_or("", String::as_str),
-                release.bytes / 1_000_000,
-                moru_launcher::ALL.load(Relaxed),
-                its.len(),
-                shut.len(),
-                began.elapsed().as_secs_f64()
-            ));
-            opened += usize::from(looked.is_ok());
-            lacking += usize::from(!its.is_empty());
-            gone.extend(its);
-            closed.extend(shut);
-        }
-        let mut said = format!(
-            "{opened} of {} could be looked into, {lacking} of them name files that are not listed\n\
-             {} files are not listed, {} have no downloadUrl\n",
-            found.projects.len(),
-            gone.len(),
-            closed.len()
-        );
-        for (project, file) in gone.iter().take(20) {
-            let (status, one) = self
-                .api
-                .ask(&format!("mods/{project}/files/{file}"), None)
-                .await?;
-            let (of, _) = self.api.ask(&format!("mods/{project}"), None).await?;
-            said += &format!(
-                "file {file}: {status}, fileStatus {}, isAvailable {}; its project {of}\n",
-                one["data"]["fileStatus"], one["data"]["isAvailable"]
-            );
-        }
-        let every = (closed.len() / 150).max(1);
-        let mut ways = Vec::new();
-        for (id, name) in closed.iter().step_by(every) {
-            let file = Listed::read(&json!({"id": id, "fileName": name}));
-            let way = self.api.made_address(&file).await;
-            if way != "302, then 200" {
-                said += &format!("the address made for {id}: {way}\n");
+            if !is_it.iter().any(|name| project.name.starts_with(name)) {
+                continue;
             }
-            ways.push(way);
+            said += &format!(
+                "{} ({}): {}\n",
+                project.name,
+                project.id,
+                self.end_of(release).await
+            );
+            let began = Instant::now();
+            let opened = self
+                .launcher
+                .open_release(&release.item, &|_| {}, cancel)
+                .await;
+            said += &match &opened {
+                Ok(pack) => format!(
+                    "    opened: {} mods, {} MB",
+                    pack.mods(),
+                    pack.bytes() / 1_000_000
+                ),
+                Err(error) => format!("    {}", told(error)),
+            };
+            said += &format!(", {:.1} s\n", began.elapsed().as_secs_f64());
         }
-        said += &format!("made addresses: {}", counted(ways));
         Ok(((), said))
     }
 
@@ -718,8 +800,19 @@ async fn try_all(root: &Path, key: &str, origin: Option<&str>) -> Result<(), Str
     trial
         .step(1, "the key", 30, async |_| trial.key().await)
         .await;
-    let work = async |cancel: &_| trial.popular(cancel).await;
-    trial.step(9, "the most downloaded packs", 300, work).await;
+    let work = async |cancel: &_| trial.strange(cancel).await;
+    trial
+        .step(9, "packs without a list from afar", 120, work)
+        .await;
+    for pack in [
+        ("876781", "Better MC [FORGE] BMC4"),
+        ("1134605", "Beyond Depth"),
+    ] {
+        let work = async |cancel: &_| trial.whole(pack, cancel).await;
+        trial
+            .step(10, "a large pack from beginning to end", 170, work)
+            .await;
+    }
 
     let (files, found) = with_key(root, key);
     if found > 0 {
