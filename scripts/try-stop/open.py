@@ -157,7 +157,11 @@ def defender():
     """How much of a processor it takes, since it was last asked."""
     global watched
     try:
-        watched = watched or next(one for one in psutil.process_iter(["name"]) if one.info["name"] == "MsMpEng.exe")
+        # It starts anew when it gets a new version of itself.
+        if not watched or not watched.is_running():
+            watched = next(one for one in psutil.process_iter(["name"]) if one.info["name"] == "MsMpEng.exe")
+            watched.cpu_percent()
+            time.sleep(1)
         return f"{watched.cpu_percent():.0f} %"
     except (StopIteration, psutil.Error) as error:
         return f"({type(error).__name__})"
@@ -215,8 +219,22 @@ def key(code):
     time.sleep(0.5)
 
 
-def get(moru, words, name, seconds, most):
-    """둘러보기, CurseForge, the search, the green button of the first one. How long until it is there, or None when nothing more than `most` MB came in `seconds`."""
+# Where the cards of what was found are. The most downloaded one is the first, which isn't always the one that was sought.
+FIRST, SECOND = None, (416, 248)
+ATM9 = "715572"
+
+
+def which():
+    """Every modpack of CurseForge's that moru has or is getting, by its number there."""
+    said = []
+    for file in [*(ROOT / "i").glob("*/coming.json"), *(ROOT / "i").glob("*/instance.json")]:
+        kept = text(file)
+        said.append(f"{file.parent.name}/{file.name}: project {', '.join(sorted(set(re.findall(r'\"project\": ?\"([0-9]+)\"', kept)))) or '-'}")
+    return "; ".join(said[:4])
+
+
+def get(moru, words, name, seconds, most, card=FIRST, project=None):
+    """둘러보기, CurseForge, the search, the green button of the first one, or of that on `card`. How long until it is there, or None when nothing more than `most` MB came in `seconds`."""
     key(0x1B)
     for x, y in (368, 24), (269, 84), (280, 130):
         press(moru.window, x, y)
@@ -227,6 +245,9 @@ def get(moru, words, name, seconds, most):
     user.keybd_event(0x11, 0, 2, 0)
     types(words)
     time.sleep(9)
+    if card:
+        press(moru.window, *card)
+        time.sleep(5)
     picture(f"{name}-found", moru.window)
     rows = [y for _, y in green(640, 420, 641, 598)]
     if not rows:
@@ -235,6 +256,12 @@ def get(moru, words, name, seconds, most):
     press(moru.window, 640, (rows[0] + rows[-1]) // 2)
     began, moved, last, seen, is_looked = time.monotonic(), None, 0, 0, False
     since = lambda: time.monotonic() - began
+    if project:
+        is_it = wait_for(lambda: any(f'"{project}"' in text(file) for file in (ROOT / "i").glob("*/*.json")), 30)
+        say(f"    {name}: {'the right modpack' if is_it else 'NOT THE MODPACK THAT WAS SOUGHT'}: {which()}")
+        if not is_it:
+            picture(f"{name}-wrong", moru.window)
+            raise SystemExit("another modpack was taken")
     while since() < 1200:
         time.sleep(2)
         now = megabytes() - before
@@ -459,7 +486,7 @@ ROOT.mkdir(parents=True, exist_ok=True)
 try:
     moru = Moru()
     if CASE == "linked":
-        get(moru, "all the mods 9", "atm9", 180, 90)
+        get(moru, "all the mods 9", "atm9", 600, 90, SECOND, ATM9)
         moru.close()
         give_to_the_app()
         if IS_DEFENDED:
@@ -485,7 +512,7 @@ try:
         defend()
     if not CASE.endswith(("fresh", "many")):
         browse(moru, CASE.endswith("scrolled"))
-    came = get(moru, "all the mods 9", "atm9", 600 if IS_DEFENDED else 180, 90)
+    came = get(moru, "all the mods 9", "atm9", 600, 90, SECOND, ATM9)
     stacks(moru, "1")
     if came is None:
         time.sleep(20)
@@ -496,7 +523,7 @@ try:
         moru.close()
         moru = Moru()
         picture("again", moru.window)
-        get(moru, "all the mods 9", "atm9-again", 600 if IS_DEFENDED else 180, 90)
+        get(moru, "all the mods 9", "atm9-again", 600, 90, SECOND, ATM9)
 except (Exception, SystemExit) as error:
     picture("broke-off")
     say(f"BROKE OFF, {type(error).__name__}: {error}")

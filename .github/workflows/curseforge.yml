@@ -18,8 +18,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # linked: CurseForge 앱에 있는 모드팩의 다른 버전. defended: Windows Defender 실시간 검사 켬(러너 이미지의 기본값은 끔)
-        case: [linked, linked-defended]
+        # many: 모드팩 33개가 있을 때. linked: CurseForge 앱에 있는 모드팩의 다른 버전
+        # defended: Windows Defender 실시간 검사 켬(러너 이미지의 기본값은 끔)
+        case: [fresh, fresh-defended, many, many-defended, linked-defended]
     runs-on: windows-2025
     timeout-minutes: 90
     defaults:
