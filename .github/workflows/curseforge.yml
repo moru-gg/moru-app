@@ -18,10 +18,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # many: 모드팩 33개가 있을 때. scrolled: 둘러보기를 빠르게 끝까지 내린 뒤
-        case: [fresh, browsed, scrolled, many, many-scrolled]
+        # many: 모드팩 33개가 있을 때. defended: Windows Defender 실시간 검사 켬(러너 이미지의 기본값은 끔)
+        case: [fresh-defended, many-defended]
     runs-on: windows-2025
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults:
       run:
         shell: bash

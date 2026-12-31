@@ -1,13 +1,15 @@
 """open.py <installer> <pictures> <fresh | browsed | scrolled | many | many-scrolled>: gets a large modpack from CurseForge in the installed moru, and when it isn't opened within three minutes, says
 what every thread of moru is doing. Then, in the same moru, another version of a modpack that is there; and the large one once more after moru was closed.
-`browsed`: somebody has looked through 둘러보기 before that. `scrolled`: far down and fast. `many`: there are 33 modpacks that nobody has counted yet."""
+`browsed`: somebody has looked through 둘러보기 before that. `scrolled`: far down and fast. `many`: there are 33 modpacks that nobody has counted yet. With `-defended` behind it,
+Windows Defender looks at every file, as it does on a person's computer; the image of the runner has that switched off."""
 import collections, ctypes, glob, json, os, pathlib, re, shutil, subprocess, sys, time
 from ctypes import byref, wintypes
 
 import psutil
 
 SETUP, OUT = (pathlib.Path(word).resolve() for word in sys.argv[1:3])
-CASE = sys.argv[3]
+CASE = sys.argv[3].removesuffix("-defended")
+IS_DEFENDED = sys.argv[3].endswith("-defended")
 INSTALLED = pathlib.Path(os.environ["LOCALAPPDATA"]) / "moru 2" / "moru2.exe"
 ROOT = pathlib.Path(os.environ["USERPROFILE"]) / "moru"
 
@@ -127,6 +129,41 @@ def wait_for(done, seconds, pause=0.25):
     return None
 
 
+DEFEND = r"""
+$ErrorActionPreference = 'Continue'
+Set-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Advanced Threat Protection' ForceDefenderPassiveMode 0 -ErrorAction SilentlyContinue
+Remove-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows Defender' DisableAntiSpyware -ErrorAction SilentlyContinue
+Start-Service WinDefend -ErrorAction SilentlyContinue
+Set-MpPreference -DisableRealtimeMonitoring $false -DisableArchiveScanning $false -DisableBehaviorMonitoring $false -DisableIOAVProtection $false -DisableScriptScanning $false -ScanAvgCPULoadFactor 50
+(Get-MpPreference).ExclusionPath | Where-Object { $_ } | ForEach-Object { Remove-MpPreference -ExclusionPath $_ }
+(Get-MpPreference).ExclusionProcess | Where-Object { $_ } | ForEach-Object { Remove-MpPreference -ExclusionProcess $_ }
+Update-MpSignature
+Start-Sleep 15
+Get-MpComputerStatus | Format-List AMRunningMode, RealTimeProtectionEnabled, OnAccessProtectionEnabled, IoavProtectionEnabled, AMServiceEnabled, AntivirusSignatureLastUpdated
+"exclusions left: $((Get-MpPreference).ExclusionPath) $((Get-MpPreference).ExclusionProcess)"
+"""
+
+
+def defend():
+    done = subprocess.run(["powershell", "-NoProfile", "-Command", DEFEND], capture_output=True, text=True, errors="replace", timeout=600)
+    is_on = re.search(r"RealTimeProtectionEnabled *: *True", done.stdout) is not None
+    say(f"    Windows Defender {'is ON' if is_on else 'could NOT be switched on'}")
+    print(re.sub(r"\n\s*\n+", "\n", done.stdout.strip() + "\n" + done.stderr.strip()[:1500]), flush=True)
+
+
+def defender():
+    """How much of a processor it takes, since it was last asked."""
+    global watched
+    try:
+        watched = watched or next(one for one in psutil.process_iter(["name"]) if one.info["name"] == "MsMpEng.exe")
+        return f"{watched.cpu_percent():.0f} %"
+    except (StopIteration, psutil.Error) as error:
+        return f"({type(error).__name__})"
+
+
+watched = None
+
+
 class Moru:
     def __init__(self):
         self.run = subprocess.Popen([INSTALLED], cwd=INSTALLED.parent)
@@ -140,7 +177,7 @@ class Moru:
         """Threads, processors and memory of it, and how much is in the folder."""
         files = [file.stat().st_size for file in ROOT.rglob("*") if file.is_file()]
         used = self.process.cpu_percent(1.0)
-        return f"{self.process.num_threads()} threads, {used:.0f} % of a processor, {self.process.memory_info().rss >> 20} MB; {len(files)} files, {sum(files) >> 20} MB"
+        return f"{self.process.num_threads()} threads, {used:.0f} % of a processor, {self.process.memory_info().rss >> 20} MB; Defender {defender()}; {len(files)} files, {sum(files) >> 20} MB"
 
     def close(self):
         self.run.kill()
@@ -194,9 +231,9 @@ def get(moru, words, name, seconds, most):
         raise SystemExit("nothing was found")
     had, before = packs(), megabytes()
     press(moru.window, 640, (rows[0] + rows[-1]) // 2)
-    began, moved, last, seen = time.monotonic(), None, 0, 0
+    began, moved, last, seen, is_looked = time.monotonic(), None, 0, 0, False
     since = lambda: time.monotonic() - began
-    while since() < 900:
+    while since() < 1200:
         time.sleep(2)
         now = megabytes() - before
         if now > most and not moved:
@@ -212,11 +249,14 @@ def get(moru, words, name, seconds, most):
             if seen < 4:
                 seen += 1
                 picture(f"{name}-after-{last:.0f}", moru.window)
+        if not moved and 180 < since() < seconds and not is_looked:
+            is_looked = True
+            stacks(moru, f"{name}-180-s")
         if not moved and since() > seconds:
             say(f"    {name}: HANGS, {now} MB after {since():.0f} s")
             picture(f"{name}-hangs", moru.window)
             return None
-    raise SystemExit(f"{name}: not there after 15 minutes")
+    raise SystemExit(f"{name}: not there after 20 minutes")
 
 
 def debugger():
@@ -374,10 +414,14 @@ try:
         get(moru, "rlcraft", "large", 180, 90)
         moru.close()
         copies()
+        if IS_DEFENDED:
+            defend()
         moru = Moru()
+    elif IS_DEFENDED:
+        defend()
     if not CASE.endswith(("fresh", "many")):
         browse(moru, CASE.endswith("scrolled"))
-    came = get(moru, "all the mods 9", "atm9", 180, 90)
+    came = get(moru, "all the mods 9", "atm9", 600 if IS_DEFENDED else 180, 90)
     stacks(moru, "1")
     if came is None:
         time.sleep(20)
@@ -388,7 +432,7 @@ try:
         moru.close()
         moru = Moru()
         picture("again", moru.window)
-        get(moru, "all the mods 9", "atm9-again", 180, 90)
+        get(moru, "all the mods 9", "atm9-again", 600 if IS_DEFENDED else 180, 90)
 except (Exception, SystemExit) as error:
     picture("broke-off")
     say(f"BROKE OFF, {type(error).__name__}: {error}")
