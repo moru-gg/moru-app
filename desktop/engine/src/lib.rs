@@ -55,7 +55,7 @@ use tokio::task::JoinHandle;
 
 pub use accounts::{SIGN_OUT, accounts, sign_out_all};
 pub use browse::browse;
-pub use connect::{Ask, Shows, connect};
+pub use connect::{Ask, MADE, Shows, connect};
 pub use create::create;
 pub use curseforge_key::has_curseforge_key;
 pub use downloads::downloads;
@@ -287,6 +287,7 @@ impl Engine {
     }
 
     /// Does `work` on the engine's threads, and `then` what comes of it, back here.
+    #[track_caller]
     pub fn work<Done: Send + 'static>(
         &self,
         work: impl AsyncFnOnce() -> Done + Send + 'static,
@@ -297,6 +298,7 @@ impl Engine {
     }
 
     /// Does `then` with what comes of `work`, which is under way already.
+    #[track_caller]
     fn after<Done: Send + 'static>(
         work: JoinHandle<Done>,
         cx: &mut Context<Self>,

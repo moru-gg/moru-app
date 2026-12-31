@@ -1,0 +1,84 @@
+name: Frames
+
+# 화면을 그리는 시간을 기록하는 앱(moru-clock.exe) 빌드. 창을 닫으면 바탕화면에 moru-frames.txt 저장
+# 모드팩 33개로 한 번 실행해서 파일이 만들어지는지, 모드팩 이름이나 경로가 들어 있지 않은지 확인
+# 러너에는 그래픽 카드가 없으므로 실제 컴퓨터보다 오래 걸림
+# 기록 기능(frames)은 배포용 앱에 포함하지 않음
+
+on:
+  push:
+    branches:
+      - "try/clock"
+
+permissions:
+  contents: read
+
+env:
+  TARGET: x86_64-pc-windows-msvc
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install
+          rustup target add "$TARGET"
+      - name: Download Mangchi
+        run: |
+          # Windows의 CRLF 제거
+          read -r sum jar < <(tr -d '\r' < desktop/mangchi.sha256)
+          version=${jar#mangchi-} version=${version%.jar}
+          curl -fsSL --retry 3 -O "https://github.com/moru-gg/mangchi/releases/download/v$version/$jar"
+          [ "$(openssl dgst -sha256 -r "$jar" | cut -c1-64)" = "$sum" ]
+          echo "MORU_MANGCHI=$(cygpath -w "$PWD/$jar")" >> "$GITHUB_ENV"
+      - name: Build
+        working-directory: desktop
+        env:
+          # C 런타임 정적 링크. release.yml과 동일
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -Ctarget-feature=+crt-static
+        run: |
+          # 누구나 내려받을 수 있으므로 CurseForge API 키 없이 빌드
+          # 글자를 만드는 시간, 그래픽 카드가 일한 시간도 기록하도록 GPUI 소스에 패치 적용
+          cargo fetch --locked
+          tr -d '\r' < frames/gpui.patch | git -C "$(echo ~/.cargo/git/checkouts/gpui-*/9b5c8f9)" apply -
+          export MORU_COMMIT=${GITHUB_SHA::8}
+          cargo build --locked --release -p moru-window --features frames --target "$TARGET"
+          mkdir -p ../out && cp "target/$TARGET/release/moru.exe" ../out/moru-clock.exe
+      - name: Make packs
+        run: |
+          python -m pip install --quiet pillow
+          python desktop/frames/packs.py "$RUNNER_TEMP/lab/root" 33
+      - name: Set screen size
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-CimInstance Win32_VideoController | Format-List Name, CurrentHorizontalResolution, CurrentVerticalResolution
+      - name: Run
+        env:
+          MORU_ROOT: ${{ runner.temp }}\lab\root
+          PYTHONUTF8: 1
+        run: |
+          desktop=$(cygpath -u "$(powershell -NoProfile -Command "[Environment]::GetFolderPath('Desktop')")")
+          MORU_WALK=$(cygpath -w "$PWD/desktop/frames/walk") timeout 900 out/moru-clock.exe
+          ls -l "$desktop"
+          mkdir -p result && cp "$desktop/moru-frames.txt" result/
+          # 한 장씩 기록한 부분은 제외
+          sed '/^10\. /,$d' result/moru-frames.txt
+          python desktop/frames/private.py "$MORU_ROOT" result/moru-frames.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: moru-clock
+          path: out
+          if-no-files-found: error
+      # 러너에서 실행한 결과
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: result
+          path: result

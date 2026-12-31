@@ -3,7 +3,8 @@
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
 };
 
 use gpui::{App, AppContext, Context, Entity};
@@ -11,6 +12,9 @@ use moru_frame::Desk;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 
 use crate::{Changed, Engine};
+
+/// What was made for a screen: when, what, after which change and how long it took.
+pub static MADE: Mutex<Vec<(Instant, &'static str, String, Duration)>> = Mutex::new(Vec::new());
 
 type Deed = Box<dyn FnOnce(&mut Engine, &mut Context<Engine>)>;
 
@@ -56,8 +60,16 @@ pub fn connect<Source: ?Sized + 'static, T: PartialEq + 'static>(
     let due = is_due.clone();
     let show = Rc::new(move |engine: &Entity<Engine>, cx: &mut App| {
         due.set(false);
+        let began = Instant::now();
         let now = make(engine.read(cx), cx);
-        if **shown.borrow() != now {
+        let is_new = **shown.borrow() != now;
+        let took = began.elapsed();
+        if took > Duration::from_micros(100) {
+            let what = std::any::type_name::<T>();
+            let of = if is_new { "" } else { "same" }.to_owned();
+            MADE.lock().unwrap().push((began, what, of, took));
+        }
+        if is_new {
             *shown.borrow_mut() = Arc::new(now);
             told.update(cx, |_, cx| cx.notify()).ok();
         }

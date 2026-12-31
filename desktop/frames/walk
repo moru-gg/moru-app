@@ -1,0 +1,54 @@
+# 사람이 1분 동안 쓰는 순서: 모드팩과 탭 열기, 돌아오기, 휠 굴리기, 둘러보기
+settle 240000
+wait 1500
+on 별빛 1
+wait 2500
+on 모드
+wait 2000
+clicks 640 600 -3 10 6
+wait 700
+clicks 640 600 -3 30 15
+wait 700
+on 설정
+wait 1500
+on 월드와 서버
+wait 1500
+on 모드
+wait 1500
+on 내 모드팩
+wait 1500
+on 별빛 9
+wait 2500
+on 모드
+wait 1500
+on 내 모드팩
+wait 1500
+clicks 640 600 -3 8 6
+wait 700
+clicks 640 600 3 8 15
+wait 700
+on 둘러보기
+wait 5000
+clicks 500 600 -3 15 6
+wait 700
+clicks 500 600 -3 40 15
+wait 2500
+on 내 모드팩
+wait 1500
+on 별빛 1
+wait 2000
+on 모드
+wait 1500
+on 내 모드팩
+wait 1500
+on 별빛 9
+wait 1500
+on 스크린샷
+wait 1500
+on 내 모드팩
+wait 1500
+on 둘러보기
+wait 2000
+on 내 모드팩
+wait 1500
+end

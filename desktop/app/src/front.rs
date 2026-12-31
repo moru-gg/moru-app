@@ -142,6 +142,36 @@ impl Front {
         }
     }
 
+    #[cfg(feature = "frames")]
+    pub fn nth_pack(&self, ix: usize, cx: &App) -> Option<String> {
+        let engine = self.screens.engine()?;
+        let packs = engine.read(cx).packs();
+        packs.get(ix).map(|pack| pack.id().to_owned())
+    }
+
+    /// How many downloads there are, and whether packs are still being counted.
+    #[cfg(feature = "frames")]
+    pub fn goes_on(&self, cx: &App) -> (usize, bool) {
+        let downloads = self.screens.engine().map_or(0, |engine| {
+            let engine = engine.read(cx);
+            engine.jobs().filter(|job| !job.is_done()).count()
+        });
+        (downloads, !self.is_settled(cx))
+    }
+
+    /// Whether every pack has been counted.
+    #[cfg(feature = "frames")]
+    pub fn is_settled(&self, cx: &App) -> bool {
+        self.screens.engine().is_some_and(|engine| {
+            let engine = engine.read(cx);
+            engine.knows_packs()
+                && engine
+                    .packs()
+                    .iter()
+                    .all(|pack| engine.is_counted(pack.id()))
+        })
+    }
+
     /// Where somebody comes to who wants to be there: as long as he has never said what he is here for, he is asked that first.
     pub fn way_to(&self, place: Place) -> Place {
         let kept = self.kept.as_ref();

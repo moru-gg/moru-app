@@ -4,6 +4,8 @@
 mod alone;
 mod arrival;
 mod folder;
+#[cfg(feature = "frames")]
+mod frames;
 mod freed;
 mod front;
 mod log_file;
@@ -38,6 +40,8 @@ const ID: &str = if cfg!(feature = "preview") {
 /// What its windows are called.
 const NAME: &str = if cfg!(feature = "preview") {
     "moru 3 preview"
+} else if cfg!(feature = "frames") {
+    "moru-clock"
 } else {
     "moru"
 };
@@ -63,9 +67,13 @@ fn main() {
     // The design's data instead of what is on this computer, for pictures and to try how something feels.
     let is_sample = cfg!(feature = "sample") && std::env::var_os("MORU_SAMPLE").is_some();
     let root = (!is_sample).then(Ground::root);
+    #[cfg(feature = "frames")]
+    let root = root.map(frames::clock::root);
     let wish = Wish::of(arguments());
     let alone = root.as_deref().map(|root| Alone::at(root, &wish));
     if let Some(None) = alone {
+        #[cfg(feature = "frames")]
+        tell::another_runs();
         return;
     }
     let alone = alone.flatten();
@@ -161,6 +169,8 @@ fn main() {
             Wish::Open(link) => front.read(cx).way_to(Place::Open(link.into())),
         };
         cx.set_global(Shown(front.clone()));
+        #[cfg(feature = "frames")]
+        frames::begin(front.clone(), cx);
         let opens = front.clone();
         let open = move |cx: &mut App| opens.update(cx, |front, cx| front.open(place.clone(), cx));
         #[cfg(feature = "proof")]

@@ -47,6 +47,21 @@ pub fn not_ended() {
     show(say(STAYS), say(RESTART));
 }
 
+/// The clock can't measure another program's window.
+#[cfg(feature = "frames")]
+pub fn another_runs() {
+    show(
+        say(Word(
+            "모루가 켜져 있어서 시간을 재지 못했어요",
+            "moru is running, so nothing was measured",
+        )),
+        say(Word(
+            "모루를 닫은 다음 moru-clock을 다시 켜 주세요",
+            "Close moru, then start moru-clock again",
+        )),
+    );
+}
+
 /// In the language that was chosen for the program, which may not have begun to speak yet.
 fn say(word: Word) -> &'static str {
     let chosen = Kept::read(&Ground::root()).now().language;

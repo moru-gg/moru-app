@@ -117,6 +117,11 @@ impl Browse {
         }
     }
 
+    /// The one that is looked through.
+    pub fn site(&self, cx: &App) -> Site {
+        self.desk.read(cx).query().site
+    }
+
     /// The same on the other site.
     pub fn look_on(&mut self, site: Site, cx: &mut Context<Self>) {
         // What is looked at is only there.

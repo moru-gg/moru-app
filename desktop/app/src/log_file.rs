@@ -28,7 +28,11 @@ pub fn init() {
 
 /// What was there is written on.
 fn open() -> Option<File> {
-    let mut files = moru_engine::log_files()
-        .filter_map(|place| File::options().create(true).append(true).open(place).ok());
+    let files = moru_engine::log_files();
+    // The clock leaves nothing beside itself.
+    #[cfg(feature = "frames")]
+    let files = files.skip(1);
+    let mut files =
+        files.filter_map(|place| File::options().create(true).append(true).open(place).ok());
     files.next()
 }

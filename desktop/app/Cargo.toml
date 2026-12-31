@@ -13,6 +13,8 @@ publish.workspace = true
 proof = ["moru-frame/proof"]
 # To be tried beside moru 2, which it leaves as it is: `installer/build.sh … preview`.
 preview = ["moru-engine/preview"]
+# Writes down what the window's thread is busy with, `src/frames.rs`.
+frames = ["gpui/profiler", "moru-ui/shots"]
 # `MORU_SAMPLE=1` shows the design's data instead of what is on this computer. No program that people get has it.
 sample = [
     "dep:moru-check",
@@ -65,6 +67,7 @@ tokio = { version = "1", features = ["sync"] }
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_Controls",
     "Win32_UI_WindowsAndMessaging",

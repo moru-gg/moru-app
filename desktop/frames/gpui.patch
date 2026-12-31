@@ -1,0 +1,483 @@
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -31,6 +31,7 @@
+ pub mod colors;
+ pub mod prelude;
+ pub mod profiler;
++pub mod timed;
+ 
+ #[macro_use]
+ mod action;
+--- a/crates/gpui/src/profiler.rs
++++ b/crates/gpui/src/profiler.rs
+@@ -737,6 +737,7 @@
+ ) {
+     #[cfg(feature = "profiler")]
+     journal::begin_foreground_turn();
++    crate::timed::begin_task(location);
+     THREAD_TIMINGS.with(|timings| {
+         timings.lock().update_running_task(spawned, location, start);
+     });
+@@ -769,6 +770,7 @@
+ /// [`save_task_timing`] with the yield time read from the same clock as the
+ /// poll's start.
+ pub(crate) fn save_task_timing_at(yielded_at: Instant) {
++    crate::timed::end_task();
+     let yielded_at = YieldTime(yielded_at);
+     #[cfg(feature = "profiler")]
+     {
+--- a/crates/gpui/src/text_system.rs
++++ b/crates/gpui/src/text_system.rs
+@@ -689,6 +689,7 @@
+             Ok(*bounds)
+         } else {
+             let mut raster_bounds = RwLockUpgradableReadGuard::upgrade(raster_bounds);
++            let _measured = crate::timed::span("letters measured");
+             let bounds = self.platform_text_system.glyph_raster_bounds(params)?;
+             if raster_bounds.len() >= MAX_RASTER_BOUNDS {
+                 raster_bounds.clear();
+@@ -703,6 +704,7 @@
+         params: &RenderGlyphParams,
+         raster_bounds: Bounds<DevicePixels>,
+     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
++        let _cut = crate::timed::span("letters cut");
+         self.platform_text_system
+             .rasterize_glyph(params, raster_bounds)
+     }
+--- a/crates/gpui/src/text_system/line_layout.rs
++++ b/crates/gpui/src/text_system/line_layout.rs
+@@ -1340,9 +1340,11 @@
+         }
+         let (key, line) = previous_frame.lines.remove_entry(key).unwrap_or_else(|| {
+             let text = SharedString::from(text);
++            let shapes = crate::timed::span("letters laid out");
+             let mut layout = self
+                 .platform_text_system
+                 .layout_line(&text, font_size, runs);
++            drop(shapes);
+ 
+             if let Some(force_width) = force_width {
+                 apply_force_width_to_layout(&mut layout, force_width);
+--- /dev/null
++++ b/crates/gpui/src/timed.rs
+@@ -0,0 +1,202 @@
++//! What the window's thread does in a frame, by its own time on the processor where the system tells it.
++
++use std::{
++    panic::Location,
++    sync::Mutex,
++    time::{Duration, Instant},
++};
++
++/// One piece of work of the window's thread.
++#[allow(missing_docs)]
++pub struct Timed {
++    pub what: &'static str,
++    pub at: Instant,
++    /// Its own time on the processor, as [`now`] counts it: [`per_second`] of it are a second.
++    pub took: Duration,
++    /// The time that has passed.
++    pub passed: Duration,
++    /// Of a picture that was handed to the graphics card.
++    pub bytes: usize,
++    pub place: Option<&'static Location<'static>>,
++}
++
++/// Everything since somebody has taken it out the last time.
++pub static TIMED: Mutex<Vec<Timed>> = Mutex::new(Vec::new());
++
++/// The time this thread has had on the processor.
++#[cfg(target_os = "linux")]
++pub fn now() -> Duration {
++    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
++    // SAFETY: it can be written to.
++    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
++    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
++}
++
++/// The turns of the processor this thread has had, one for a nanosecond.
++#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
++pub fn now() -> Duration {
++    #[link(name = "kernel32")]
++    unsafe extern "system" {
++        fn GetCurrentThread() -> *mut std::ffi::c_void;
++        fn QueryThreadCycleTime(thread: *mut std::ffi::c_void, turns: *mut u64) -> i32;
++    }
++    let mut turns = 0;
++    // SAFETY: the handle always stands for this thread, and it can be written to.
++    unsafe { QueryThreadCycleTime(GetCurrentThread(), &mut turns) };
++    Duration::from_nanos(turns)
++}
++
++/// The time that has passed.
++#[cfg(not(any(target_os = "linux", all(target_os = "windows", target_arch = "x86_64"))))]
++pub fn now() -> Duration {
++    static BEGAN: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
++    BEGAN.elapsed()
++}
++
++/// How many seconds of [`now`] are a second: Windows counts turns, which come as fast as the processor's own clock.
++#[cfg(all(target_os = "windows", target_arch = "x86_64"))]
++pub fn per_second() -> f64 {
++    static RATE: std::sync::LazyLock<f64> = std::sync::LazyLock::new(|| {
++        // SAFETY: every such processor has this clock.
++        let turns = || unsafe { std::arch::x86_64::_rdtsc() };
++        let (began, first) = (Instant::now(), turns());
++        std::thread::sleep(Duration::from_millis(200));
++        (turns() - first) as f64 / 1e9 / began.elapsed().as_secs_f64()
++    });
++    *RATE
++}
++
++#[allow(missing_docs)]
++#[cfg(not(all(target_os = "windows", target_arch = "x86_64")))]
++pub fn per_second() -> f64 {
++    1.
++}
++
++static WINDOW: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
++
++thread_local!(static TASKS: std::cell::RefCell<Vec<Span>> = const { std::cell::RefCell::new(Vec::new()) });
++
++/// The thread this is called on is the window's: only what it does is written down.
++pub fn begin() {
++    WINDOW.set(std::thread::current().id()).ok();
++}
++
++fn is_window() -> bool {
++    WINDOW.get().is_some_and(|window| *window == std::thread::current().id())
++}
++
++pub(crate) fn begin_task(place: &'static Location<'static>) {
++    if is_window() {
++        TASKS.with(|tasks| tasks.borrow_mut().push(span_at("task", place)));
++    }
++}
++
++pub(crate) fn end_task() {
++    if is_window() {
++        let ended = TASKS.with(|tasks| tasks.borrow_mut().pop());
++        drop(ended);
++    }
++}
++
++thread_local!(static DRAWN: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) });
++
++/// Has somebody look at every picture of a window, right after it was drawn. That isn't counted as a part of drawing it.
++pub fn on_drawn(look: impl Fn() + 'static) {
++    DRAWN.with(|drawn| *drawn.borrow_mut() = Some(Box::new(look)));
++}
++
++/// A picture that is being drawn.
++pub(crate) struct Drawing(Option<Span>);
++
++pub(crate) fn drawing() -> Drawing {
++    Drawing(Some(span("draw")))
++}
++
++impl Drop for Drawing {
++    fn drop(&mut self) {
++        drop(self.0.take());
++        DRAWN.with(|drawn| {
++            if let Some(look) = &*drawn.borrow() {
++                look();
++            }
++        });
++    }
++}
++
++/// Writes down how long it is there.
++pub struct Span {
++    what: &'static str,
++    at: Instant,
++    began: Duration,
++    bytes: usize,
++    place: Option<&'static Location<'static>>,
++}
++
++#[allow(missing_docs)]
++pub fn span(what: &'static str) -> Span {
++    span_of(what, 0)
++}
++
++/// For something of so many bytes.
++pub fn span_of(what: &'static str, bytes: usize) -> Span {
++    Span { what, at: Instant::now(), began: now(), bytes, place: None }
++}
++
++#[allow(missing_docs)]
++pub fn span_at(what: &'static str, place: &'static Location<'static>) -> Span {
++    Span { place: Some(place), ..span(what) }
++}
++
++/// What somebody else has done meanwhile: the graphics card.
++pub fn note(what: &'static str, at: Instant, passed: Duration) {
++    if let Ok(mut all) = TIMED.lock() {
++        all.push(Timed { what, at, took: Duration::ZERO, passed, bytes: 0, place: None });
++    }
++}
++
++/// Somebody has done something. When the window's thread was busy with something else, that is written down as "waited".
++pub(crate) fn heard(event: &crate::PlatformInput) {
++    // The system counts in steps of a sixtieth of a second.
++    const LEAST: Duration = Duration::from_millis(20);
++    if matches!(event, crate::PlatformInput::MouseMove(_)) {
++        return;
++    }
++    let waited = waited();
++    if waited >= LEAST {
++        note("waited", Instant::now(), waited);
++    }
++}
++
++/// How long the last message has lain there before it was taken up.
++#[cfg(target_os = "windows")]
++fn waited() -> Duration {
++    #[link(name = "user32")]
++    unsafe extern "system" {
++        fn GetMessageTime() -> i32;
++    }
++    #[link(name = "kernel32")]
++    unsafe extern "system" {
++        fn GetTickCount() -> u32;
++    }
++    // SAFETY: both only tell a number, in milliseconds since the computer was started.
++    let waited = unsafe { GetTickCount().wrapping_sub(GetMessageTime() as u32) };
++    Duration::from_millis(if waited < 60_000 { waited.into() } else { 0 })
++}
++
++#[cfg(not(target_os = "windows"))]
++fn waited() -> Duration {
++    Duration::ZERO
++}
++
++impl Drop for Span {
++    fn drop(&mut self) {
++        if !is_window() {
++            return;
++        }
++        let took = now().saturating_sub(self.began);
++        let Span { what, at, bytes, place, .. } = *self;
++        if let Ok(mut all) = TIMED.lock() {
++            all.push(Timed { what, at, took, passed: at.elapsed(), bytes, place });
++        }
++    }
++}
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -3909,6 +3909,7 @@
+     /// the contents of the new [`Scene`], use [`Self::present`].
+     #[profiling::function]
+     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
++        let _drawn = crate::timed::drawing();
+         // Drain every draw in profiler builds so a previous frame's
+         // first-invalidation timestamp can't be attributed to this one.
+         #[cfg(feature = "profiler")]
+@@ -5715,6 +5716,7 @@
+         };
+         let max_dimension = self.sprite_atlas.max_texture_dimension();
+         let Some(entry) = self.sprite_atlas.get_or_insert_svg_with(key, &mut || {
++            let _cut = crate::timed::span("icons cut");
+             cx.svg_renderer.with_svg(&path, content, |svg| {
+                 svg.render_alpha_mask(mask_size, max_dimension)
+             })
+@@ -6483,6 +6485,7 @@
+     /// Dispatch a mouse, keyboard, or touch event on the window.
+     #[profiling::function]
+     pub fn dispatch_event(&mut self, event: PlatformInput, cx: &mut App) -> DispatchEventResult {
++        crate::timed::heard(&event);
+         #[cfg(feature = "profiler")]
+         self.window_profiler.begin_input(event.kind_name());
+         let update_count_before = self.invalidator.update_count();
+--- a/crates/gpui_renderer_d3d11/src/directx_atlas.rs
++++ b/crates/gpui_renderer_d3d11/src/directx_atlas.rs
+@@ -156,6 +156,7 @@
+         let texture = self
+             .texture(tile.texture_id)
+             .ok_or_else(|| anyhow::anyhow!("allocated tile refers to a missing texture"))?;
++        let _put = gpui::timed::span_of("put on pages", if is_image { bytes.len() } else { 0 });
+         texture.upload(&self.device_context, tile.bounds, bytes);
+         Ok(tile)
+     }
+@@ -233,6 +234,7 @@
+         dedicated: bool,
+         is_image: bool,
+     ) -> Option<&mut DirectXAtlasTexture> {
++        let _made = gpui::timed::span("pages made");
+         let size = if dedicated {
+             min_size.min(&MAX_ATLAS_SIZE)
+         } else {
+--- a/crates/gpui_renderer_d3d11/src/directx_renderer.rs
++++ b/crates/gpui_renderer_d3d11/src/directx_renderer.rs
+@@ -27,7 +27,9 @@
+         Graphics::{
+             Direct3D::{D3D_PRIMITIVE_TOPOLOGY, D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP},
+             Direct3D11::{
+-                D3D11_BIND_CONSTANT_BUFFER, D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_RENDER_TARGET,
++                D3D11_ASYNC_GETDATA_DONOTFLUSH, D3D11_BIND_CONSTANT_BUFFER,
++                D3D11_BIND_DEPTH_STENCIL, D3D11_BIND_RENDER_TARGET, D3D11_QUERY_DATA_TIMESTAMP_DISJOINT,
++                D3D11_QUERY_DESC, D3D11_QUERY_TIMESTAMP, D3D11_QUERY_TIMESTAMP_DISJOINT, ID3D11Query,
+                 D3D11_BIND_SHADER_RESOURCE, D3D11_BLEND_DESC, D3D11_BLEND_INV_SRC_ALPHA,
+                 D3D11_BLEND_INV_SRC1_COLOR, D3D11_BLEND_ONE, D3D11_BLEND_OP_ADD,
+                 D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_SRC1_COLOR, D3D11_BLEND_ZERO, D3D11_BUFFER_DESC,
+@@ -118,12 +120,89 @@
+     /// In that case we want to discard the first frame that we draw as we got reset in the middle of a frame
+     /// meaning we lost all the allocated gpu textures and scene resources.
+     skip_draws: bool,
++    card: CardClock,
+ 
+     /// Declared last because dropping it flushes the context, which has to happen
+     /// after the fields above release their resources.
+     devices: Option<DirectXRendererDevices>,
+ }
+ 
++/// How long the graphics card works on each picture of the window. It is asked when the next one comes: nobody waits for it.
++#[derive(Default)]
++struct CardClock {
++    free: Vec<[ID3D11Query; 3]>,
++    asked: std::collections::VecDeque<([ID3D11Query; 3], std::time::Instant)>,
++}
++
++impl CardClock {
++    fn begin(&mut self, devices: &DirectXRendererDevices) -> Option<[ID3D11Query; 3]> {
++        self.hear(&devices.device_context);
++        let query = |what| {
++            let about = D3D11_QUERY_DESC {
++                Query: what,
++                MiscFlags: 0,
++            };
++            let mut query = None;
++            // SAFETY: the one can be read, and the other be written to.
++            unsafe { devices.device.CreateQuery(&about, Some(&mut query)) }.ok()?;
++            query
++        };
++        let queries = match self.free.pop() {
++            Some(queries) => queries,
++            None => [
++                query(D3D11_QUERY_TIMESTAMP_DISJOINT)?,
++                query(D3D11_QUERY_TIMESTAMP)?,
++                query(D3D11_QUERY_TIMESTAMP)?,
++            ],
++        };
++        // SAFETY: they are this device's.
++        unsafe {
++            devices.device_context.Begin(&queries[0]);
++            devices.device_context.End(&queries[1]);
++        }
++        Some(queries)
++    }
++
++    fn end(&mut self, context: &ID3D11DeviceContext, queries: Option<[ID3D11Query; 3]>, began: std::time::Instant) {
++        let Some(queries) = queries else {
++            return;
++        };
++        // SAFETY: as above.
++        unsafe {
++            context.End(&queries[2]);
++            context.End(&queries[0]);
++        }
++        self.asked.push_back((queries, began));
++    }
++
++    fn hear(&mut self, context: &ID3D11DeviceContext) {
++        while let Some((queries, began)) = self.asked.pop_front() {
++            let mut clock = D3D11_QUERY_DATA_TIMESTAMP_DISJOINT::default();
++            let (mut first, mut last) = (0_u64, 0_u64);
++            let flags = D3D11_ASYNC_GETDATA_DONOTFLUSH.0 as u32;
++            // SAFETY: each has the size that is given. What isn't known yet is no error: it stays as it is then.
++            let told = unsafe {
++                context
++                    .GetData(&queries[0], Some((&raw mut clock).cast()), size_of_val(&clock) as u32, flags)
++                    .and_then(|()| context.GetData(&queries[1], Some((&raw mut first).cast()), 8, flags))
++                    .and_then(|()| context.GetData(&queries[2], Some((&raw mut last).cast()), 8, flags))
++            };
++            if told.is_err() {
++                continue;
++            }
++            if clock.Frequency == 0 || first == 0 || last == 0 {
++                self.asked.push_front((queries, began));
++                return;
++            }
++            if !clock.Disjoint.as_bool() {
++                let took = last.saturating_sub(first) as f64 / clock.Frequency as f64;
++                gpui::timed::note("the card", began, std::time::Duration::from_secs_f64(took));
++            }
++            self.free.push(queries);
++        }
++    }
++}
++
+ /// Direct3D objects
+ pub(crate) struct DirectXRendererDevices {
+     pub(crate) adapter: IDXGIAdapter1,
+@@ -302,6 +381,7 @@
+             width: 1,
+             height: 1,
+             skip_draws: false,
++            card: CardClock::default(),
+         })
+     }
+ 
+@@ -475,6 +555,7 @@
+         self.globals = globals;
+         self.pipelines = pipelines;
+         self.direct_composition = direct_composition;
++        self.card = CardClock::default();
+         self.skip_draws = true;
+         Ok(())
+     }
+@@ -490,7 +571,15 @@
+             // and so likely do not have the textures anymore that are required for drawing
+             return Ok(());
+         }
++        let began = std::time::Instant::now();
++        let clock = self.devices.as_ref().and_then(|devices| self.card.begin(devices));
++        let handed = gpui::timed::span("handed over");
+         self.render(scene, clear_color(background_appearance))?;
++        drop(handed);
++        if let Some(devices) = &self.devices {
++            self.card.end(&devices.device_context, clock, began);
++        }
++        let _presented = gpui::timed::span("presented");
+         self.present()
+     }
+ 
+--- a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
+@@ -366,6 +366,7 @@
+         let tile = self
+             .allocate(size, kind, is_image)
+             .context("failed to allocate")?;
++        let _put = gpui::timed::span_of("put on pages", if is_image { bytes.len() } else { 0 });
+         self.upload_texture(tile.texture_id, tile.tile_id, tile.bounds, bytes);
+         Ok(tile)
+     }
+@@ -439,6 +440,7 @@
+         dedicated: bool,
+         is_image: bool,
+     ) -> &mut WgpuAtlasTexture {
++        let _made = gpui::timed::span("pages made");
+         let max_texture_size = self.max_texture_size as i32;
+         let max_atlas_size = Size {
+             width: DevicePixels(max_texture_size),
+--- a/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_renderer.rs
+@@ -1252,14 +1252,18 @@
+             format: Some(SurfaceFormats::of(&self.surface_config).view),
+             ..Default::default()
+         });
++        let handed = gpui::timed::span("handed over");
+         if let Err(error) =
+             core.render_frame(scene, &frame_view, size, wgpu::Color::TRANSPARENT, None)
+         {
+             log::error!("{error:#}");
+             return false;
+         }
++        drop(handed);
+ 
++        let presented = gpui::timed::span("presented");
+         core.resources.queue.present(frame);
++        drop(presented);
+         #[cfg(not(target_family = "wasm"))]
+         if core.atlas.take_dropped_textures() {
+             core.atlas.schedule_reclaim_poll();
