@@ -6,6 +6,7 @@ of moru is doing. Then another version of a modpack that is there; and the large
 modpack of its own with that version is given up as well, and then made.
 `forge-slow`: Forge's server needs 20 seconds for a list and 40 for a file. `forge-odd`: it also says of files it has, once each, that there are none; and the modpack is given up
 while moru waits for it, and then got.
+`turns`: with 33 modpacks, how often the window changes from a press on a page or a tab until it stands still, and how long that takes.
 With `-defended` behind any of them Windows Defender looks at every file, as it does on a person's computer; the image of the runner has that switched off."""
 import collections, ctypes, glob, json, os, pathlib, re, shutil, subprocess, sys, time
 from ctypes import byref, wintypes
@@ -24,10 +25,16 @@ kernel.OpenProcess.restype = wintypes.HANDLE
 user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
 EACH = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 number = 0
+wrong = []
 
 
 def say(*words):
     print(time.strftime("%H:%M:%S"), *words, flush=True)
+
+
+def bad(name, what):
+    say(f"    {name}: {what}")
+    wrong.append(f"{name}: {what}")
 
 
 def windows(pid):
@@ -288,15 +295,18 @@ def given_up(moru, name, had, before):
     gives_up(moru, name)
     began = time.monotonic()
     is_gone = wait_for(lambda: folders() == had, 60)
-    say(f"    {name}, 받기 그만두기: {f'gone after {time.monotonic() - began:.1f} s' if is_gone else f'STILL THERE after 60 s: {folders() - had}'}; {megabytes() - before} MB more in the folder than before")
+    say(f"    {name}, 받기 그만두기: {time.monotonic() - began:.1f} s; {megabytes() - before} MB more in the folder than before")
     time.sleep(1)
     picture(f"{name}-no-more", moru.window)
     if not is_gone:
+        bad(name, f"NOT GIVEN UP, still there: {folders() - had}")
         stacks(moru, name)
 
 
 def get(moru, words, name, seconds, most, card=FIRST, project=None, is_looked=False):
     """How long until it is there, or None when nothing more than `most` MB came in `seconds`."""
+    failed = lambda: [line for line in text(INSTALLED.parent / "moru2.log").splitlines() if "WARN  moru_engine::jobs]" in line]
+    known = len(failed())
     had, before = ask_for(moru, words, name, card, project)
     began, moved, last, seen = time.monotonic(), None, 0, 0
     since = lambda: time.monotonic() - began
@@ -311,6 +321,9 @@ def get(moru, words, name, seconds, most, card=FIRST, project=None, is_looked=Fa
             say(f"    {name}: THERE after {since():.0f} s, {now} MB; {moru.how()}")
             picture(f"{name}-there", moru.window)
             return since()
+        if len(failed()) > known:
+            picture(f"{name}-failed", moru.window)
+            return bad(name, f"NOT GOT after {since():.0f} s, {now} MB: {failed()[-1].partition('] ')[2]}")
         if since() - last > 20:
             last = since()
             say(f"    {name}: {last:.0f} s, {now} MB, {moru.how()}")
@@ -321,7 +334,7 @@ def get(moru, words, name, seconds, most, card=FIRST, project=None, is_looked=Fa
             is_looked = True
             stacks(moru, f"{name}-180-s")
         if not moved and since() > seconds:
-            say(f"    {name}: HANGS, {now} MB after {since():.0f} s")
+            bad(name, f"HANGS, {now} MB after {since():.0f} s")
             picture(f"{name}-hangs", moru.window)
             return None
     raise SystemExit(f"{name}: not there after 20 minutes")
@@ -428,7 +441,7 @@ def another_version(moru, name, is_linked=False):
     picture(f"{name}-older", moru.window)
     place, _ = green_button(moru, 20)
     if not place:
-        return say(f"    {name}: no older version could be chosen")
+        return bad(name, "no older version could be chosen")
     press(moru.window, *place)
     time.sleep(1.5)
     picture(f"{name}-looks", moru.window)
@@ -440,9 +453,10 @@ def another_version(moru, name, is_linked=False):
         press(moru.window, 835, 145)
         place, took = green_button(moru, 20)
         picture(f"{name}-looks-no-more", moru.window)
-        say(f"    {name}, 그만두기 while it looks: {f'the versions are there again after {took:.1f} s' if place else 'NOTHING in 20 s'}, {megabytes() - before} MB came")
         if not place:
+            bad(name, "그만두기 while it looks: NOTHING in 20 s")
             return stacks(moru, f"{name}-looks-no-more")
+        say(f"    {name}, 그만두기 while it looks: the versions are there again after {took:.1f} s, {megabytes() - before} MB came")
         press(moru.window, *place)
         time.sleep(1.5)
     began = time.monotonic()
@@ -454,9 +468,10 @@ def another_version(moru, name, is_linked=False):
         if turn < 5:
             picture(f"{name}-looks-{turn}", moru.window)
     took = time.monotonic() - began
-    say(f"    {name}, 바꾸기 전에 살펴보기: {f'{took + 1.5:.0f} s' if place else f'not in {most // 60} minutes'}, {megabytes() - before} MB came; {moru.how()}")
+    say(f"    {name}, 바꾸기 전에 살펴보기: {took + 1.5:.0f} s, {megabytes() - before} MB came; {moru.how()}")
     picture(f"{name}-looked", moru.window)
     if not place:
+        bad(name, f"바꾸기 전에 살펴보기: NOT in {most // 60} minutes")
         return stacks(moru, f"{name}-looks")
     versions = lambda: sorted(str((json.loads(text(file) or "{}").get("source") or {}).get("version")) for file in (ROOT / "i").glob("*/instance.json"))
     had, all_of, before = versions(), folders(), megabytes()
@@ -472,7 +487,7 @@ def another_version(moru, name, is_linked=False):
             key(0x1B)
             place, _ = green_button(moru, 15)
         if not place:
-            return say(f"    {name}: the button that makes it is gone")
+            return bad(name, "the button that makes it is gone")
         before = megabytes()
         press(moru.window, *place)
     began = time.monotonic()
@@ -484,8 +499,9 @@ def another_version(moru, name, is_linked=False):
             break
         if turn < 6:
             picture(f"{name}-made-{turn}", moru.window)
-    say(f"    {name}, the other version: {f'{time.monotonic() - began:.0f} s' if is_through else 'not in time'}, {megabytes() - before} MB came; {moru.how()}")
+    say(f"    {name}, the other version: {time.monotonic() - began:.0f} s, {megabytes() - before} MB came; {moru.how()}")
     if not is_through:
+        bad(name, "the other version: NOT THERE")
         stacks(moru, f"{name}-changes")
     time.sleep(3)
     picture(f"{name}-made", moru.window)
@@ -559,11 +575,7 @@ def browse(moru, is_fast):
     say(f"    looked around: {moru.how()}")
 
 
-OUT.mkdir(parents=True, exist_ok=True)
-subprocess.run([SETUP, "/S"], check=True, timeout=180)
-ROOT.mkdir(parents=True, exist_ok=True)
-(ROOT / "settings.json").write_text('{"language":"ko","side":"play","keepsWindow":true}')
-try:
+def main():
     moru = Moru()
     if CASE == "linked":
         get(moru, "all the mods 9", "atm9", 600, 90, SECOND, ATM9)
@@ -572,8 +584,7 @@ try:
         if IS_DEFENDED:
             defend()
         moru = Moru()
-        another_version(moru, "linked", True)
-        raise SystemExit("that is all")
+        return another_version(moru, "linked", True)
     if CASE.startswith("forge"):
         import forge
 
@@ -585,9 +596,8 @@ try:
             time.sleep(12)
             picture("given-up-waits", moru.window)
             given_up(moru, "given-up", had, before)
-        came = get(moru, "all the mods 9", "atm9", 900 if CASE == "forge-odd" else 300, 90, SECOND, ATM9, is_looked=True)
-        say(f"    Forge's server: {slow.heard()}")
-        raise SystemExit("that is all")
+        get(moru, "all the mods 9", "atm9", 900 if CASE == "forge-odd" else 300, 90, SECOND, ATM9, is_looked=True)
+        return say(f"    Forge's server: {slow.heard()}")
     get(moru, "fabulously optimized", "small", 120, 60)
     if CASE.startswith("slow-pictures"):
         moru.close()
@@ -595,7 +605,7 @@ try:
             hosts.write("\n192.0.2.1 media.forgecdn.net\n")
         subprocess.run(["ipconfig", "/flushdns"], capture_output=True)
         moru = Moru()
-    if CASE.startswith("many"):
+    if CASE.startswith("many") or CASE == "turns":
         get(moru, "rlcraft", "large", 180, 90)
         moru.close()
         copies()
@@ -604,6 +614,9 @@ try:
         moru = Moru()
     elif IS_DEFENDED:
         defend()
+    if CASE == "turns":
+        time.sleep(30)
+        return turns(moru)
     if not CASE.endswith(("fresh", "many")):
         browse(moru, CASE.endswith("scrolled"))
     came = get(moru, "all the mods 9", "atm9", 600, 90, SECOND, ATM9)
@@ -618,9 +631,62 @@ try:
         moru = Moru()
         picture("again", moru.window)
         get(moru, "all the mods 9", "atm9-again", 600, 90, SECOND, ATM9)
+
+
+def turn(moru, name, x, y, seconds=3):
+    """Presses there, and looks at the window as often as it can be looked at. When it changes for the first time and for the last, and how many different pictures come."""
+    import zlib
+
+    from PIL import ImageGrab
+
+    front(moru.window)
+    point = wintypes.POINT(x, y)
+    user.ClientToScreen(moru.window, byref(point))
+    user.SetCursorPos(point.x, point.y)
+    time.sleep(0.8)
+    look = lambda: zlib.crc32(ImageGrab.grab((8, 31, 908, 631)).tobytes())
+    last, looks, changes = look(), 0, []
+    user.mouse_event(2, 0, 0, 0, 0)
+    user.mouse_event(4, 0, 0, 0, 0)
+    began = time.perf_counter()
+    while (since := time.perf_counter() - began) < seconds:
+        now = look()
+        looks += 1
+        if now != last:
+            last = now
+            changes.append(time.perf_counter() - began)
+    if not changes:
+        return bad(name, "nothing changed after the press")
+    say(f"    {name}: {len(changes)} pictures, the first after {changes[0] * 1000:.0f} ms, the last after {changes[-1] * 1000:.0f} ms; looked every {seconds * 1000 / looks:.0f} ms")
+    if "again" not in name:
+        picture(name, moru.window)
+
+
+def turns(moru):
+    """The pages one goes through all day. The second time everything has been there before."""
+    key(0x1B)
+    for when in "", ", again", ", again and again":
+        for name, x, y in (("browse", 368, 24), ("home", 285, 24), ("pack", 55, 220), ("mods", 125, 161), ("translation", 244, 161), ("versions", 285, 161)):
+            turn(moru, f"{name}{when}", x, y)
+        # The versions are a page of their own.
+        turn(moru, f"home from the versions{when}", 285, 24)
+        for name, x, y in (("translate", 185, 24), ("play", 123, 24)):
+            turn(moru, f"{name}{when}", x, y)
+
+
+OUT.mkdir(parents=True, exist_ok=True)
+subprocess.run([SETUP, "/S"], check=True, timeout=180)
+ROOT.mkdir(parents=True, exist_ok=True)
+(ROOT / "settings.json").write_text('{"language":"ko","side":"play","keepsWindow":true}')
+try:
+    main()
 except (Exception, SystemExit) as error:
     picture("broke-off")
-    say(f"BROKE OFF, {type(error).__name__}: {error}")
-log = INSTALLED.parent / "moru2.log"
-print(text(log)[-6000:])
-(OUT / "moru2.log").write_text(text(log), encoding="utf-8")
+    bad("BROKE OFF", f"{type(error).__name__}: {error}")
+log = text(INSTALLED.parent / "moru2.log")
+print(log[-6000:])
+(OUT / "moru2.log").write_text(log, encoding="utf-8")
+if "panicked at" in log:
+    bad("moru", "it panicked")
+say(f"{sys.argv[3]}: {'; '.join(wrong) or 'GOOD'}")
+sys.exit(bool(wrong))

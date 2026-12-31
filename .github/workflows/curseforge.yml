@@ -1,6 +1,7 @@
-name: Open modpack
+name: Installed app
 
-# 설치된 앱에서 큰 모드팩을 받는 동안 Forge 서버의 응답이 늦거나 404일 때 확인
+# 새 설치 파일이 빌드되면 이전 것 위에 설치하고, 설치된 앱에서 CurseForge 모드팩, "플레이", "게임 끄기",
+# 큰 모드팩을 여는 과정, 다른 버전으로 바꾸기 확인
 on:
   push:
     branches: [try/curseforge]
@@ -10,18 +11,368 @@ permissions:
   actions: read
 
 env:
-  # 이전 실행에서 빌드한 설치 파일
-  INSTALLER: "52751051769"
+  # 이전 설치 파일을 빌드한 실행
+  BEFORE: "52751051769"
 
 jobs:
+  installer:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    outputs:
+      run: ${{ steps.wait.outputs.run }}
+    steps:
+      - name: Wait for installer
+        id: wait
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # 새 설치 파일을 빌드하는 커밋
+          COMMIT: cbe7f971a8a7e07f401b79a10ac6353824e49d3a
+        run: |
+          while true; do
+            run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow Release --commit "$COMMIT" --limit 1 --json databaseId -q '.[].databaseId') || true
+            if [ -n "$run" ]; then
+              state=$(gh run view "$run" -R "$GITHUB_REPOSITORY" --json conclusion -q .conclusion) || true
+              built=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/artifacts" -q '.artifacts[].name') || true
+              if grep -qx moru-x86_64-pc-windows-msvc <<< "$built"; then break; fi
+              if [ -n "$state" ]; then echo "::error::no installer in $run: $state"; exit 1; fi
+            fi
+            sleep 30
+          done
+          echo "installer of $run"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
+  played:
+    needs: installer
+    runs-on: windows-2025
+    timeout-minutes: 90
+    env:
+      INSTALLER: ${{ needs.installer.outputs.run }}
+    steps:
+      - name: Download installer
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$BEFORE" -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D before
+          gh run download "$INSTALLER" -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
+          sha256sum before/*.exe new/*.exe
+      - name: Install modpacks in the app
+        shell: pwsh
+        run: |
+          Set-StrictMode -Version Latest
+          New-Item -ItemType Directory pictures | Out-Null
+          Add-Type -AssemblyName System.Drawing, System.Windows.Forms
+          Add-Type @'
+          using System;
+          using System.Runtime.InteropServices;
+          using System.Text;
+          public static class Window {
+              [StructLayout(LayoutKind.Sequential)] public struct Box { public int Left, Top, Right, Bottom; }
+              [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Box box);
+              [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr window, IntPtr canvas, uint how);
+              [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr window, IntPtr after, int x, int y, int width, int height, uint how);
+              [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr window);
+              [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+              [DllImport("user32.dll")] public static extern void mouse_event(uint what, int x, int y, uint data, UIntPtr extra);
+              delegate bool Each(IntPtr window, IntPtr extra);
+              [DllImport("user32.dll")] static extern bool EnumWindows(Each each, IntPtr extra);
+              [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr window, out uint process);
+              [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr window, int id);
+              [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr window, StringBuilder text, int most);
+              [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr window, uint what, IntPtr a, IntPtr b);
+              public static string Question = "";
+              public static IntPtr Asks = IntPtr.Zero;
+              // The OK button of a message box of this process. Its text is the item with the number 0xFFFF.
+              public static IntPtr Ok(int process) {
+                  var found = IntPtr.Zero;
+                  EnumWindows((window, _) => {
+                      GetWindowThreadProcessId(window, out var of);
+                      var text = of == process ? GetDlgItem(window, 0xFFFF) : IntPtr.Zero;
+                      if (text == IntPtr.Zero) return true;
+                      var words = new StringBuilder(300);
+                      GetWindowText(text, words, 300);
+                      Question = words.ToString();
+                      Asks = window;
+                      found = GetDlgItem(window, 1);
+                      if (found == IntPtr.Zero) found = GetDlgItem(window, 2);
+                      return found == IntPtr.Zero;
+                  }, IntPtr.Zero);
+                  return found;
+              }
+          }
+          '@
+          $script:number = 10
+          function Save-Picture([string] $Name) {
+              $box = New-Object Window+Box
+              [void] [Window]::GetWindowRect($app.MainWindowHandle, [ref] $box)
+              $picture = New-Object Drawing.Bitmap ($box.Right - $box.Left), ($box.Bottom - $box.Top)
+              $canvas = [Drawing.Graphics]::FromImage($picture)
+              $device = $canvas.GetHdc()
+              [void] [Window]::PrintWindow($app.MainWindowHandle, $device, 2)
+              $canvas.ReleaseHdc($device)
+              $picture.Save("$PWD\pictures\$number-$Name.png")
+              $script:number++
+          }
+          function Save-Screen([string] $Name) {
+              foreach ($place in -2, 1) { [void] [Window]::SetWindowPos($app.MainWindowHandle, [IntPtr] $place, 0, 0, 0, 0, 19) }
+              Start-Sleep 1
+              $area = [Windows.Forms.Screen]::PrimaryScreen.Bounds
+              $screen = New-Object Drawing.Bitmap $area.Width, $area.Height
+              [Drawing.Graphics]::FromImage($screen).CopyFromScreen(0, 0, 0, 0, $screen.Size)
+              $screen.Save("$PWD\pictures\$number-$Name.png")
+              $script:number++
+          }
+          # 창 안쪽 900x600 기준 위치. 다른 창에 가리지 않도록 맨 위에 둠
+          function Press([int] $X, [int] $Y) {
+              [void] [Window]::SetWindowPos($app.MainWindowHandle, [IntPtr] (-1), 0, 0, 0, 0, 19)
+              [void] [Window]::SetForegroundWindow($app.MainWindowHandle)
+              [void] [Window]::SetCursorPos($X + 8, $Y + 31)
+              Start-Sleep -Milliseconds 300
+              [Window]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 80
+              [Window]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 300
+          }
+          # 초록색 버튼의 가운데 높이. 글이 두 줄이면 버튼이 내려감
+          function Find-Button([int] $X, [int] $From, [int] $To) {
+              $picture = [Drawing.Bitmap]::FromFile((Get-ChildItem pictures | Sort-Object LastWriteTime | Select-Object -Last 1).FullName)
+              $rows = @($From..$To | Where-Object {
+                  $colour = $picture.GetPixel($X + 8, $_ + 31)
+                  $colour.G -gt 180 -and $colour.R -gt 140 -and $colour.R -lt 200 -and $colour.B -lt 150
+              })
+              $picture.Dispose()
+              if ($rows.Count -lt 8) { throw "no green button at $X between $From and $To" }
+              [int] (($rows[0] + $rows[-1]) / 2)
+          }
+          function Get-Packs { @(Get-ChildItem "$root\i" -Directory -ErrorAction SilentlyContinue) }
+
+          # 둘러보기 → CurseForge → 검색 → 첫 모드팩 받기
+          function Install-Pack([string] $Words, [string] $Name) {
+              Press 368 24
+              Start-Sleep 4
+              Press 269 84
+              Start-Sleep 5
+              Press 280 130
+              [Windows.Forms.SendKeys]::SendWait('^a')
+              [Windows.Forms.SendKeys]::SendWait($Words)
+              Start-Sleep 9
+              Save-Picture "$Name-found"
+              $had = @(Get-Packs | ForEach-Object Name)
+              $began = Get-Date
+              Press 640 (Find-Button 640 480 599)
+              $pack = $null
+              $files = $same = 0
+              $isSeen = $false
+              while ($same -lt 4) {
+                  Start-Sleep 3
+                  $seconds = [int] ((Get-Date) - $began).TotalSeconds
+                  if ($seconds -gt 900) { Save-Picture "$Name-late"; throw "$Name`: not there after $seconds s" }
+                  if (-not $isSeen) { Save-Picture "$Name-coming"; $isSeen = $true }
+                  $pack = Get-Packs | Where-Object Name -NotIn $had | Select-Object -First 1
+                  if (-not $pack -and $seconds -gt 30) { throw "$Name`: the download has not begun" }
+                  $now = @(Get-ChildItem $root -Recurse -File -ErrorAction SilentlyContinue).Count
+                  $isWhole = $pack -and -not (Test-Path "$pack\coming.json") -and -not (Get-Process java, javaw -ErrorAction SilentlyContinue)
+                  if ($isWhole -and $now -eq $files) { $same++ } else { $same = 0; $last = $seconds }
+                  $files = $now
+              }
+              Save-Picture "$Name-done"
+              [Windows.Forms.SendKeys]::SendWait('{ESC}')
+              Start-Sleep 1
+              $about = Get-Content "$pack\instance.json" -Raw | ConvertFrom-Json
+              $mods = @(Get-ChildItem "$pack\game\mods" -Filter *.jar -ErrorAction SilentlyContinue)
+              Write-Host "$($about.name): Minecraft $($about.game), $($about.loader.kind) $($about.loader.version), $($about.source | ConvertTo-Json -Compress)"
+              Write-Host "    $($mods.Count) mods, $([int] (($mods | Measure-Object Length -Sum).Sum / 1MB)) MB, there after $last s"
+              Add-Content packs.txt $pack.Name
+              [string] $about.source.project
+          }
+
+          # Edge의 첫 실행 안내가 페이지를 가리지 않게
+          New-Item 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Force | Out-Null
+          foreach ($name in 'HideFirstRunExperience', 'TranslateEnabled') {
+              New-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Edge' -Name $name -Value ([int] ($name -eq 'HideFirstRunExperience')) -PropertyType DWord -Force | Out-Null
+          }
+          function Get-Browsers { @(Get-Process msedge, chrome, firefox -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -NE 0) }
+          function Close-Browsers { Get-Process msedge, chrome, firefox -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue }
+          function Set-Place {
+              $app.Refresh()
+              [void] [Window]::SetWindowPos($app.MainWindowHandle, [IntPtr]::Zero, 0, 0, 916, 639, 0)
+              Start-Sleep 2
+          }
+          function Open-App([string[]] $Words) {
+              $script:app = if ($Words) { Start-Process "$folder\moru2.exe" -ArgumentList $Words -PassThru } else { Start-Process "$folder\moru2.exe" -PassThru }
+              Start-Sleep 12
+              Set-Place
+          }
+          function Close-App {
+              [void] $app.CloseMainWindow()
+              if (-not $app.WaitForExit(15000)) { $app.Kill(); $app.WaitForExit() }
+          }
+          function Get-Count { @(Get-ChildItem "$root\i" -Recurse -File).Count }
+
+          # 이전 설치 파일, 설정과 모드팩 하나
+          $setup = Start-Process (Get-Item before/*_x64-setup.exe).FullName -ArgumentList '/S' -PassThru -Wait
+          if ($setup.ExitCode -ne 0) { throw "the installer ended with $($setup.ExitCode)" }
+          $folder = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\moru 2').InstallLocation.Trim('"')
+          $root = Join-Path $env:USERPROFILE 'moru'
+          New-Item -ItemType Directory -Force $root | Out-Null
+          '{"language":"ko","side":"play","keepsWindow":true}' | Set-Content "$root\settings.json"
+          Open-App
+          [void] (Install-Pack 'rlcraft' 'before')
+          $was = (Get-FileHash "$folder\moru2.exe").Hash
+          $files = Get-Count
+
+          # 앱을 켜 둔 채 새 설치 파일을 직접 실행
+          $setup = Start-Process (Get-Item new/*_x64-setup.exe).FullName -PassThru
+          [void] $setup.Handle # Keeps the exit code.
+          # 켜져 있으면 닫을지 묻는 창의 "OK"
+          $yes = [IntPtr]::Zero
+          for ($second = 0; $second -lt 60 -and $yes -eq 0 -and -not $setup.HasExited; $second++) {
+              Start-Sleep 1
+              $yes = [Window]::Ok($setup.Id)
+          }
+          Save-Screen 'over-asks'
+          if ($yes -ne 0) {
+              Write-Host "asked after $second s: $([Window]::Question)"
+              # WM_COMMAND, IDOK: 창이 활성화되어 있지 않아도 됨
+              [void] [Window]::PostMessage([Window]::Asks, 0x111, 1, $yes)
+          } else {
+              Write-Host 'the question was not found, a press where it is on the screen'
+              [void] [Window]::SetCursorPos(513, 436)
+              Start-Sleep -Milliseconds 300
+              [Window]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero)
+              Start-Sleep -Milliseconds 80
+              [Window]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero)
+          }
+          Start-Sleep 1
+          Save-Screen 'over-runs'
+          if (-not $setup.WaitForExit(120000)) { throw 'the installer did not end' }
+          Write-Host "over the last one: $($setup.ExitCode)"
+          $script:app = $null
+          for ($second = 0; $second -lt 40 -and -not $app; $second++) {
+              Start-Sleep 1
+              $script:app = Get-Process moru2 -ErrorAction SilentlyContinue | Where-Object MainWindowHandle -NE 0 | Select-Object -First 1
+          }
+          if (-not $app) { throw 'moru did not open again' }
+          Start-Sleep 6
+          Save-Picture 'over-opened'
+          if ((Get-FileHash "$folder\moru2.exe").Hash -eq $was) { throw 'the program is the old one' }
+          $now = Get-Content "$root\settings.json" -Raw | ConvertFrom-Json
+          Write-Host "kept: $files files of packs before and $(Get-Count) now, language $($now.language), window kept: $($now.keepsWindow)"
+          Set-Place
+          $project = Install-Pack 'fabulously optimized' 'after'
+          Close-App
+
+          # 계정도 공식 런처도 없이 "플레이", 망치 모드 넣기
+          Close-Browsers
+          Open-App '--open', "moru://pack/curseforge/$project"
+          Save-Picture 'nobody-page'
+          Press 637 97
+          Start-Sleep 3
+          Save-Picture 'nobody-asks'
+          Press 592 377
+          Start-Sleep 15
+          Save-Picture 'nobody-offer'
+          $opened = @(Get-Browsers).Count
+          Write-Host "windows of a browser that opened by themselves: $opened"
+          Press 795 229
+          Start-Sleep 25
+          Save-Picture 'nobody-signs-in'
+          Save-Screen 'nobody-microsoft'
+          Get-Browsers | ForEach-Object { Write-Host "the green button opened: $($_.MainWindowTitle)" }
+          Close-Browsers
+          Close-App
+
+          # 공식 런처로 켜기
+          Open-App '--open', "moru://pack/curseforge/$project"
+          Press 637 97
+          Start-Sleep 10
+          Save-Picture 'nobody-again'
+          $opened += @(Get-Browsers).Count
+          Press 64 248
+          Start-Sleep 15
+          Save-Picture 'nobody-official'
+          Save-Screen 'nobody-minecraft'
+          Get-Browsers | ForEach-Object { Write-Host "the small link opened: $($_.MainWindowTitle)" }
+          Close-Browsers
+          Close-App
+
+          # 공식 런처가 있을 때
+          Invoke-WebRequest https://launcher.mojang.com/download/MinecraftInstaller.msi -OutFile launcher.msi
+          $setup = Start-Process msiexec -ArgumentList '/i', 'launcher.msi', '/qn' -PassThru -Wait
+          Write-Host "the official launcher: $($setup.ExitCode)"
+          New-Item -ItemType Directory -Force "$env:APPDATA\.minecraft" | Out-Null
+          $list = "$env:APPDATA\.minecraft\launcher_profiles.json"
+          '{"profiles":{},"settings":{},"version":3}' | Set-Content $list
+          Open-App '--open', "moru://pack/curseforge/$project"
+          Press 637 97
+          Start-Sleep 20
+          Save-Picture 'official'
+          Start-Sleep 40
+          Save-Screen 'official-launcher'
+          (Get-Content $list -Raw | ConvertFrom-Json).profiles.PSObject.Properties | ForEach-Object {
+              Write-Host "in its list: $($_.Name), $($_.Value.name), $($_.Value.lastVersionId)"
+          }
+          Get-Process | Where-Object Name -Match 'minecraft' | ForEach-Object { Write-Host "runs: $($_.Name)" }
+          Get-Process | Where-Object Name -Match 'minecraft' | Stop-Process -Force
+
+          $app.Refresh()
+          if ($app.HasExited) { throw 'the app has ended' }
+          [void] $app.CloseMainWindow()
+          if (-not $app.WaitForExit(15000)) { $app.Kill() }
+          Copy-Item "$folder\moru2.log" pictures
+          Get-Content "$folder\moru2.log" -Tail 30 | Write-Host
+          if (Select-String "$folder\moru2.log" -Pattern 'panicked at' -Quiet) { throw 'panicked' }
+          if ($opened) { throw 'a browser opened by itself' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: played
+          path: pictures
+
+  # 게임 대신 시험용 창 사용
+  stop:
+    needs: installer
+    runs-on: windows-2025
+    timeout-minutes: 30
+    env:
+      INSTALLER: ${{ needs.installer.outputs.run }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Disable line ending conversion
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@v4
+      - name: Download installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$INSTALLER" -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
+          pip install --quiet pillow
+      - name: Stop game
+        env:
+          PYTHONUTF8: 1
+        run: python scripts/try-stop/stop.py new/*_x64-setup.exe "$JAVA_HOME_17_X64" pictures
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stopped
+          path: pictures
+
   open:
+    needs: installer
     strategy:
       fail-fast: false
       matrix:
-        # forge-slow: 목록 20초, 파일 40초 뒤 응답. forge-odd: 있는 파일도 처음 한 번은 404
-        case: [forge-slow, forge-odd]
+        # many: 모드팩 33개가 있을 때. linked: CurseForge 앱에 있는 모드팩의 다른 버전
+        # slow-pictures: 이미지 서버가 응답하지 않을 때. forge: Forge 서버의 응답이 늦거나 404일 때
+        # turns: 페이지와 탭을 바꿀 때 화면이 바뀌는 횟수와 시간
+        # defended: Windows Defender 실시간 검사 켬(러너 이미지의 기본값은 끔)
+        case: [many-defended, linked-defended, slow-pictures-scrolled, forge-odd, turns]
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
+    env:
+      INSTALLER: ${{ needs.installer.outputs.run }}
     defaults:
       run:
         shell: bash
