@@ -1,7 +1,8 @@
 """open.py <installer> <pictures> <fresh | browsed | scrolled | many | many-scrolled>: gets a large modpack from CurseForge in the installed moru, and when it isn't opened within three minutes, says
 what every thread of moru is doing. Then, in the same moru, another version of a modpack that is there; and the large one once more after moru was closed.
 `browsed`: somebody has looked through 둘러보기 before that. `scrolled`: far down and fast. `many`: there are 33 modpacks that nobody has counted yet. With `-defended` behind it,
-Windows Defender looks at every file, as it does on a person's computer; the image of the runner has that switched off."""
+Windows Defender looks at every file, as it does on a person's computer; the image of the runner has that switched off. `slow-pictures-scrolled`: the server
+of CurseForge's pictures doesn't answer, so that hundreds of them wait while somebody scrolls."""
 import collections, ctypes, glob, json, os, pathlib, re, shutil, subprocess, sys, time
 from ctypes import byref, wintypes
 
@@ -374,6 +375,8 @@ def browse(moru, is_fast):
     _, wide, high = max((one for one in modes if one[1] <= 1920), default=(0, 1024, 768))
     mode.width, mode.height, mode.fields = wide, high, 0x180000
     say(f"    the screen: {wide}x{high}, {user.ChangeDisplaySettingsW(byref(mode), 0)}")
+    # The drawer would take the wheel.
+    key(0x1B)
     press(moru.window, 368, 24)
     time.sleep(5)
     press(moru.window, 269, 84)
@@ -412,6 +415,12 @@ ROOT.mkdir(parents=True, exist_ok=True)
 try:
     moru = Moru()
     get(moru, "fabulously optimized", "small", 120, 60)
+    if CASE.startswith("slow-pictures"):
+        moru.close()
+        with open(r"C:\Windows\System32\drivers\etc\hosts", "a") as hosts:
+            hosts.write("\n192.0.2.1 media.forgecdn.net\n")
+        subprocess.run(["ipconfig", "/flushdns"], capture_output=True)
+        moru = Moru()
     if CASE.startswith("many"):
         get(moru, "rlcraft", "large", 180, 90)
         moru.close()
