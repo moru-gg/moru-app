@@ -280,7 +280,15 @@ def ask_for(moru, words, name, card=FIRST, project=None):
 
 def gives_up(moru, name):
     """The cross beside 「잠시 멈추기」, and 「받기 그만두기」 in the question it asks: left of the green one."""
-    press(moru.window, 594, drawer_button())
+    try:
+        row = drawer_button()
+    except SystemExit:
+        # moru has gone to another page, which closes the drawer. 「받는 중 1개」 opens it.
+        press(moru.window, 720, 24)
+        time.sleep(1.5)
+        row = drawer_button()
+    picture(f"{name}-drawer", moru.window)
+    press(moru.window, 594, row)
     time.sleep(1.2)
     picture(f"{name}-asks")
     stays = green(300, 240, 700, 420)
@@ -421,17 +429,8 @@ def give_to_the_app():
     say(f"    the app has {there.name}, {source['versionName']}: {len(addons)} mods on its list, {size} MB; moru has {megabytes()} MB")
 
 
-def another_version(moru, name, is_linked=False):
-    """바꾸기 전에 살펴보기 for an older version of the small one, or of the only one there is, and the green button there."""
-    key(0x1B)
-    if is_linked:
-        time.sleep(20)
-        picture(f"{name}-home", moru.window)
-        press(moru.window, 55, 220)
-    else:
-        subprocess.run([INSTALLED, "--open", "moru://pack/curseforge/396246"], timeout=60)
-    time.sleep(6)
-    picture(f"{name}-page", moru.window)
+def older(moru, name, is_linked):
+    """An older version of the modpack whose page is open, chosen from the list of them. The place of the green button."""
     # Beside a longer number of mods.
     press(moru.window, 288 if is_linked else 274, 161)
     time.sleep(12)
@@ -441,15 +440,49 @@ def another_version(moru, name, is_linked=False):
     picture(f"{name}-older", moru.window)
     place, _ = green_button(moru, 20)
     if not place:
-        return bad(name, "no older version could be chosen")
+        bad(name, "no older version could be chosen")
+    return place
+
+
+def looks(moru, name, place, seconds):
+    """바꾸기 전에 살펴보기 from that button on, to the end. The place of the green button there."""
+    before, began = megabytes(), time.monotonic()
     press(moru.window, *place)
     time.sleep(1.5)
-    picture(f"{name}-looks", moru.window)
-    before, most = megabytes(), 600 if is_linked else 120
+    place = None
+    for turn in range(seconds // 4):
+        picture(f"{name}-looks-{turn}", moru.window) if turn < 5 else None
+        place, _ = green_button(moru, 4)
+        if place:
+            break
+    say(f"    {name}, 바꾸기 전에 살펴보기: {time.monotonic() - began:.0f} s, {megabytes() - before} MB came; {moru.how()}")
+    picture(f"{name}-looked", moru.window)
+    if not place:
+        bad(name, f"바꾸기 전에 살펴보기: NOT in {seconds} s")
+        stacks(moru, f"{name}-looks")
+    return place
+
+
+def another_version(moru, name, is_linked=False):
+    """바꾸기 전에 살펴보기 for an older version of the small one, or of the only one there is, and the green button there. For the only one both are given up on the way first."""
+    key(0x1B)
     if is_linked:
-        # 「그만두기」 is at the right, in the row with the name.
-        time.sleep(1.5)
+        time.sleep(20)
+        picture(f"{name}-home", moru.window)
+        press(moru.window, 55, 220)
+    else:
+        subprocess.run([INSTALLED, "--open", "moru://pack/curseforge/396246"], timeout=60)
+    time.sleep(6)
+    picture(f"{name}-page", moru.window)
+    place = older(moru, name, is_linked)
+    if not place:
+        return
+    if is_linked:
+        before = megabytes()
+        press(moru.window, *place)
+        time.sleep(3)
         picture(f"{name}-looks-on", moru.window)
+        # 「그만두기」 is at the right, in the row with the name.
         press(moru.window, 835, 145)
         place, took = green_button(moru, 20)
         picture(f"{name}-looks-no-more", moru.window)
@@ -457,48 +490,39 @@ def another_version(moru, name, is_linked=False):
             bad(name, "그만두기 while it looks: NOTHING in 20 s")
             return stacks(moru, f"{name}-looks-no-more")
         say(f"    {name}, 그만두기 while it looks: the versions are there again after {took:.1f} s, {megabytes() - before} MB came")
-        press(moru.window, *place)
-        time.sleep(1.5)
-    began = time.monotonic()
-    place = None
-    for turn in range(most // 4):
-        place, _ = green_button(moru, 4)
-        if place:
-            break
-        if turn < 5:
-            picture(f"{name}-looks-{turn}", moru.window)
-    took = time.monotonic() - began
-    say(f"    {name}, 바꾸기 전에 살펴보기: {took + 1.5:.0f} s, {megabytes() - before} MB came; {moru.how()}")
-    picture(f"{name}-looked", moru.window)
+    place = looks(moru, name, place, 600 if is_linked else 120)
     if not place:
-        bad(name, f"바꾸기 전에 살펴보기: NOT in {most // 60} minutes")
-        return stacks(moru, f"{name}-looks")
+        return
     versions = lambda: sorted(str((json.loads(text(file) or "{}").get("source") or {}).get("version")) for file in (ROOT / "i").glob("*/instance.json"))
     had, all_of, before = versions(), folders(), megabytes()
-    press(moru.window, *place)
     if is_linked:
-        time.sleep(4)
-        picture(f"{name}-made-beside", moru.window)
-        say(f"    {name}, 따로 만들기 after 4 s: {folders() - all_of}, {megabytes() - before} MB")
-        given_up(moru, f"{name}-made-beside", all_of, before)
-        place, _ = green_button(moru, 5)
-        if not place:
-            # The drawer is still there.
-            key(0x1B)
-            place, _ = green_button(moru, 15)
-        if not place:
-            return bad(name, "the button that makes it is gone")
-        before = megabytes()
         press(moru.window, *place)
+        for turn in range(3):
+            picture(f"{name}-beside-{turn}", moru.window)
+            time.sleep(0.4)
+        say(f"    {name}, 모드팩 따로 만들기, after 3 s: {folders() - all_of}, {megabytes() - before} MB")
+        given_up(moru, f"{name}-beside", all_of, before)
+        # Once more from the start: its own page is gone with it.
+        press(moru.window, 285, 24)
+        time.sleep(4)
+        press(moru.window, 55, 220)
+        time.sleep(6)
+        place = older(moru, f"{name}-again", True)
+        place = place and looks(moru, f"{name}-again", place, 600)
+        if not place:
+            return
+        before = megabytes()
+    press(moru.window, *place)
     began = time.monotonic()
     is_there = lambda: versions() != had and len(packs()) == len(versions())
     is_through = None
     for turn in range(90 if is_linked else 30):
-        is_through = wait_for(is_there, 10, 1)
+        if turn < 6:
+            time.sleep(2)
+            picture(f"{name}-made-{turn}", moru.window)
+        is_through = wait_for(is_there, 8, 1)
         if is_through:
             break
-        if turn < 6:
-            picture(f"{name}-made-{turn}", moru.window)
     say(f"    {name}, the other version: {time.monotonic() - began:.0f} s, {megabytes() - before} MB came; {moru.how()}")
     if not is_through:
         bad(name, "the other version: NOT THERE")
