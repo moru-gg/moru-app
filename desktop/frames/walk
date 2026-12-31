@@ -1,0 +1,94 @@
+mark start: until every pack is counted
+settle 240000
+wait 1500
+mark home at rest
+wait 2000
+mark home, wheel
+wheel 640 600 -1 40
+wheel 640 600 1 40
+wait 800
+mark home to browse
+go browse
+wait 5000
+mark browse, wheel
+wheel 500 600 -1.5 90
+wait 3000
+mark browse, wheel back
+wheel 500 600 1.5 90
+wait 1500
+mark to CurseForge
+site curseforge
+wait 6000
+mark CurseForge, wheel
+wheel 500 600 -1.5 120
+wait 4000
+mark CurseForge, wheel back
+wheel 500 600 1.5 120
+wait 1500
+mark browse to home
+go home
+wait 2500
+mark home to browse again
+go browse
+wait 2500
+mark browse to home again
+go home
+wait 1500
+mark a small pack's page
+go pack 8 worlds
+wait 2500
+mark back home from it
+back
+wait 1500
+mark the big pack's page
+go pack 0 worlds
+wait 4000
+mark its mods
+go pack 0 mods
+wait 2500
+mark its mods, wheel
+wheel 640 600 -3 90
+wait 800
+mark its translation
+go pack 0 translation
+wait 2500
+mark its settings
+go pack 0 settings
+wait 2000
+mark its worlds again
+go pack 0 worlds
+wait 1500
+mark back home from the big one
+back
+wait 1500
+mark the second big pack's page
+go pack 1 mods
+wait 3000
+mark back home from the second
+back
+wait 1500
+mark settings
+go settings
+wait 1500
+mark settings, files
+go files
+wait 2500
+mark back from settings
+go home
+wait 1500
+mark the drawer opens
+drawer open
+wait 1200
+mark the drawer closes
+drawer close
+wait 1200
+mark translations
+go jobs
+wait 1500
+mark terms
+go terms
+wait 1500
+mark home at the end
+go home
+wait 1500
+end

@@ -1,0 +1,211 @@
+diff -r a/crates/gpui/src/gpui.rs b/crates/gpui/src/gpui.rs
+--- a/crates/gpui/src/gpui.rs
++++ b/crates/gpui/src/gpui.rs
+@@ -31,6 +31,7 @@
+ pub mod colors;
+ pub mod prelude;
+ pub mod profiler;
++pub mod timed;
+ 
+ #[macro_use]
+ mod action;
+diff -r a/crates/gpui/src/profiler.rs b/crates/gpui/src/profiler.rs
+--- a/crates/gpui/src/profiler.rs
++++ b/crates/gpui/src/profiler.rs
+@@ -737,6 +737,7 @@
+ ) {
+     #[cfg(feature = "profiler")]
+     journal::begin_foreground_turn();
++    crate::timed::begin_task(location);
+     THREAD_TIMINGS.with(|timings| {
+         timings.lock().update_running_task(spawned, location, start);
+     });
+@@ -769,6 +770,7 @@
+ /// [`save_task_timing`] with the yield time read from the same clock as the
+ /// poll's start.
+ pub(crate) fn save_task_timing_at(yielded_at: Instant) {
++    crate::timed::end_task();
+     let yielded_at = YieldTime(yielded_at);
+     #[cfg(feature = "profiler")]
+     {
+diff -r a/crates/gpui/src/text_system/line_layout.rs b/crates/gpui/src/text_system/line_layout.rs
+--- a/crates/gpui/src/text_system/line_layout.rs
++++ b/crates/gpui/src/text_system/line_layout.rs
+@@ -1340,9 +1340,11 @@
+         }
+         let (key, line) = previous_frame.lines.remove_entry(key).unwrap_or_else(|| {
+             let text = SharedString::from(text);
++            let shapes = crate::timed::span("letters laid out");
+             let mut layout = self
+                 .platform_text_system
+                 .layout_line(&text, font_size, runs);
++            drop(shapes);
+ 
+             if let Some(force_width) = force_width {
+                 apply_force_width_to_layout(&mut layout, force_width);
+diff -r a/crates/gpui/src/text_system.rs b/crates/gpui/src/text_system.rs
+--- a/crates/gpui/src/text_system.rs
++++ b/crates/gpui/src/text_system.rs
+@@ -689,6 +689,7 @@
+             Ok(*bounds)
+         } else {
+             let mut raster_bounds = RwLockUpgradableReadGuard::upgrade(raster_bounds);
++            let _measured = crate::timed::span("letters measured");
+             let bounds = self.platform_text_system.glyph_raster_bounds(params)?;
+             if raster_bounds.len() >= MAX_RASTER_BOUNDS {
+                 raster_bounds.clear();
+@@ -703,6 +704,7 @@
+         params: &RenderGlyphParams,
+         raster_bounds: Bounds<DevicePixels>,
+     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
++        let _cut = crate::timed::span("letters cut");
+         self.platform_text_system
+             .rasterize_glyph(params, raster_bounds)
+     }
+diff -r a/crates/gpui/src/timed.rs b/crates/gpui/src/timed.rs
+--- a/crates/gpui/src/timed.rs
++++ b/crates/gpui/src/timed.rs
+@@ -0,0 +1,86 @@
++//! What the window's thread does in a frame, by its own time on the processor where the system tells it.
++
++use std::{
++    panic::Location,
++    sync::Mutex,
++    time::{Duration, Instant},
++};
++
++/// One piece of work of the window's thread.
++#[allow(missing_docs)]
++pub struct Timed {
++    pub what: &'static str,
++    pub at: Instant,
++    pub took: Duration,
++    pub place: Option<&'static Location<'static>>,
++}
++
++/// Everything since somebody has taken it out the last time.
++pub static TIMED: Mutex<Vec<Timed>> = Mutex::new(Vec::new());
++
++/// The time this thread has had on the processor.
++#[cfg(target_os = "linux")]
++pub fn now() -> Duration {
++    let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
++    // SAFETY: it can be written to.
++    unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) };
++    Duration::new(time.tv_sec as u64, time.tv_nsec as u32)
++}
++
++/// The time that has passed.
++#[cfg(not(target_os = "linux"))]
++pub fn now() -> Duration {
++    static BEGAN: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
++    BEGAN.elapsed()
++}
++
++static WINDOW: std::sync::OnceLock<std::thread::ThreadId> = std::sync::OnceLock::new();
++
++thread_local!(static TASKS: std::cell::RefCell<Vec<Span>> = const { std::cell::RefCell::new(Vec::new()) });
++
++/// The thread this is called on is the window's: only what it does is written down.
++pub fn begin() {
++    WINDOW.set(std::thread::current().id()).ok();
++}
++
++fn is_window() -> bool {
++    WINDOW.get().is_some_and(|window| *window == std::thread::current().id())
++}
++
++pub(crate) fn begin_task(place: &'static Location<'static>) {
++    if is_window() {
++        TASKS.with(|tasks| tasks.borrow_mut().push(span_at("task", place)));
++    }
++}
++
++pub(crate) fn end_task() {
++    if is_window() {
++        let ended = TASKS.with(|tasks| tasks.borrow_mut().pop());
++        drop(ended);
++    }
++}
++
++/// Writes down how long it is there.
++pub struct Span(&'static str, Instant, Duration, Option<&'static Location<'static>>);
++
++#[allow(missing_docs)]
++pub fn span(what: &'static str) -> Span {
++    Span(what, Instant::now(), now(), None)
++}
++
++#[allow(missing_docs)]
++pub fn span_at(what: &'static str, place: &'static Location<'static>) -> Span {
++    Span(what, Instant::now(), now(), Some(place))
++}
++
++impl Drop for Span {
++    fn drop(&mut self) {
++        if !is_window() {
++            return;
++        }
++        let took = now().saturating_sub(self.2);
++        if let Ok(mut all) = TIMED.lock() {
++            all.push(Timed { what: self.0, at: self.1, took, place: self.3 });
++        }
++    }
++}
+diff -r a/crates/gpui/src/window.rs b/crates/gpui/src/window.rs
+--- a/crates/gpui/src/window.rs
++++ b/crates/gpui/src/window.rs
+@@ -3909,6 +3909,7 @@
+     /// the contents of the new [`Scene`], use [`Self::present`].
+     #[profiling::function]
+     pub fn draw(&mut self, cx: &mut App) -> ArenaClearNeeded {
++        let _drawn = crate::timed::span("draw");
+         // Drain every draw in profiler builds so a previous frame's
+         // first-invalidation timestamp can't be attributed to this one.
+         #[cfg(feature = "profiler")]
+@@ -5715,6 +5716,7 @@
+         };
+         let max_dimension = self.sprite_atlas.max_texture_dimension();
+         let Some(entry) = self.sprite_atlas.get_or_insert_svg_with(key, &mut || {
++            let _cut = crate::timed::span("icons cut");
+             cx.svg_renderer.with_svg(&path, content, |svg| {
+                 svg.render_alpha_mask(mask_size, max_dimension)
+             })
+diff -r a/crates/gpui_renderer_d3d11/src/directx_atlas.rs b/crates/gpui_renderer_d3d11/src/directx_atlas.rs
+--- a/crates/gpui_renderer_d3d11/src/directx_atlas.rs
++++ b/crates/gpui_renderer_d3d11/src/directx_atlas.rs
+@@ -156,6 +156,7 @@
+         let texture = self
+             .texture(tile.texture_id)
+             .ok_or_else(|| anyhow::anyhow!("allocated tile refers to a missing texture"))?;
++        let _put = gpui::timed::span("put on pages");
+         texture.upload(&self.device_context, tile.bounds, bytes);
+         Ok(tile)
+     }
+@@ -233,6 +234,7 @@
+         dedicated: bool,
+         is_image: bool,
+     ) -> Option<&mut DirectXAtlasTexture> {
++        let _made = gpui::timed::span("pages made");
+         let size = if dedicated {
+             min_size.min(&MAX_ATLAS_SIZE)
+         } else {
+diff -r a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
+--- a/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
++++ b/crates/gpui_renderer_wgpu/src/wgpu_atlas.rs
+@@ -366,6 +366,7 @@
+         let tile = self
+             .allocate(size, kind, is_image)
+             .context("failed to allocate")?;
++        let _put = gpui::timed::span("put on pages");
+         self.upload_texture(tile.texture_id, tile.tile_id, tile.bounds, bytes);
+         Ok(tile)
+     }
+@@ -439,6 +440,7 @@
+         dedicated: bool,
+         is_image: bool,
+     ) -> &mut WgpuAtlasTexture {
++        let _made = gpui::timed::span("pages made");
+         let max_texture_size = self.max_texture_size as i32;
+         let max_atlas_size = Size {
+             width: DevicePixels(max_texture_size),

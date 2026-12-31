@@ -4,6 +4,8 @@
 mod alone;
 mod arrival;
 mod folder;
+#[cfg(feature = "frames")]
+mod frames;
 mod freed;
 mod front;
 mod log_file;
@@ -161,6 +163,8 @@ fn main() {
             Wish::Open(link) => front.read(cx).way_to(Place::Open(link.into())),
         };
         cx.set_global(Shown(front.clone()));
+        #[cfg(feature = "frames")]
+        frames::begin(front.clone(), cx);
         let opens = front.clone();
         let open = move |cx: &mut App| opens.update(cx, |front, cx| front.open(place.clone(), cx));
         #[cfg(feature = "proof")]

@@ -1,0 +1,68 @@
+name: Frames
+
+# 화면 전환 중 창의 스레드가 멈추는 시간 측정. 모드팩 33개로 앱을 실행하고 desktop/frames/walk의 순서로 화면 이동
+# 러너에는 그래픽 카드가 없으므로 화면 출력 시간은 제외하고 계산 (desktop/frames/read.py)
+# 측정 기능(frames)은 배포용 앱에 포함하지 않음. 앱은 업로드하지 않음
+
+on:
+  push:
+    branches:
+      - "try/frames"
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+      - name: Build
+        working-directory: desktop
+        env:
+          MORU_CURSEFORGE_API_KEY: ${{ secrets.MORU_CURSEFORGE_API_KEY }}
+        run: |
+          # cargo는 환경 변수의 값을 빌드 기록에 저장하므로 파일로 전달 (release.yml과 동일)
+          key="$RUNNER_TEMP/curseforge-key"
+          printf %s "$MORU_CURSEFORGE_API_KEY" > "$key"
+          unset MORU_CURSEFORGE_API_KEY
+          export MORU_CURSEFORGE_KEY_FILE=$(cygpath -w "$key")
+          # 글자와 아이콘을 만드는 시간도 기록하도록 받은 GPUI 소스에 패치 적용
+          cargo fetch --locked
+          tr -d '\r' < frames/gpui.patch | git -C "$(echo ~/.cargo/git/checkouts/gpui-*/9b5c8f9)" apply -
+          cargo build --locked --release -p moru-window --features frames
+      - name: Make packs
+        run: |
+          python -m pip install --quiet pillow
+          python desktop/frames/packs.py "$RUNNER_TEMP/lab/root" 33
+      - name: Set screen size
+        shell: pwsh
+        run: |
+          Set-DisplayResolution -Width 1920 -Height 1080 -Force
+          Get-CimInstance Win32_VideoController | Format-List Name, CurrentHorizontalResolution, CurrentVerticalResolution
+      - name: Measure
+        env:
+          MORU_ROOT: ${{ runner.temp }}\lab\root
+          RUST_LOG: warn,moru=info
+        run: |
+          mkdir -p out
+          for run in first second; do
+            export MORU_FRAMES=$(cygpath -w "$PWD/out/$run.jsonl") MORU_WALK=$(cygpath -w "$PWD/desktop/frames/walk")
+            timeout 900 desktop/target/release/moru.exe > "out/$run.log" 2>&1 || echo "::warning::$run: exit $?"
+            # 앱의 기록은 실행 파일 옆에 저장됨
+            cat desktop/target/release/moru.log >> "out/$run.log"; tail -5 "out/$run.log"
+            python desktop/frames/own.py "out/$run.jsonl" | tee "out/$run-own.txt"
+            python desktop/frames/read.py "out/$run.jsonl" | tee "out/$run.txt"
+            python desktop/frames/read.py "out/$run.jsonl" "" > "out/$run-details.txt"
+          done
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: frames
+          path: out

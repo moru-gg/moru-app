@@ -54,7 +54,7 @@ use moru_web_client::WebClient;
 
 pub use accounts::{SIGN_OUT, accounts, sign_out_all};
 pub use browse::browse;
-pub use connect::{Ask, Shows, connect};
+pub use connect::{Ask, MADE, Shows, connect};
 pub use create::create;
 pub use curseforge_key::has_curseforge_key;
 pub use downloads::downloads;
@@ -286,6 +286,7 @@ impl Engine {
     }
 
     /// Does `work` on the engine's threads, and `then` what comes of it, back here.
+    #[track_caller]
     pub fn work<Done: Send + 'static>(
         &self,
         work: impl AsyncFnOnce() -> Done + Send + 'static,

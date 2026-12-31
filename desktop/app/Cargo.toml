@@ -13,6 +13,8 @@ publish.workspace = true
 proof = ["moru-frame/proof"]
 # To be tried beside moru 2, which it leaves as it is: `installer/build.sh … preview`.
 preview = ["moru-engine/preview"]
+# Writes down what the window's thread is busy with, `src/frames.rs`.
+frames = ["gpui/profiler", "dep:serde_json"]
 # `MORU_SAMPLE=1` shows the design's data instead of what is on this computer. No program that people get has it.
 sample = [
     "dep:moru-check",
@@ -60,6 +62,7 @@ moru-settings.workspace = true
 moru-ui.workspace = true
 moru-workbench.workspace = true
 sys-locale = "0.3"
+serde_json = { workspace = true, optional = true }
 tokio = { version = "1", features = ["sync"] }
 
 [target.'cfg(windows)'.dependencies]

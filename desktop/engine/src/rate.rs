@@ -249,7 +249,7 @@ impl Engine {
     }
 
     /// Whether what is said of it is how it is now.
-    pub(crate) fn is_counted(&self, id: &str) -> bool {
+    pub fn is_counted(&self, id: &str) -> bool {
         let rates = &self.rates;
         let is_now = rates.now.as_ref().is_some_and(|now| now.id == id);
         !is_now && !rates.waiting.iter().any(|wanted| wanted.id == id)
