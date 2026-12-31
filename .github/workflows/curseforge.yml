@@ -1,6 +1,6 @@
 name: Open modpack
 
-# 설치된 앱에서 마우스 휠 스크롤과 페이지, 탭을 바꿀 때 화면이 바뀌는 과정 확인
+# 설치된 앱에서 모드팩이 많을 때 켠 직후의 프로세서, 읽기, 메모리 측정
 on:
   push:
     branches: [try/curseforge]
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [wheel, still]
+        case: [start-defended]
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:

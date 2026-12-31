@@ -8,6 +8,7 @@ modpack of its own with that version is given up as well, and then made.
 while moru waits for it, and then got.
 `wheel`: with 33 modpacks, the wheel turned at a person's pace, 5 and 15 clicks a second, in the list of them, in 둘러보기 and in the mods of a large one; and a letter typed while
 the list still glides. `still`: a modpack's page is opened, its tabs, back, and all of it once more: what the window shows in the first second after each press, every 50 ms.
+`start`: the CurseForge app has 33 modpacks, and moru is started three times: what it and Windows Defender do in the first minute.
 With `-defended` behind any of them Windows Defender looks at every file, as it does on a person's computer; the image of the runner has that switched off."""
 import collections, ctypes, glob, json, os, pathlib, re, shutil, subprocess, sys, time
 from ctypes import byref, wintypes
@@ -396,38 +397,108 @@ def green_button(moru, seconds):
     return None, seconds
 
 
-def give_to_the_app():
-    """The large one becomes a pack of the CurseForge app: its folder, and what the app writes down of it. Nothing of it stays in moru's folder."""
-    [folder] = [file.parent for file in (ROOT / "i").glob("*/instance.json")]
-    kept, base = (json.loads((folder / name).read_text(encoding="utf-8")) for name in ("instance.json", "base.json"))
-    there = pathlib.Path(os.environ["USERPROFILE"]) / "curseforge/minecraft/Instances/All the Mods 9 - ATM9"
-    there.parent.mkdir(parents=True)
+def for_the_app(folder, name):
+    """One of moru's becomes a pack of the CurseForge app: its folder, and what the app writes down of it. Where it is then."""
+    kept, base = (json.loads((folder / one).read_text(encoding="utf-8")) for one in ("instance.json", "base.json"))
+    there = pathlib.Path(os.environ["USERPROFILE"]) / "curseforge/minecraft/Instances" / name
+    there.parent.mkdir(parents=True, exist_ok=True)
     shutil.move(folder / "game", there)
     addons = []
     for place, piece in base["pieces"].items():
         item = piece.get("item") or {}
         if item.get("site") != "curseforge" or not place.startswith("mods/"):
             continue
-        name = place.rpartition("/")[2]
-        file = {"id": int(item["version"]), "fileName": name, "fileNameOnDisk": name, "fileLength": piece["size"], "projectId": int(item["project"]),
+        jar = place.rpartition("/")[2]
+        file = {"id": int(item["version"]), "fileName": jar, "fileNameOnDisk": jar, "fileLength": piece["size"], "projectId": int(item["project"]),
                 "releaseType": 1, "fileStatus": 4, "hashes": [{"type": 1, "value": piece["sha1"]}]}
-        addons.append({"modSource": 0, "addonID": int(item["project"]), "gameID": 432, "categoryClassID": 6, "name": name, "fileNameOnDisk": name, "status": 4,
+        addons.append({"modSource": 0, "addonID": int(item["project"]), "gameID": 432, "categoryClassID": 6, "name": jar, "fileNameOnDisk": jar, "status": 4,
                        "isEnabled": True, "installedFile": file})
     source, loader = kept["source"], kept["loader"]
     pack = f"{source['versionName']}.zip"
+    files = [{"projectID": one["addonID"], "fileID": one["installedFile"]["id"], "required": True} for one in addons]
+    called = f"{loader['kind']}-{loader['version']}" + (f"-{kept['game']}" if loader["kind"] == "fabric" else "")
     record = {
-        "baseModLoader": {"forgeVersion": loader["version"], "name": f"{loader['kind']}-{loader['version']}", "type": 1, "minecraftVersion": kept["game"]},
-        "manifest": {"manifestType": "minecraftModpack", "manifestVersion": 1, "name": source["name"], "version": source["versionName"], "files": [], "overrides": "overrides"},
+        "baseModLoader": {"forgeVersion": loader["version"], "name": called, "type": 1, "minecraftVersion": kept["game"]},
+        "manifest": {"manifestType": "minecraftModpack", "manifestVersion": 1, "name": source["name"], "version": source["versionName"], "files": files, "overrides": "overrides"},
         "installedModpack": {"modSource": 0, "addonID": int(source["project"]), "gameID": 432, "categoryClassID": 4471, "name": source["name"], "fileNameOnDisk": pack, "status": 4,
                              "isEnabled": True, "installedFile": {"id": int(source["version"]), "fileName": pack, "fileNameOnDisk": pack, "projectId": int(source["project"]),
                                                                   "releaseType": 1, "fileStatus": 4, "hashes": [{"type": 1, "value": base["archive"]}]}},
-        "projectID": int(source["project"]), "fileID": int(source["version"]), "isVanilla": False, "gameTypeID": 432, "name": "All the Mods 9 - ATM9", "isValid": True,
+        "projectID": int(source["project"]), "fileID": int(source["version"]), "isVanilla": False, "gameTypeID": 432, "name": name, "isValid": True,
         "isEnabled": True, "gameVersion": kept["game"], "installDate": "2026-12-26T04:37:03.9515567Z", "installedAddons": addons}
     (there / "minecraftinstance.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
     shutil.rmtree(folder)
-    shutil.rmtree(ROOT / "store/files", ignore_errors=True)
     size = sum(file.stat().st_size for file in there.rglob("*") if file.is_file()) >> 20
-    say(f"    the app has {there.name}, {source['versionName']}: {len(addons)} mods on its list, {size} MB; moru has {megabytes()} MB")
+    say(f"    the app has {name}, {source['versionName']}: {len(addons)} mods on its list, {size} MB")
+    return size, there
+
+
+def give_to_the_app():
+    """The large one becomes a pack of the CurseForge app. Nothing of it stays in moru's folder."""
+    [folder] = [file.parent for file in (ROOT / "i").glob("*/instance.json")]
+    for_the_app(folder, "All the Mods 9 - ATM9")
+    shutil.rmtree(ROOT / "store/files", ignore_errors=True)
+    say(f"    moru has {megabytes()} MB")
+
+
+def app_with_33():
+    """The CurseForge app has 33 modpacks, as somebody who plays much: three large ones, ten in the middle, twenty small ones, each with its own files. moru has none."""
+    own = [(folder, json.loads(text(folder / "instance.json"))["name"]) for folder in (ROOT / "i").iterdir() if (folder / "instance.json").exists()]
+    made = sorted((for_the_app(*one) for one in own), reverse=True)
+    for (size, first), count in zip(made, (3, 10, 20)):
+        for number in range(2, count + 1):
+            there = first.with_name(f"{first.name} {number}")
+            shutil.copytree(first, there)
+            record = json.loads(text(there / "minecraftinstance.json"))
+            record["name"] = there.name
+            (there / "minecraftinstance.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+    shutil.rmtree(ROOT / "store/files", ignore_errors=True)
+    every = list(first.parent.iterdir())
+    size = sum(file.stat().st_size for file in first.parent.rglob("*") if file.is_file()) >> 20
+    say(f"    the app has {len(every)} modpacks, {sum(1 for _ in first.parent.glob('*/mods/*.jar'))} mods, {size} MB; moru has {megabytes()} MB")
+
+
+def starts():
+    """What moru does from its start on, while nobody presses anything: the first minute, and how long until it is calm. Three times; the first time it has never seen these packs."""
+    def defender_seconds():
+        try:
+            one = next(one for one in psutil.process_iter(["name"]) if one.info["name"] == "MsMpEng.exe")
+            times = one.cpu_times()
+            return times.user + times.system
+        except (StopIteration, psutil.Error):
+            return float("nan")
+
+    for which in "first", "second", "third":
+        since = defender_seconds()
+        run = subprocess.Popen([INSTALLED], cwd=INSTALLED.parent)
+        process, began = psutil.Process(run.pid), time.monotonic()
+
+        def used():
+            times, io, memory = process.cpu_times(), process.io_counters(), process.memory_info()
+            return (f"{times.user + times.system:.1f} s of a processor, {io.read_count:,} reads, {io.read_bytes / 2**20:,.0f} MB read, {memory.rss >> 20} MB in memory, "
+                    f"{memory.private >> 20} MB its own, {process.num_threads()} threads; Defender {defender_seconds() - since:.1f} s")
+
+        pane = window(run.pid)
+        say(f"    the {which} start: its window after {time.monotonic() - began:.1f} s")
+        time.sleep(1)
+        front(pane, (0, 0, 916, 639))
+        for at in 5, 10, 20, 30, 60:
+            time.sleep(max(0, began + at - time.monotonic()))
+            say(f"    the {which} start, {at} s: {used()}")
+        picture(f"start-{which}", pane)
+        calm = 0
+        while calm < 3 and time.monotonic() - began < 420:
+            calm = calm + 1 if process.cpu_percent(5) < 4 else 0
+        say(f"    the {which} start, {'calm' if calm == 3 else 'STILL AT IT'} after {time.monotonic() - began - 15 * (calm == 3):.0f} s: {used()}")
+        # As somebody closes it.
+        user.PostMessageW(pane, 0x0010, 0, 0)
+        try:
+            run.wait(20)
+        except subprocess.TimeoutExpired:
+            bad(f"the {which} start", "it didn't close")
+            run.kill()
+            run.wait()
+        shown.clear()
+        time.sleep(5)
 
 
 def older(moru, name, is_linked):
@@ -449,7 +520,10 @@ def looks(moru, name, place, seconds):
     """바꾸기 전에 살펴보기 from that button on, to the end. The place of the green button there."""
     before, began = megabytes(), time.monotonic()
     press(moru.window, *place)
-    time.sleep(1.5)
+    if seconds > 200:
+        series(moru, f"{name}-looks-from-the-start", 6)
+    else:
+        time.sleep(1.5)
     place = None
     for turn in range(seconds // 4):
         picture(f"{name}-looks-{turn}", moru.window) if turn < 5 else None
@@ -503,6 +577,8 @@ def another_version(moru, name, is_linked=False):
             time.sleep(0.4)
         say(f"    {name}, 모드팩 따로 만들기, after 3 s: {folders() - all_of}, {megabytes() - before} MB")
         given_up(moru, f"{name}-beside", all_of, before)
+        time.sleep(6)
+        picture(f"{name}-beside-no-more-after-7-s", moru.window)
         # Once more from the start: its own page is gone with it.
         press(moru.window, 285, 24)
         time.sleep(4)
@@ -695,11 +771,34 @@ def wheel(moru):
         clears(moru, x, y)
 
 
-def presses(moru, eye, look, name, x, y):
-    """What the window shows from a press there on: every 50 ms on one sheet, and in words when what changed, and what was there already and has moved."""
+def sheet(seen, times, name):
+    """What was seen at these times, in milliseconds, on one picture."""
     from PIL import Image, ImageDraw
 
     global number
+    rows = -(-len(times) // 6)
+    whole = Image.new("RGB", (6 * 454, rows * 324), (90, 90, 90))
+    draw = ImageDraw.Draw(whole)
+    for place, ms in enumerate(times):
+        column, row = place % 6, place // 6
+        shown = [one for when, one in seen if when <= ms][-1]
+        whole.paste(Image.fromarray(shown).resize((450, 300)), (column * 454 + 2, row * 324 + 20))
+        draw.text((column * 454 + 6, row * 324 + 3), f"{ms} ms", fill=(255, 255, 255))
+    number += 1
+    whole.save(OUT / f"{number:02}-{name.replace(' ', '-')}.jpg", quality=88)
+
+
+def series(moru, name, seconds):
+    """Every half second of the window from now on, on one picture."""
+    import eye
+
+    front(moru.window)
+    seen, _, _ = eye.film(eye.Eye(8, 31, 900, 600), seconds)
+    sheet([(when * 1000, one) for when, one in seen], range(0, int(seconds * 1000), 500), name)
+
+
+def presses(moru, eye, look, name, x, y):
+    """What the window shows from a press there on: every 50 ms on one sheet, and in words when what changed, and what was there already and has moved."""
     points_at(moru, x, y)
 
     def pressed():
@@ -708,15 +807,7 @@ def presses(moru, eye, look, name, x, y):
 
     seen, looks, [at] = eye.film(look, 1.2, [(0.1, pressed)])
     seen = [((when - at) * 1000, one) for when, one in seen]
-    shown = lambda ms: [one for when, one in seen if when <= ms][-1]
-    sheet = Image.new("RGB", (6 * 454, 4 * 324), (90, 90, 90))
-    draw = ImageDraw.Draw(sheet)
-    for place, ms in enumerate([0, *range(50, 1001, 50), 1090][:24]):
-        column, row = place % 6, place // 6
-        sheet.paste(Image.fromarray(shown(ms)).resize((450, 300)), (column * 454 + 2, row * 324 + 20))
-        draw.text((column * 454 + 6, row * 324 + 3), f"{ms} ms", fill=(255, 255, 255))
-    number += 1
-    sheet.save(OUT / f"{number:02}-still-{name.replace(' ', '-')}.jpg", quality=88)
+    sheet(seen, [0, *range(50, 1001, 50), 1090], f"still-{name}")
     said, moved = [], []
     for (_, before), (when, after) in zip(seen, seen[1:]):
         box, share = eye.changed(before, after)
@@ -804,6 +895,14 @@ def main():
             hosts.write("\n192.0.2.1 media.forgecdn.net\n")
         subprocess.run(["ipconfig", "/flushdns"], capture_output=True)
         moru = Moru()
+    if CASE == "start":
+        get(moru, "rlcraft", "large", 180, 90)
+        get(moru, "all the mods 9", "atm9", 600, 90, SECOND, ATM9)
+        moru.close()
+        app_with_33()
+        if IS_DEFENDED:
+            defend()
+        return starts()
     if CASE in ("many", "wheel", "still"):
         get(moru, "rlcraft", "large", 180, 90)
         moru.close()
