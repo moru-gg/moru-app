@@ -47,6 +47,7 @@
 - 자녀 계정과 나이를 확인하지 않은 계정은 모루에서 로그인하지 못할 수 있습니다. 이 경우 공식 런처로 실행합니다.
 - 게임 이름이 없는 계정은 공식 런처에서 이름을 먼저 정합니다.
 - Windows 사용자 이름에 Windows 언어에 없는 글자가 있으면(예: 영어 Windows의 한글 이름) 게임을 실행할 수 없습니다. 설정 → 파일과 받기 → "모드팩 폴더"에서 "옮기기"를 누르고 `C:\`를 선택합니다.
+- 번역할 줄을 세는 동안 지운 모드팩은 "되돌리기"가 실패할 수 있습니다. 이 경우 설정 → 파일과 받기 → "모드팩 폴더"에서 "열기"를 누르고 `i` 폴더에서 알림에 표시된 이름의 폴더를 바탕 화면으로 옮긴 다음, "최근 지운 항목"에서 "되돌리기"를 누릅니다.
 
 ## 2.2.0으로 되돌리기
 
@@ -71,5 +72,6 @@ The first beta of moru 3. Windows only.
 - Installed in place of moru 2. Translation jobs, settings and sign-ins are kept
 - Not supported: macOS, Linux, Japanese and Chinese as app languages, exporting modpacks as CurseForge ZIPs
 - Known issue: games don't start if the Windows user name has characters outside the language of Windows. Choose `C:\` in Settings → Files & downloads → "Modpack folder" → "Move"
+- Known issue: restoring a modpack can fail if it was deleted while its lines were being counted. In Settings → Files & downloads → "Modpack folder" → "Open", move the folder in `i` that the message names to the desktop, then choose "Restore" under "Recently deleted"
 
 To return to 2.2.0, run the [2.2.0 installer](https://github.com/moru-gg/moru-app/releases/download/v2.2.0/moru_2.2.0_x64-setup.exe) and leave "Delete translations and settings too" unchecked in the uninstaller of moru 3. Microsoft accounts are signed out.
