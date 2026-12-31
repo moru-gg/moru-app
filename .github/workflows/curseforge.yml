@@ -1,6 +1,6 @@
-name: Open modpack
+name: Update and go back
 
-# 설치된 앱에서 모드팩이 많을 때 켠 직후의 프로세서, 읽기, 메모리 측정
+# 2.2.0 위에 새 버전을 설치하고 2.2.0으로 되돌린 뒤 번역 작업과 설정이 그대로인지 확인
 on:
   push:
     branches: [try/curseforge]
@@ -14,11 +14,7 @@ env:
   INSTALLER: "53013532100"
 
 jobs:
-  open:
-    strategy:
-      fail-fast: false
-      matrix:
-        case: [start-defended]
+  back:
     runs-on: windows-2025
     timeout-minutes: 45
     defaults:
@@ -28,19 +24,25 @@ jobs:
       - name: Disable line ending conversion
         run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
-      - name: Download installer
+      # 2.2.0에서 만든 번역 작업
+      - uses: actions/checkout@v4
+        with:
+          ref: cbe7f971a8a7e07f401b79a10ac6353824e49d3a
+          path: source
+          sparse-checkout: crates/moru-runtime/tests/fixtures/job-2.2.0
+      - name: Download installers
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh run download "$INSTALLER" -R "$GITHUB_REPOSITORY" -n moru-x86_64-pc-windows-msvc -D new
-          pip install --quiet pillow psutil numpy
-      - name: Open modpack
+          curl -fsSL --create-dirs -o old/moru_2.2.0_x64-setup.exe "https://github.com/$GITHUB_REPOSITORY/releases/download/v2.2.0/moru_2.2.0_x64-setup.exe"
+          pip install --quiet pillow
+      - name: Update from 2.2.0 and go back
         env:
           PYTHONUTF8: 1
-          CASE: ${{ matrix.case }}
-        run: python scripts/try-stop/open.py new/*_x64-setup.exe pictures "$CASE"
+        run: python scripts/try-stop/back.py new/*_x64-setup.exe old/*_x64-setup.exe source/crates/moru-runtime/tests/fixtures/job-2.2.0/job pictures
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: ${{ matrix.case }}
+          name: back
           path: pictures
