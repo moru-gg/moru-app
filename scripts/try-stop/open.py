@@ -1,0 +1,364 @@
+"""open.py <installer> <pictures> <fresh | browsed>: gets a large modpack from CurseForge in the installed moru, and when it isn't opened within three minutes, says
+what every thread of moru is doing. Then, in the same moru, another version of a modpack that is there; and the large one once more after moru was closed.
+`browsed`: somebody has scrolled through 둘러보기 before that."""
+import collections, ctypes, glob, os, pathlib, re, subprocess, sys, time
+from ctypes import byref, wintypes
+
+import psutil
+
+SETUP, OUT = (pathlib.Path(word).resolve() for word in sys.argv[1:3])
+IS_BROWSED = sys.argv[3] == "browsed"
+INSTALLED = pathlib.Path(os.environ["LOCALAPPDATA"]) / "moru 2" / "moru2.exe"
+ROOT = pathlib.Path(os.environ["USERPROFILE"]) / "moru"
+
+user = ctypes.WinDLL("user32")
+kernel = ctypes.WinDLL("kernel32")
+kernel.OpenProcess.restype = wintypes.HANDLE
+user.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND] + [ctypes.c_int] * 4 + [wintypes.UINT]
+EACH = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+number = 0
+
+
+def say(*words):
+    print(time.strftime("%H:%M:%S"), *words, flush=True)
+
+
+def windows(pid):
+    found = []
+
+    def each(window, _):
+        of = wintypes.DWORD()
+        user.GetWindowThreadProcessId(wintypes.HWND(window), byref(of))
+        if of.value == pid and user.IsWindowVisible(wintypes.HWND(window)) and user.GetWindowTextLengthW(wintypes.HWND(window)):
+            found.append(wintypes.HWND(window))
+        return True
+
+    user.EnumWindows(EACH(each), 0)
+    return found
+
+
+def window(pid, seconds=60):
+    for _ in range(seconds * 4):
+        if found := windows(pid):
+            return found[0]
+        time.sleep(0.25)
+    raise SystemExit(f"no window of process {pid}")
+
+
+def front(which, place=None):
+    """Over all others, where the mouse reaches it. A window that does nothing for a while isn't waited for."""
+    for other in shown:
+        user.SetWindowPos(other, wintypes.HWND(-2), 0, 0, 0, 0, 0x4013)
+    x, y, width, height = place or (0, 0, 0, 0)
+    user.SetWindowPos(which, wintypes.HWND(-1), x, y, width, height, 0x10 if place else 0x4013)
+    shown.append(which)
+    user.SetForegroundWindow(which)
+    time.sleep(0.4)
+
+
+shown = []
+
+
+def press(which, x, y):
+    front(which)
+    point = wintypes.POINT(x, y)
+    user.ClientToScreen(which, byref(point))
+    user.SetCursorPos(point.x, point.y)
+    time.sleep(0.3)
+    user.mouse_event(2, 0, 0, 0, 0)
+    time.sleep(0.08)
+    user.mouse_event(4, 0, 0, 0, 0)
+    time.sleep(0.3)
+
+
+def picture(name, which=None):
+    from PIL import ImageGrab
+
+    global number
+    if which:
+        front(which)
+    number += 1
+    ImageGrab.grab().save(OUT / f"{number:02}-{name}.png")
+
+
+def light_block(left, top, right, bottom, side):
+    """The first block of light points of this size in this part of moru's window: the filled mark on a button."""
+    from PIL import ImageGrab
+
+    screen = ImageGrab.grab().convert("RGB")
+    is_light = lambda x, y: all(min(screen.getpixel((x + 8 + i, y + 31 + j))) > 200 for i in range(side) for j in range(side))
+    return next(((x, y) for y in range(top, bottom) for x in range(left, right) if is_light(x, y)), None)
+
+
+def green(left, top, right, bottom):
+    """The points of a green button in this part of moru's window."""
+    from PIL import ImageGrab
+
+    screen = ImageGrab.grab().convert("RGB")
+    is_green = lambda r, g, b: 150 < r < 190 and 185 < g < 215 and 95 < b < 140
+    return [(x, y) for x in range(left, right, 2) for y in range(top, bottom, 2) if is_green(*screen.getpixel((x + 8, y + 31)))]
+
+
+def drawer_button():
+    """How far down the button at the left of the drawer is: its edge is the only long straight line there. It moves with what is said above it."""
+    from PIL import ImageGrab
+
+    screen = ImageGrab.grab().convert("RGB")
+    edge = [max(screen.getpixel((466 + 8, y + 31))) for y in range(110, 420)]
+    for y in range(len(edge) - 18):
+        if edge[y] > 55 and len(set(edge[y:y + 18])) == 1:
+            return 110 + y + 11
+    raise SystemExit("the drawer has no button")
+
+
+def text(file):
+    try:
+        return file.read_text("utf-8", "replace")
+    except OSError:
+        return ""
+
+
+def wait_for(done, seconds, pause=0.25):
+    until = time.monotonic() + seconds
+    while time.monotonic() < until:
+        if found := done():
+            return found
+        time.sleep(pause)
+    return None
+
+
+class Moru:
+    def __init__(self):
+        self.run = subprocess.Popen([INSTALLED], cwd=INSTALLED.parent)
+        time.sleep(8)
+        self.process = psutil.Process(self.run.pid)
+        self.window = window(self.run.pid)
+        front(self.window, (0, 0, 916, 639))
+        time.sleep(2)
+
+    def how(self):
+        """Threads, processors and memory of it, and how much is in the folder."""
+        files = [file.stat().st_size for file in ROOT.rglob("*") if file.is_file()]
+        used = self.process.cpu_percent(1.0)
+        return f"{self.process.num_threads()} threads, {used:.0f} % of a processor, {self.process.memory_info().rss >> 20} MB; {len(files)} files, {sum(files) >> 20} MB"
+
+    def close(self):
+        self.run.kill()
+        self.run.wait()
+        shown.clear()
+
+
+def megabytes():
+    total = 0
+    for file in ROOT.rglob("*"):
+        try:
+            total += file.stat().st_size if file.is_file() else 0
+        except OSError:
+            pass
+    return total >> 20
+
+
+def packs():
+    """Those that are there as a whole."""
+    return {file.parent.name for file in (ROOT / "i").glob("*/instance.json") if not (file.parent / "coming.json").exists()}
+
+
+def types(words):
+    for letter in words.upper():
+        user.keybd_event(ord(letter), user.MapVirtualKeyW(ord(letter), 0), 0, 0)
+        user.keybd_event(ord(letter), user.MapVirtualKeyW(ord(letter), 0), 2, 0)
+        time.sleep(0.08)
+
+
+def key(code):
+    user.keybd_event(code, user.MapVirtualKeyW(code, 0), 0, 0)
+    user.keybd_event(code, user.MapVirtualKeyW(code, 0), 2, 0)
+    time.sleep(0.5)
+
+
+def get(moru, words, name, seconds, most):
+    """둘러보기, CurseForge, the search, the green button of the first one. How long until it is there, or None when nothing more than `most` MB came in `seconds`."""
+    key(0x1B)
+    for x, y in (368, 24), (269, 84), (280, 130):
+        press(moru.window, x, y)
+        time.sleep(5)
+    # What stood there from the last time.
+    user.keybd_event(0x11, 0, 0, 0)
+    key(ord("A"))
+    user.keybd_event(0x11, 0, 2, 0)
+    types(words)
+    time.sleep(9)
+    picture(f"{name}-found", moru.window)
+    rows = [y for _, y in green(640, 420, 641, 598)]
+    if not rows:
+        raise SystemExit("nothing was found")
+    had, before = packs(), megabytes()
+    press(moru.window, 640, (rows[0] + rows[-1]) // 2)
+    began, moved, last, seen = time.monotonic(), None, 0, 0
+    since = lambda: time.monotonic() - began
+    while since() < 900:
+        time.sleep(2)
+        now = megabytes() - before
+        if now > most and not moved:
+            moved = since()
+            say(f"    {name}: it goes on, {now} MB after {moved:.0f} s")
+        if packs() - had:
+            say(f"    {name}: THERE after {since():.0f} s, {now} MB; {moru.how()}")
+            picture(f"{name}-there", moru.window)
+            return since()
+        if since() - last > 20:
+            last = since()
+            say(f"    {name}: {last:.0f} s, {now} MB, {moru.how()}")
+            if seen < 4:
+                seen += 1
+                picture(f"{name}-after-{last:.0f}", moru.window)
+        if not moved and since() > seconds:
+            say(f"    {name}: HANGS, {now} MB after {since():.0f} s")
+            picture(f"{name}-hangs", moru.window)
+            return None
+    raise SystemExit(f"{name}: not there after 15 minutes")
+
+
+def debugger():
+    found = glob.glob(r"C:\Program Files*\Windows Kits\10\Debuggers\x64\cdb.exe")
+    if not found:
+        setup = pathlib.Path(os.environ["RUNNER_TEMP"]) / "winsdksetup.exe"
+        subprocess.run(["curl.exe", "-fsSLo", setup, "https://go.microsoft.com/fwlink/?linkid=2272610"], check=True)
+        subprocess.run([setup, "/features", "OptionId.WindowsDesktopDebuggers", "/quiet", "/norestart"], timeout=600)
+        found = glob.glob(r"C:\Program Files*\Windows Kits\10\Debuggers\x64\cdb.exe")
+    return found[0]
+
+
+def stacks(moru, name):
+    """What every thread is doing; threads that do the same are said once."""
+    say(f"    {moru.how()}")
+    found = moru.process.net_connections()
+    say("    connections:", ", ".join(sorted(f"{one.raddr.ip}:{one.raddr.port} {one.status}" for one in found if one.raddr)) or "none")
+    asks = os.environ | {"_NT_SYMBOL_PATH": r"srv*C:\symbols*https://msdl.microsoft.com/download/symbols"}
+    done = subprocess.run([debugger(), "-pv", "-p", str(moru.run.pid), "-c", "lm m moru2; ~*k 60; q"], capture_output=True, text=True, errors="replace", env=asks, timeout=600)
+    (OUT / f"stacks-{name}.txt").write_text(done.stdout, encoding="utf-8")
+    threads, frames, title = collections.defaultdict(list), None, ""
+    for line in done.stdout.splitlines() + ["   999  Id: end"]:
+        if re.match(r"^[.# ]*\d+ +Id: ", line):
+            if frames:
+                threads[tuple(frames)].append(title)
+            title = (re.findall(r'"(.*)"', line) or [line.split()[0]])[0]
+            frames = []
+        elif frames is not None and (place := re.match(r"^[0-9a-f]+ [0-9a-f`]+ [0-9a-f`]+ (.*)$", line)):
+            frames.append(place[1])
+    say(f"    {sum(map(len, threads.values()))} threads, {len(threads)} different ones:")
+    for frames, who in sorted(threads.items(), key=lambda one: -len(one[1])):
+        print(f"      == {len(who)} times: {', '.join(sorted(set(who)))[:160]}")
+        for frame in frames[:45]:
+            print(f"           {frame}")
+    sys.stdout.flush()
+
+
+def green_button(moru, seconds):
+    """Waits for one at the right, below the head of a page. Its place, and how long it took."""
+    began = time.monotonic()
+    while time.monotonic() - began < seconds:
+        points = green(560, 220, 890, 598)
+        if len(points) > 300:
+            xs, ys = [x for x, _ in points], [y for _, y in points]
+            return ((min(xs) + max(xs)) // 2, max(ys) - 12), time.monotonic() - began
+        time.sleep(0.5)
+    return None, seconds
+
+
+def another_version(moru, name):
+    """바꾸기 전에 살펴보기 for an older version of the small one, and 모드팩 따로 만들기 there."""
+    key(0x1B)
+    subprocess.run([INSTALLED, "--open", "moru://pack/curseforge/396246"], timeout=60)
+    time.sleep(6)
+    picture(f"{name}-page", moru.window)
+    press(moru.window, 274, 161)
+    time.sleep(12)
+    picture(f"{name}-versions", moru.window)
+    press(moru.window, 200, 345)
+    time.sleep(4)
+    picture(f"{name}-older", moru.window)
+    place, _ = green_button(moru, 20)
+    if not place:
+        return say(f"    {name}: no older version could be chosen")
+    press(moru.window, *place)
+    time.sleep(1.5)
+    picture(f"{name}-looks", moru.window)
+    place, took = green_button(moru, 120)
+    say(f"    {name}, 바꾸기 전에 살펴보기: {f'{took + 1.5:.0f} s' if place else 'not in 2 minutes'}")
+    picture(f"{name}-looked", moru.window)
+    if not place:
+        return
+    had = packs()
+    press(moru.window, *place)
+    began = time.monotonic()
+    there = wait_for(lambda: packs() - had, 120, 1)
+    say(f"    {name}, 모드팩 따로 만들기: {f'{time.monotonic() - began:.0f} s' if there else 'not in 2 minutes'}")
+    picture(f"{name}-made", moru.window)
+
+
+class Mode(ctypes.Structure):
+    _fields_ = [("name", wintypes.WCHAR * 32), ("a", wintypes.WORD * 2), ("size", wintypes.WORD), ("extra", wintypes.WORD), ("fields", wintypes.DWORD), ("b", ctypes.c_byte * 16),
+                ("c", ctypes.c_short * 5), ("form", wintypes.WCHAR * 32), ("log", wintypes.WORD), ("bits", wintypes.DWORD), ("width", wintypes.DWORD), ("height", wintypes.DWORD),
+                ("d", wintypes.DWORD * 10)]
+
+
+def browse(moru):
+    """A minute through what CurseForge has, in a window as large as the screen can be, and three modpacks looked at."""
+    modes, mode = [], Mode(size=ctypes.sizeof(Mode))
+    while user.EnumDisplaySettingsW(None, len(modes), byref(mode)):
+        modes.append((mode.width * mode.height, mode.width, mode.height))
+    _, wide, high = max((one for one in modes if one[1] <= 1920), default=(0, 1024, 768))
+    mode.width, mode.height, mode.fields = wide, high, 0x180000
+    say(f"    the screen: {wide}x{high}, {user.ChangeDisplaySettingsW(byref(mode), 0)}")
+    press(moru.window, 368, 24)
+    time.sleep(5)
+    press(moru.window, 269, 84)
+    time.sleep(6)
+    wide, high = user.GetSystemMetrics(0), user.GetSystemMetrics(1)
+    front(moru.window, (0, 0, wide, high - 48))
+    time.sleep(3)
+    picture("browse-large", moru.window)
+    user.SetCursorPos(wide // 3, high // 2)
+    for turn in range(240):
+        user.mouse_event(0x0800, 0, 0, ctypes.c_uint32(-240 if turn % 60 < 50 else 480).value, 0)
+        time.sleep(0.25)
+        if turn % 40 == 39:
+            say(f"    scrolling, {turn // 4 + 1} s: {moru.how()}")
+    picture("browse-scrolled", moru.window)
+    front(moru.window, (0, 0, 916, 639))
+    time.sleep(2)
+    for number, (x, y) in enumerate(((110, 260), (320, 260), (110, 430))):
+        press(moru.window, x, y)
+        time.sleep(6)
+        picture(f"browse-pack-{number}", moru.window)
+    say(f"    looked around: {moru.how()}")
+
+
+OUT.mkdir(parents=True, exist_ok=True)
+subprocess.run([SETUP, "/S"], check=True, timeout=180)
+ROOT.mkdir(parents=True, exist_ok=True)
+(ROOT / "settings.json").write_text('{"language":"ko","side":"play","keepsWindow":true}')
+try:
+    moru = Moru()
+    get(moru, "fabulously optimized", "small", 120, 60)
+    if IS_BROWSED:
+        browse(moru)
+    came = get(moru, "all the mods 9", "atm9", 180, 90)
+    stacks(moru, "1")
+    if came is None:
+        time.sleep(20)
+        stacks(moru, "2")
+    another_version(moru, "older")
+    if came is None:
+        say("    moru is closed and opened again")
+        moru.close()
+        moru = Moru()
+        picture("again", moru.window)
+        get(moru, "all the mods 9", "atm9-again", 180, 90)
+except (Exception, SystemExit) as error:
+    picture("broke-off")
+    say(f"BROKE OFF, {type(error).__name__}: {error}")
+log = INSTALLED.parent / "moru2.log"
+print(text(log)[-6000:])
+(OUT / "moru2.log").write_text(text(log), encoding="utf-8")
