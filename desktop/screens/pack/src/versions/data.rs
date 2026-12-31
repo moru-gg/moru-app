@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use gpui::SharedString;
-use moru_frame::NoCurseForge;
+use moru_frame::{Far, NoCurseForge};
 use serde::Deserialize;
 
 use crate::data::{Estimate, Played, World};
@@ -183,13 +183,19 @@ pub struct Plan {
 }
 
 /// What is known of going to a version.
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum Planned {
-    #[default]
-    Looking,
+    /// It is being found out: how far the files are that say it.
+    Looking(Far),
     /// It couldn't be found out, and why, where that is known.
     Failed(Option<NoCurseForge>),
     Here(Arc<Plan>),
+}
+
+impl Default for Planned {
+    fn default() -> Self {
+        Self::Looking(Far::default())
+    }
 }
 
 /// How to go down to a version that may not open one's worlds any more.

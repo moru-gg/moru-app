@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::blocked::ByHand;
 use crate::download::{Again, Arrived, Arriving, LAST, Progress, Why, worker};
+use crate::loader::LoaderKind;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Stage {
@@ -19,6 +20,9 @@ pub enum Stage {
     Getting(Box<Getting>),
     /// The pack's own file is here, and is read through.
     Opening,
+    /// It is being asked for what the game and this loader take. Some loaders
+    /// have to come themselves before they say that.
+    Listing(LoaderKind),
     /// Files that nobody gives us, so that the person gets them. All else goes
     /// on meanwhile.
     ByHand(Arc<[ByHand]>),
@@ -154,6 +158,8 @@ pub struct Getting {
     pub have: Lots,
     /// Nobody knows yet how much comes after the pack's own file.
     pub is_open: bool,
+    /// What comes now only comes to say what else has to: [`Stage::Listing`].
+    pub is_listing: bool,
     /// What came since it was begun or gone on with, in vain or not.
     pub wire: u64,
     /// What of it has to come a second time.
@@ -168,6 +174,8 @@ pub struct Getting {
     pub arrived: Vec<Arrived>,
     /// Nothing comes at the moment. It goes on by itself.
     pub waits: Option<Why>,
+    /// Then, whom it waits for, when that site has only not said anything yet.
+    pub silent: Option<Arc<str>>,
     /// How many files were here before, from another pack.
     pub reused: u32,
 }
@@ -217,6 +225,7 @@ struct Sum {
     of: Lots,
     have: Lots,
     is_open: bool,
+    is_listing: bool,
     /// What is still to come and no batch has begun with. None for what is
     /// only known from its batches.
     ahead: [Option<Amount>; Lot::ALL.len()],
@@ -257,6 +266,7 @@ impl Sum {
             of: self.of,
             have: self.have,
             is_open: self.is_open,
+            is_listing: self.is_listing,
             wire: all().map(|batch| batch.wire).sum(),
             twice: all().map(|batch| batch.twice).sum(),
             through: all().map(|batch| batch.through).sum(),
@@ -266,6 +276,7 @@ impl Sum {
                 .collect(),
             arrived,
             waits: all().find_map(|batch| batch.waits).filter(|_| !is_coming),
+            silent: all().find_map(|batch| batch.silent.clone().filter(|_| !is_coming)),
             reused: all().map(|batch| batch.reused).sum(),
         }
     }
@@ -313,15 +324,27 @@ impl<'t> Together<'t> {
         self.change(|sum| sum.is_open = true);
     }
 
+    /// Says that it is being asked for what has to come, until somebody says
+    /// how much that is.
+    pub(crate) fn lists(&self, loader: LoaderKind) {
+        let mut sum = self.sum.lock().unwrap_or_else(PoisonError::into_inner);
+        sum.is_listing = true;
+        drop(sum);
+        self.tell(Stage::Listing(loader));
+    }
+
     /// Says how much comes in all, and how much of that is still to come,
     /// before there are batches for it.
     pub(crate) fn expect(&self, of: Lots, left: Lots) {
         self.change(|sum| {
-            sum.is_open = false;
+            (sum.is_open, sum.is_listing) = (false, false);
             for lot in Lot::ALL {
                 sum.of[lot] = sum.of[lot].or_more(of[lot]);
-                // What is under way knows best how far it is.
-                let is_begun = sum.batches.iter().any(|(begun, _)| *begun == lot);
+                // What is under way knows best how far it is. The pack's own
+                // file may have come while somebody asked how large it is.
+                let is_begun = sum.batches.iter().any(|(begun, batch)| {
+                    *begun == lot && (lot == Lot::Pack || !batch.is_through())
+                });
                 let left = if is_begun {
                     Amount::default()
                 } else {
@@ -340,19 +363,36 @@ impl<'t> Together<'t> {
     /// Hears one batch of them, of which so much is still to come as far as
     /// is known.
     pub(crate) fn batch(&self, lot: Lot, left: Amount) -> impl Fn(Progress) + Send + Sync {
-        let place = {
-            let mut sum = self.sum.lock().unwrap_or_else(PoisonError::into_inner);
-            let ahead = &mut sum.ahead[lot as usize];
-            *ahead = ahead.map(|ahead| ahead.less(left));
-            let begun = Progress {
-                of_files: left.count,
-                of_bytes: left.bytes,
-                ..Progress::default()
-            };
-            sum.batches.push((lot, begun));
-            sum.batches.len() - 1
-        };
+        let place = self.begin(lot, left);
         move |progress| self.change(|sum| sum.batches[place].1 = progress)
+    }
+
+    /// The same for one that was expected with others, where nobody has said
+    /// how large it is before it comes.
+    pub(crate) fn batch_of_unknown(&self, lot: Lot) -> impl Fn(Progress) + Send + Sync {
+        let place = self.begin(lot, Amount::default());
+        move |progress| {
+            self.change(|sum| {
+                let batch = &mut sum.batches[place].1;
+                let more = progress.of().less(batch.of());
+                *batch = progress;
+                let ahead = &mut sum.ahead[lot as usize];
+                *ahead = ahead.map(|ahead| ahead.less(more));
+            });
+        }
+    }
+
+    fn begin(&self, lot: Lot, left: Amount) -> usize {
+        let mut sum = self.sum.lock().unwrap_or_else(PoisonError::into_inner);
+        let ahead = &mut sum.ahead[lot as usize];
+        *ahead = ahead.map(|ahead| ahead.less(left));
+        let begun = Progress {
+            of_files: left.count,
+            of_bytes: left.bytes,
+            ..Progress::default()
+        };
+        sum.batches.push((lot, begun));
+        sum.batches.len() - 1
     }
 
     /// So much of a batch that is over hasn't come with it, and is still to
@@ -500,5 +540,42 @@ mod tests {
         assert_eq!(heard.last(), (30, 150));
         pack(batch((1, 1), (100, 100)));
         assert_eq!(heard.last(), (100, 150));
+    }
+
+    #[test]
+    fn a_loader_that_has_to_come_to_say_what_it_takes_is_part_of_the_whole() {
+        let heard = Heard(Mutex::default());
+        let tell = |stage| heard.hear(stage);
+        let together = Together::new(&tell);
+        let mut of = Lots {
+            pack: amount(1, 100),
+            mods: amount(2, 500),
+            loader: amount(0, 45),
+            ..Lots::default()
+        };
+        together.expect(of, of);
+        let pack = together.batch(Lot::Pack, of.pack);
+        pack(batch((1, 1), (100, 100)));
+        together.lists(LoaderKind::Forge);
+        let installer = together.batch_of_unknown(Lot::Loader);
+        installer(batch((0, 1), (0, 0)));
+        assert_eq!(heard.last(), (100, 645));
+        installer(batch((0, 1), (4, 9)));
+        assert_eq!(heard.last(), (104, 645));
+        assert!(heard.0.lock().unwrap().last().unwrap().is_listing);
+        installer(batch((1, 1), (9, 9)));
+
+        // It takes a little more than most do.
+        of.loader = amount(3, 40);
+        let left = Lots {
+            pack: Amount::default(),
+            ..of
+        };
+        together.expect(of, left);
+        assert_eq!(heard.last(), (109, 649));
+        assert!(!heard.0.lock().unwrap().last().unwrap().is_listing);
+        let rest = together.batch(Lot::Loader, left.loader);
+        rest(batch((3, 3), (40, 40)));
+        assert_eq!(heard.last(), (149, 649));
     }
 }

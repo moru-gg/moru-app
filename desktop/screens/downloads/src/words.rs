@@ -132,7 +132,7 @@ fn doing(download: &Download, cx: &App) -> SharedString {
                 || format!("Resuming in {after}"),
             );
         }
-        Some(now @ Now::ForGame) => return now.say(cx),
+        Some(now @ (Now::ForGame | Now::ForServer(_))) => return now.say(cx),
         _ if download.is_start() && download.far.megabytes.is_none() => {
             Word("게임을 켜고 있어요", "Starting the game")
         }

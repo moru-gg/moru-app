@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::blocked::ByHand;
+use crate::loader::LoaderKind;
 use crate::progress::{Amount, Getting, Lot, Stage};
 
 /// What it goes through, in the order a person is told. Some of it runs side
@@ -40,6 +41,8 @@ pub struct Course {
     getting: Getting,
     /// The pack's own file is being read through.
     is_opening: bool,
+    /// It is being asked for what the game and this loader take, since then.
+    listing: Option<(LoaderKind, Instant)>,
     /// Nothing goes on before a game is closed.
     is_held_up: bool,
     by_hand: Arc<[ByHand]>,
@@ -102,6 +105,11 @@ impl Course {
 
     pub fn is_opening(&self) -> bool {
         self.is_opening
+    }
+
+    /// Which loader is asked for what it takes, and since when.
+    pub fn listing(&self) -> Option<(LoaderKind, Instant)> {
+        self.listing
     }
 
     /// Whether it waits for a game that runs to be closed.
@@ -173,6 +181,7 @@ impl Course {
             }
             Stage::Getting(getting) => {
                 self.is_opening = false;
+                self.listing = self.listing.filter(|_| getting.is_listing);
                 for lot in Lot::ALL {
                     if getting.of[lot] != Amount::default() {
                         self.has_come(lot, &getting, at);
@@ -185,6 +194,9 @@ impl Course {
                 let pack = self.at(Step::Get(Lot::Pack));
                 pack.begins(at);
                 pack.goes_on();
+            }
+            Stage::Listing(loader) => {
+                (self.is_opening, self.listing) = (false, Some((loader, at)));
             }
             Stage::Building { done, of } => {
                 let loader = self.at(Step::Get(Lot::Loader));
@@ -290,8 +302,12 @@ mod tests {
         course.hear(Stage::Opening, after(5));
         assert!(course.is_opening());
         assert_eq!(took(&course, Lot::Pack, 6), (false, Some(5)));
+        course.hear(Stage::Listing(LoaderKind::Forge), after(6));
+        assert_eq!(course.listing(), Some((LoaderKind::Forge, after(6))));
+        assert!(!course.is_opening());
         have.mods.count = 2;
         course.hear(getting(have), after(7));
+        assert_eq!(course.listing(), None);
         assert_eq!(took(&course, Lot::Pack, 9), (true, Some(6)));
         assert_eq!(course.now().unwrap().step, Step::Get(Lot::Mods));
 

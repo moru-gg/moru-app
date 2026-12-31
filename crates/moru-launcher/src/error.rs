@@ -178,6 +178,11 @@ impl Error {
         }
     }
 
+    /// Whether a site has said that there is no such thing.
+    pub(crate) fn is_missing(&self) -> bool {
+        matches!(self, Self::Refused { status: 404, .. })
+    }
+
     /// Whether a site has said no to one file, or has something else under its
     /// name. One that is only down hasn't.
     pub(crate) fn is_no(&self) -> bool {

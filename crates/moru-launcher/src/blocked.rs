@@ -213,6 +213,7 @@ impl Launcher {
                 executable: false,
                 called: Some(file.name.as_str().into()),
                 is_counted: file.is_mod,
+                is_listed: false,
             })
         });
         let fetches = fetches.collect::<Result<Vec<_>, Error>>()?;

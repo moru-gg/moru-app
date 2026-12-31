@@ -38,6 +38,8 @@ pub struct Progress {
     /// Nothing has come for a while: the network is gone, or the sites want a
     /// pause. It goes on by itself.
     pub waits: Option<Why>,
+    /// Then, whom it waits for, when that site has only not said anything yet.
+    pub silent: Option<Arc<str>>,
 }
 
 /// A file on its way.
@@ -248,6 +250,8 @@ impl<'w> Meter<'w> {
         now.sort_by_key(|one| Reverse(one.of_bytes));
         let stuck = now.iter().find_map(|one| one.stuck);
         let waits = self.waits.load(Relaxed) && are_asked_for(&under_way);
+        let mut asked = under_way.iter().filter(|_| waits && stuck.is_none());
+        let asked = asked.find(|slot| slot.is_asked_for.load(Relaxed));
         Progress {
             files: self.files.load(Relaxed),
             of_files: self.of_files,
@@ -261,6 +265,7 @@ impl<'w> Meter<'w> {
             again: lock(&self.failed).clone(),
             arrived: lock(&self.arrived).iter().cloned().collect(),
             waits: waits.then(|| stuck.unwrap_or(Why::Offline)),
+            silent: asked.map(|slot| lock(&slot.from).host.clone()),
             now,
         }
     }
@@ -369,20 +374,21 @@ impl Share<'_, '_> {
 
     /// It did not come, or not all of it.
     pub(super) fn failed(&self, fail: &Fail) {
-        let why = match fail {
-            Fail::Paused(error, until) => Why::of(error, Some(*until)),
-            Fail::Again(error) | Fail::Never(error) => Why::of(error, None),
-        };
-        self.is_stuck(why);
+        self.is_stuck(match fail {
+            Fail::Paused(error, until) => Some(Why::of(error, Some(*until))),
+            Fail::Again(error) | Fail::Never(error) => Some(Why::of(error, None)),
+            // It is waited for as before.
+            Fail::Silent(_) => None,
+        });
     }
 
     /// All of it came, and it is another file.
     pub(super) fn was_wrong(&self) {
-        self.is_stuck(Why::Wrong);
+        self.is_stuck(Some(Why::Wrong));
     }
 
-    fn is_stuck(&self, why: Why) {
-        lock(&self.slot.from).stuck = Some(why);
+    fn is_stuck(&self, why: Option<Why>) {
+        lock(&self.slot.from).stuck = why;
     }
 
     /// It is asked for once more.

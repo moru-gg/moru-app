@@ -148,6 +148,11 @@ pub fn game(minecraft: &str, loader: &str, cx: &App) -> SharedString {
     format!("{} ({loader})", self::minecraft(minecraft, cx)).into()
 }
 
+/// 「2026-12-14 (정식)」
+pub fn dated(version: &Version, cx: &App) -> SharedString {
+    format!("{} ({})", version.date, channel(version.channel).say(cx)).into()
+}
+
 /// 「v4.2.0 / Minecraft 1.20.1 / 한국어 97%」
 pub fn present(pack: &Pack, cx: &App) -> SharedString {
     let percent = pack.percent();
@@ -269,8 +274,7 @@ pub fn about(plan: &Plan, version: Option<&Version>, cx: &App) -> SharedString {
         (false, true) => format!("모드 {before}개 → {after}개"),
         (false, false) => format!("{before} → {after} mods"),
     };
-    let known =
-        version.map(|version| format!("{} ({}), ", version.date, channel(version.channel).say(cx)));
+    let known = version.map(|version| format!("{}, ", dated(version, cx)));
     let step = match plan.minecraft.0 == plan.minecraft.1 {
         true => String::new(),
         false => format!("{} → {}, ", plan.from, plan.to),

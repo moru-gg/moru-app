@@ -27,6 +27,7 @@ use crate::loader::LoaderKind;
 use crate::pack::{Item, Number, Pack, Piece};
 use crate::progress::Together;
 use crate::sites::Site;
+use crate::slow::watched;
 use crate::version::compare;
 use crate::{CancellationToken, Launcher, time};
 
@@ -801,7 +802,9 @@ impl Launcher {
         let projects: Vec<u32> = numbers.iter().map(|number| number.project).collect();
         let files = self.curseforge_files(&ids, cancel);
         let projects = self.curseforge_projects(&projects, cancel);
-        let (files, projects) = futures_util::future::try_join(files, projects).await?;
+        let answers = futures_util::future::try_join(files, projects);
+        let at = || format!("CurseForge is asked what {} files are", ids.len());
+        let (files, projects) = watched(at, answers).await?;
         let gone = numbers
             .iter()
             .filter(|number| !files.contains_key(&number.file));

@@ -17,7 +17,7 @@ use moru_launcher::{
 };
 use tokio::sync::watch;
 
-use crate::{Changed, Engine, ground::spawn};
+use crate::{Changed, Engine, ground::spawn, words};
 
 /// How often a job is heard at most, and how often it is looked at when it says nothing: its times go on all the same.
 pub(crate) const OFTEN: Duration = Duration::from_millis(125);
@@ -32,6 +32,8 @@ const REMEMBERED: Duration = Duration::from_secs(60);
 const CALM: Duration = Duration::from_secs(5);
 /// How long it is still said that all files are here that the person had to get.
 const FOUND: Duration = Duration::from_millis(900);
+/// How long a loader's site may take before it is said that it is waited for.
+const THINKS: Duration = Duration::from_secs(3);
 /// How often it is looked how much room there still is while something comes.
 const ROOM: Duration = Duration::from_secs(5);
 const MB: u64 = 1024 * 1024;
@@ -61,6 +63,8 @@ pub struct Job {
     pub id: JobId,
     /// The pack it is for, by its id; empty as long as there is none.
     pub pack: SharedString,
+    /// The one it will be like: until it has a picture of its own, it is seen by that one's.
+    pub(crate) like: SharedString,
     pub name: SharedString,
     /// Which version of it, where it is a version of something.
     pub version: SharedString,
@@ -150,6 +154,34 @@ struct Told {
     translation: Option<(Instant, Option<Instant>)>,
 }
 
+impl Told {
+    /// How far it is where nothing is waited for but the files that come, in percent.
+    fn files(&self) -> u8 {
+        let getting = self.course.getting();
+        let part = getting.have.bytes() as f32 / getting.of.bytes().max(1) as f32;
+        let (from, to) = self.share;
+        (from + (to - from) * part) as u8
+    }
+}
+
+/// Tells how far something is that a screen waits for, and that isn't among the downloads.
+pub(crate) struct Teller(watch::Sender<Told>);
+
+impl Teller {
+    pub fn tell(&self, stage: Stage) {
+        self.0
+            .send_modify(|told| told.course.hear(stage, Instant::now()));
+    }
+
+    /// What is told from now on is about this part of the whole, in percent.
+    pub fn share(&self, from: f32, to: f32) {
+        self.0.send_modify(|told| {
+            told.share = (from, to);
+            told.course = Course::default();
+        });
+    }
+}
+
 impl Worker {
     pub fn tell(&self) -> Tell<'_> {
         &*self.tell
@@ -195,6 +227,7 @@ impl Job {
         Self {
             id: 0,
             pack: pack.into(),
+            like: SharedString::default(),
             name: name.into(),
             version: SharedString::default(),
             progress: Progress::Waiting,
@@ -222,6 +255,11 @@ impl Job {
 
     pub fn version(mut self, version: impl Into<SharedString>) -> Self {
         self.version = version.into();
+        self
+    }
+
+    pub fn like(mut self, pack: impl Into<SharedString>) -> Self {
+        self.like = pack.into();
         self
     }
 
@@ -330,6 +368,7 @@ impl Job {
             Progress::Done => Some(Now::Done),
             Progress::Active | Progress::Leaving => match far.now {
                 Some(Now::ByHand(_)) if self.is_in_app => Some(Now::InApp),
+                Some(Now::ForServer(_)) if is_offline => Some(Now::ForNetwork),
                 now => now,
             },
         };
@@ -488,13 +527,21 @@ impl Far {
                 _ => Now::ByHand(missing as u32),
             });
         }
-        match course.getting().waits {
-            Some(Why::Busy(until)) => {
-                let left = until.saturating_duration_since(Instant::now());
-                return Some(Now::ForSite(left.as_secs() as u32 + 1));
-            }
-            Some(_) => return Some(Now::ForNetwork),
-            None => {}
+        let getting = course.getting();
+        if let Some(Why::Busy(until)) = getting.waits {
+            let left = until.saturating_duration_since(Instant::now());
+            return Some(Now::ForSite(left.as_secs() as u32 + 1));
+        }
+        if let Some((loader, since)) = course.listing() {
+            let comes = getting.waits.is_none() && getting.now.iter().any(|file| file.bytes > 0);
+            return Some(match comes || since.elapsed() < THINKS {
+                true => Now::Loader,
+                false => Now::ForServer(loader.name()),
+            });
+        }
+        if getting.waits.is_some() {
+            let silent = getting.silent.as_deref().and_then(words::name_of);
+            return Some(silent.map_or(Now::ForNetwork, Now::ForServer));
         }
         if course.is_opening() {
             return Some(Now::Opening);
@@ -843,6 +890,36 @@ impl Engine {
         .detach();
     }
 
+    /// `hears` is told how far it is, not more often than anybody can read, until nobody tells it any more.
+    pub(crate) fn hear_from(
+        &self,
+        hears: impl Fn(&mut Self, moru_frame::Far, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Teller {
+        let (told, mut heard) = watch::channel(Told {
+            share: (0., 100.),
+            ..Told::default()
+        });
+        cx.spawn(async move |engine, cx| {
+            let mut far = Far::default();
+            while heard.changed().await.is_ok() {
+                let told = heard.borrow_and_update().clone();
+                far.hear(&told);
+                far.percent = far.percent.max(told.files()).min(99);
+                let shown = far.shown();
+                if engine
+                    .update(cx, |engine, cx| hears(engine, shown, cx))
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor().timer(OFTEN).await;
+            }
+        })
+        .detach();
+        Teller(told)
+    }
+
     /// How far one is that says nothing itself, as it waits for its turn.
     pub(crate) fn has_so_far(&mut self, id: JobId, getting: Getting, cx: &mut Context<Self>) {
         if let Some(job) = self.job_mut(id)
@@ -1012,7 +1089,7 @@ impl Engine {
 
 #[cfg(test)]
 mod tests {
-    use moru_launcher::{Amount, Getting, Lots};
+    use moru_launcher::{Amount, Getting, LoaderKind, Lots, download::Arriving};
 
     use super::*;
 
@@ -1047,6 +1124,56 @@ mod tests {
         // More to get has turned up.
         far.hear(&getting(50, 1000, (50., 100.)));
         assert_eq!(far.percent, 75);
+    }
+
+    #[test]
+    fn a_loader_is_named_while_its_site_sends_nothing() {
+        let listing = |ago, bytes| {
+            let mut told = Told::default();
+            let since = Instant::now() - Duration::from_secs(ago);
+            told.course.hear(Stage::Listing(LoaderKind::Forge), since);
+            let installer = Arriving {
+                name: "forge-installer.jar".into(),
+                host: "maven.minecraftforge.net".into(),
+                bytes,
+                of_bytes: 9,
+                stuck: None,
+            };
+            let getting = Getting {
+                now: vec![installer],
+                is_listing: true,
+                ..Getting::default()
+            };
+            let getting = Stage::Getting(Box::new(getting));
+            told.course.hear(getting, Instant::now());
+            let mut far = Far::default();
+            far.hear(&told);
+            far.shown().now
+        };
+        // Most answer so soon that nobody has to hear of it.
+        assert_eq!(listing(0, 0), Some(Now::Loader));
+        assert_eq!(listing(5, 0), Some(Now::ForServer("Forge")));
+        assert_eq!(listing(5, 3), Some(Now::Loader));
+    }
+
+    #[test]
+    fn a_site_that_says_nothing_is_no_network_that_is_gone() {
+        let waits = |host: Option<&str>| {
+            let mut far = Far::default();
+            let getting = Getting {
+                waits: Some(Why::Offline),
+                silent: host.map(Into::into),
+                ..Getting::default()
+            };
+            let mut course = Course::default();
+            course.hear(Stage::Getting(Box::new(getting)), Instant::now());
+            far.hear_course(&course, (0., 100.));
+            far.shown().now
+        };
+        let forge = Some("maven.minecraftforge.net");
+        assert_eq!(waits(forge), Some(Now::ForServer("Forge")));
+        assert_eq!(waits(Some("notforgecdn.net")), Some(Now::ForNetwork));
+        assert_eq!(waits(None), Some(Now::ForNetwork));
     }
 
     #[test]

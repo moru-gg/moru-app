@@ -19,11 +19,12 @@ use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::StreamExt;
 use rayon::prelude::*;
+use rayon::{ThreadPool, ThreadPoolBuilder};
 use reqwest::header::{
     ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION,
     RANGE, RETRY_AFTER,
@@ -48,6 +49,16 @@ use part::{Opened, Part};
 /// one again costs less than keeping half of it. Larger ones go on from the
 /// middle.
 const SMALL: u64 = 512 * 1024;
+/// How long each time until a file is asked for once more that its own list
+/// names, and its site says it hasn't: Forge's does so now and then.
+pub(crate) const DOUBTS: [Duration; 3] = match cfg!(test) {
+    true => [Duration::from_millis(1); 3],
+    false => [
+        Duration::from_secs(2),
+        Duration::from_secs(5),
+        Duration::from_secs(10),
+    ],
+};
 /// How often in a row a file may fail without a byte more of it.
 const TRIES: u32 = 6;
 /// How often all that is done again when nobody can be reached who could be
@@ -63,6 +74,10 @@ const LONGEST_BEATS: u32 = 16;
 /// When nothing has come for so long, it is said.
 const SILENCE: Duration = Duration::from_millis(if cfg!(test) { 40 } else { 5_000 });
 const DOCUMENT_TRIES: u32 = 3;
+/// How long the next bytes are waited for, and the same at sites that may
+/// think for long before they send the first.
+const PATIENT: Duration = Duration::from_secs(30);
+const MORE_PATIENT: Duration = Duration::from_secs(120);
 /// How often one site may send on to the next.
 const HOPS: usize = 10;
 const NO_SUCH_PART: u16 = 416;
@@ -91,6 +106,8 @@ pub struct Fetch {
     pub called: Option<Arc<str>>,
     /// Whether it is among the files when they are counted for a person.
     pub is_counted: bool,
+    /// Whoever has it says in a list of his own that it is there.
+    pub is_listed: bool,
 }
 
 /// The file as `.lzma`, as Mojang serves its Java.
@@ -112,7 +129,13 @@ impl Fetch {
             executable: false,
             called: None,
             is_counted: true,
+            is_listed: false,
         }
+    }
+
+    pub fn listed(mut self) -> Self {
+        self.is_listed = true;
+        self
     }
 
     pub fn size(mut self, size: impl Into<Option<u64>>) -> Self {
@@ -261,6 +284,9 @@ struct Inner {
     agent: String,
     http: Client,
     direct: OnceLock<Client>,
+    /// For the sites that think for long.
+    patient: OnceLock<Client>,
+    slow: Vec<String>,
     keyed: Option<Keyed>,
     hosts: Mutex<HashMap<String, Arc<Host>>>,
     /// How often each site has answered with what.
@@ -280,17 +306,30 @@ struct Keyed {
     has_no_files: AtomicBool,
 }
 
-fn client(agent: &str, policy: redirect::Policy) -> Result<Client, Error> {
+/// `patience` is for each piece, not for a whole file.
+fn client(agent: &str, policy: redirect::Policy, patience: Duration) -> Result<Client, Error> {
     let builder = Client::builder()
         .user_agent(agent)
         .connect_timeout(Duration::from_secs(10))
-        // Between two pieces, not for a whole file.
-        .read_timeout(Duration::from_secs(30))
+        .read_timeout(patience)
         .redirect(policy);
     #[cfg(test)]
     let builder = builder.no_proxy();
     let http = builder.build();
     http.map_err(|error| Error::unreadable("HTTP client", error))
+}
+
+/// Follows a site to wherever a file may come from.
+fn safe() -> redirect::Policy {
+    redirect::Policy::custom(|attempt| {
+        if attempt.previous().len() > HOPS {
+            attempt.error("too many redirects")
+        } else if is_safe(attempt.url()) {
+            attempt.follow()
+        } else {
+            attempt.error("redirected to an unprotected address")
+        }
+    })
 }
 
 /// What a site is asked.
@@ -323,6 +362,8 @@ enum Wants<'q> {
 enum Fail {
     /// Worth another try after a moment.
     Again(Error),
+    /// Nothing came for as long as the slowest sites need.
+    Silent(Error),
     /// The site asked for a pause until then, which holds back everything it
     /// is asked.
     Paused(Error, Instant),
@@ -348,16 +389,7 @@ impl Downloads {
         key: Option<(&[&str], &str)>,
         limits: Limits,
     ) -> Result<Self, Error> {
-        let policy = redirect::Policy::custom(|attempt| {
-            if attempt.previous().len() > HOPS {
-                attempt.error("too many redirects")
-            } else if is_safe(attempt.url()) {
-                attempt.follow()
-            } else {
-                attempt.error("redirected to an unprotected address")
-            }
-        });
-        let http = client(agent, policy)?;
+        let http = client(agent, safe(), PATIENT)?;
         let keyed = match key {
             Some((sites, key)) => {
                 let bad = |what: &str| Error::unreadable(what, "it cannot be used");
@@ -380,12 +412,29 @@ impl Downloads {
             agent: agent.to_owned(),
             http,
             direct: OnceLock::new(),
+            patient: OnceLock::new(),
+            slow: Vec::new(),
             keyed,
             hosts: Mutex::default(),
             asked: Mutex::default(),
             pace: Pace::new(limits),
             free: |folder| fs4::available_space(folder),
         })))
+    }
+
+    /// Waits longer for what these sites send. To be said before anybody else
+    /// has a clone.
+    pub(crate) fn is_patient_with(&mut self, sites: &[&str]) {
+        let inner = Arc::get_mut(&mut self.0).expect("nobody else has it yet");
+        inner.slow = sites.iter().filter_map(|site| site_of(site)).collect();
+    }
+
+    /// How long all sites are waited for, and how long those that are slow.
+    #[cfg(test)]
+    pub(crate) fn hurry(&mut self, patient: Duration, more: Duration) {
+        let inner = Arc::get_mut(&mut self.0).unwrap();
+        let client = |patience| client("moru test", safe(), patience).unwrap();
+        (inner.http, inner.patient) = (client(patient), client(more).into());
     }
 
     /// From now on, and for what is under way.
@@ -649,6 +698,7 @@ impl Downloads {
         is_elsewhere: bool,
     ) -> Result<bool, Error> {
         let (mut away, mut alone) = (1, 1);
+        let mut doubts = DOUBTS.iter().filter(|_| file.is_listed);
         loop {
             let (had, most) = (self.heard(), share.most());
             let failed = match self.everywhere(file, &mut share).await {
@@ -662,6 +712,13 @@ impl Downloads {
                 }
                 Err(error) => error,
             };
+            if failed.is_missing()
+                && let Some(pause) = doubts.next()
+            {
+                tokio::time::sleep(*pause).await;
+                share.asked_again();
+                continue;
+            }
             let Error::Offline { host } = &failed else {
                 return Err(failed);
             };
@@ -914,8 +971,10 @@ impl Downloads {
         }
         let host: Arc<str> = url.host_str().unwrap_or_default().into();
         let turn = self.host(&url).turn().await;
+        let is_slow = self.0.slow.contains(&url.origin().ascii_serialization());
         let http = match is_followed {
             true => self.direct()?,
+            false if is_slow => self.patient()?,
             false => &self.0.http,
         };
         let mut request = match wants {
@@ -942,10 +1001,14 @@ impl Downloads {
         }
         let response = match request.send().await {
             Ok(response) => response,
-            Err(_) => {
+            Err(error) => {
                 self.counts(&url, 0);
+                let was_silent = is_slow && error.is_timeout() && !error.is_connect();
                 let host = host.to_string();
-                return Err(Fail::Again(Error::Offline { host }));
+                return Err(match was_silent {
+                    true => Fail::Silent(Error::Offline { host }),
+                    false => Fail::Again(Error::Offline { host }),
+                });
             }
         };
         turn.heard(1);
@@ -1023,9 +1086,17 @@ impl Downloads {
         let Inner { agent, direct, .. } = &*self.0;
         if direct.get().is_none() {
             // Another thread may be faster, and then its one is taken.
-            let _ = direct.set(client(agent, redirect::Policy::none())?);
+            let _ = direct.set(client(agent, redirect::Policy::none(), PATIENT)?);
         }
         Ok(direct.wait())
+    }
+
+    fn patient(&self) -> Result<&Client, Error> {
+        let Inner { agent, patient, .. } = &*self.0;
+        if patient.get().is_none() {
+            let _ = patient.set(client(agent, safe(), MORE_PATIENT)?);
+        }
+        Ok(patient.wait())
     }
 
     fn host(&self, url: &Url) -> Arc<Host> {
@@ -1114,6 +1185,11 @@ impl Tries {
             Fail::Never(error) => return Err(error),
             Fail::Again(error) => (error, true),
             Fail::Paused(error, _) => (error, false),
+            // Each of these takes minutes, so the second is the last.
+            Fail::Silent(error) => {
+                self.failed += self.most / 2;
+                (error, false)
+            }
         };
         self.failed += 1;
         if self.failed >= self.most {
@@ -1141,10 +1217,9 @@ impl Tries {
 fn missing(mut files: Vec<Fetch>, cancel: &CancellationToken) -> (Vec<Arc<Fetch>>, Fetched) {
     let mut places = HashSet::with_capacity(files.len());
     files.retain(|file| places.insert(file.path.clone()));
-    let right: Vec<bool> = files
-        .par_iter()
-        .map(|file| !cancel.is_cancelled() && is_right(&file.path, file.size, &file.checksums))
-        .collect();
+    let is_here =
+        |file: &Fetch| !cancel.is_cancelled() && is_right(&file.path, file.size, &file.checksums);
+    let right: Vec<bool> = up_front(|| files.par_iter().map(is_here).collect());
     let mut done = Fetched::default();
     let mut missing = Vec::new();
     for (file, right) in files.into_iter().zip(right) {
@@ -1213,13 +1288,31 @@ fn shown(url: &str) -> String {
 }
 
 fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    let value = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
+    // Modrinth says when it begins to count anew.
+    let asked = headers.get(RETRY_AFTER);
+    let asked = asked.or_else(|| headers.get("x-ratelimit-reset"))?;
+    let value = asked.to_str().ok()?.trim();
     value.parse().map(Duration::from_secs).ok().or_else(|| {
         httpdate::parse_http_date(value)
             .ok()?
             .duration_since(SystemTime::now())
             .ok()
     })
+}
+
+/// Threads for what somebody waits for: to see what has to come, and to open
+/// a pack. Whatever else reads or copies thousands of files does so on
+/// rayon's own, and those begin nothing new before all of that is done.
+static FRONT: LazyLock<ThreadPool> = LazyLock::new(|| {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let pool = ThreadPoolBuilder::new()
+        .num_threads(cores.div_ceil(2))
+        .thread_name(|at| format!("moru-front-{at}"));
+    pool.build().expect("the threads can start")
+});
+
+pub(crate) fn up_front<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    FRONT.install(work)
 }
 
 /// File work, off the threads the network runs on.

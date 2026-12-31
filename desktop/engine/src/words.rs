@@ -118,6 +118,27 @@ pub fn site(site: Site) -> &'static str {
     }
 }
 
+/// What people call whoever has this site.
+pub(crate) fn name_of(host: &str) -> Option<&'static str> {
+    let named = [
+        ("minecraftforge.net", "Forge"),
+        ("neoforged.net", "NeoForge"),
+        ("fabricmc.net", "Fabric"),
+        ("quiltmc.org", "Quilt"),
+        ("mojang.com", "Mojang"),
+        ("minecraft.net", "Mojang"),
+        ("modrinth.com", "Modrinth"),
+        ("forgecdn.net", "CurseForge"),
+        ("curseforge.com", "CurseForge"),
+    ];
+    let is_of = |site: &str| {
+        let above = host.strip_suffix(site);
+        above.is_some_and(|above| above.is_empty() || above.ends_with('.'))
+    };
+    let mut named = named.into_iter();
+    named.find(|(site, _)| is_of(site)).map(|(_, name)| name)
+}
+
 /// Why CurseForge gave nothing. None for what may go wrong with any site.
 pub fn no_curseforge(error: &Error) -> Option<NoCurseForge> {
     match error {
@@ -134,6 +155,15 @@ pub fn no_answer(who: &str, cx: &App) -> SharedString {
     both(
         format!("{who}가 답하지 않아요"),
         format!("{who} isn't answering"),
+    )
+    .say(cx)
+}
+
+/// 「Forge 서버가 답하지 않아요」
+pub(crate) fn no_server(who: &str, cx: &App) -> SharedString {
+    both(
+        format!("{who} 서버가 답하지 않아요"),
+        format!("The {who} server isn’t answering"),
     )
     .say(cx)
 }

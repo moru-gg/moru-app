@@ -1,6 +1,10 @@
 //! How a screen gets at the engine: it is given a finished value and hands closures back.
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
 
 use gpui::{App, AppContext, Context, Entity};
 use moru_frame::Desk;
@@ -36,7 +40,7 @@ impl<T> Shows<T> {
 }
 
 /// Makes the desk of a screen. `make` says what the screen shows; it is asked again whenever something of `of` has changed,
-/// and only when it says something else is the screen drawn again.
+/// once for all that changes in one go, and only when it says something else is the screen drawn again.
 pub fn connect<Source: ?Sized + 'static, T: PartialEq + 'static>(
     engine: &Entity<Engine>,
     cx: &mut App,
@@ -48,14 +52,21 @@ pub fn connect<Source: ?Sized + 'static, T: PartialEq + 'static>(
     let source = source(Shows(shown.clone()), engine.read(cx).ask.clone());
     let desk = cx.new(|_| Desk::new(source));
     let told = desk.downgrade();
-    cx.subscribe(engine, move |engine, changed: &Changed, cx| {
-        if !of.contains(changed) {
-            return;
-        }
+    let is_due = Rc::new(Cell::new(false));
+    let due = is_due.clone();
+    let show = Rc::new(move |engine: &Entity<Engine>, cx: &mut App| {
+        due.set(false);
         let now = make(engine.read(cx), cx);
         if **shown.borrow() != now {
             *shown.borrow_mut() = Arc::new(now);
             told.update(cx, |_, cx| cx.notify()).ok();
+        }
+    });
+    cx.subscribe(engine, move |engine, changed: &Changed, cx| {
+        if of.contains(changed) && !is_due.replace(true) {
+            // After everything else that was said along with it.
+            let show = show.clone();
+            cx.defer(move |cx| show(&engine, cx));
         }
     })
     .detach();

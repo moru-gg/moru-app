@@ -247,8 +247,11 @@ async fn only_what_a_site_has_to_send_is_waited_for() {
     };
     // What is here of it is read through first.
     assert_eq!(after_a_while().await, None);
+    share.turns_to("maven.minecraftforge.net");
     share.is_asked_for();
     assert_eq!(after_a_while().await, Some(Why::Offline));
+    let silent = || told.lock().unwrap().silent.clone();
+    assert_eq!(silent().as_deref(), Some("maven.minecraftforge.net"));
     let until = Instant::now() + LONGEST_PAUSE;
     let refused = Error::Refused {
         url: String::new(),
@@ -256,6 +259,7 @@ async fn only_what_a_site_has_to_send_is_waited_for() {
     };
     share.failed(&Fail::Paused(refused, until));
     assert_eq!(after_a_while().await, Some(Why::Busy(until)));
+    assert_eq!(silent(), None);
     share.is_answered();
     share.came(6);
     assert_eq!(told.lock().unwrap().waits, None);
@@ -449,20 +453,22 @@ async fn what_an_older_file_left_is_thrown_away() {
 #[tokio::test]
 async fn a_busy_site_gets_the_pause_it_asks_for() {
     let body = bytes(4_000);
-    let served = body.clone();
-    let site = site(move |times, _| match times {
-        0 => Reply::new(429, "").header("retry-after", "1"),
-        _ => Reply::ok(served.clone()),
-    })
-    .await;
     let desk = Desk::new();
-    let files: Vec<_> = (0..20)
-        .map(|at| desk.fetch(site.url("/"), &format!("{at}.ogg"), &body))
-        .collect();
-    let began = std::time::Instant::now();
-    let done = desk.get(&files).await.unwrap();
-    assert!(began.elapsed() >= Duration::from_secs(1));
-    assert_eq!((done.files, done.again), (20, 1));
+    for asks in ["retry-after", "x-ratelimit-reset"] {
+        let served = body.clone();
+        let site = site(move |times, _| match times {
+            0 => Reply::new(429, "").header(asks, "1"),
+            _ => Reply::ok(served.clone()),
+        })
+        .await;
+        let files: Vec<_> = (0..20)
+            .map(|at| desk.fetch(site.url("/"), &format!("{asks}-{at}.ogg"), &body))
+            .collect();
+        let began = std::time::Instant::now();
+        let done = desk.get(&files).await.unwrap();
+        assert!(began.elapsed() >= Duration::from_secs(1), "{asks}");
+        assert_eq!((done.files, done.again), (20, 1));
+    }
 
     let closed = Site::new(|_| Reply::new(429, "").header("retry-after", "3600")).await;
     let began = std::time::Instant::now();
@@ -471,6 +477,56 @@ async fn a_busy_site_gets_the_pause_it_asks_for() {
         other => panic!("{other:?}"),
     }
     assert!(began.elapsed() < Duration::from_secs(1));
+}
+
+#[tokio::test]
+async fn only_sites_that_think_for_long_are_waited_for_so_long() {
+    let thinks = |_, _: &Request| Reply::ok("late").after(Duration::from_millis(600));
+    let (slow, other) = (site(thinks).await, site(thinks).await);
+    let mut desk = Desk::new();
+    desk.downloads.is_patient_with(&[&slow.origin]);
+    desk.downloads
+        .hurry(Duration::from_millis(100), MORE_PATIENT);
+    assert_eq!(desk.text(&slow.url("/")).await.unwrap(), b"late");
+    assert!(desk.text(&other.url("/")).await.is_err());
+    let asked = [&slow, &other].map(|site| site.asked().len());
+    assert_eq!(asked, [1, DOCUMENT_TRIES as usize]);
+}
+
+#[tokio::test]
+async fn a_slow_site_that_never_says_anything_is_asked_twice() {
+    let silent = site(|_, _| Reply::ok("never").after(Duration::from_secs(60))).await;
+    let mut desk = Desk::new();
+    desk.downloads.is_patient_with(&[&silent.origin]);
+    let patient = Duration::from_millis(50);
+    desk.downloads.hurry(patient, patient * 2);
+    assert!(desk.text(&silent.url("/")).await.is_err());
+    assert_eq!(silent.asked().len(), 2);
+    let file = desk.fetch(silent.url("/a.jar"), "a.jar", b"never");
+    assert!(desk.get([&file]).await.is_err());
+    assert_eq!(silent.asked().len(), 4);
+}
+
+#[tokio::test]
+async fn what_its_own_list_names_is_there_even_if_the_site_says_no() {
+    let body = bytes(1_000);
+    let served = body.clone();
+    let site = site(move |times, request| match (times, &*request.path) {
+        (2, "/forge.jar") => Reply::ok(served.clone()),
+        _ => Reply::new(404, ""),
+    })
+    .await;
+    let desk = Desk::new();
+    let listed = desk.fetch(site.url("/forge.jar"), "forge.jar", &body);
+    let done = desk.get([&listed.listed()]).await.unwrap();
+    assert_eq!((done.files, site.asked().len()), (1, 3));
+    // In the end it is believed, and at once of what somebody else names.
+    let gone = desk.fetch(site.url("/gone.jar"), "gone.jar", &body);
+    for (gone, asked) in [(gone.clone().listed(), 1 + DOUBTS.len()), (gone, 1)] {
+        site.asked().clear();
+        assert!(desk.get([&gone]).await.unwrap_err().is_missing());
+        assert_eq!(site.asked().len(), asked);
+    }
 }
 
 #[tokio::test]

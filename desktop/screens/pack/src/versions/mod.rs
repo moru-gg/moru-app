@@ -188,23 +188,49 @@ impl VersionsScreen {
             return;
         };
         let Some(since) = way_back.since else {
-            return self.go_back(Back::Pack, cx);
+            return self.go_back(Back::Pack, window, cx);
         };
         let view = cx.weak_entity();
-        let go = move |way: Back, _: &mut Window, cx: &mut App| {
-            view.update(cx, |screen, cx| screen.go_back(way, cx)).ok();
+        let go = move |way: Back, window: &mut Window, cx: &mut App| {
+            view.update(cx, |screen, cx| screen.go_back(way, window, cx))
+                .ok();
         };
         back::ask(&self.shell, &pack, way_back.to, since, go, window, cx);
     }
 
-    fn go_back(&mut self, way: Back, cx: &mut Context<Self>) {
+    fn go_back(&mut self, way: Back, window: &mut Window, cx: &mut Context<Self>) {
         self.act(Act::TakeBackChange(way), cx);
+        if way == Back::Beside {
+            self.show_downloads(window, cx);
+        }
         // Otherwise it would ask at once whether to go where one has just come back from.
         self.choose_again(cx);
     }
 
+    /// Goes to the plan's version, in the way that was chosen. Another pack is among the downloads until it can be gone to.
+    fn change(&mut self, act: Act, window: &mut Window, cx: &mut Context<Self>) {
+        let is_beside = matches!(
+            act,
+            Act::ChangeVersion {
+                down: Some(Down::Copy),
+                ..
+            }
+        );
+        self.act(act, cx);
+        if is_beside {
+            self.show_downloads(window, cx);
+        }
+    }
+
+    fn show_downloads(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.shell
+            .update(cx, |shell, cx| shell.show_downloads(true, window, cx))
+            .ok();
+    }
+
     fn choose_again(&mut self, cx: &mut Context<Self>) {
         self.reviewed = false;
+        self.act(Act::StopPlanning, cx);
         self.act(Act::ForgetFile, cx);
         self.scroll.set_offset(point(px(0.), px(0.)));
         cx.notify();
@@ -303,7 +329,7 @@ impl VersionsScreen {
         let plan = self.desk.read(cx).plan(&self.id, &to);
         let version = versions.version(&to);
         match plan {
-            Planned::Looking => review::not_yet(cx),
+            Planned::Looking(far) => review::not_yet(pack, &to, version, &far, window, cx),
             Planned::Failed(why) => review::unknown(&to, why, cx),
             Planned::Here(plan) if plan.down && plan.played.is_some() => {
                 down::down(self, pack, &plan, window, cx)

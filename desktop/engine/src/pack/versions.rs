@@ -25,7 +25,7 @@ use super::{
     settings::dress_as,
     words,
 };
-use crate::{Changed, Engine, Job, JobId, Progress, rate, shared};
+use crate::{Changed, Engine, Job, JobId, Progress, Worker, install::bring, rate, shared};
 
 pub(super) struct Releases {
     state: State,
@@ -63,6 +63,12 @@ struct Look {
     inside: Option<Inside>,
 }
 
+/// A version of a pack that is to be made one of its own.
+enum Wanted {
+    Opened(Arc<launcher::Pack>),
+    Listed(launcher::Item),
+}
+
 struct Changing {
     job: JobId,
     plan: Plan,
@@ -91,6 +97,13 @@ impl Default for Releases {
             file: None,
             given: None,
         }
+    }
+}
+
+/// Nobody waits for it once the page is gone.
+impl Drop for Releases {
+    fn drop(&mut self) {
+        self.cancel.cancel();
     }
 }
 
@@ -213,6 +226,14 @@ impl Releases {
     fn plan(&self, name: &str) -> Option<&Planned> {
         let plan = self.plans.iter().find(|(to, _)| to == name);
         plan.map(|(_, plan)| plan)
+    }
+
+    /// Nobody waits for what going to a version would change.
+    pub fn stop_planning(&mut self) {
+        self.cancel.cancel();
+        self.wanted = None;
+        self.plans
+            .retain(|(_, plan)| !matches!(plan, Planned::Looking(_)));
     }
 
     fn set_plan(&mut self, name: &SharedString, plan: Planned) {
@@ -663,7 +684,7 @@ impl Engine {
             return;
         };
         if !matches!(releases.plan(&to), Some(Planned::Here(_))) {
-            releases.set_plan(&to, Planned::Looking);
+            releases.set_plan(&to, Planned::default());
         }
         if opened.is_none() && item.is_none() {
             match releases.state {
@@ -677,17 +698,37 @@ impl Engine {
         releases.cancel = CancellationToken::new();
         let (cancel, asked) = (releases.cancel.clone(), releases.cancel.clone());
         cx.emit(Changed::Page);
+        let hears = {
+            let (id, to, asked) = (id.to_owned(), to.clone(), asked.clone());
+            move |engine: &mut Self, far, cx: &mut Context<Self>| {
+                let releases = engine.page_mut(&id).map(|page| &mut page.releases);
+                if let Some(releases) = releases.filter(|_| !asked.is_cancelled())
+                    && matches!(releases.plan(&to), Some(Planned::Looking(_)))
+                {
+                    releases.set_plan(&to, Planned::Looking(far));
+                    cx.emit(Changed::Page);
+                }
+            }
+        };
+        let teller = self.hear_from(hears, cx);
         self.ask_about(
             id,
             async move |launcher: Launcher, record: Instance| {
+                let tell = |stage| teller.tell(stage);
                 let pack = match (opened, item) {
                     (Some(pack), _) => pack,
                     (None, Some(item)) => {
-                        Arc::new(launcher.open_release(&item, &|_| {}, &cancel).await?)
+                        // Of a pack that another launcher put there, the file of its own version comes as well.
+                        let first = if record.place.is_some() { 50. } else { 90. };
+                        teller.share(0., first);
+                        let opened = launcher.open_release(&item, &tell, &cancel).await?;
+                        teller.share(first, 100.);
+                        Arc::new(opened)
                     }
                     (None, None) => return Err(Error::Cancelled),
                 };
-                let preview = launcher.preview(&record.id, &pack, &cancel).await?;
+                let preview = launcher.preview(&record.id, &pack, &tell, &cancel);
+                let preview = preview.await?;
                 Ok((pack, preview))
             },
             cx,
@@ -765,7 +806,7 @@ impl Engine {
         };
         let (plan, pack) = (Plan::clone(plan), pack.clone());
         if down == Some(Down::Copy) {
-            return self.go_beside(id, &plan.to, pack, cx);
+            return self.go_beside(id, &plan.to, Wanted::Opened(pack), cx);
         }
         let worlds = match down {
             Some(Down::Restore) => Worlds::AsBefore,
@@ -804,68 +845,45 @@ impl Engine {
         );
     }
 
-    /// The version an update left gets a pack of its own.
-    fn stand_beside(
-        &mut self,
-        id: &str,
-        before: SharedString,
-        (opened, item): (Option<Arc<launcher::Pack>>, Option<launcher::Item>),
-        cx: &mut Context<Self>,
-    ) {
-        self.ask_about(
-            id,
-            async move |launcher: Launcher, _: Instance| match (opened, item) {
-                (Some(pack), _) => Ok(pack),
-                (None, Some(item)) => {
-                    let cancel = CancellationToken::new();
-                    let opened = launcher.open_release(&item, &|_| {}, &cancel).await?;
-                    Ok(Arc::new(opened))
-                }
-                (None, None) => Err(Error::Cancelled),
-            },
-            cx,
-            move |engine, id, pack, cx| match pack {
-                Ok(pack) => engine.go_beside(id, &before, pack, cx),
-                Err(error) => {
-                    engine.met(&error, cx);
-                    engine.say(crate::words::error(&error, cx), cx)
-                }
-            },
-        );
-    }
-
+    /// A version gets a pack of its own, with everything this one has but its worlds. It is among the downloads from the
+    /// moment somebody asks for it.
     fn go_beside(
         &mut self,
         id: &str,
         version: &SharedString,
-        pack: Arc<launcher::Pack>,
+        wanted: Wanted,
         cx: &mut Context<Self>,
     ) {
         let Some(here) = self.pack(id) else { return };
         let name = format!("{} {version}", here.record.name);
-        let (launcher, look, id) = (self.launcher.clone(), here.look.clone(), id.to_owned());
-        let from = id.clone();
-        self.say(words::new_pack(&name).say(cx), cx);
-        self.work(
-            async move || {
-                let beside = launcher.begin_beside(&id, &name, &pack).await?;
-                shared::take_out(&launcher, &beside.id).await?;
-                dress_as(&launcher, &beside.id, &look);
-                Ok::<_, Error>((launcher.coming(&beside.id).await?, beside.id))
-            },
-            cx,
-            move |engine, beside, cx| match beside {
-                Ok((Some(coming), id)) => engine.look_at_then(&id, cx, move |engine, id, cx| {
-                    engine.go_on(id, &coming, cx);
-                    if let Some(page) = engine.page_mut(&from) {
-                        page.releases.beside = Some(id.to_owned().into());
-                        cx.emit(Changed::Page);
-                    }
-                }),
-                Ok((None, _)) => {}
-                Err(error) => engine.say(crate::words::error(&error, cx), cx),
-            },
-        );
+        let (look, of, from) = (here.look.clone(), id.to_owned(), id.to_owned());
+        let label = name.clone();
+        let begin = async move |worker: &Worker| {
+            let launcher = &worker.launcher;
+            // Most of it are the files that come after this.
+            worker.share(0, 0., 10.);
+            let pack = match &wanted {
+                Wanted::Opened(pack) => pack.clone(),
+                Wanted::Listed(item) => {
+                    let open = launcher.open_release(item, worker.tell(), &worker.cancel);
+                    Arc::new(open.await?)
+                }
+            };
+            let beside = launcher.begin_beside(&of, &name, &pack, worker.tell(), &worker.cancel);
+            let beside = beside.await?;
+            shared::take_out(launcher, &beside.id).await?;
+            dress_as(launcher, &beside.id, &look);
+            worker.share(0, 10., 100.);
+            Ok(beside)
+        };
+        let lead = move |engine: &mut Self, id: &str, cx: &mut Context<Self>| {
+            if let Some(page) = engine.page_mut(&from) {
+                page.releases.beside = Some(id.to_owned().into());
+                cx.emit(Changed::Page);
+            }
+        };
+        let job = bring(label, version.to_string(), self.site.clone(), begin);
+        self.begin(job.like(id.to_owned()).download().made(lead), cx);
     }
 
     /// Gives up a change that is under way or didn't work, and forgets one that is done.
@@ -923,9 +941,13 @@ impl Engine {
             return;
         };
         if back == Back::Beside {
-            let item = page.releases.find(&to).map(|release| release.item.clone());
-            let opened = page.releases.opened.get(&to).cloned();
-            return self.stand_beside(id, to, (opened, item), cx);
+            let opened = page.releases.opened.get(&to).cloned().map(Wanted::Opened);
+            let listed = page.releases.find(&to);
+            let listed = listed.map(|release| Wanted::Listed(release.item.clone()));
+            if let Some(wanted) = opened.or(listed) {
+                self.go_beside(id, &to, wanted, cx);
+            }
+            return;
         }
         let keep = page
             .places

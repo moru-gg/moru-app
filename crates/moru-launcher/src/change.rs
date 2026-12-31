@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
+use futures_util::{StreamExt, TryStreamExt, stream};
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
@@ -29,6 +30,7 @@ use crate::process::runs_in;
 use crate::progress::{Amount, Getting, Lot, Lots, Stage, Tell, Together, aloud};
 use crate::setup::{self, How, Listed, Version, absent};
 use crate::sites::Site;
+use crate::slow::watched;
 use crate::swap::{self, Change, Held, Swap};
 use crate::time::now;
 use crate::version::compare;
@@ -41,6 +43,8 @@ use plan::Plan;
 /// What is to be done with a pack, until it is done.
 const COMING: &str = "coming.json";
 const PAUSE: Duration = Duration::from_millis(200);
+/// Questions about mods at the same time.
+const AT_ONCE: usize = 8;
 
 /// What another version of a pack would change, before anything is changed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -363,7 +367,8 @@ impl Launcher {
             (Some(_), None) => return Ok(None),
             (None, _) => {
                 let instance = self.instance(id).await?;
-                match self.whole(&instance, note.pack, cancel).await {
+                let nobody = &Together::new(&|_| {});
+                match self.whole(&instance, note.pack, nobody, cancel).await {
                     Err(Error::Offline { .. } | Error::NoAnswer { .. }) => return Ok(None),
                     whole => whole?.left,
                 }
@@ -415,15 +420,18 @@ impl Launcher {
     }
 
     /// What becoming `pack` would change. The names of what is not here yet
-    /// come from Modrinth, or from the files' own names.
+    /// come from Modrinth, or from the files' own names. Of a pack that
+    /// another launcher put there, the file of its own version may have to
+    /// come first, which `tell` hears.
     pub async fn preview(
         &self,
         id: &str,
         pack: &Pack,
+        tell: Tell<'_>,
         cancel: &CancellationToken,
     ) -> Result<Preview, Error> {
         let instance = self.instance(id).await?;
-        self.whole_base(&instance, cancel).await?;
+        self.whole_base(&instance, tell, cancel).await?;
         let knowledge = self.knowledge(&instance, pack, true, cancel).await?;
         let launcher = self.clone();
         let pack = pack.clone();
@@ -460,7 +468,7 @@ impl Launcher {
         pack: &Pack,
         cancel: &CancellationToken,
     ) -> Result<(BTreeSet<String>, BTreeMap<String, Lay>), Error> {
-        self.whole_base(instance, cancel).await?;
+        self.whole_base(instance, &|_| {}, cancel).await?;
         let knowledge = self.knowledge(instance, pack, false, cancel).await?;
         let (launcher, instance, pack) = (self.clone(), instance.clone(), pack.clone());
         worker(move || {
@@ -494,6 +502,13 @@ impl Launcher {
         } = self.read_note(id).await?;
         let _hold = self.0.store.hold()?;
         let together = &Together::new(tell);
+        // Of any but a pack that is opened now, nobody knows how much there
+        // is before all of it is listed.
+        let nobody = &Together::new(&|_| {});
+        let hears = match pack.is_none() && wanted.is_some() {
+            true => together,
+            false => nobody,
+        };
         let pack = match wanted {
             Some(wanted) if pack.is_none() => {
                 let opened = self.open_wanted(id, &wanted, &mut lots, together, cancel);
@@ -502,8 +517,11 @@ impl Launcher {
             _ => pack,
         };
         let instance = self.instance(id).await?;
+        if let Some(loader) = &instance.loader {
+            together.lists(loader.kind);
+        }
         if pack.is_some() {
-            self.whole_base(&instance, cancel).await?;
+            self.whole_base(&instance, &|_| {}, cancel).await?;
         }
         let Whole {
             listed,
@@ -513,7 +531,7 @@ impl Launcher {
             open,
             curseforge,
             left,
-        } = self.whole(&instance, pack, cancel).await?;
+        } = self.whole(&instance, pack, hears, cancel).await?;
         let of = match lots {
             Some(lots) => lots,
             None => {
@@ -562,6 +580,7 @@ impl Launcher {
         &self,
         instance: &Instance,
         pack: Option<Pack>,
+        together: &Together<'_>,
         cancel: &CancellationToken,
     ) -> Result<Whole, Error> {
         let languages: Vec<String> = instance.language.iter().cloned().collect();
@@ -575,7 +594,7 @@ impl Launcher {
             Some(pack) => pack.version.clone(),
             None => instance.version(),
         };
-        let listed = self.listed(&version, how, cancel);
+        let listed = self.listed(&version, how, together, cancel);
         let knowledge = async {
             match &pack {
                 Some(pack) => self.knowledge(instance, pack, false, cancel).await,
@@ -682,17 +701,20 @@ impl Launcher {
     /// starts its game.
     pub(crate) async fn held(&self, id: &str, cancel: &CancellationToken) -> Result<Held, Error> {
         let home = self.home(id)?;
-        loop {
-            let folder = home.clone();
-            if let Some(held) = worker(move || swap::hold(&folder)).await? {
-                return Ok(held);
+        let held = async {
+            loop {
+                let folder = home.clone();
+                if let Some(held) = worker(move || swap::hold(&folder)).await? {
+                    return Ok(held);
+                }
+                tokio::select! {
+                    biased;
+                    () = cancel.cancelled() => return Err(Error::Cancelled),
+                    () = tokio::time::sleep(PAUSE) => {}
+                }
             }
-            tokio::select! {
-                biased;
-                () = cancel.cancelled() => return Err(Error::Cancelled),
-                () = tokio::time::sleep(PAUSE) => {}
-            }
-        }
+        };
+        watched(|| format!("something else is at the folder of {id}"), held).await
     }
 
     /// The same, once no game runs in it.
@@ -862,6 +884,7 @@ impl Launcher {
     async fn whole_base(
         &self,
         instance: &Instance,
+        tell: Tell<'_>,
         cancel: &CancellationToken,
     ) -> Result<(), Error> {
         let home = self.home(&instance.id)?;
@@ -877,7 +900,7 @@ impl Launcher {
         let Some(of) = of.filter(|of| base.is_partial && self.is_open(of.site)) else {
             return Ok(());
         };
-        let pack = self.open_release(&of, &|_| {}, cancel).await?;
+        let pack = self.open_release(&of, tell, cancel).await?;
         let whole = base.of_version(pack.archive, pack.pieces);
         worker(move || whole.write(&home)).await
     }
@@ -907,13 +930,17 @@ impl Launcher {
             return Ok(knowledge);
         }
         // Without the network it goes by what the files say of themselves.
-        knowledge.files = match self.known(&sha1s, cancel).await {
+        let known = self.known(&sha1s, cancel);
+        let at = || format!("Modrinth is asked what {} files are", sha1s.len());
+        knowledge.files = match watched(at, known).await {
             Ok(files) => files,
             Err(Error::Cancelled) => return Err(Error::Cancelled),
             Err(_) => return Ok(knowledge),
         };
         let found = self.known_of_rest(instance, mine.iter(), &knowledge.files, cancel);
-        knowledge.files.extend(found.await?);
+        let at = || format!("CurseForge is asked what mods of {} are", instance.id);
+        let found = watched(at, found).await?;
+        knowledge.files.extend(found);
         if names {
             let mut ids: Vec<String> = knowledge
                 .files
@@ -936,25 +963,29 @@ impl Launcher {
             return Ok(knowledge);
         }
         let loader = pack.version.loader.as_ref().map(|loader| loader.kind);
-        for sha1 in mine.values() {
-            let Some(known) = knowledge.files.get(sha1) else {
-                continue;
-            };
-            if known.runs_in(&pack.version.game, loader) {
-                continue;
-            }
+        let game = &pack.version.game;
+        let others = mine.values().filter_map(|sha1| {
+            let known = knowledge.files.get(sha1)?;
             let project = Item {
                 version: None,
                 ..known.item.clone()
             };
-            let best = self.best(&project, Kind::Mod, &pack.version.game, loader, cancel);
-            let best = match best.await {
-                Ok(best) => best,
-                Err(Error::Cancelled) => return Err(Error::Cancelled),
-                Err(_) => continue,
-            };
-            knowledge.others.insert(sha1.clone(), best);
-        }
+            (!known.runs_in(game, loader)).then_some((sha1, project))
+        });
+        let others: BTreeMap<_, _> = others.collect();
+        let count = others.len();
+        let best = others.into_iter().map(|(sha1, project)| async move {
+            let best = self.best(&project, Kind::Mod, game, loader, cancel);
+            match best.await {
+                Ok(best) => Ok(Some((sha1.clone(), best))),
+                Err(Error::Cancelled) => Err(Error::Cancelled),
+                Err(_) => Ok(None),
+            }
+        });
+        let best = stream::iter(best).buffer_unordered(AT_ONCE).try_collect();
+        let at = || format!("{count} mods are looked for in another version");
+        let best: Vec<_> = watched(at, best).await?;
+        knowledge.others = best.into_iter().flatten().collect();
         Ok(knowledge)
     }
 
@@ -1108,16 +1139,23 @@ impl Launcher {
     /// person did goes along; of his worlds only those that were copied before
     /// the last change, since what a newer version has opened may not open in
     /// an older one. It can be played once [`Launcher::go_on`] is through.
-    pub async fn begin_beside(&self, id: &str, name: &str, pack: &Pack) -> Result<Instance, Error> {
+    /// Nothing is left of one that was cancelled on the way.
+    pub async fn begin_beside(
+        &self,
+        id: &str,
+        name: &str,
+        pack: &Pack,
+        tell: Tell<'_>,
+        cancel: &CancellationToken,
+    ) -> Result<Instance, Error> {
         let first = self.instance(id).await?;
         let not_along = [SAVES, "backups", "screenshots"].map(|folder| format!("{folder}/"));
-        let copy = self
-            .copy_pack(&first, name, move |file| {
-                !not_along
-                    .iter()
-                    .any(|folder| file.starts_with(folder.as_str()))
-            })
-            .await?;
+        let goes_along = move |file: &str| {
+            let mut not_along = not_along.iter();
+            !not_along.any(|folder| file.starts_with(folder.as_str()))
+        };
+        let copy = self.copy_pack(&first, name, goes_along, tell, cancel);
+        let copy = copy.await?;
         let (from, saves) = (self.home(id)?, self.game_folder(&copy).join(SAVES));
         let unpacked = worker(move || {
             let backups = swap::last(&from).map(backed_up).unwrap_or_default();
@@ -1126,6 +1164,7 @@ impl Launcher {
                 .try_for_each(|(world, backup)| worlds::unpack(backup, &saves.join(world)))
         });
         let noted = match unpacked.await {
+            Ok(()) if cancel.is_cancelled() => Err(Error::Cancelled),
             Ok(()) => self.note(&copy.id, pack, true, Worlds::AsTheyAre).await,
             Err(error) => Err(error),
         };

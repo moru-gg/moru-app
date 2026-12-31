@@ -132,7 +132,10 @@ fn shown(engine: &Engine, cx: &App) -> Shown {
 fn stands_by(engine: &Engine, job: &Job) -> bool {
     let is_held = || match job.progress {
         Progress::Waiting => engine.holds_quiet(),
-        Progress::Active => engine.far_of(job).now == Some(Now::ForNetwork),
+        Progress::Active => {
+            let now = engine.far_of(job).now;
+            matches!(now, Some(Now::ForNetwork | Now::ForServer(_)))
+        }
         _ => false,
     };
     job.is_quiet() && is_held()
@@ -146,7 +149,9 @@ fn show(engine: &Engine, job: &Job, cx: &App) -> Download {
         id: job.id.to_string().into(),
         name: job.name.clone(),
         version: job.version.clone(),
-        icon: pack.and_then(|pack| pack.look.icon.clone()),
+        icon: pack
+            .or_else(|| engine.pack(&job.like))
+            .and_then(|pack| pack.look.icon.clone()),
         what: match (engine.is_java(job.id), engine.is_music(job.id)) {
             (true, _) => What::Java,
             (_, true) => What::Music,
@@ -432,6 +437,15 @@ fn trouble(engine: &Engine, error: &Error, cx: &App) -> State {
                 .map(megabytes)
                 .filter(|cache| *cache > 0),
         },
+        // The network is there, so it is only this one.
+        Error::Offline { host }
+            if !engine.is_offline()
+                && let Some(who) = words::name_of(host) =>
+        {
+            State::Failed {
+                why: words::no_server(who, cx),
+            }
+        }
         error => State::Failed {
             why: words::why(error, cx),
         },

@@ -109,13 +109,14 @@ impl Engine {
             return;
         }
         let (launcher, also) = (self.launcher.clone(), self.settings.now().folders);
+        let known = self.elsewhere.packs.clone();
         let here = self
             .packs()
             .iter()
             .filter_map(|pack| pack.record.place.as_ref());
         let here: HashSet<_> = here.map(|place| place.home.clone()).collect();
         let look = async move || {
-            let found = launcher.elsewhere(&also).await?;
+            let found = launcher.elsewhere_again(&also, known).await?;
             // One in a folder that nobody looks in any more is still played from here.
             let gone = here.iter().filter(|home| !home.exists()).cloned().collect();
             let packs: Vec<_> = found.packs.into_iter().map(Arc::new).collect();

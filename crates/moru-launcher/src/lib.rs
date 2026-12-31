@@ -50,6 +50,7 @@ mod settings;
 mod setup;
 mod shortcut;
 mod sites;
+mod slow;
 mod speech;
 pub mod store;
 mod swap;

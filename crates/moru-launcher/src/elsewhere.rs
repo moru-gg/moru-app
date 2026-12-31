@@ -6,10 +6,12 @@ mod records;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+use std::time::{Duration, Instant, SystemTime};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -46,8 +48,12 @@ pub struct Weight {
     pub bytes: u64,
 }
 
+/// How long what was read of a pack is as good as what could be read now:
+/// all that are found at once are taken in one after the other.
+const JUST_READ: Duration = Duration::from_secs(10);
+
 /// A pack of another launcher's.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct Theirs {
     pub place: Place,
     pub name: String,
@@ -69,7 +75,14 @@ pub struct Theirs {
     pub linked: Option<String>,
     /// What its launcher says that the pack brought.
     pub(crate) pieces: Pieces,
+    /// As it was when this was read of it, where reading it takes a while.
+    written: Option<Written>,
+    read: Instant,
 }
+
+/// When a file was written, and how long it is: as long as both stay the
+/// same, so does what is in it.
+type Written = (SystemTime, u64);
 
 /// What was found, and the packs nobody could make sense of.
 #[derive(Debug, Default)]
@@ -132,6 +145,8 @@ impl Theirs {
             pictures: Vec::new(),
             linked: None,
             pieces: Pieces::new(),
+            written: None,
+            read: Instant::now(),
         }
     }
 }
@@ -261,7 +276,9 @@ pub(crate) fn app_folders(also: &[PathBuf]) -> Vec<PathBuf> {
     all.filter(|folder| folder.ends_with("Instances")).collect()
 }
 
-fn look_in(roots: &[PathBuf]) -> Elsewhere {
+fn look_in(roots: &[PathBuf], known: &[Arc<Theirs>]) -> Elsewhere {
+    let known = known.iter().map(|theirs| (&*theirs.place.home, &**theirs));
+    let known: HashMap<_, _> = known.collect();
     let mut found = Elsewhere::default();
     let mut seen = HashSet::new();
     let mut folders = Vec::new();
@@ -285,7 +302,7 @@ fn look_in(roots: &[PathBuf]) -> Elsewhere {
     let read: Vec<_> = folders
         .par_iter()
         .filter(|folder| folder.is_dir())
-        .filter_map(|folder| records::read(folder))
+        .filter_map(|folder| records::read(folder, known.get(&**folder).copied()))
         .collect();
     for pack in read {
         match pack {
@@ -312,25 +329,39 @@ fn read_again(place: &Place) -> Option<Theirs> {
         let mut all = modrinth::packs(root).ok()?.into_iter();
         return all.find(|pack| pack.place.home == place.home);
     }
-    records::read(&place.home)?.ok()
+    records::read(&place.home, None)?.ok()
 }
 
 impl Launcher {
     /// All packs other launchers have, those played last first. `also` are
     /// folders the person chose: of a launcher, of its packs, or a pack.
     pub async fn elsewhere(&self, also: &[PathBuf]) -> Result<Elsewhere, Error> {
+        self.elsewhere_again(also, Vec::new()).await
+    }
+
+    /// The same once more: what is `known` isn't read anew where nobody has
+    /// written to it since.
+    pub async fn elsewhere_again(
+        &self,
+        also: &[PathBuf],
+        known: Vec<Arc<Theirs>>,
+    ) -> Result<Elsewhere, Error> {
         let mut roots = also.to_vec();
         if let Some(folders) = Folders::here() {
             roots.extend(folders.moved_curseforge());
             roots.extend(folders.roots());
         }
-        self.look_for_theirs(roots).await
+        self.look_for_theirs(roots, known).await
     }
 
-    pub(crate) async fn look_for_theirs(&self, roots: Vec<PathBuf>) -> Result<Elsewhere, Error> {
+    pub(crate) async fn look_for_theirs(
+        &self,
+        roots: Vec<PathBuf>,
+        known: Vec<Arc<Theirs>>,
+    ) -> Result<Elsewhere, Error> {
         let here = self.instances().await?.all;
         worker(move || {
-            let mut found = look_in(&roots);
+            let mut found = look_in(&roots, &known);
             for pack in &mut found.packs {
                 let mut here = here.iter();
                 let linked = here.find(|here| here.place.as_ref() == Some(&pack.place));
@@ -354,9 +385,10 @@ impl Launcher {
 
     /// Takes a pack into moru's list, played where it is. Nothing is copied.
     pub async fn link(&self, theirs: &Theirs) -> Result<Instance, Error> {
-        let mut instance = instance_of(theirs)?;
-        instance.place = Some(theirs.place.clone());
-        let base = Base::partial(theirs.pieces.clone());
+        let theirs = as_it_is(theirs).await;
+        let mut instance = instance_of(&theirs)?;
+        instance.place = Some(theirs.place);
+        let base = Base::partial(theirs.pieces);
         let home = self.home(&instance.id)?;
         worker(move || base.write(&home)).await?;
         self.save(&instance).await?;
@@ -371,10 +403,11 @@ impl Launcher {
         tell: Tell<'_>,
         cancel: &CancellationToken,
     ) -> Result<Instance, Error> {
-        let instance = instance_of(theirs)?;
+        let theirs = as_it_is(theirs).await;
+        let instance = instance_of(&theirs)?;
         let home = self.home(&instance.id)?;
-        let from = theirs.place.game.clone();
-        let mut base = Base::partial(theirs.pieces.clone());
+        let from = theirs.place.game;
+        let mut base = Base::partial(theirs.pieces);
         let stop = cancel.clone();
         let record = self.record(&instance)?;
         aloud(tell, move |told| {
@@ -431,6 +464,16 @@ impl Launcher {
         worker(move || base.write(&home)).await?;
         self.save(instance).await
     }
+}
+
+/// Its launcher may have got more of a pack since somebody has looked: what
+/// isn't known to be the pack's would be taken for the person's own.
+async fn as_it_is(theirs: &Theirs) -> Theirs {
+    let theirs = theirs.clone();
+    if theirs.read.elapsed() < JUST_READ {
+        return theirs;
+    }
+    worker(move || read_again(&theirs.place).unwrap_or(theirs)).await
 }
 
 fn instance_of(theirs: &Theirs) -> Result<Instance, Error> {

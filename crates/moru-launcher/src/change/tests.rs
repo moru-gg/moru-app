@@ -1,15 +1,18 @@
 use std::path::Path;
+use std::sync::Arc;
+use std::time::Instant;
 
 use moru_core::archive::Archive;
 use serde_json::{Value, json};
 
 use super::*;
-use crate::Kin;
 use crate::fake::game::{JAVA, Shelf, World, open, put, put_json, sha1, world_with};
 use crate::fake::zipped;
+use crate::loader::LoaderKind;
 use crate::nbt::{self, Compound, Tag};
 use crate::pack::OFF;
 use crate::sites::Site;
+use crate::{Course, Kin};
 
 const GAME_VERSION: &str = "1.21.1";
 
@@ -150,7 +153,8 @@ impl Played {
 
     async fn preview(&self, pack: &Pack) -> Preview {
         let cancel = CancellationToken::new();
-        let preview = self.world.launcher.preview(&self.id, pack, &cancel);
+        let launcher = &self.world.launcher;
+        let preview = launcher.preview(&self.id, pack, &|_| {}, &cancel);
         preview.await.unwrap()
     }
 
@@ -594,7 +598,7 @@ async fn a_new_pack_goes_on_wherever_it_was_cut_off() {
 
 /// A version of a pack at Modrinth. Its own file is too large to be got only
 /// to look what is in it.
-fn published(world: &World, listed: &[(String, Vec<u8>)]) -> Release {
+fn published(world: &World, listed: &[(String, Vec<u8>)], forge: Option<&str>) -> Release {
     let origin = &world.site.origin;
     let mut shelf = world.shelf.lock().unwrap();
     let files = listed.iter().map(|(path, bytes)| {
@@ -603,8 +607,11 @@ fn published(world: &World, listed: &[(String, Vec<u8>)]) -> Release {
         json!({"path": path, "downloads": [format!("{origin}{at}")], "fileSize": bytes.len(),
             "hashes": {"sha1": sha1(bytes)}})
     });
-    let index = json!({"formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Pack",
+    let mut index = json!({"formatVersion": 1, "game": "minecraft", "versionId": "1", "name": "Pack",
         "files": files.collect::<Vec<_>>(), "dependencies": {"minecraft": GAME_VERSION}});
+    if let Some(forge) = forge {
+        index["dependencies"]["forge"] = json!(forge);
+    }
     let archive = zipped(&[
         (
             "overrides/music.ogg",
@@ -667,7 +674,7 @@ async fn one_number_counts_all_of_it_from_the_first_byte_to_the_last() {
             game["downloads"]["client"] = put(shelf, "/client", noise(3));
         }))
         .await;
-        let release = published(&world, &listed);
+        let release = published(&world, &listed, None);
         let (launcher, cancel) = (world.again(), CancellationToken::new());
         let languages = ["ko_kr".to_owned()];
         let inside = launcher.look_into(&release.item, &cancel).await.unwrap();
@@ -719,6 +726,74 @@ async fn one_number_counts_all_of_it_from_the_first_byte_to_the_last() {
         assert_eq!(had, lots.bytes());
         assert_eq!(world.again().coming(&id).await.unwrap(), None);
     }
+}
+
+/// Forge's site has been seen to think for 40 seconds before it sent a byte.
+/// Here it does so for one, and nobody else is waited for so long.
+#[tokio::test]
+async fn a_loader_whose_site_thinks_for_long_is_asked_for_once() {
+    let folder = "/forge/net/minecraftforge/forge";
+    let installer = format!("{folder}/1.21.1-52.0.1/forge-1.21.1-52.0.1-installer.jar");
+    let own = json!({"name": "net.minecraftforge:forge:1.21.1-52.0.1",
+        "url": "http://files.minecraftforge.net/maven/"});
+    let profile = json!({
+        "install": {"path": own["name"], "filePath": "forge.jar", "minecraft": GAME_VERSION},
+        "versionInfo": {"id": "1.21.1-forge", "mainClass": "Launch", "libraries": [own],
+            "minecraftArguments": "--username ${auth_player_name}"},
+    });
+    let bytes = zipped(&[
+        ("install_profile.json", profile.to_string().as_bytes()),
+        ("forge.jar", b"forge itself"),
+    ]);
+    let shelf = world_with(JAVA, |shelf, _| {
+        let list = "<versions><version>1.21.1-52.0.1</version></versions>";
+        shelf.insert(format!("{folder}/maven-metadata.xml"), list.into());
+        shelf.insert(format!("{installer}.sha1"), sha1(&bytes).into_bytes());
+        shelf.insert(installer.clone(), bytes);
+    });
+    let world = open(shelf).await;
+    let long = Duration::from_secs(1);
+    world.line.lock().unwrap().thinks = Some((installer.clone(), long));
+    let listed = [("mods/one-1.jar".to_owned(), jar("one", "1"))];
+    let release = published(&world, &listed, Some("52.0.1"));
+    let mut launcher = world.again();
+    let inner = Arc::get_mut(&mut launcher.0).unwrap();
+    inner.downloads.hurry(long / 4, long * 60);
+    let begun = launcher.begin_release("Pack", &release, None, None);
+    let id = begun.await.unwrap().id;
+    let asked = || {
+        let asked = world.site.asked();
+        asked.iter().filter(|asked| asked.path == installer).count()
+    };
+
+    // The person sees whom it waits for, stops it, and need not wait for that.
+    let course = Mutex::new(Course::default());
+    let tell = |stage| course.lock().unwrap().hear(stage, Instant::now());
+    let cancel = CancellationToken::new();
+    let stop = async {
+        while asked() == 0 {
+            a_moment().await;
+        }
+        let course = course.lock().unwrap();
+        assert!(!course.is_opening());
+        assert_eq!(course.listing().unwrap().0, LoaderKind::Forge);
+        cancel.cancel();
+        Instant::now()
+    };
+    let went = futures_util::future::join(launcher.go_on(&id, &tell, &cancel), stop);
+    let (went, stopped) = went.await;
+    assert!(matches!(went, Err(Error::Cancelled)));
+    assert!(stopped.elapsed() < long / 2);
+
+    // It goes on, and nobody hangs up and asks again.
+    let cancel = CancellationToken::new();
+    launcher.go_on(&id, &tell, &cancel).await.unwrap();
+    assert_eq!(asked(), 2);
+    assert_eq!(launcher.coming(&id).await.unwrap(), None);
+    let instance = launcher.instance(&id).await.unwrap();
+    assert_eq!(instance.loader.as_ref().unwrap().version, "52.0.1");
+    let there = launcher.game_folder(&instance).join("mods/one-1.jar");
+    assert!(there.is_file() && launcher.is_installed(&instance.version()).await);
 }
 
 #[tokio::test]
@@ -902,13 +977,11 @@ async fn an_older_version_is_made_beside_the_one_there_is() {
 
     let old = opened(&played.world, "1.0").await;
     let launcher = &played.world.launcher;
-    let beside = launcher
-        .begin_beside(&played.id, "My Pack 1.0", &old)
-        .await
-        .unwrap();
+    let cancel = CancellationToken::new();
+    let beside = launcher.begin_beside(&played.id, "My Pack 1.0", &old, &|_| {}, &cancel);
+    let beside = beside.await.unwrap();
     // Until all of it is done there is nothing to play.
     assert!(launcher.coming(&beside.id).await.unwrap().unwrap().is_new);
-    let cancel = CancellationToken::new();
     launcher.go_on(&beside.id, &|_| {}, &cancel).await.unwrap();
     let beside = launcher.instance(&beside.id).await.unwrap();
     assert_eq!(beside.name, "My Pack 1.0");
@@ -927,6 +1000,33 @@ async fn an_older_version_is_made_beside_the_one_there_is() {
     assert_eq!(launcher.last_change(&beside.id).await.unwrap(), None);
     assert!(!game.join("backups").exists());
     assert_eq!(played.sums(), before);
+}
+
+#[tokio::test]
+async fn nothing_is_left_of_a_version_beside_that_somebody_stopped() {
+    let played = installed(world_with(JAVA, |shelf, _| two_versions(shelf)), "1.0").await;
+    let old = opened(&played.world, "1.0").await;
+    let launcher = &played.world.launcher;
+    let home = launcher.home(&played.id).unwrap();
+    // Before its first file is copied, or as the last one is.
+    for is_late in [false, true] {
+        let cancel = CancellationToken::new();
+        if !is_late {
+            cancel.cancel();
+        }
+        let told = Mutex::new(Vec::new());
+        let tell = |stage| {
+            told.lock().unwrap().push(stage);
+            cancel.cancel();
+        };
+        let beside = launcher.begin_beside(&played.id, "Pack 1.0", &old, &tell, &cancel);
+        assert!(matches!(beside.await, Err(Error::Cancelled)));
+        let told = told.into_inner().unwrap();
+        let is_all = |stage: &Stage| matches!(stage, Stage::Placing { done, of } if done == of);
+        assert_eq!(told.iter().any(is_all), is_late);
+        let packs: Vec<_> = fs::read_dir(home.parent().unwrap()).unwrap().collect();
+        assert_eq!(packs.len(), 1, "{packs:?}");
+    }
 }
 
 #[tokio::test]
@@ -949,16 +1049,17 @@ async fn a_newer_version_beside_another_launchers_pack_leaves_that_as_it_is() {
     let before = sums(&theirs);
 
     let launcher = &played.world.launcher;
-    let found = launcher.look_for_theirs(vec![app]).await.unwrap();
+    let found = launcher
+        .look_for_theirs(vec![app], Vec::new())
+        .await
+        .unwrap();
     let linked = launcher.link(&found.packs[0]).await.unwrap();
     let new = opened(&played.world, "2.0").await;
     let cancel = CancellationToken::new();
-    let preview = launcher.preview(&linked.id, &new, &cancel);
+    let preview = launcher.preview(&linked.id, &new, &|_| {}, &cancel);
     assert!(names(&preview.await.unwrap().adds).contains(&"The fresh"));
-    let beside = launcher
-        .begin_beside(&linked.id, "Pack 2.0", &new)
-        .await
-        .unwrap();
+    let beside = launcher.begin_beside(&linked.id, "Pack 2.0", &new, &|_| {}, &cancel);
+    let beside = beside.await.unwrap();
     launcher.go_on(&beside.id, &|_| {}, &cancel).await.unwrap();
 
     let beside = launcher.instance(&beside.id).await.unwrap();

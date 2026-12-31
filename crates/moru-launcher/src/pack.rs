@@ -6,8 +6,11 @@ pub(crate) mod mrpack;
 pub(crate) mod prism;
 
 use std::collections::BTreeMap;
+use std::fmt;
 use std::io::{self, Write};
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU32, Ordering::Relaxed};
 
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -15,12 +18,13 @@ use sha1::{Digest, Sha1};
 
 use crate::archive::{Member, Zip};
 use crate::catalog::{Blocked, file_at, numbered, page_of};
-use crate::download::{Checksum, Fetch, worker};
+use crate::download::{Checksum, Fetch, unless_cancelled, up_front, worker};
 use crate::error::Error;
 use crate::files;
 use crate::instance::Source;
 use crate::setup::Version;
 use crate::sites::Site;
+use crate::slow::watched;
 use crate::{CancellationToken, Launcher};
 
 pub(crate) type Pieces = BTreeMap<String, Piece>;
@@ -107,6 +111,69 @@ pub(crate) struct Told {
     pub numbers: Vec<Number>,
 }
 
+/// The reading of a pack's file, which ends early when it is cancelled.
+#[derive(Default)]
+struct Reading {
+    cancel: CancellationToken,
+    step: AtomicU8,
+    read: AtomicU32,
+    of: AtomicU32,
+}
+
+impl Reading {
+    /// It has a thread, and then the file.
+    const BEGUN: u8 = 1;
+    const OPEN: u8 = 2;
+
+    fn is_at(&self, step: u8) {
+        self.step.store(step, Relaxed);
+    }
+
+    fn open(&self, path: &Path) -> Result<Zip, Error> {
+        let zip = Zip::open(path)?;
+        self.is_at(Self::OPEN);
+        Ok(zip)
+    }
+
+    fn unless_cancelled(&self) -> Result<(), Error> {
+        match self.cancel.is_cancelled() {
+            true => Err(Error::Cancelled),
+            false => Ok(()),
+        }
+    }
+}
+
+impl fmt::Display for Reading {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let [read, of] = [&self.read, &self.of].map(|count| count.load(Relaxed));
+        match (self.step.load(Relaxed), of) {
+            (0, _) => f.write_str("a pack waits for a thread to be read on"),
+            (Self::BEGUN, _) => f.write_str("a pack's file is being opened"),
+            (_, 0) => f.write_str("the list in a pack's file is read"),
+            _ => write!(f, "{read} of {of} files in a pack are read"),
+        }
+    }
+}
+
+/// Reads a pack's file on another thread. When that hangs, as it can when
+/// something else looks through a file that has just come, whoever waits can
+/// still leave.
+async fn reads<T: Send + 'static>(
+    cancel: &CancellationToken,
+    work: impl FnOnce(&Reading) -> Result<T, Error> + Send + 'static,
+) -> Result<T, Error> {
+    let reading = Arc::new(Reading {
+        cancel: cancel.clone(),
+        ..Reading::default()
+    });
+    let at = reading.clone();
+    let work = worker(move || {
+        reading.is_at(Reading::BEGUN);
+        work(&reading)
+    });
+    watched(|| at.to_string(), unless_cancelled(cancel, work)).await
+}
+
 impl Launcher {
     /// Reads a pack out of a file: a `.mrpack`, a ZIP of CurseForge's, or one
     /// of Prism's or MultiMC's. moru keeps a copy, so the file may go.
@@ -114,9 +181,9 @@ impl Launcher {
         let _hold = self.0.store.hold()?;
         let (store, from) = (self.0.store.clone(), files::absolute(path)?);
         let hosts = self.0.sites.pack_hosts.clone();
-        let mut pack = worker(move || {
+        let mut pack = reads(cancel, move |reading| {
             // Looked into first: whatever somebody drops here would be copied.
-            let mut zip = Zip::open(&from)?;
+            let mut zip = reading.open(&from)?;
             let told = tell(&mut zip, &hosts)?;
             let sha1 = sha1_of(&from)?;
             let kept = store.file(&sha1);
@@ -125,7 +192,7 @@ impl Launcher {
                 files::copy(&from, &part)?;
                 files::rename(&part, &kept).map_err(|error| Error::file(&kept, error))?;
             }
-            told.into_pack(&zip, sha1)
+            told.into_pack(&zip, sha1, reading)
         })
         .await?;
         if !pack.numbers.is_empty() {
@@ -135,12 +202,16 @@ impl Launcher {
     }
 
     /// Reads a pack out of its file in the store.
-    pub(crate) async fn open_kept(&self, sha1: &str) -> Result<Pack, Error> {
+    pub(crate) async fn open_kept(
+        &self,
+        sha1: &str,
+        cancel: &CancellationToken,
+    ) -> Result<Pack, Error> {
         let (path, sha1) = (self.0.store.file(sha1), sha1.to_owned());
         let hosts = self.0.sites.pack_hosts.clone();
-        worker(move || {
-            let mut zip = Zip::open(&path)?;
-            tell(&mut zip, &hosts)?.into_pack(&zip, sha1)
+        reads(cancel, move |reading| {
+            let mut zip = reading.open(&path)?;
+            tell(&mut zip, &hosts)?.into_pack(&zip, sha1, reading)
         })
         .await
     }
@@ -164,7 +235,7 @@ fn tell(zip: &mut Zip, hosts: &[String]) -> Result<Told, Error> {
 
 impl Told {
     /// Adds what the archive brings along.
-    fn into_pack(self, zip: &Zip, sha1: String) -> Result<Pack, Error> {
+    fn into_pack(self, zip: &Zip, sha1: String, reading: &Reading) -> Result<Pack, Error> {
         let mut pieces = self.pieces;
         let members = zip.members()?;
         for folder in &self.folders {
@@ -175,23 +246,27 @@ impl Told {
                     (!name.is_empty()).then(|| (name.to_owned(), member.clone()))
                 })
                 .collect();
-            let brought: Vec<(String, Piece)> = brought
-                .into_par_iter()
-                .map_with(zip.clone(), |zip, (name, member)| {
-                    let mut sum = Sum(Sha1::new());
-                    let size = zip.copy(member.index, &mut sum)?;
-                    let (name, is_off) = switched(name);
-                    let piece = Piece {
-                        sha1: sum.hex(),
-                        size,
-                        member: Some(member.name),
-                        is_off,
-                        ..Piece::default()
-                    };
-                    Ok((name, piece))
-                })
-                .collect::<Result<_, Error>>()?;
-            pieces.extend(brought);
+            reading.of.fetch_add(brought.len() as u32, Relaxed);
+            let read = |zip: &mut Zip, (name, member): (String, Member)| {
+                reading.unless_cancelled()?;
+                let mut sum = Sum(Sha1::new());
+                let size = zip.copy(member.index, &mut sum)?;
+                reading.read.fetch_add(1, Relaxed);
+                let (name, is_off) = switched(name);
+                let piece = Piece {
+                    sha1: sum.hex(),
+                    size,
+                    member: Some(member.name),
+                    is_off,
+                    ..Piece::default()
+                };
+                Ok((name, piece))
+            };
+            let brought: Result<Vec<(String, Piece)>, Error> = up_front(|| {
+                let brought = brought.into_par_iter();
+                brought.map_with(zip.clone(), read).collect()
+            });
+            pieces.extend(brought?);
         }
         Ok(Pack {
             source: Source {
@@ -332,6 +407,7 @@ impl Piece {
             executable: false,
             called: Some(name.into()),
             is_counted: is_mod(name),
+            is_listed: false,
         })
     }
 }

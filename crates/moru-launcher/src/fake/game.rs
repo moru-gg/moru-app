@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 
@@ -31,6 +32,8 @@ pub(crate) struct Line {
     pub(crate) holds: Option<usize>,
     /// How much of everything came through, by its path.
     pub(crate) sent: BTreeMap<String, usize>,
+    /// The site thinks for so long before it sends the file at this path.
+    pub(crate) thinks: Option<(String, Duration)>,
 }
 
 impl World {
@@ -134,6 +137,8 @@ pub(crate) async fn open(shelf: Shelf) -> World {
             None => Reply::new(404, ""),
         };
         let mut line = through.lock().unwrap();
+        let long = line.thinks.as_ref().filter(|(of, _)| of == path);
+        let reply = reply.after(long.map_or(Duration::ZERO, |(_, long)| *long));
         let (much, holds) = (reply.body.len(), line.holds.unwrap_or(usize::MAX));
         let sent = much.min(holds);
         *line.sent.entry(path.to_owned()).or_default() += sent;

@@ -125,6 +125,7 @@ impl Launcher {
             executable: false,
             called: None,
             is_counted: true,
+            is_listed: false,
         };
         self.0.downloads.get(vec![fetch], watch, cancel).await?;
         let (key, signature) = (feed.key.clone(), newer.signature.clone());

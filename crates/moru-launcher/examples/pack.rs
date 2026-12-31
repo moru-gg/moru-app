@@ -113,7 +113,7 @@ async fn main() -> Result<(), Error> {
         ("preview", [id, which @ ..]) => {
             let pack = open(&launcher, which, &tell, &cancel).await?;
             done("opened");
-            let preview = launcher.preview(id, &pack, &cancel).await?;
+            let preview = launcher.preview(id, &pack, &tell, &cancel).await?;
             println!("{preview:#?}");
             done("looked");
         }
@@ -224,7 +224,8 @@ async fn main() -> Result<(), Error> {
         }
         ("beside", [id, name, which @ ..]) => {
             let pack = open(&launcher, which, &tell, &cancel).await?;
-            let beside = launcher.begin_beside(id, name, &pack).await?;
+            let beside = launcher.begin_beside(id, name, &pack, &tell, &cancel);
+            let beside = beside.await?;
             done(&format!("{} is laid out", beside.id));
             launcher.go_on(&beside.id, &tell, &cancel).await?;
             done("done");

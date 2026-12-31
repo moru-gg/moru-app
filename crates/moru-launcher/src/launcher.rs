@@ -125,12 +125,15 @@ impl Launcher {
         let key = config.curseforge_key.as_deref();
         let curseforge = [&*sites.curseforge, &*sites.curseforge_files];
         let key = key.map(|key| (&curseforge[..], key));
+        let mut downloads = Downloads::with_key(&config.agent, key, config.limits)?;
+        // Forge's has been seen to take 38 seconds before it sends anything.
+        downloads.is_patient_with(&[&sites.forge, &sites.forge_promotions, &sites.neoforge]);
         Ok(Self(Arc::new(Inner {
             first,
             store: Store::new(root.join("store")),
             root,
             mangchi: config.mangchi,
-            downloads: Downloads::with_key(&config.agent, key, config.limits)?,
+            downloads,
             platform,
             sites,
             scans: config.scans,

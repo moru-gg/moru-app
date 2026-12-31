@@ -123,7 +123,7 @@ impl Launcher {
             Ok(game) => {
                 let checksum = Checksum::parse(&game.sha1)
                     .ok_or_else(|| Error::unreadable(&self.0.sites.games, "a bad checksum"))?;
-                let fetch = Fetch::new(game.url, &path, checksum);
+                let fetch = Fetch::new(game.url, &path, checksum).listed();
                 self.0.downloads.get(vec![fetch], &|_| {}, cancel).await
             }
             Err(error) => Err(error),

@@ -180,6 +180,7 @@ impl File {
             executable: false,
             called: Some(self.name.as_str().into()),
             is_counted: true,
+            is_listed: false,
         })
     }
 }
@@ -354,7 +355,7 @@ impl Launcher {
         let heard = together.batch(Lot::Pack, left(&missing));
         self.0.downloads.get(missing, &heard, cancel).await?;
         together.tell(Stage::Opening);
-        self.open_kept(&file.sha1).await
+        self.open_kept(&file.sha1, cancel).await
     }
 
     /// The pack in a file with what its site calls it, if a site has the very

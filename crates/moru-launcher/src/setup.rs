@@ -11,7 +11,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::assets::{Index, Which};
-use crate::download::{Checksum, Fetch, worker};
+use crate::download::{Checksum, Fetch, up_front, worker};
 use crate::error::Error;
 use crate::files::{self, inside};
 use crate::games::KEPT;
@@ -21,6 +21,7 @@ use crate::patch;
 use crate::platform::Platform;
 use crate::progress::{Amount, Lot, Lots, Stage, Tell, Together};
 use crate::sites::Sites;
+use crate::slow::watched;
 use crate::store::{Hold, Keep, Store, place};
 use crate::version::{AssetIndex, JavaVersion, Library, Maven, Remote, VersionFile, compare};
 use crate::{CancellationToken, Launcher};
@@ -190,7 +191,8 @@ impl Launcher {
         tell: Tell<'_>,
         cancel: &CancellationToken,
     ) -> Result<Setup, Error> {
-        let listed = self.listed(version, how, cancel).await?;
+        let nobody = &Together::new(&|_| {});
+        let listed = self.listed(version, how, nobody, cancel).await?;
         let together = &Together::new(tell);
         // Of what is only looked at again nobody knows how much is broken.
         if !how.whole {
@@ -205,24 +207,26 @@ impl Launcher {
         &self,
         version: &Version,
         how: How<'_>,
+        together: &Together<'_>,
         cancel: &CancellationToken,
     ) -> Result<Listed, Error> {
-        self.list_all(version, how, true, cancel).await
+        self.list_all(version, how, Some(together), cancel).await
     }
 
-    /// Unless it is `for_real` nothing comes that is of use only for an
-    /// installation.
+    /// `together` hears what has to come for that alone. Without it nothing
+    /// comes that is of use only for an installation.
     async fn list_all(
         &self,
         version: &Version,
         how: How<'_>,
-        for_real: bool,
+        together: Option<&Together<'_>>,
         cancel: &CancellationToken,
     ) -> Result<Listed, Error> {
         let inner = &self.0;
         let hold = inner.store.hold()?;
         let id = version.id();
-        let game = self.game_file(&version.game, how.fresh, cancel).await?;
+        let game = self.game_file(&version.game, how.fresh, cancel);
+        let game = watched(|| format!("Mojang is asked about {}", version.game), game).await?;
         let (need, platform) = (game.java(), runs_as(&game, &inner.platform));
         let over = async {
             let Some(loader) = &version.loader else {
@@ -234,13 +238,15 @@ impl Launcher {
                     ..Over::default()
                 });
             }
-            if !for_real && loader.kind.has_installer() {
+            if together.is_none() && loader.kind.has_installer() {
                 return Ok(Over {
                     guess: about(loader.kind),
                     ..Over::default()
                 });
             }
-            let plan = self.plan(version, loader, &game, cancel).await?;
+            let nobody = Together::new(&|_| {});
+            let together = together.unwrap_or(&nobody);
+            let plan = self.plan(version, loader, &game, together, cancel).await?;
             Ok(Over {
                 file: Some(plan.version_file()?),
                 plan: Some(plan),
@@ -250,14 +256,18 @@ impl Launcher {
         let java = async {
             match how.own {
                 Some(java) => Ok(Wanted::Here(java.clone())),
-                None => self.java(&need, &platform, cancel).await,
+                None => {
+                    let java = self.java(&need, &platform, cancel);
+                    watched(|| format!("Java {} is asked for", need.major_version), java).await
+                }
             }
         };
         let assets = async {
             let Some(listed) = &game.asset_index else {
                 return Ok(None);
             };
-            let index = self.asset_index(listed, how.whole, cancel).await?;
+            let index = self.asset_index(listed, how.whole, cancel);
+            let index = watched(|| format!("the sounds of {id} are asked for"), index).await?;
             Ok(Some((listed.id.clone(), index)))
         };
         let (over, mut java, assets) = futures_util::future::try_join3(over, java, assets).await?;
@@ -419,7 +429,8 @@ impl Launcher {
         let path = self.0.store.asset_index(&listed.id);
         let checksum = Checksum::parse(&listed.sha1)
             .ok_or_else(|| Error::unreadable(&listed.id, "a bad checksum"))?;
-        let list = Fetch::new(&listed.url, &path, checksum).size(listed.size);
+        let list = Fetch::new(&listed.url, &path, checksum);
+        let list = list.size(listed.size).listed();
         if whole || !list.is_there() {
             self.0.downloads.get(vec![list], &|_| {}, cancel).await?;
         }
@@ -479,7 +490,7 @@ impl Launcher {
             fresh: KEPT,
             own: None,
         };
-        let listed = self.list_all(version, how, false, cancel).await?;
+        let listed = self.list_all(version, how, None, cancel).await?;
         Ok(Besides {
             java: listed.need.major_version,
             lots: listed.left(),
@@ -629,7 +640,7 @@ pub(crate) fn absent(files: Vec<Fetch>, whole: bool) -> Vec<Fetch> {
         return files;
     }
     let files = files.into_par_iter();
-    files.filter(|file| !file.is_there()).collect()
+    up_front(|| files.filter(|file| !file.is_there()).collect())
 }
 
 /// How much of `missing` still has to come: parts of some may be here.
@@ -637,7 +648,7 @@ pub(crate) fn left(missing: &[Fetch]) -> Amount {
     let counted = missing.iter().filter(|file| file.is_counted);
     Amount {
         count: counted.count() as u32,
-        bytes: missing.par_iter().map(Fetch::left).sum(),
+        bytes: up_front(|| missing.par_iter().map(Fetch::left).sum()),
     }
 }
 
@@ -774,7 +785,8 @@ fn offered(
 fn fetch(remote: &Remote, path: &Path) -> Result<Fetch, Error> {
     let checksum = remote.sha1.as_deref().and_then(Checksum::parse);
     let checksum = checksum.ok_or_else(|| Error::unreadable(&remote.url, "it has no checksum"))?;
-    Ok(Fetch::new(&remote.url, path, checksum).size(remote.size))
+    let fetch = Fetch::new(&remote.url, path, checksum);
+    Ok(fetch.size(remote.size).listed())
 }
 
 impl Natives {

@@ -22,7 +22,10 @@ impl Computer {
 
     async fn find(&self, roots: &[&str]) -> Elsewhere {
         let roots = roots.iter().map(|root| self.folder.path().join(root));
-        let found = self.launcher.look_for_theirs(roots.collect()).await;
+        let found = self
+            .launcher
+            .look_for_theirs(roots.collect(), Vec::new())
+            .await;
         found.unwrap()
     }
 }
@@ -226,6 +229,74 @@ async fn a_pack_of_the_curseforge_app_has_a_list_of_its_mods() {
         .unwrap();
     let game = computer.launcher.game_folder(&copy);
     assert_eq!(files::all_in(&game), ["mods/a.jar"]);
+}
+
+/// It is many megabytes for a large pack, and looked at each time somebody
+/// comes back to moru.
+#[tokio::test]
+async fn what_the_curseforge_app_wrote_is_read_again_once_it_has_changed() {
+    let computer = computer();
+    let name = "curseforge/minecraft/Instances/Craft/minecraftinstance.json";
+    let write = |called: &str| {
+        let record = json!({"name": called, "gameVersion": "1.20.1"});
+        computer.write(name, record.to_string());
+    };
+    write("One");
+    let file = computer.folder.path().join(name);
+    let written = fs::metadata(&file).unwrap().modified().unwrap();
+    let mut known = Vec::new();
+    let mut called = async || {
+        let roots = vec![computer.folder.path().join("curseforge/minecraft")];
+        let known_until_now = std::mem::take(&mut known);
+        let found = computer.launcher.look_for_theirs(roots, known_until_now);
+        known = found
+            .await
+            .unwrap()
+            .packs
+            .into_iter()
+            .map(Arc::new)
+            .collect();
+        known[0].name.clone()
+    };
+    assert_eq!(called().await, "One");
+    // Nobody can tell that it is another when it says nothing of that.
+    write("Two");
+    let touch = fs::File::options().write(true).open(&file).unwrap();
+    touch.set_modified(written).unwrap();
+    assert_eq!(called().await, "One");
+    touch
+        .set_modified(written + std::time::Duration::from_secs(1))
+        .unwrap();
+    assert_eq!(called().await, "Two");
+    write("Three");
+    assert_eq!(called().await, "Three");
+}
+
+/// Somebody looks while the app is still filling a pack, and takes it in later.
+#[tokio::test]
+async fn what_the_curseforge_app_got_since_then_is_the_packs_as_well() {
+    let computer = computer();
+    let folder = "curseforge/minecraft/Instances/Craft";
+    let addon = |number: u32, name: &str| json!({"addonID": number, "fileNameOnDisk": name, "installedFile": {"id": number, "fileName": name}});
+    let record = json!({"name": "Craft", "gameVersion": "1.20.1",
+        "installedAddons": [addon(1, "a.jar"), addon(2, "b.jar")]});
+    let name = format!("{folder}/minecraftinstance.json");
+    computer.write(&name, record.to_string());
+    computer.write(&format!("{folder}/mods/a.jar"), b"a");
+    let found = computer.find(&["curseforge/minecraft"]).await;
+    computer.write(&format!("{folder}/mods/b.jar"), b"b");
+    let theirs = Theirs {
+        read: Instant::now().checked_sub(JUST_READ).unwrap(),
+        ..found.packs[0].clone()
+    };
+    let (launcher, cancel) = (&computer.launcher, CancellationToken::new());
+    let linked = launcher.link(&theirs).await.unwrap();
+    let copied = launcher.copy(&theirs, &|_| {}, &cancel).await.unwrap();
+    for pack in [linked, copied] {
+        let base = Base::read(&launcher.home(&pack.id).unwrap()).unwrap();
+        let names: Vec<_> = base.pieces.keys().collect();
+        assert_eq!(names, ["mods/a.jar", "mods/b.jar"]);
+    }
 }
 
 /// As the app itself has written it, without most of its mods.

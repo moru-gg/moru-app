@@ -22,6 +22,9 @@ pub struct Far {
     pub since: Option<(u32, Option<u32>)>,
 }
 
+/// By a name of its own, or serde would ask for all of [`Far`] to be borrowed for good.
+type Name = &'static str;
+
 /// What it is at, and how much of that is done where it can be counted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -58,6 +61,9 @@ pub enum Now {
     ForNetwork,
     /// The site wants to be left alone for so many seconds.
     ForSite(u32),
+    /// The site of this name has been asked, and thinks for long before it sends anything.
+    #[serde(skip)]
+    ForServer(Name),
     /// The game begins, and has not said anything yet.
     Launching,
     /// Its mods get ready: how many are, where their loader says so, and how many there are.
@@ -83,6 +89,7 @@ impl Now {
                 | Self::ForGame
                 | Self::ForNetwork
                 | Self::ForSite(_)
+                | Self::ForServer(_)
         )
     }
 
@@ -133,6 +140,11 @@ impl Now {
             }
             Self::Reading => READING.say(cx),
             Self::Painting => PAINTING.say(cx),
+            Self::ForServer(name) => match is_korean(cx) {
+                true => format!("{name} 서버를 기다리고 있어요"),
+                false => format!("Waiting for the {name} server"),
+            }
+            .into(),
             Self::ForSite(seconds) => match is_korean(cx) {
                 true => format!("사이트가 쉬어 달라고 했어요. {seconds}초 뒤에 이어서 받아요."),
                 false => format!("The site asked for a break. Continues in {seconds}s."),

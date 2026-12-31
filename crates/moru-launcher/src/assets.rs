@@ -59,7 +59,7 @@ impl Index {
                 let hash = checksum.to_string();
                 let url = format!("{}/{}/{hash}", sites.assets, &hash[..2]);
                 let file = Fetch::new(url, store.asset(&hash), checksum);
-                Ok(file.size(object.size).called(name))
+                Ok(file.size(object.size).called(name).listed())
             })
             .collect()
     }

@@ -6,6 +6,7 @@ pub(crate) mod game;
 use std::collections::HashMap;
 use std::io::{Cursor, Write};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -63,6 +64,8 @@ pub(crate) struct Reply {
     end: End,
     /// Held until whoever asked has all of it.
     on_its_way: Option<watch::Receiver<()>>,
+    /// How long nothing of it comes.
+    after: Duration,
 }
 
 /// Knows whether any of the replies that are [`Reply::among`] it is still on
@@ -89,7 +92,13 @@ impl Reply {
             body: body.into(),
             end: End::Whole,
             on_its_way: None,
+            after: Duration::ZERO,
         }
+    }
+
+    pub(crate) fn after(mut self, long: Duration) -> Self {
+        self.after = long;
+        self
     }
 
     /// As when there is no network.
@@ -194,6 +203,7 @@ async fn serve(mut socket: TcpStream, answer: Arc<Answer>, heard: Arc<Mutex<Vec<
     };
     let reply = answer(&request);
     heard.lock().unwrap().push(request);
+    tokio::time::sleep(reply.after).await;
     match &reply.end {
         End::Nothing => return,
         End::NothingAfter(before) => return before.closed().await,

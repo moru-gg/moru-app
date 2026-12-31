@@ -238,7 +238,7 @@ impl Launcher {
         // Kept, so that a Java that has come halfway can be counted without
         // the network.
         let kept = self.0.store.lists().join(format!("java-{checksum}.json"));
-        let list = Fetch::new(url, &kept, checksum);
+        let list = Fetch::new(url, &kept, checksum).listed();
         self.0.downloads.get(vec![list], &|_| {}, cancel).await?;
         let manifest: Manifest = worker(move || files::read_json(&kept)).await?;
         let mut coming = Coming {
@@ -264,8 +264,8 @@ impl Launcher {
                             size: packed.size,
                         })
                     });
-                    let mut file =
-                        Fetch::new(downloads.raw.url, path, raw).size(downloads.raw.size);
+                    let file = Fetch::new(downloads.raw.url, path, raw).listed();
+                    let mut file = file.size(downloads.raw.size);
                     file.packed = packed.map(|packed| packed.ok_or_else(bad)).transpose()?;
                     file.executable = executable;
                     coming.files.push(file);
@@ -407,7 +407,7 @@ impl Launcher {
         Ok(Coming {
             folder: record.folder(&self.0.store),
             record,
-            files: vec![Fetch::new(url, &archive, checksum).size(size)],
+            files: vec![Fetch::new(url, &archive, checksum).size(size).listed()],
             links: Vec::new(),
             archive: Some(archive),
         })
