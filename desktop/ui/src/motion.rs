@@ -62,6 +62,10 @@ fn bezier(x1: f32, y1: f32, x2: f32, y2: f32, time: f32) -> f32 {
     along(y1, y2, (low + high) / 2.)
 }
 
+/// A frame of what comes counts for no more than this, however long the one before it took: the first one of a page is the
+/// slowest.
+const STEP: Duration = Duration::from_millis(16);
+
 /// A value that moves to where it is told.
 #[derive(Clone, Debug)]
 pub struct Moving {
@@ -97,6 +101,14 @@ impl Moving {
         if self.to != to {
             self.go(to, cx);
             self.span = span;
+        }
+    }
+
+    /// It was held up. It goes on from where it was, and not from where it would have been.
+    fn go_on(&mut self, cx: &App) {
+        if let Some(began) = &mut self.began {
+            let now = cx.background_executor().now();
+            *began = now.checked_sub(STEP).map_or(*began, |at| at.max(*began));
         }
     }
 
@@ -156,13 +168,20 @@ pub fn appearing(id: impl Into<ElementId>, window: &mut Window, cx: &mut App) ->
 /// From 0 to 1, once, from when something with this `id` is first drawn.
 fn coming(id: ElementId, span: Duration, window: &mut Window, cx: &mut App) -> f32 {
     let id = ElementId::from((id, "coming"));
-    let along = window.use_keyed_state(id, cx, |window, cx| {
+    let coming = window.use_keyed_state(id, cx, |window, cx| {
         let is_there = window.last_input_was_keyboard();
         let mut along = Moving::at(f32::from(is_there), span, Curve::Out);
         along.go(1., cx);
-        along
+        (along, 0_u8)
     });
-    along.read(cx).frame(window, cx)
+    let along = coming.update(cx, |(along, drawn), cx| {
+        *drawn = drawn.saturating_add(1);
+        if *drawn == 2 {
+            along.go_on(cx);
+        }
+        along.clone()
+    });
+    along.frame(window, cx)
 }
 
 #[cfg(test)]

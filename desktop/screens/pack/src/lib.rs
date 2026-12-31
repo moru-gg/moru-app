@@ -15,19 +15,21 @@ mod settings;
 #[cfg(feature = "shots")]
 pub mod shots;
 mod standing;
+#[cfg(test)]
+mod still;
 mod summary;
 mod translation;
 mod versions;
 mod words;
 mod worlds;
 
-use std::{cell::Cell, path::PathBuf, rc::Rc};
+use std::{cell::Cell, path::PathBuf, rc::Rc, time::Duration};
 
 use gpui::{
     AnyElement, App, AppContext, ClipboardItem, ClipboardKind, Context, Div, Entity, ExternalPaths,
     FocusHandle, InteractiveElement, IntoElement, KeyDownEvent, MouseButton, NavigationDirection,
-    ParentElement, Pixels, Render, ScrollHandle, SharedString, Styled, Subscription, WeakEntity,
-    Window, div, point, px,
+    ParentElement, Pixels, Render, ScrollHandle, SharedString, Styled, Subscription, Task,
+    WeakEntity, Window, div, point, px,
 };
 use moru_frame::{
     Desk, MemoryPanel, Pick, Place, Shell, Side, Tab,
@@ -41,13 +43,16 @@ use moru_ui::{Breadth, asking, button, dialog, scroll, turning};
 
 pub use crate::versions::VersionsScreen;
 use crate::{
-    data::{Act, Kind, Pack, Source},
+    data::{Act, Can, Game, Kind, Pack, Source, State},
     drawers::Drawer,
     mods::Mods,
     parts::panes,
     standing::{First, Standing},
     summary::Sizes,
 };
+
+/// How long what is below the tabs waits for what is still being read from this computer, so that it comes as one.
+const PATIENCE: Duration = Duration::from_millis(120);
 
 pub struct PackScreen {
     desk: Entity<Desk<dyn Source>>,
@@ -83,7 +88,24 @@ pub struct PackScreen {
     shows_work: bool,
     /// Which of the pictures taken in the game is looked at.
     photo: usize,
+    /// As long as somebody has only just come, and part of it may still be on its way.
+    comes: Option<Task<()>>,
+    /// Whether the page has come in from the side. A tab doesn't.
+    is_in: bool,
+    held: Held,
     _watch: [Subscription; 6],
+}
+
+/// Places on the page that were there for something that wasn't known yet. They stay, whatever came of it, until somebody
+/// comes back: nothing moves under the pointer.
+#[derive(Default)]
+struct Held {
+    /// Beside the worlds, for a picture taken there.
+    photo: Cell<bool>,
+    /// In the band, for the button that leads to the translation.
+    translation: Cell<bool>,
+    /// Behind the word of a tab, for how many mods there are.
+    count: Cell<bool>,
 }
 
 impl PackScreen {
@@ -140,15 +162,25 @@ impl PackScreen {
             shows_all: None,
             shows_work: false,
             photo: 0,
+            comes: None,
+            is_in: false,
+            held: Held::default(),
             _watch: watch,
         };
         screen.tell_settings(&pack, window, cx);
+        screen.wait_for_all(cx);
         screen
     }
 
     /// The pack is another than it was.
     fn follow(&mut self, _: Entity<Desk<dyn Source>>, window: &mut Window, cx: &mut Context<Self>) {
         let pack = self.desk.read(cx).pack(&self.id);
+        if pack.is_gone {
+            let lose =
+                |shell: &mut Shell, cx: &mut Context<Shell>| shell.lose(&self.id, window, cx);
+            self.shell.update(cx, lose).ok();
+            return;
+        }
         self.tell_settings(&pack, window, cx);
         let (desk, shell) = (&self.desk, &self.shell);
         backups::show_work(&mut self.shows_work, desk, shell, &self.id, window, cx);
@@ -172,12 +204,28 @@ impl PackScreen {
         }
     }
 
+    /// Somebody has come to this tab. If not all of it has been read by then it is waited for, but not for long.
+    fn wait_for_all(&mut self, cx: &mut Context<Self>) {
+        let patience = cx.background_executor().timer(PATIENCE);
+        self.comes = Some(cx.spawn(async move |screen, cx| {
+            patience.await;
+            let show = |screen: &mut Self, cx: &mut Context<Self>| {
+                screen.comes = None;
+                cx.notify();
+            };
+            screen.update(cx, show).ok();
+        }));
+    }
+
     /// Somebody is back. What is in the pack may be different, and what he has seen come through is no news any more.
     pub fn come_again(&mut self, cx: &mut Context<Self>) {
         self.saw_it_end = false;
         self.slot.set(None);
         self.drawer_is_open = false;
         self.act(Act::Open, cx);
+        self.held = Held::default();
+        self.is_in = false;
+        self.wait_for_all(cx);
         cx.notify();
     }
 
@@ -320,6 +368,7 @@ impl PackScreen {
         self.rates.update(cx, |rates, cx| rates.leave(cx));
         self.scroll.set_offset(point(px(0.), px(0.)));
         self.drawer_is_open = false;
+        self.wait_for_all(cx);
         // Whoever comes back here comes back to this.
         let place = Place::Pack(self.id.clone(), tab);
         self.shell
@@ -407,6 +456,44 @@ impl PackScreen {
         self.shell.update(cx, |shell, cx| shell.say(words, cx)).ok();
     }
 
+    /// What the tab that is open has.
+    fn below(
+        &mut self,
+        tab: Tab,
+        pack: &Pack,
+        can: Can,
+        first: First,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mods = match tab {
+            Tab::Translation => translation::mods(self, pack, window, cx),
+            _ => None,
+        };
+        let seen = match tab {
+            Tab::Translation => {
+                let is_first = matches!(first, First::PutIn | First::SignIn);
+                let is_split = mods.is_some();
+                translation::translation(self, pack, is_first, is_split, window, cx)
+                    .into_any_element()
+            }
+            Tab::Mods if self.tab == Tab::Translation => {
+                let mods = self.mods.clone();
+                mods.update(cx, |mods, cx| {
+                    mods.before_lines(window, cx).into_any_element()
+                })
+            }
+            Tab::Mods => self.mods.clone().into_any_element(),
+            Tab::Worlds => worlds::worlds(self, pack, can, window, cx).into_any_element(),
+            Tab::Settings => {
+                let choices = self.desk.read(cx).choices(&self.id);
+                self.settings(pack, &choices, can, window, cx)
+                    .into_any_element()
+            }
+        };
+        self.place(tab, pack, seen, mods, window)
+    }
+
     /// What is seen of a tab, in its margins. In a wide window `mods` stand beside it: then both sides reach down to the end of
     /// the window, and each scrolls by itself.
     fn place(
@@ -435,7 +522,7 @@ impl PackScreen {
                 .child(mods.h_full().pt(top))
                 .into_any_element();
         }
-        let seen = match breadth(tab, pack).of(window) {
+        let seen = match self.breadth(tab, pack).of(window) {
             Some((left, width)) => seen.ml(px(left)).w(px(width)),
             None => {
                 let seen = seen.w_full().max_w(px(margins.most)).mx_auto();
@@ -443,6 +530,15 @@ impl PackScreen {
             }
         };
         scrolls(seen).into_any_element()
+    }
+
+    /// How much of a wide window is for this tab, unless it has two sides.
+    fn breadth(&self, tab: Tab, pack: &Pack) -> Breadth {
+        match tab {
+            Tab::Translation if Standing::of(pack) != Standing::Reading => Breadth::Table,
+            Tab::Worlds if !self.has_photo(pack) => Breadth::Table,
+            _ => Breadth::Whole,
+        }
     }
 
     /// Scrolls so that what is `down` from the top of the page is at the top of the window.
@@ -453,12 +549,21 @@ impl PackScreen {
     }
 }
 
-/// How much of a wide window is for this tab, unless it has two sides.
-fn breadth(tab: Tab, pack: &Pack) -> Breadth {
+/// Whether all that this tab shows of the files of a pack has been read. What only somebody else could say isn't waited for.
+fn is_read(tab: Tab, pack: &Pack) -> bool {
+    let is_known = |state: State| state != State::Looking;
+    let reading = &pack.reading;
     match tab {
-        Tab::Translation if Standing::of(pack) != Standing::Reading => Breadth::Table,
-        Tab::Worlds if !screenshots::has_place(pack) => Breadth::Table,
-        _ => Breadth::Whole,
+        // It says itself how far that is.
+        _ if pack.coming.is_some() => true,
+        Tab::Mods => reading.contents.into_iter().all(is_known),
+        // What a game has ended with is said with the names of its mods.
+        Tab::Worlds if matches!(pack.game, Game::Crashed { .. }) => {
+            is_known(reading.worlds) && is_known(pack.state(Kind::Mods))
+        }
+        Tab::Worlds => is_known(reading.worlds) && is_known(reading.screenshots),
+        Tab::Translation => Standing::of(pack) != Standing::Reading,
+        Tab::Settings => is_known(reading.settings),
     }
 }
 
@@ -472,6 +577,9 @@ impl Render for PackScreen {
         let turned = shell.and_then(Shell::turned);
         let sizes = Sizes::of(window);
         let seen_tab = self.seen_tab(&pack);
+        if self.comes.is_some() && is_read(seen_tab, &pack) {
+            self.comes = None;
+        }
         // What is chosen among the lines has a button of its own there.
         let chooses = match seen_tab {
             Tab::Mods => self.mods.read(cx).has_first(),
@@ -484,43 +592,27 @@ impl Render for PackScreen {
             false if self.saw_it_end => First::Translate,
             false => First::of(&pack, seen_tab, side),
         };
-        let mods = match seen_tab {
-            Tab::Translation => translation::mods(self, &pack, window, cx),
-            _ => None,
-        };
-        let tab = match seen_tab {
-            Tab::Translation => {
-                let is_first = matches!(first, First::PutIn | First::SignIn);
-                let is_split = mods.is_some();
-                translation::translation(self, &pack, is_first, is_split, window, cx)
-                    .into_any_element()
-            }
-            Tab::Mods if self.tab == Tab::Translation => {
-                let mods = self.mods.clone();
-                mods.update(cx, |mods, cx| {
-                    mods.before_lines(window, cx).into_any_element()
-                })
-            }
-            Tab::Mods => self.mods.clone().into_any_element(),
-            Tab::Worlds => worlds::worlds(self, &pack, can, window, cx).into_any_element(),
-            Tab::Settings => {
-                let choices = self.desk.read(cx).choices(&self.id);
-                self.settings(&pack, &choices, can, window, cx)
-                    .into_any_element()
-            }
-        };
         let beside = match seen_tab {
             Tab::Mods => self
                 .mods
                 .update(cx, |mods, cx| mods.drawer(window, cx).into_any_element()),
             _ => drawers::drawer_of(self, &pack, window, cx),
         };
-        // The band stands still for whoever comes here. What is below it comes from where he goes.
-        let (seen, moved) = match turned {
+        // The band stands still for whoever comes here. What is below it comes from where he goes, once it is there.
+        let waits = self.comes.is_some();
+        let (opacity, moved) = match turned.filter(|_| !waits || self.is_in) {
             Some((id, turn)) => turning(id, turn, window, cx),
             None => (1., px(0.)),
         };
-        let content = self.place(seen_tab, &pack, tab, mods, window);
+        let below = div().flex_1().min_h_0();
+        let below = match waits {
+            true => below,
+            false => {
+                self.is_in = true;
+                let seen = self.below(seen_tab, &pack, can, first, window, cx);
+                below.relative().left(moved).opacity(opacity).child(seen)
+            }
+        };
         div()
             .relative()
             .flex()
@@ -545,15 +637,7 @@ impl Render for PackScreen {
             }))
             .child(header::band(self, &pack, can, first, sizes, window, cx))
             .child(header::tabs(self, &pack, side, sizes, window, cx))
-            .child(
-                div()
-                    .relative()
-                    .left(moved)
-                    .opacity(seen)
-                    .flex_1()
-                    .min_h_0()
-                    .child(content),
-            )
+            .child(below)
             .child(beside)
     }
 }

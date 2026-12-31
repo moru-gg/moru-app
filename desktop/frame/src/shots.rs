@@ -19,6 +19,9 @@ use moru_ui::{Assets, Bars, Tone};
 
 use crate::{Art, Bar, Language, Place, Router, Shell, Side};
 
+/// Longer than a page waits for what is read right away.
+const MOMENT: Duration = Duration::from_millis(150);
+
 pub type Open<Sample> = fn(Sample, &Place, WeakEntity<Shell>, &mut Window, &mut App) -> AnyView;
 /// Makes the drawer with the downloads.
 pub type OpenDownloads = fn(WeakEntity<Shell>, &mut Window, &mut App) -> AnyView;
@@ -226,11 +229,13 @@ impl Stage {
         self.cx.capture_screenshot(self.window.into())
     }
 
-    /// A picture is asked for when it is first drawn, a long list measures its rows then: a few frames settle it.
+    /// A picture is asked for when it is first drawn, a long list measures its rows then, and a page waits a moment for what
+    /// comes right away: a few frames settle it.
     fn settle(&mut self) -> gpui::Result<()> {
         for _ in 0..3 {
             self.cx.run_until_parked();
             self.picture()?;
+            self.cx.advance_clock(MOMENT);
         }
         Ok(())
     }

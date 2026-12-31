@@ -218,6 +218,10 @@ fn all_versions() -> Vec<Shot<Sample>> {
     let theirs = |sample: &mut Sample| {
         sample.pack_mut(PROMINENCE).launcher = Some("CurseForge".into());
     };
+    // So long that the dots of what goes on have come.
+    let a_while = |shot: Shot<Sample>| shot.then(|_: &mut Screen, _, _| {}).after(1_400);
+    let uncounted =
+        |shot: Shot<Sample>, state| shot.data(move |sample| sample.versions.go_uncounted(state));
     vec![
         page("versions"),
         end(page("versions-end")),
@@ -227,6 +231,7 @@ fn all_versions() -> Vec<Shot<Sample>> {
         }),
         picked("versions-now", "v4.2.0"),
         picked("versions-earlier", "v4.1.12"),
+        a_while(page("versions-unread").data(|sample| sample.versions.go_unread())),
         page("versions-looking").data(|sample| sample.versions.state = State::Looking),
         page("versions-unanswered").data(|sample| sample.versions.state = State::Failed),
         page("versions-curseforge-closed")
@@ -244,6 +249,11 @@ fn all_versions() -> Vec<Shot<Sample>> {
             });
         }),
         review("versions-preview"),
+        a_while(uncounted(
+            review("versions-preview-counting"),
+            State::Looking,
+        )),
+        uncounted(review("versions-preview-uncounted"), State::Failed),
         review("versions-preview-ai")
             .then(|screen: &mut Screen, _, cx| screen.translate_new(true, cx)),
         end(review("versions-preview-end")),
@@ -255,6 +265,7 @@ fn all_versions() -> Vec<Shot<Sample>> {
         minecraft("versions-preview-minecraft"),
         end(minecraft("versions-preview-minecraft-end")),
         down("versions-down"),
+        uncounted(down("versions-down-counting"), State::Looking),
         down("versions-down-restore")
             .then(|screen: &mut Screen, _, cx| screen.choose_way(Down::Restore, cx)),
         page("versions-running").data(|sample| sample.versions.change = sample.versions.running()),

@@ -12,11 +12,12 @@ use moru_ui::{
 
 use super::{
     VersionsScreen, change_to,
-    data::{Fate, Plan, Setting, Settled, Version},
+    data::{Fate, Plan, Setting, Settled, State, Version},
     down::{beside_it, files},
     is_compact,
     parts::{
-        Cx, beside, calm, cancel, does, fold, from_to, group, head, line, stack, strip, translation,
+        Cx, beside, calm, cancel, does, fold, from_to, group, head, line, stack, strip,
+        translation, uncounted,
     },
     words,
 };
@@ -171,11 +172,22 @@ pub fn review(
     if is_theirs {
         rows.push((words::FILES.say(cx), files(plan, cx), None));
     }
-    let translation = plan.translated.map(|(before, after)| {
-        let besides = (plan.my_lines > 0).then(|| words::carries_over(plan.my_lines, cx));
-        let ai = by_ai(screen, plan, cx);
-        translation(Some(before), after, plan.new_lines, besides, ai, cx)
-    });
+    let translation = match (plan.translated, plan.counted) {
+        (Some((before, after)), _) => {
+            let besides = (plan.my_lines > 0).then(|| words::carries_over(plan.my_lines, cx));
+            let ai = by_ai(screen, plan, cx);
+            Some(translation(
+                Some(before),
+                after,
+                plan.new_lines,
+                besides,
+                ai,
+                cx,
+            ))
+        }
+        (None, State::Here) => None,
+        (None, counted) => Some(uncounted(counted == State::Looking, cx)),
+    };
     let stays = match is_theirs {
         true => words::copy_does(&plan.from, &plan.to, cx),
         false => words::stays(plan, cx),

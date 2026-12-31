@@ -35,12 +35,15 @@ mod setting;
 mod shade;
 mod single;
 mod spinner;
+#[cfg(feature = "shots")]
+mod standing;
 mod stepper;
 mod sticky;
 mod table;
 mod text;
 mod touch;
 mod waits;
+mod wheel;
 
 pub use assets::{Assets, Files};
 pub use badge::{Badge, badge};
@@ -79,7 +82,8 @@ pub use page::{
 };
 pub use picks::{PickRow, pick_row};
 pub use picture::{
-    Finish, Picture, Ready, are_pictures_coming, keep_copies, letting_pictures_go, picture,
+    Finish, Picture, Ready, are_pictures_coming, keep_copies, letting_pictures_go,
+    moru_is_in_front, picture,
 };
 pub use range::{Range, range};
 pub use rows::{Rows, rows};
@@ -88,12 +92,15 @@ pub use setting::{Setting, Unfolding, heading, one_of, setting, settings, troubl
 pub use shade::{Shade, scrim_bottom, scrim_side, shade_down, shade_right};
 pub use single::{Crumb, Single, crumb, question, saying, single};
 pub use spinner::spinner;
+#[cfg(feature = "shots")]
+pub use standing::{Between, Stands, standing};
 pub use stepper::{Stepper, stepper};
 pub use sticky::{Sticky, sticky};
 pub use table::{Column, Row, Table, Width, column, row, table};
 pub use text::{Family, Text, Type, line_height, text};
 pub use touch::{Touch, pressable};
 pub use waits::{Waits, waits};
+pub use wheel::{Gliding, gliding};
 
 use gpui::{App, Result};
 

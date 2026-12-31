@@ -2,6 +2,7 @@
 //! where they are or copied. None of the launchers' own files is written to.
 
 mod modrinth;
+mod partly;
 mod records;
 #[cfg(test)]
 mod tests;

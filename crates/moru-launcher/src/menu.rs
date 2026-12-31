@@ -2,15 +2,17 @@
 //! FancyMenu, or else a panorama in place of the game's own. And the icon that
 //! some bring along.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
+use moru_core::archive::Archive;
+use moru_core::lock::hash;
 use rayon::prelude::*;
 
 use crate::Launcher;
-use crate::archive::Zip;
 use crate::download::worker;
 use crate::files::{self, inside};
 use crate::instance::Instance;
@@ -19,6 +21,8 @@ use crate::settings::options;
 
 const FANCY: &str = "config/fancymenu";
 const PANORAMA: &str = "minecraft/textures/gui/title/background/panorama_0.png";
+/// What is [`Noted`] of a pack, beside its record.
+const NOTE: &str = "menu.json";
 /// Beyond that it is no picture of a menu.
 const MOST: u64 = 64 * 1024 * 1024;
 /// A smaller one is there to hide what the game shows.
@@ -53,7 +57,9 @@ impl Launcher {
     /// it: a PNG or a JPEG. None when that is the game's own.
     pub async fn menu_picture(&self, instance: &Instance) -> Option<Vec<u8>> {
         let game = self.game_folder(instance);
-        worker(move || of_layouts(&game).or_else(|| asset(&game, PANORAMA))).await
+        let note = self.home(&instance.id).ok()?.join(NOTE);
+        let look = move || of_layouts(&game, &note).or_else(|| asset(&game, &note, PANORAMA));
+        worker(look).await
     }
 
     /// The icon that a pack has among its own files, for its window or its
@@ -126,7 +132,7 @@ pub(crate) fn value<'b>(block: &'b str, key: &str) -> Option<&'b str> {
     Some(value.trim()).filter(|value| !value.is_empty())
 }
 
-fn of_layouts(game: &Path) -> Option<Vec<u8>> {
+fn of_layouts(game: &Path, note: &Path) -> Option<Vec<u8>> {
     let mut layouts = layouts(game);
     let about = |layout: &str| -> Option<String> {
         let mut blocks = blocks(layout);
@@ -146,14 +152,14 @@ fn of_layouts(game: &Path) -> Option<Vec<u8>> {
     layouts.iter().find_map(|layout| {
         blocks(layout)
             .filter(|block| value(block, "show_background") != Some("false"))
-            .find_map(|block| background(game, block))
+            .find_map(|block| background(game, note, block))
     })
 }
 
 /// What a block shows, if it is one for the background: the first are of
 /// FancyMenu 3, the others of FancyMenu 2.
-fn background(game: &Path, block: &str) -> Option<Vec<u8>> {
-    let one_of = |key: &str| value(block, key).and_then(|way| picture(game, way));
+fn background(game: &Path, note: &Path, block: &str) -> Option<Vec<u8>> {
+    let one_of = |key: &str| value(block, key).and_then(|way| picture(game, note, way));
     let kind = value(block, "background_type").or_else(|| value(block, "action"))?;
     match kind {
         "image" => one_of("image_path").or_else(|| one_of("fallback_path")),
@@ -185,9 +191,9 @@ fn first_of(game: &Path, kind: &str, name: &str) -> Option<Vec<u8>> {
 
 /// A picture as FancyMenu points to it: a file of the game's folder, or one
 /// that a mod or a resource pack has.
-fn picture(game: &Path, way: &str) -> Option<Vec<u8>> {
+fn picture(game: &Path, note: &Path, way: &str) -> Option<Vec<u8>> {
     if let Some(name) = way.strip_prefix("[source:location]") {
-        return asset(game, &name.replacen(':', "/", 1));
+        return asset(game, note, &name.replacen(':', "/", 1));
     }
     let way = way.strip_prefix("[source:local]").unwrap_or(way);
     let way = way.trim_start_matches(['/', '\\']).replace('\\', "/");
@@ -195,7 +201,7 @@ fn picture(game: &Path, way: &str) -> Option<Vec<u8>> {
     if way.to_ascii_lowercase().ends_with(".fma") {
         // FancyMenu's own animations: an archive with a picture for each step.
         let mut first = ["frames/0.png", "frames/1.png"].iter();
-        return first.find_map(|name| of_pack(&path, name));
+        return first.find_map(|name| of_pack(&path, name).ok()?);
     }
     is_picture(&way).then(|| read(&path)).flatten()
 }
@@ -229,7 +235,7 @@ fn is_shown(bytes: &[u8]) -> bool {
 
 /// A file that the game would take from its resources, from whoever comes
 /// first there: the pack's scripts, the resource packs that are on, the mods.
-fn asset(game: &Path, name: &str) -> Option<Vec<u8>> {
+fn asset(game: &Path, note: &Path, name: &str) -> Option<Vec<u8>> {
     // Resource Loader's folder, from before there were scripts.
     if let Some(found) = read(&game.join("resources").join(name)) {
         return Some(found);
@@ -257,25 +263,59 @@ fn asset(game: &Path, name: &str) -> Option<Vec<u8>> {
     });
     let scripts = std::iter::once(game.join("kubejs"));
     let mut folders = scripts.chain(packs).chain(always);
-    if let Some(found) = folders.find_map(|pack| of_pack(&pack, &name)) {
-        return Some(found);
-    }
-    let mods = files::all_in(&game.join("mods")).into_par_iter();
-    mods.filter(|file| is_mod(&format!("mods/{file}")))
-        .find_map_first(|file| of_pack(&game.join("mods").join(file), &name))
+    let found = folders.find_map(|pack| of_pack(&pack, &name).ok()?);
+    found.or_else(|| of_mods(&game.join("mods"), note, &name))
 }
 
-fn of_pack(pack: &Path, name: &str) -> Option<Vec<u8>> {
-    if pack.is_dir() {
-        return read(&pack.join(name));
+/// A number that changes with the mods, and by the name of a picture which of
+/// them has it, or that none does.
+type Noted = (u64, BTreeMap<String, Option<String>>);
+
+/// From the first mod that has it. There are hundreds, so they are only opened
+/// again when one was added, changed or taken out.
+fn of_mods(mods: &Path, note: &Path, name: &str) -> Option<Vec<u8>> {
+    let mut jars = files::all_in(mods);
+    jars.retain(|jar| is_mod(&format!("mods/{jar}")));
+    let about = |jar: &String| {
+        let about = mods.join(jar).metadata().ok()?;
+        Some((about.len(), about.modified().ok()?))
+    };
+    let all: Vec<_> = jars.iter().map(|jar| (jar, about(jar))).collect();
+    let now = hash(format!("{all:?}").as_bytes());
+    let noted = files::read_json::<Noted>(note).ok();
+    let mut whose = noted.filter(|(then, _)| *then == now).unwrap_or_default().1;
+    if let Some(jar) = whose.get(name) {
+        return of_pack(&mods.join(jar.as_ref()?), name).ok()?;
     }
-    let mut zip = Zip::open(pack).ok()?;
-    let bytes = zip.read(name).ok()??;
-    is_shown(&bytes).then_some(bytes)
+    let is_sure = AtomicBool::new(true);
+    let found = jars.into_par_iter().find_map_first(|jar| {
+        let found = of_pack(&mods.join(&jar), name);
+        // One that is held at the moment, as by a virus scanner, may have it.
+        let is_held = |error: &io::Error| error.raw_os_error().is_some();
+        is_sure.fetch_and(!found.as_ref().is_err_and(is_held), Relaxed);
+        Some((jar, found.ok()??))
+    });
+    let (jar, bytes) = found.unzip();
+    if is_sure.into_inner() {
+        whose.insert(name.to_owned(), jar);
+        // It makes no folder: the pack may have been thrown away meanwhile.
+        let _ = serde_json::to_vec(&(now, whose)).map(|noted| fs::write(note, noted));
+    }
+    bytes
+}
+
+fn of_pack(pack: &Path, name: &str) -> io::Result<Option<Vec<u8>>> {
+    if pack.is_dir() {
+        return Ok(read(&pack.join(name)));
+    }
+    let bytes = Archive::open(pack)?.read_capped(name, MOST)?;
+    Ok(bytes.filter(|bytes| is_shown(bytes)))
 }
 
 #[cfg(test)]
 mod tests {
+    use std::time::{Duration, SystemTime};
+
     use super::*;
     use crate::Config;
     use crate::fake::zipped;
@@ -386,5 +426,93 @@ mod tests {
                    customization {\n  path = config/fancymenu/assets/other.png\n  action = texturizebackground\n}\n";
         write(&format!("{layouts}/old.txt"), old.as_bytes());
         assert_eq!(launcher.menu_picture(&instance).await, Some(png(1920, 5)));
+    }
+
+    /// A pack and its mods, each put there with a picture and an age.
+    struct Modded {
+        launcher: Launcher,
+        instance: Instance,
+        _folder: tempfile::TempDir,
+    }
+
+    impl Modded {
+        fn new() -> Self {
+            let folder = tempfile::tempdir().unwrap();
+            Self {
+                launcher: Launcher::new(Config::new(folder.path(), "test")).unwrap(),
+                instance: Instance::new("Pack", &Version::vanilla("1.21.1")).unwrap(),
+                _folder: folder,
+            }
+        }
+
+        fn jar(&self, name: &str) -> PathBuf {
+            let game = self.launcher.game_folder(&self.instance);
+            game.join("mods").join(name)
+        }
+
+        /// As long with a panorama as with another picture.
+        fn put(&self, jar: &str, has_panorama: bool, mark: u8, age: u64) {
+            let picture = match has_panorama {
+                true => format!("assets/{PANORAMA}"),
+                false => format!("assets/{PANORAMA}").replace("_0", "_1"),
+            };
+            let path = self.jar(jar);
+            files::write(&path, &zipped(&[(&picture, &png(1024, mark))])).unwrap();
+            let file = fs::File::options().write(true).open(path).unwrap();
+            let written = SystemTime::UNIX_EPOCH + Duration::from_secs(age);
+            file.set_modified(written).unwrap();
+        }
+
+        /// By its mark, whose panorama is shown.
+        async fn shown(&self) -> Option<u8> {
+            let picture = self.launcher.menu_picture(&self.instance).await;
+            picture.and_then(|picture| picture.last().copied())
+        }
+    }
+
+    #[tokio::test]
+    async fn mods_that_were_looked_through_are_not_opened_again() {
+        let pack = Modded::new();
+        pack.put("a.jar", false, 1, 100);
+        pack.put("b.jar", false, 2, 100);
+        assert_eq!(pack.shown().await, None);
+        // It has one now and still looks the same, so nobody has looked into it.
+        pack.put("b.jar", true, 2, 100);
+        assert_eq!(pack.shown().await, None);
+        // The same where one of them has it: only that one is opened.
+        pack.put("c.jar", true, 3, 100);
+        assert_eq!(pack.shown().await, Some(2));
+        pack.put("a.jar", true, 1, 100);
+        assert_eq!(pack.shown().await, Some(2));
+    }
+
+    #[tokio::test]
+    async fn mods_are_looked_through_again_when_one_of_them_is_another() {
+        let pack = Modded::new();
+        pack.put("b.jar", false, 1, 100);
+        assert_eq!(pack.shown().await, None);
+        pack.put("c.jar", true, 2, 100);
+        assert_eq!(pack.shown().await, Some(2));
+        pack.put("a.jar", true, 3, 100);
+        assert_eq!(pack.shown().await, Some(3));
+        fs::remove_file(pack.jar("a.jar")).unwrap();
+        assert_eq!(pack.shown().await, Some(2));
+        pack.put("b.jar", true, 4, 200);
+        assert_eq!(pack.shown().await, Some(4));
+
+        // One that could not be opened for a moment may have had it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let allow = |mode| {
+                let mode = fs::Permissions::from_mode(mode);
+                fs::set_permissions(pack.jar("b.jar"), mode).unwrap();
+            };
+            pack.put("b.jar", true, 5, 300);
+            allow(0o000);
+            assert_eq!(pack.shown().await, Some(2));
+            allow(0o644);
+            assert_eq!(pack.shown().await, Some(5));
+        }
     }
 }

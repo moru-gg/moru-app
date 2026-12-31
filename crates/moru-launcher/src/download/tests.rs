@@ -260,6 +260,14 @@ async fn only_what_a_site_has_to_send_is_waited_for() {
     share.failed(&Fail::Paused(refused, until));
     assert_eq!(after_a_while().await, Some(Why::Busy(until)));
     assert_eq!(silent(), None);
+    let host = String::new();
+    share.failed(&Fail::Again(Error::Offline { host }));
+    assert_eq!(after_a_while().await, Some(Why::Offline));
+    assert_eq!(silent(), None);
+    // It is not the network when somebody else has answered since.
+    meter.begins(&file, 0).is_answered();
+    assert_eq!(after_a_while().await, Some(Why::Offline));
+    assert_eq!(silent().as_deref(), Some("maven.minecraftforge.net"));
     share.is_answered();
     share.came(6);
     assert_eq!(told.lock().unwrap().waits, None);
@@ -269,6 +277,42 @@ async fn only_what_a_site_has_to_send_is_waited_for() {
     share.end();
     let told = told.lock().unwrap();
     assert_eq!((told.through, told.waits), (1, None));
+}
+
+#[tokio::test]
+async fn a_site_that_says_no_and_then_nothing_is_only_slow() {
+    let body = bytes(1_000);
+    let firsts: [fn() -> Reply; 4] = [
+        || Reply::new(404, ""),
+        || Reply::new(522, ""),
+        || Reply::new(503, "").header("retry-after", "0"),
+        || Reply::ok([0u8; 1_000]),
+    ];
+    for first in firsts {
+        let served = body.clone();
+        let site = site(move |times, _| match times {
+            0 => first(),
+            _ => Reply::ok(served.clone()).after(SILENCE * 6),
+        })
+        .await;
+        let desk = Desk::new();
+        let file = desk.fetch(site.url("/a.jar"), "a.jar", &body).listed();
+        let waited = Mutex::new(Vec::new());
+        let watch = |told: Progress| {
+            if told.waits.is_some() {
+                waited.lock().unwrap().push((told.waits, told.silent));
+            }
+        };
+        let cancel = CancellationToken::new();
+        let get = desk.downloads.get(vec![file], &watch, &cancel);
+        assert_eq!(get.await.unwrap().again, 1);
+        let waited = waited.into_inner().unwrap();
+        assert!(!waited.is_empty());
+        for (why, silent) in waited {
+            assert_eq!(why, Some(Why::Offline));
+            assert_eq!(silent.as_deref(), Some("127.0.0.1"));
+        }
+    }
 }
 
 #[tokio::test]

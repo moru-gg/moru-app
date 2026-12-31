@@ -136,6 +136,9 @@ async fn a_list_says_who_needs_whom_and_what_is_wrong() {
     .await;
     let all = modded.list(Kind::Mod).await;
     let of = |path: &str| all.iter().find(|one| one.path == path).unwrap();
+    // Their names alone say as much.
+    let launcher = &modded.world.launcher;
+    assert_eq!(launcher.count_mods(&modded.instance).await.unwrap(), 5);
     assert_eq!(all.len(), 5);
     let lib = of("mods/lib.jar");
     assert_eq!((lib.name.as_str(), &lib.origin), ("The lib", &Origin::Pack));
@@ -153,7 +156,6 @@ async fn a_list_says_who_needs_whom_and_what_is_wrong() {
     assert_eq!(of("mods/other.jar").problem, Some(Problem::OtherLoader));
     assert_eq!(of("mods/broken.jar").problem, Some(Problem::Broken));
 
-    let launcher = &modded.world.launcher;
     let paths = ["mods/off.jar".to_owned()];
     let cancel = CancellationToken::new();
     launcher

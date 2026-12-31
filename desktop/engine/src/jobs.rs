@@ -26,6 +26,8 @@ pub(crate) const SECOND: Duration = Duration::from_secs(1);
 /// longer, so that the time doesn't jump.
 const LATELY: Duration = Duration::from_secs(4);
 const STEADILY: Duration = Duration::from_secs(20);
+/// How long something has to have come before anybody says when it will be here.
+const MEASURED: Duration = Duration::from_secs(3);
 /// How much of what came is remembered, and shown as a line.
 const REMEMBERED: Duration = Duration::from_secs(60);
 /// How far apart two guesses may be before the new one is said.
@@ -133,6 +135,8 @@ pub struct Pace {
     came: VecDeque<(Instant, u64)>,
     /// What had come before it was begun this time.
     before: u64,
+    /// Since when something has come this time.
+    since: Option<Instant>,
 }
 
 /// What the work of a job is given.
@@ -490,7 +494,7 @@ impl Far {
     /// The same at the speed it has.
     fn guess(&self, now: Instant) -> Option<Duration> {
         let is_known = self.is_getting() && !self.course.getting().is_open;
-        let speed = is_known.then(|| self.pace.over(STEADILY, now))??;
+        let speed = is_known.then(|| self.pace.steady(now))??;
         (speed > 1.).then(|| Duration::from_secs_f32(self.open() as f32 / speed))
     }
 
@@ -575,11 +579,24 @@ pub(crate) fn megabytes(bytes: u64) -> u32 {
 impl Pace {
     /// What is counted from now on begins at nothing again.
     fn begin(&mut self, now: Instant) {
-        self.before = self.came.back().map_or(0, |(_, bytes)| *bytes);
+        self.before = self.last();
         self.came.push_back((now, self.before));
+        self.since = None;
+    }
+
+    /// How much had come by the last look.
+    fn last(&self) -> u64 {
+        self.came.back().map_or(0, |(_, bytes)| *bytes)
     }
 
     fn count(&mut self, bytes: u64, now: Instant) {
+        // Another file is told of, which is counted from nothing.
+        if self.before + bytes < self.last() {
+            self.begin(now);
+        }
+        if bytes > 0 {
+            self.since.get_or_insert(now);
+        }
         // One is kept from before that time, or nobody could say what came since then.
         while let Some((at, _)) = self.came.get(1)
             && now.duration_since(*at) > REMEMBERED
@@ -624,6 +641,13 @@ impl Pace {
         let took = now.duration_since(*first).min(time);
         let came = self.by(now) - self.by(now - took);
         (took.as_secs_f32() > 0.5).then(|| came / took.as_secs_f32())
+    }
+
+    /// The same over as long as it has come evenly, to say by when the rest is here.
+    fn steady(&self, now: Instant) -> Option<f32> {
+        let took = now.duration_since(self.since?);
+        let speed = (took >= MEASURED).then(|| self.over(took.min(STEADILY), now));
+        speed.flatten()
     }
 
     /// Bytes in each of the last seconds, the latest at the end. It is as long as it has been counted, up to a minute.
@@ -1227,6 +1251,28 @@ mod tests {
         assert_eq!(seconds[10..], [0., 0., 3000.]);
         pace.count(3000, after(900));
         assert!(pace.seconds(after(900)).iter().all(|bytes| *bytes < 100.));
+    }
+
+    #[test]
+    fn nobody_says_how_long_it_takes_before_it_has_come_for_a_while() {
+        let began = Instant::now();
+        let after = |seconds: u64| began + Duration::from_secs(seconds);
+        let mut pace = Pace::default();
+        pace.begin(began);
+        pace.count(0, after(8));
+        for second in 9..=13 {
+            pace.count(1000 * (second - 8), after(second));
+        }
+        // What it took until something came at all is none of it.
+        assert_eq!(pace.steady(after(11)), None);
+        assert_eq!(pace.steady(after(13)).unwrap().round(), 1000.);
+        // The next file begins at nothing again.
+        pace.count(4, after(20));
+        assert_eq!(pace.steady(after(22)), None);
+        for second in 21..=25 {
+            pace.count(4 + 5000 * (second - 20), after(second));
+        }
+        assert_eq!(pace.steady(after(25)).unwrap().round(), 5000.);
     }
 
     #[test]

@@ -117,6 +117,12 @@ impl VersionsScreen {
     }
 
     fn follow(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.desk.read(cx).pack(&self.id).is_gone {
+            let lose =
+                |shell: &mut Shell, cx: &mut Context<Shell>| shell.lose(&self.id, window, cx);
+            self.shell.update(cx, lose).ok();
+            return;
+        }
         let (desk, shell) = (&self.desk, &self.shell);
         backups::show_work(&mut self.shows_work, desk, shell, &self.id, window, cx);
         let versions = self.desk.read(cx).versions(&self.id);

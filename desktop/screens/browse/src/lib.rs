@@ -7,6 +7,8 @@ mod picked;
 pub mod sample;
 #[cfg(feature = "shots")]
 pub mod shots;
+#[cfg(test)]
+mod still;
 mod words;
 
 use std::{cell::Cell, rc::Rc, sync::Arc};

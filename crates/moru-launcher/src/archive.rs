@@ -1,7 +1,7 @@
 //! A pack's archive, that many threads read from at once.
 
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::io::{self, BufReader, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -41,10 +41,35 @@ impl Seek for Shared {
     }
 }
 
+/// The same, reading ahead: an archive's table comes in pieces of some fifty
+/// bytes, thousands of them.
+struct Ahead(BufReader<Shared>);
+
+impl Clone for Ahead {
+    /// Goes on from the same place, which is before what has been read ahead.
+    fn clone(&self) -> Self {
+        let mut shared = self.0.get_ref().clone();
+        shared.at -= self.0.buffer().len() as u64;
+        Self(BufReader::new(shared))
+    }
+}
+
+impl Read for Ahead {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buffer)
+    }
+}
+
+impl Seek for Ahead {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.0.seek(to)
+    }
+}
+
 /// Clones read on their own.
 #[derive(Clone)]
 pub(crate) struct Zip {
-    zip: ZipArchive<Shared>,
+    zip: ZipArchive<Ahead>,
     path: Arc<PathBuf>,
 }
 
@@ -67,7 +92,7 @@ impl Zip {
             at: 0,
             length,
         };
-        let zip = ZipArchive::new(shared)
+        let zip = ZipArchive::new(Ahead(BufReader::new(shared)))
             .map_err(|error| Error::unreadable(path.display().to_string(), error))?;
         Ok(Self {
             zip,
@@ -131,5 +156,31 @@ impl Zip {
         let mut bytes = Vec::with_capacity(size as usize);
         self.copy(index, &mut bytes)?;
         Ok(Some(bytes))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_clone_goes_on_from_the_same_place() {
+        let all: Vec<u8> = (0..20_000u32).flat_map(u32::to_le_bytes).collect();
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(&file, &all).unwrap();
+        let shared = Shared {
+            file: Arc::new(file.reopen().unwrap()),
+            at: 0,
+            length: all.len() as u64,
+        };
+        let mut first = Ahead(BufReader::new(shared));
+        first.seek(SeekFrom::Start(20_000)).unwrap();
+        first.read_exact(&mut [0; 10]).unwrap();
+        let mut second = first.clone();
+        for one in [&mut first, &mut second] {
+            let mut rest = Vec::new();
+            one.read_to_end(&mut rest).unwrap();
+            assert!(rest == all[20_010..]);
+        }
     }
 }

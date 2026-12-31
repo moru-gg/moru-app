@@ -1,6 +1,6 @@
 //! What a person does on the first screen, with the keyboard and an input method.
 
-use std::{cell::RefCell, rc::Rc, sync::Arc};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 use gpui::{
     AnyView, App, AppContext as _, Context, Entity, IntoElement, Modifiers, ParentElement, Render,
@@ -11,7 +11,7 @@ use moru_frame::{
     Bar, Desk, Language, Place, Router, Shell, Side, Tab,
     stage::{Art, Mark, Scene},
 };
-use moru_ui::Tone;
+use moru_ui::{Between, Tone, standing};
 
 use crate::{
     Home,
@@ -224,6 +224,23 @@ impl Seat {
             ..ScrollEvent::default()
         });
         self.settle();
+    }
+
+    /// So many clicks of the wheel over the packs, and what the next pictures show of it.
+    fn glide(&mut self, clicks: f32, pictures: usize) {
+        self.cx.simulate_event(ScrollEvent {
+            position: point(px(640.), px(600.)),
+            delta: ScrollDelta::Lines(point(0., -3. * clicks)),
+            ..ScrollEvent::default()
+        });
+        self.pictures(pictures);
+    }
+
+    fn pictures(&mut self, count: usize) {
+        for _ in 0..count {
+            self.cx.advance_clock(Duration::from_millis(10));
+            self.settle();
+        }
     }
 
     /// How many stand beside each other, and how far down in the window this one of them is.
@@ -456,6 +473,49 @@ fn letters_typed_anywhere_find_a_pack(cx: &mut TestAppContext) {
     assert_ne!(seat.place(), Some(0));
 }
 
+/// By a key, and by an input method, which sends none.
+#[gpui::test]
+fn what_is_found_begins_at_its_top_while_the_wheel_still_turns(cx: &mut TestAppContext) {
+    let mut seat = sit(200, cx);
+    let field = seat.home.read_with(&seat.cx, |home, _| home.search.clone());
+    for pictures in [0, 1, 4, 9] {
+        for by_key in [true, false] {
+            seat.glide(5., pictures);
+            assert!(seat.scrolled() > 0.);
+            if by_key {
+                seat.write("c");
+            } else {
+                field.update_in(&mut seat.cx, |field, window, cx| {
+                    use gpui::EntityInputHandler as _;
+                    field.replace_text_in_range(None, "c", window, cx)
+                });
+            }
+            seat.pictures(20);
+            assert!((40..200).contains(&seat.found()), "{}", seat.found());
+            assert_eq!(seat.scrolled(), 0., "after {pictures} pictures");
+            seat.press("escape");
+        }
+    }
+}
+
+/// Also when it was in sight already, and the wheel would only now have carried it off.
+#[gpui::test]
+fn a_card_the_keys_go_to_stays_in_sight(cx: &mut TestAppContext) {
+    let mut seat = sit(200, cx);
+    seat.press("down");
+    for pictures in [0, 1, 4, 9] {
+        seat.glide(5., pictures);
+        seat.press("right");
+        seat.pictures(20);
+        let key = seat.shown()[seat.place().unwrap()].clone();
+        let (_, top) = seat.stands(&key);
+        assert!(
+            (0. ..600.).contains(&top),
+            "{top} after {pictures} pictures"
+        );
+    }
+}
+
 #[gpui::test]
 fn a_slash_or_a_space_are_no_words(cx: &mut TestAppContext) {
     let mut seat = sit(6, cx);
@@ -680,4 +740,44 @@ fn tab_goes_around_the_whole_window(cx: &mut TestAppContext) {
     // From wherever it is the arrows still choose, but in the search, where it came to first.
     seat.press("tab right");
     assert_eq!(seat.place(), Some(1));
+}
+
+#[gpui::test]
+fn nothing_moves_while_more_becomes_known_of_the_packs(cx: &mut TestAppContext) {
+    // What is found out about each on its own, and how it is before that.
+    type Part = (&'static str, fn(&mut Pack));
+    let parts: [Part; 4] = [
+        ("their pictures", |pack| {
+            (pack.cover, pack.icon) = (None, None);
+        }),
+        ("the pictures from their games", |pack| {
+            (pack.menu, pack.screenshot) = (None, None);
+        }),
+        ("how much of them can be read", |pack| pack.spoken = None),
+        ("which have a translation", |pack| pack.offer = None),
+    ];
+    let whole = Sample::of(30).library();
+    let without = |parts: &[Part]| {
+        let mut library = (*whole).clone();
+        for (_, hide) in parts {
+            library.packs.iter_mut().for_each(hide);
+        }
+        library
+    };
+    let look = |seat: &mut Seat| {
+        standing();
+        seat.cx.update(|window, cx| window.draw(cx).clear(cx));
+        standing()
+    };
+    for side in [Side::Play, Side::Translate] {
+        let mut seat = sit_on(side, Arc::new(without(&parts)), cx);
+        let mut seen = look(&mut seat);
+        for (ix, (what, _)) in parts.iter().enumerate() {
+            seat.change(without(&parts[ix + 1..]));
+            let now = look(&mut seat);
+            let moved = Between::of(&seen, &now).moved;
+            assert!(moved.is_empty(), "{side:?}: {what} pushes away {moved:#?}");
+            seen = now;
+        }
+    }
 }

@@ -73,7 +73,7 @@ pub fn choose(
                 is_short: is_short(window),
             };
             screen.look_into(&picked.name, cx);
-            let details = details(screen, &picked, pack, window, cx);
+            let details = details(screen, &picked, pack, file.is_some(), window, cx);
             let list = div()
                 .child(table(screen, list, cx))
                 .child(by_file.mt(px(12.)));
@@ -288,7 +288,11 @@ fn row(list: &List, ix: usize, cx: &App) -> Stateful<Div> {
     };
     let percent = percent.map(|percent| large(translated(percent, &list.languages, cx)));
     let difference = version.difference.filter(|_| !is_present);
-    let difference = difference.map(|difference| small(words::difference(difference, cx)));
+    let difference = match difference {
+        Some(difference) => Some(small(words::difference(difference, cx))),
+        // Its line, until somebody knows, where there is one above it.
+        None => (percent.is_some() && !is_present).then(|| small(" ".into())),
+    };
     let is_picked = ix == list.at;
     let (is_first, is_last) = (ix == 0, ix + 1 == list.all.len());
     let over = p.surface_2;
@@ -353,11 +357,24 @@ fn row(list: &List, ix: usize, cx: &App) -> Stateful<Div> {
         })
 }
 
-/// What its maker writes about the picked version, what it changes, and the button to go there.
+/// How high the place is for what the maker writes: as high as leaves the button in sight, below a notice as well, and never
+/// so high that it stands far from the version that was picked.
+fn room_for_notes(is_noticed: bool, window: &Window) -> f32 {
+    let (others, least) = match (is_short(window), is_noticed) {
+        (true, true) => (476., 44.),
+        (true, false) => (454., 66.),
+        (false, _) => (600., 100.),
+    };
+    (f32::from(window.viewport_size().height) - others).clamp(least, 240.)
+}
+
+/// What its maker writes about the picked version, what it changes, and the button to go there. That stands where it is
+/// whether there is much to read or nothing, and before anybody knows.
 fn details(
     screen: &VersionsScreen,
     version: &Version,
     pack: &Pack,
+    is_noticed: bool,
     window: &Window,
     cx: &mut Cx,
 ) -> impl IntoElement + use<> {
@@ -380,9 +397,15 @@ fn details(
     };
     let p = cx.colors();
     let said = |words: SharedString| text(words).style(Type::BODY).tabular().wrap().color(p.fg_2);
-    let difference = version.difference.filter(|_| !is_present);
+    let is_short = is_short(window);
+    // In a low window its row has to say that alone.
+    let difference = (!is_present && !is_short).then(|| match version.difference {
+        Some(difference) => words::difference(difference, cx),
+        // An empty line, until somebody knows.
+        None => " ".into(),
+    });
     let notes = match (version.notes.is_empty(), version.read) {
-        (false, _) => Some(notes(screen, version, window, cx).into_any_element()),
+        (false, _) => Some(notes(screen, version, cx).into_any_element()),
         (true, State::Looking) => Some(waits("notes-come").into_any_element()),
         (true, State::Here | State::Failed) => None,
     };
@@ -391,33 +414,24 @@ fn details(
         true => now.map(|percent| translated(percent, to, cx)),
         false => Some(words::coverage(now, version.translated, to, cx)),
     };
+    let coverage = coverage.filter(|_| !(is_short && is_noticed));
     let coverage = coverage.map(|words| said(words).weight(620).color(p.cream));
-    let parts = [
-        Some(said(words::loader_and_size(version)).into_any_element()),
-        difference.map(|difference| said(words::difference(difference, cx)).into_any_element()),
-        notes,
-        coverage.map(IntoElement::into_any_element),
-    ];
-    let parts = parts.into_iter().flatten().enumerate();
-    let parts = parts.map(|(ix, part)| {
-        let above = if ix == 0 { 12. } else { 15. };
-        div().mt(px(above)).child(part)
-    });
+    let below = |above: f32| div().mt(px(above));
+    let place = below(15.)
+        .flex()
+        .flex_col()
+        .h(px(room_for_notes(is_noticed, window)));
     boxed()
         .title(words::changes(&version.name, cx))
-        .children(parts)
-        .child(div().mt(px(29.)).child(page_main(does, window)))
+        .child(below(12.).child(said(words::loader_and_size(version))))
+        .children(difference.map(|words| below(15.).child(said(words))))
+        .child(place.children(notes))
+        .children(coverage.map(|coverage| below(15.).child(coverage)))
+        .child(below(if is_short { 15. } else { 29. }).child(page_main(does, window)))
 }
 
-/// As much of them as leaves the button below in sight.
-fn notes(
-    screen: &VersionsScreen,
-    version: &Version,
-    window: &Window,
-    cx: &App,
-) -> impl IntoElement + use<> {
+fn notes(screen: &VersionsScreen, version: &Version, cx: &App) -> impl IntoElement + use<> {
     let p = cx.colors();
-    let most = f32::from(window.viewport_size().height) - 497.;
     let said = |line: &SharedString| {
         let line = text(line.clone()).style(Type::BODY).wrap();
         div().flex_1().min_w_0().child(line.color(p.fg_2))
@@ -444,9 +458,5 @@ fn notes(
             .children(lines)
     });
     let notes = div().flex().flex_col().gap(px(14.)).children(notes);
-    div()
-        .flex()
-        .flex_col()
-        .max_h(px(most.max(120.)))
-        .child(scroll("notes", &screen.notes).snug().child(notes))
+    scroll("notes", &screen.notes).snug().child(notes)
 }

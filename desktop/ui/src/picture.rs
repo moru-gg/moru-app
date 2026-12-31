@@ -28,10 +28,16 @@ use image::{DynamicImage, RgbaImage, imageops};
 
 use copies::{Copies, Stamp};
 
-/// How long one stays that is out of sight: somebody who only had a look at another page finds it as it was.
-const LINGER: Duration = Duration::from_secs(20);
-/// How much all may take before those out of sight go at once, in bytes. What a window shows is never let go.
+/// How long one stays that is out of sight: whoever goes to and fro between pages finds each as it was.
+const LINGER: Duration = Duration::from_secs(10 * 60);
+/// How long nobody has looked at moru for them to go at once: a game has more use for the memory.
+const AWAY: Duration = Duration::from_secs(60);
+/// How often it is looked whether some may go, as long as there are any.
+const LOOKS: Duration = Duration::from_secs(20);
+/// How much all may take at least before those out of sight go at once, in bytes, and how many times what a window can show
+/// at once that may be. What it does show is never let go.
 const ROOM: usize = 32 << 20;
+const WINDOWS: f32 = 3.;
 /// How many pixels a trace has, and how many a picture has at most to leave one: a larger one would be too coarse.
 const TRACE: f32 = 400.;
 const TRACED: u32 = 512 * 512;
@@ -56,6 +62,8 @@ enum Shrink {
 pub struct Finish {
     name: SharedString,
     apply: fn(&mut RgbaImage, &str),
+    /// What is left of the picture, where that is all that becomes of it.
+    leaves: Option<Bounds<f32>>,
 }
 
 impl Finish {
@@ -64,7 +72,14 @@ impl Finish {
         Self {
             name: name.into(),
             apply,
+            leaves: None,
         }
+    }
+
+    /// It only comes closer, to this part of the picture: 0 is the left and the upper edge, 1 the other one.
+    pub fn leaving(mut self, part: Bounds<f32>) -> Self {
+        self.leaves = Some(part);
+        self
     }
 }
 
@@ -144,12 +159,15 @@ enum Asked {
 struct Made {
     image: ImageFrame,
     trace: Option<ImageFrame>,
+    /// How large the picture is itself.
+    of: (u32, u32),
 }
 
 #[derive(Default)]
 struct Kept {
     slot: Slot,
     trace: Option<Arc<RenderImage>>,
+    of: (u32, u32),
     bytes: usize,
     /// The frame it was last asked for in, and which one of all that were.
     frame: u64,
@@ -171,6 +189,10 @@ struct Gallery {
     waiting: Vec<Key>,
     loading: usize,
     bytes: usize,
+    /// How much they may take in the window there is.
+    room: usize,
+    /// Since when nobody looks at moru.
+    away: Option<Instant>,
     /// The number of the frame that is being drawn.
     frame: u64,
     turn: u64,
@@ -188,9 +210,17 @@ impl Global for Gallery {}
 /// Whether some that are in sight aren't there yet, or aren't drawn.
 pub fn are_pictures_coming(cx: &App) -> bool {
     let gallery = cx.global::<Gallery>();
-    let is_coming =
-        |kept: &Kept| kept.in_sight && matches!(kept.slot, Slot::Waiting | Slot::Loading(_));
-    gallery.are_ready || gallery.kept.values().any(is_coming)
+    gallery.are_ready || gallery.kept.values().any(Kept::is_awaited)
+}
+
+/// Whether moru is what somebody looks at just now. While it isn't, what is out of sight goes sooner.
+pub fn moru_is_in_front(is_in_front: bool, cx: &mut App) {
+    let now = cx.background_executor().now();
+    let away = &mut cx.global_mut::<Gallery>().away;
+    *away = match is_in_front {
+        true => None,
+        false => away.or(Some(now)),
+    };
 }
 
 pub(crate) fn init(cx: &mut App) {
@@ -219,7 +249,13 @@ pub fn keep_copies(folder: PathBuf, cx: &mut App) {
 
 /// Belongs into every window, once: when a frame is drawn, the pictures that aren't in it are on their way out.
 pub fn letting_pictures_go() -> impl IntoElement {
-    canvas(|_, _, _| {}, |_, (), _, cx| Gallery::end_frame(cx)).absolute()
+    let end = |_, (), window: &mut Window, cx: &mut App| {
+        let all = device(window.viewport_size(), window).map(|side| side.0 as f32);
+        let bytes = all.width * all.height * 4.;
+        cx.global_mut::<Gallery>().room = ROOM.max((bytes * WINDOWS) as usize);
+        Gallery::end_frame(cx);
+    };
+    canvas(|_, _, _| {}, end).absolute()
 }
 
 /// The pictures of a row, so that they can stay while it is close by.
@@ -255,6 +291,11 @@ impl Key {
         (self.path.clone(), self.finish.clone())
     }
 
+    /// Whether what is seen in both is the same, if not in the same size.
+    fn is_alike(&self, other: &Self) -> bool {
+        (self.fill, self.focus) == (other.fill, other.focus)
+    }
+
     /// How much larger or smaller a picture is in it than it is itself.
     fn scale(&self, (width, height): (u32, u32)) -> f32 {
         let across = self.size.width.0 as f32 / width as f32;
@@ -264,6 +305,56 @@ impl Key {
             Fill::Filling if is_banner(width, height) => across.min(down),
             Fill::Cut | Fill::Filling => across.max(down),
         }
+    }
+
+    fn focus(&self) -> (f32, f32) {
+        let share = |tenths: u16| f32::from(tenths) / 1000.;
+        (share(self.focus.0), share(self.focus.1))
+    }
+
+    /// The part of a picture of this size that is seen in it: 0 is the left and the upper edge, 1 the other one. None where
+    /// something else becomes of it than being cut.
+    fn part(&self, of: (u32, u32)) -> Option<Bounds<f32>> {
+        let is_cut = match self.fill {
+            Fill::Cut => true,
+            Fill::Filling => !is_banner(of.0, of.1),
+            Fill::Whole | Fill::Grounded(_) => false,
+        };
+        let leaves = match &self.finish {
+            Some(finish) => finish.leaves?,
+            None => Bounds::new(point(0., 0.), size(1., 1.)),
+        };
+        is_cut.then(|| {
+            let to = (self.size.width.0 as u32, self.size.height.0 as u32);
+            let (at, part) = cut(of, to, self.focus());
+            let (across, down) = (of.0 as f32, of.1 as f32);
+            let part = size(part.0 as f32 / across, part.1 as f32 / down);
+            Bounds {
+                origin: point(
+                    at.0 as f32 / across + part.width * leaves.origin.x,
+                    at.1 as f32 / down + part.height * leaves.origin.y,
+                ),
+                size: size(
+                    part.width * leaves.size.width,
+                    part.height * leaves.size.height,
+                ),
+            }
+        })
+    }
+
+    /// Where what is seen in this one lies in the box of the other: 0 is the left and the upper edge of that, 1 the other one.
+    fn lies_in(&self, other: &Self, of: (u32, u32)) -> Option<Bounds<f32>> {
+        let (own, all) = (self.part(of)?, other.part(of)?);
+        Some(Bounds {
+            origin: point(
+                (own.origin.x - all.origin.x) / all.size.width,
+                (own.origin.y - all.origin.y) / all.size.height,
+            ),
+            size: size(
+                own.size.width / all.size.width,
+                own.size.height / all.size.height,
+            ),
+        })
     }
 }
 
@@ -297,8 +388,7 @@ impl Gallery {
         let gallery = cx.global_mut::<Self>();
         let before = gallery.latest.get(&key.same());
         // The same in another size is sharper, but one that is cut in another way is something else.
-        let is_alike = |before: &Key| (before.fill, before.focus) == (key.fill, key.focus);
-        if !before.is_some_and(is_alike)
+        if !before.is_some_and(|before| before.is_alike(&key))
             && let Some((_, trace)) = gallery.traces.get(&key)
         {
             return Some(trace.clone());
@@ -308,6 +398,40 @@ impl Gallery {
         match &before.slot {
             Slot::Ready(image) => Some(image.clone()),
             _ => None,
+        }
+    }
+
+    /// The same for one that begins with what a card has of the same file, and where that lies in its box. None for the place
+    /// where the picture is its own.
+    fn get_or_its_card(key: Key, asked: Asked, cx: &mut App) -> Option<Drawn> {
+        let image = Self::get(key.clone(), asked, cx).map(|image| (image, None));
+        let gallery = cx.global_mut::<Self>();
+        let kept = gallery.kept.get(&key).map(|kept| &kept.slot);
+        let before = gallery.latest.get(&key.same());
+        let is_own = matches!(kept, Some(Slot::Ready(_) | Slot::Missing))
+            || before.is_some_and(|before| before.is_alike(&key))
+            || gallery.traces.contains_key(&key);
+        if is_own {
+            return image;
+        }
+        let cards = gallery.latest.values().filter_map(|card| {
+            let kept = gallery.kept.get(card).filter(|_| card.path == key.path)?;
+            Some((card.lies_in(&key, kept.of)?, card.clone()))
+        });
+        let box_of_it = Bounds::new(point(0., 0.), size(1., 1.));
+        let covered = |there: &Bounds<f32>| {
+            let seen = there.intersect(&box_of_it).size;
+            seen.width * seen.height
+        };
+        let most = cards.max_by(|(one, _), (other, _)| covered(one).total_cmp(&covered(other)));
+        let Some((there, card)) = most else {
+            return image;
+        };
+        let card = gallery.kept.get_mut(&card)?;
+        card.is_asked_for(asked, gallery.frame, gallery.turn);
+        match &card.slot {
+            Slot::Ready(card) => Some((card.clone(), Some(there))),
+            _ => image,
         }
     }
 
@@ -380,9 +504,9 @@ impl Gallery {
                 };
                 let in_sight = kept.in_sight;
                 match made {
-                    Ok(Made { image, trace }) => {
+                    Ok(Made { image, trace, of }) => {
                         let drawn = |image| Arc::new(RenderImage::from_frames([image]));
-                        kept.bytes = image.as_bytes().len();
+                        (kept.bytes, kept.of) = (image.as_bytes().len(), of);
                         (kept.slot, kept.trace) = (Slot::Ready(drawn(image)), trace.map(drawn));
                         gallery.bytes += kept.bytes;
                         gallery.latest.insert(key.same(), key);
@@ -401,16 +525,22 @@ impl Gallery {
         })
     }
 
-    /// Has those that are ready drawn, and with them all that are in a moment.
+    /// Has those that are ready drawn: at once if no other is awaited, and else with all that are ready in a moment.
     fn show(cx: &mut App) {
-        if std::mem::replace(&mut cx.global_mut::<Self>().are_ready, true) {
+        let gallery = cx.global_mut::<Self>();
+        if !gallery.kept.values().any(Kept::is_awaited) {
+            gallery.are_ready = false;
+            return cx.refresh_windows();
+        }
+        if std::mem::replace(&mut gallery.are_ready, true) {
             return;
         }
         cx.spawn(async move |cx| {
             cx.background_executor().timer(TOGETHER).await;
             cx.update(|cx| {
-                cx.global_mut::<Self>().are_ready = false;
-                cx.refresh_windows();
+                if std::mem::take(&mut cx.global_mut::<Self>().are_ready) {
+                    cx.refresh_windows();
+                }
             });
         })
         .detach();
@@ -451,17 +581,28 @@ impl Gallery {
             return;
         }
         cx.spawn(async move |cx| {
-            let mut wait = Some(LINGER);
+            let mut wait = Some(LOOKS);
             while let Some(next) = wait {
                 cx.background_executor().timer(next).await;
                 wait = cx.update(|cx| {
-                    let next = Self::let_go(LINGER, cx);
+                    let next = Self::let_go(Self::linger(cx), cx);
                     cx.global_mut::<Self>().is_clearing = next.is_some();
-                    next
+                    // Somebody may have turned to something else by then.
+                    next.map(|next| next.min(LOOKS))
                 });
             }
         })
         .detach();
+    }
+
+    /// How long one may stay out of sight as things are.
+    fn linger(cx: &App) -> Duration {
+        let now = cx.background_executor().now();
+        let away = cx.global::<Self>().away;
+        match away.is_some_and(|since| now.saturating_duration_since(since) >= AWAY) {
+            true => Duration::ZERO,
+            false => LINGER,
+        }
     }
 
     /// Lets go of all that have been out of sight for so long. Gives when the next one will have been.
@@ -487,7 +628,8 @@ impl Gallery {
     /// When all together are too much, those that left first don't linger.
     fn make_room(cx: &mut App) {
         let gallery = cx.global::<Self>();
-        if gallery.bytes <= ROOM {
+        let room = gallery.room.max(ROOM);
+        if gallery.bytes <= room {
             return;
         }
         let ready = gallery.kept.iter();
@@ -498,7 +640,7 @@ impl Gallery {
         leave.sort_unstable_by_key(|(left, ..)| *left);
         let mut bytes = gallery.bytes;
         let gone = leave.into_iter().map_while(|(_, of_it, key)| {
-            let is_too_much = bytes > ROOM;
+            let is_too_much = bytes > room;
             bytes -= of_it;
             is_too_much.then_some(key)
         });
@@ -540,6 +682,11 @@ impl Gallery {
 }
 
 impl Kept {
+    /// Whether somebody looks at the place where it will be.
+    fn is_awaited(&self) -> bool {
+        self.in_sight && matches!(self.slot, Slot::Waiting | Slot::Loading(_))
+    }
+
     fn is_asked_for(&mut self, asked: Asked, frame: u64, turn: u64) {
         (self.frame, self.turn, self.left) = (frame, turn, None);
         self.in_sight = asked == Asked::InSight;
@@ -581,10 +728,7 @@ fn make(files: &dyn AssetSource, copies: Option<&Copies>, key: &Key) -> anyhow::
 fn shape(source: DynamicImage, key: &Key) -> anyhow::Result<Made> {
     let source = source.into_rgba8();
     let (width, height) = (key.size.width.0 as u32, key.size.height.0 as u32);
-    let focus = (
-        f32::from(key.focus.0) / 1000.,
-        f32::from(key.focus.1) / 1000.,
-    );
+    let focus = key.focus();
     let (width, height) = match key.fill {
         Fill::Whole => inside(source.dimensions(), (width, height)),
         Fill::Cut | Fill::Filling | Fill::Grounded(_) => (width, height),
@@ -610,6 +754,7 @@ fn shape(source: DynamicImage, key: &Key) -> anyhow::Result<Made> {
     Ok(Made {
         image: frame(made)?,
         trace: trace.map(frame).transpose()?,
+        of: source.dimensions(),
     })
 }
 
@@ -632,6 +777,21 @@ fn inside((width, height): (u32, u32), room: (u32, u32)) -> (u32, u32) {
     (side(width), side(height))
 }
 
+/// What is left of a picture that is cut to the shape of a box: where that begins and how large it is, in its own pixels.
+fn cut(of: (u32, u32), to: (u32, u32), focus: (f32, f32)) -> ((u32, u32), (u32, u32)) {
+    let (from_width, from_height) = (of.0 as f32, of.1 as f32);
+    let scale = (to.0 as f32 / from_width).max(to.1 as f32 / from_height);
+    let part = (
+        (to.0 as f32 / scale).round().clamp(1., from_width),
+        (to.1 as f32 / scale).round().clamp(1., from_height),
+    );
+    let at = (
+        ((from_width - part.0) * focus.0).round() as u32,
+        ((from_height - part.1) * focus.1).round() as u32,
+    );
+    (at, (part.0 as u32, part.1 as u32))
+}
+
 fn cover(
     source: &RgbaImage,
     width: u32,
@@ -639,17 +799,8 @@ fn cover(
     focus: (f32, f32),
     shrink: Shrink,
 ) -> RgbaImage {
-    let (from_width, from_height) = (source.width() as f32, source.height() as f32);
-    let scale = (width as f32 / from_width).max(height as f32 / from_height);
-    let part = (
-        (width as f32 / scale).round().clamp(1., from_width),
-        (height as f32 / scale).round().clamp(1., from_height),
-    );
-    let at = (
-        ((from_width - part.0) * focus.0).round() as u32,
-        ((from_height - part.1) * focus.1).round() as u32,
-    );
-    let part = imageops::crop_imm(source, at.0, at.1, part.0 as u32, part.1 as u32);
+    let (at, part) = cut(source.dimensions(), (width, height), focus);
+    let part = imageops::crop_imm(source, at.0, at.1, part.0, part.1);
     let filter = match shrink {
         Shrink::Smooth => imageops::FilterType::CatmullRom,
         Shrink::Pixels => imageops::FilterType::Nearest,
@@ -729,8 +880,12 @@ pub struct Picture {
     /// The size it is made in, if that isn't the one it is drawn in.
     made: Option<Size<Pixels>>,
     finish: Option<Finish>,
+    begins_with_its_card: bool,
     style: StyleRefinement,
 }
+
+/// What is drawn, and where it lies in the box if it was cut for another one.
+type Drawn = (Arc<RenderImage>, Option<Bounds<f32>>);
 
 /// A picture that fills the box it is given, cut where the shapes differ.
 pub fn picture(path: impl Into<SharedString>) -> Picture {
@@ -742,6 +897,7 @@ pub fn picture(path: impl Into<SharedString>) -> Picture {
         shrink: Shrink::Smooth,
         made: None,
         finish: None,
+        begins_with_its_card: false,
         style: StyleRefinement::default(),
     }
 }
@@ -794,6 +950,12 @@ impl Picture {
         self.finish = Some(finish);
         self
     }
+    /// Until it is cut, what a card has of the same file is drawn where that lies in it. A card may have less of it: at the edges
+    /// it is only much like it then, so something should lie over these.
+    pub fn begins_with_its_card(mut self) -> Self {
+        self.begins_with_its_card = true;
+        self
+    }
 
     /// Makes it ready in a size before it is shown.
     pub fn prepare(&self, size: Size<Pixels>, window: &Window, cx: &mut App) {
@@ -838,7 +1000,7 @@ impl Styled for Picture {
 
 impl Element for Picture {
     type RequestLayoutState = ();
-    type PrepaintState = Option<Arc<RenderImage>>;
+    type PrepaintState = Option<Drawn>;
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -868,7 +1030,7 @@ impl Element for Picture {
         _: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<Arc<RenderImage>> {
+    ) -> Option<Drawn> {
         let sight = window.content_mask().bounds;
         let asked = match bounds.intersects(&sight) {
             true => Asked::InSight,
@@ -879,7 +1041,11 @@ impl Element for Picture {
         let wanted = self
             .made
             .unwrap_or_else(|| window.pixel_snap_bounds(bounds).size);
-        let image = Gallery::get(self.key(wanted, window), asked, cx);
+        let key = self.key(wanted, window);
+        let image = match self.begins_with_its_card {
+            true => Gallery::get_or_its_card(key, asked, cx),
+            false => Gallery::get(key, asked, cx).map(|image| (image, None)),
+        };
         image.filter(|_| asked == Asked::InSight)
     }
 
@@ -889,11 +1055,15 @@ impl Element for Picture {
         _: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut (),
-        image: &mut Option<Arc<RenderImage>>,
+        image: &mut Option<Drawn>,
         window: &mut Window,
         _: &mut App,
     ) {
-        let Some(image) = image.take() else { return };
+        let Some((image, lies)) = image.take() else {
+            return;
+        };
+        #[cfg(feature = "shots")]
+        crate::standing::drawn(&self.path, bounds, window);
         // One made for another size covers the box until the right one is there.
         let made = image.size(0).map(|side| side.0 as f32);
         let across = f32::from(bounds.size.width) / made.width;
@@ -908,18 +1078,25 @@ impl Element for Picture {
                 (bounds.size.width - shown.width) * (self.focus.0 / 100.),
                 (bounds.size.height - shown.height) * (self.focus.1 / 100.),
             );
-        if let Err(error) = window.paint_image(
-            bounds,
+        let covers = Bounds {
+            origin,
+            size: shown,
+        };
+        let lies = lies.map(|part| {
+            let Size { width, height } = bounds.size;
             Bounds {
-                origin,
-                size: shown,
-            },
-            self.radii,
-            image,
-            0,
-            false,
-        ) {
-            log::error!("the picture {} can't be drawn: {error:#}", self.path);
+                origin: bounds.origin + point(width * part.origin.x, height * part.origin.y),
+                size: size(width * part.size.width, height * part.size.height),
+            }
+        });
+        let is_all = lies.is_some_and(|lies| bounds.is_contained_within(&lies));
+        // What it lacks at the edges is there as well, if not quite in its place.
+        let below = (!is_all).then_some(covers);
+        for place in below.into_iter().chain(lies) {
+            let drawn = window.paint_image(bounds, place, self.radii, image.clone(), 0, false);
+            if let Err(error) = drawn {
+                log::error!("the picture {} can't be drawn: {error:#}", self.path);
+            }
         }
     }
 }
@@ -1180,6 +1357,24 @@ mod tests {
     }
 
     #[test]
+    fn while_nobody_looks_only_what_is_in_sight_stays() {
+        let mut seat = sit(false);
+        seat.scroll_to(4.);
+        let near = [6, 7, 8, 9, 10, 11];
+        seat.wait(AWAY * 2);
+        assert_ne!(seat.numbers(), near);
+        // Somebody who is back soon finds them all.
+        seat.cx.update(|_, cx| moru_is_in_front(false, cx));
+        seat.wait(AWAY / 2);
+        seat.cx.update(|_, cx| moru_is_in_front(true, cx));
+        seat.wait(AWAY);
+        assert_ne!(seat.numbers(), near);
+        seat.cx.update(|_, cx| moru_is_in_front(false, cx));
+        seat.wait(AWAY + LOOKS);
+        assert_eq!(seat.numbers(), near);
+    }
+
+    #[test]
     fn nothing_flickers_where_pictures_come_back() {
         let mut seat = sit(false);
         let key = |cx: &App| {
@@ -1222,6 +1417,85 @@ mod tests {
         let right = cover(&strip(), 50, 50, (1., 0.5), Shrink::Pixels);
         assert!(left.pixels().all(|pixel| pixel.0[0] == 0));
         assert!(right.pixels().all(|pixel| pixel.0[0] == 240));
+    }
+
+    /// One whose colours tell the place, as wide as a screen.
+    fn map() -> RgbaImage {
+        RgbaImage::from_fn(640, 360, |x, y| {
+            Rgba([(x * 255 / 639) as u8, (y * 255 / 359) as u8, 0, 255])
+        })
+    }
+
+    /// From closer by, a little left of the middle and above it.
+    fn closer() -> Finish {
+        let part = Bounds::new(point(0.05, 0.1), size(0.8, 0.8));
+        let cut = |image: &mut RgbaImage, _: &str| {
+            let (width, height) = image.dimensions();
+            let (x, y) = (width / 20, height / 10);
+            let part = imageops::crop_imm(image, x, y, width * 4 / 5, height * 4 / 5).to_image();
+            *image = imageops::resize(&part, width, height, imageops::FilterType::CatmullRom);
+        };
+        Finish::new("closer", cut).leaving(part)
+    }
+
+    fn key(path: &str, (width, height): (i32, i32), focus: u16, finish: Option<Finish>) -> Key {
+        Key {
+            path: path.to_owned().into(),
+            size: size(DevicePixels(width), DevicePixels(height)),
+            focus: (500, focus),
+            fill: Fill::Cut,
+            shrink: Shrink::Smooth,
+            finish,
+        }
+    }
+
+    #[test]
+    fn what_a_card_shows_lies_where_it_is_in_the_band() {
+        let band = key("map", (640, 54), 530, None);
+        let own = shape(map().into(), &band).unwrap().image;
+        for (finish, most) in [(None, 1.), (Some(closer()), 0.8)] {
+            let card = key("map", (300, 150), 500, finish);
+            let made = shape(map().into(), &card).unwrap();
+            let lies = card.lies_in(&band, made.of).unwrap();
+            assert!((lies.size.width - most).abs() < 0.01, "{lies:?}");
+            let colour = |image: &ImageFrame, (width, height): (u32, u32), x: f32, y: f32| {
+                let at = |share: f32, side: u32| ((share * side as f32) as u32).min(side - 1);
+                let at = (at(y, height) * width + at(x, width)) as usize * 4;
+                [image.as_bytes()[at + 1], image.as_bytes()[at + 2]]
+            };
+            for (x, y) in [(0.1, 0.1), (0.3, 0.5), (0.5, 0.9), (0.8, 0.5)] {
+                let on_card = (
+                    (x - lies.origin.x) / lies.size.width,
+                    (y - lies.origin.y) / lies.size.height,
+                );
+                let there = colour(&made.image, (300, 150), on_card.0, on_card.1);
+                let here = colour(&own, (640, 54), x, y);
+                let far = [0, 1].map(|ix| there[ix].abs_diff(here[ix]));
+                assert!(far.iter().all(|far| *far < 4), "{here:?} {there:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_band_begins_with_what_its_card_has() {
+        let mut seat = sit(false);
+        // Nothing else has this one.
+        let path = seat
+            .wall
+            .read_with(&seat.cx, |wall, _| wall.pictures[19].clone());
+        let card = key(&path, (30, 15), 500, Some(closer()));
+        let band = key(&path, (64, 6), 530, None);
+        let drawn = |seat: &mut Seat, key: &Key| {
+            let ask = |cx: &mut App| Gallery::get_or_its_card(key.clone(), Asked::InSight, cx);
+            let drawn = seat.cx.update(|_, cx| ask(cx));
+            drawn.map(|(image, lies)| (image.size(0).width.0, lies.is_some()))
+        };
+        assert_eq!(drawn(&mut seat, &card), None);
+        seat.settle();
+        assert_eq!(drawn(&mut seat, &card), Some((30, false)));
+        assert_eq!(drawn(&mut seat, &band), Some((30, true)));
+        seat.settle();
+        assert_eq!(drawn(&mut seat, &band), Some((64, false)));
     }
 
     #[test]

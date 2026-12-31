@@ -16,7 +16,7 @@ use gpui::{
 };
 use moru_ui::{
     Colors, Turn, covers, focus_next, focus_previous, keep_keys_in_order, letting_pictures_go,
-    toast, turning,
+    moru_is_in_front, toast, turning,
 };
 
 pub use bar::{Account, Bar, Newest, OnItsWay, Renew};
@@ -182,9 +182,10 @@ impl Shell {
             let watch = [
                 cx.on_focus_lost(window, Self::find_focus),
                 Self::hold_escape(window, cx),
-                cx.observe_window_activation(window, |shell: &mut Self, _, _| {
+                cx.observe_window_activation(window, |shell: &mut Self, window, cx| {
                     // It may be let go of in another program's window.
-                    shell.escapes = false
+                    shell.escapes = false;
+                    moru_is_in_front(window.is_window_active(), cx);
                 }),
             ];
             Self {
@@ -270,6 +271,16 @@ impl Shell {
         match self.find(&place) {
             Some(ix) => self.return_to(ix, Again::Back, window, cx),
             None => self.open(place, Some(Turn::Back), window, cx),
+        }
+    }
+
+    /// A pack isn't there any more, and neither is any page about it. Who gave it up among the downloads is still there.
+    pub fn lose(&mut self, pack: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.left.retain(|left| !left.place.is_of(pack));
+        if self.place.is_of(pack) {
+            let shows_downloads = self.shows_downloads;
+            self.back(window, cx);
+            self.shows_downloads = shows_downloads;
         }
     }
 

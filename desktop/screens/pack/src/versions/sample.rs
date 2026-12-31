@@ -51,6 +51,23 @@ impl Sample {
         (self.state, self.unanswered) = (State::Failed, Some(why));
     }
 
+    /// What their makers write, and what is in them, is still on its way.
+    pub fn go_unread(&mut self) {
+        for version in &mut self.drawn.versions {
+            version.notes.clear();
+            (version.difference, version.size_mb) = (None, None);
+            version.read = State::Looking;
+        }
+    }
+
+    /// How much is translated after a change isn't counted yet, or can't be.
+    pub fn go_uncounted(&mut self, state: State) {
+        for plan in [&mut self.drawn.up, &mut self.drawn.down] {
+            (plan.translated, plan.counted) = (None, state);
+            (plan.new_lines, plan.my_lines, plan.estimate) = (0, 0, None);
+        }
+    }
+
     pub fn up(&self) -> Plan {
         self.drawn.up.clone()
     }

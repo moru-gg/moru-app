@@ -6,8 +6,8 @@ use gpui::{
 };
 use moru_frame::news::heading;
 use moru_ui::{
-    Breadth, Button, Colors, Fact, Icon, Mood, Touch, Type, button, facts, form, icon, is_short,
-    mix, outcome, page_main, picture, pill, pressable, text,
+    Breadth, Button, Colors, Fact, Icon, Mood, Text, Touch, Type, button, facts, form, icon,
+    is_short, mix, outcome, page_main, picture, pill, pressable, text, waits,
 };
 
 use super::{VersionsScreen, words};
@@ -155,12 +155,55 @@ pub fn translation(
         let color = if is_whole(percent) { p.ok } else { p.warn };
         text(format!("{percent}%")).style(style).color(color)
     };
-    let small = |words: SharedString| text(words).style(Type::of(14., 500, 22.)).tabular();
-    let title = small(words::TRANSLATION.say(cx)).color(p.fg_muted);
     let besides = besides.map(|words| {
         let words = text(words).style(Type::of(13., 500, 18.)).wrap();
         div().mt(px(2.)).child(words.color(p.fg_muted))
     });
+    let numbers = div()
+        .flex()
+        .flex_wrap()
+        .items_center()
+        .gap(px(8.))
+        .children(before.map(big))
+        .when(before.is_some(), |line| {
+            line.child(icon(Icon::ArrowRight, 16., p.fg_muted))
+        })
+        .child(big(after))
+        .when(new_lines > 0, |line| {
+            let left = small(words::untranslated(new_lines, cx));
+            line.child(left.color(p.fg_2))
+        });
+    let said = about_translation(cx).child(numbers).children(besides);
+    // As long as nothing is done yet, one line more or less may still come.
+    let said = said.when(before.is_some(), |said| said.min_h(px(SAID)));
+    translation_plate(said, cx).children(ai)
+}
+
+/// How high all is that there can be to say about the translation before anything is done. What stands around it doesn't move
+/// when it comes.
+const SAID: f32 = 70.;
+
+/// Its place, as long as nobody has counted that or if nobody can.
+pub fn uncounted(waits_for_it: bool, cx: &App) -> Div {
+    let line = div().flex().items_center().h(px(28.));
+    let line = match waits_for_it {
+        true => line.child(waits("counts")),
+        false => line.child(small(words::UNCOUNTED.say(cx)).color(cx.colors().fg_2)),
+    };
+    translation_plate(about_translation(cx).min_h(px(SAID)).child(line), cx)
+}
+
+fn small(words: SharedString) -> Text {
+    text(words).style(Type::of(14., 500, 22.)).tabular()
+}
+
+fn about_translation(cx: &App) -> Div {
+    let title = small(words::TRANSLATION.say(cx)).color(cx.colors().fg_muted);
+    div().min_w_0().child(title)
+}
+
+fn translation_plate(said: Div, cx: &App) -> Div {
+    let p = cx.colors();
     div()
         .flex()
         .flex_wrap()
@@ -173,29 +216,7 @@ pub fn translation(
         .bg(p.surface)
         .border_1()
         .border_color(p.line)
-        .child(
-            div()
-                .min_w_0()
-                .child(title)
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(8.))
-                        .children(before.map(big))
-                        .when(before.is_some(), |line| {
-                            line.child(icon(Icon::ArrowRight, 16., p.fg_muted))
-                        })
-                        .child(big(after))
-                        .when(new_lines > 0, |line| {
-                            let left = small(words::untranslated(new_lines, cx));
-                            line.child(left.color(p.fg_2))
-                        }),
-                )
-                .children(besides),
-        )
-        .children(ai)
+        .child(said)
 }
 
 /// A list one can unfold.

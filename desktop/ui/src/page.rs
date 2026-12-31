@@ -7,7 +7,7 @@ use gpui::{
     prelude::FluentBuilder, px, size,
 };
 
-use crate::color::Colors;
+use crate::{color::Colors, wheel::gliding};
 
 /// The three widths the design was drawn for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -285,16 +285,17 @@ impl RenderOnce for Scroll {
                 });
             })
             .child(Following {
-                child: div()
-                    .id(self.id)
-                    .map(|content| match self.snug {
-                        true => content.w_full().min_h_0(),
-                        false => content.size_full(),
-                    })
-                    .overflow_y_scroll()
-                    .track_scroll(&self.handle)
-                    .children(self.parts)
-                    .into_any_element(),
+                child: gliding(
+                    div()
+                        .id(self.id)
+                        .map(|content| match self.snug {
+                            true => content.w_full().min_h_0(),
+                            false => content.size_full(),
+                        })
+                        .children(self.parts),
+                )
+                .track(&self.handle)
+                .into_any_element(),
                 handle: self.handle.clone(),
             })
             .when(shown, |frame| frame.child(thumb(self.handle, bar)))

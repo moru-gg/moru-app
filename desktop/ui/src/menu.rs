@@ -20,6 +20,7 @@ use crate::{
     motion::appearing,
     page::Room,
     text::{Type, text},
+    wheel::gliding,
 };
 
 actions!(menu, [Up, Down, First, Last, Enter, Back, Take, Close]);
@@ -491,7 +492,7 @@ impl Menu {
             .shadow(shadow(p))
             .occlude()
             .children(covers())
-            .child(
+            .child(gliding(
                 div()
                     .id(if is_inner { "inner" } else { "lines" })
                     .flex()
@@ -499,9 +500,8 @@ impl Menu {
                     .gap(px(2.))
                     .max_h(most)
                     .p(px(FRAME))
-                    .overflow_y_scroll()
                     .children(rows),
-            )
+            ))
     }
 
     fn form(

@@ -4,7 +4,7 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, App, Bounds, Hsla, IntoElement, ParentElement, Pixels, SharedString, Size, Styled,
-    Window, div, hsla, linear_color_stop, linear_gradient, point, px, relative,
+    Window, div, hsla, linear_color_stop, linear_gradient, point, px, relative, size,
 };
 use image::{RgbaImage, imageops};
 use moru_ui::{Colors, Finish, Picture, Ready, Tone, Type, picture, text};
@@ -212,7 +212,8 @@ impl Scene {
         match self {
             Self::Picture(art) => Some(cut(art).filling()),
             Self::Screenshot(art) => {
-                Some(cut(art).finished(Finish::new("closer", |image, _| closer(image))))
+                let finish = Finish::new("closer", |image, _| closer(image));
+                Some(cut(art).finished(finish.leaving(closer_part())))
             }
             Self::Light(icon) => Some(light(icon.clone(), cx.tone(), window.scale_factor())),
             Self::Letters(..) => None,
@@ -310,6 +311,15 @@ fn grown(
     }
 }
 
+/// What is left of a picture that is seen from closer by.
+fn closer_part() -> Bounds<f32> {
+    let side = 1. / CLOSER;
+    Bounds {
+        origin: point((1. - side) * AROUND.0, (1. - side) * AROUND.1),
+        size: size(side, side),
+    }
+}
+
 /// What [`Scene::Screenshot`] is on a stage, for a tile, whose picture has to end in its round corners.
 fn closer(image: &mut RgbaImage) {
     let (width, height) = image.dimensions();
@@ -396,7 +406,27 @@ fn hue(name: &str) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::size;
+    use image::Rgba;
+
+    #[test]
+    fn it_is_known_what_is_left_of_a_screenshot() {
+        let colour = |x: f32, y: f32| [x * 255., y * 255.];
+        let mut image = RgbaImage::from_fn(400, 200, |x, y| {
+            let [across, down] = colour(x as f32 / 399., y as f32 / 199.);
+            Rgba([across as u8, down as u8, 0, 255])
+        });
+        closer(&mut image);
+        let part = closer_part();
+        for (x, y) in [(0.02, 0.05), (0.5, 0.5), (0.97, 0.9)] {
+            let there = colour(
+                part.origin.x + part.size.width * x,
+                part.origin.y + part.size.height * y,
+            );
+            let here = image.get_pixel((x * 400.) as u32, (y * 200.) as u32).0;
+            let is_near = |ix: usize| (there[ix] - f32::from(here[ix])).abs() < 3.;
+            assert!(is_near(0) && is_near(1), "{there:?} {here:?}");
+        }
+    }
 
     #[test]
     fn a_name_gives_its_first_letters() {

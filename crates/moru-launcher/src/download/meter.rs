@@ -38,7 +38,7 @@ pub struct Progress {
     /// Nothing has come for a while: the network is gone, or the sites want a
     /// pause. It goes on by itself.
     pub waits: Option<Why>,
-    /// Then, whom it waits for, when that site has only not said anything yet.
+    /// Then, whom it waits for, when that site is only slow.
     pub silent: Option<Arc<str>>,
 }
 
@@ -117,6 +117,8 @@ pub(super) struct Meter<'w> {
     began: Instant,
     /// The last bytes, in milliseconds since it began.
     heard: AtomicU64,
+    /// The last answer of anybody, the same way: there was a network then.
+    answered: AtomicU64,
     waits: AtomicBool,
 }
 
@@ -134,6 +136,28 @@ struct From {
     host: Arc<str>,
     has_answered: bool,
     stuck: Option<Why>,
+    /// When it got stuck, the same way.
+    since: u64,
+}
+
+impl From {
+    /// Why nothing comes of it at the moment. A pause that is over is no
+    /// reason any more.
+    fn stuck(&self) -> Option<Why> {
+        let is_over = |why: &Why| matches!(why, Why::Busy(until) if *until <= Instant::now());
+        self.stuck.filter(|why| !is_over(why))
+    }
+
+    /// Why nothing may come at all. Whoever has said no, or sent another file,
+    /// is there, and only slow to say more. So is the network, if anybody has
+    /// `answered` since this one could not be reached.
+    fn holds_up(&self, answered: u64) -> Option<Why> {
+        self.stuck().filter(|why| match why {
+            Why::Refused(_) | Why::Wrong => false,
+            Why::Offline => self.since >= answered,
+            Why::Busy(_) => true,
+        })
+    }
 }
 
 fn lock<T>(what: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -180,6 +204,7 @@ impl<'w> Meter<'w> {
             arrived: Mutex::default(),
             began: Instant::now(),
             heard: AtomicU64::new(0),
+            answered: AtomicU64::new(0),
             waits: AtomicBool::new(false),
         };
         meter.tell(true);
@@ -198,6 +223,7 @@ impl<'w> Meter<'w> {
                 host: Arc::default(),
                 has_answered: false,
                 stuck: None,
+                since: 0,
             }),
         });
         lock(&self.under_way).push(slot.clone());
@@ -248,7 +274,9 @@ impl<'w> Meter<'w> {
         let under_way = lock(&self.under_way).clone();
         let mut now: Vec<_> = under_way.iter().filter_map(|slot| slot.shown()).collect();
         now.sort_by_key(|one| Reverse(one.of_bytes));
-        let stuck = now.iter().find_map(|one| one.stuck);
+        let answered = self.answered.load(Relaxed);
+        let mut slots = under_way.iter();
+        let stuck = slots.find_map(|slot| lock(&slot.from).holds_up(answered));
         let waits = self.waits.load(Relaxed) && are_asked_for(&under_way);
         let mut asked = under_way.iter().filter(|_| waits && stuck.is_none());
         let asked = asked.find(|slot| slot.is_asked_for.load(Relaxed));
@@ -275,9 +303,10 @@ impl Slot {
     /// None as long as it waits for its turn.
     fn shown(&self) -> Option<Arriving> {
         let from = lock(&self.from);
-        (from.has_answered || from.stuck.is_some()).then(|| Arriving {
+        let stuck = from.stuck();
+        (from.has_answered || stuck.is_some()).then(|| Arriving {
             host: from.host.clone(),
-            stuck: from.stuck,
+            stuck,
             name: self.file.name(),
             bytes: self.bytes.load(Relaxed),
             of_bytes: self.of_bytes.load(Relaxed),
@@ -326,6 +355,7 @@ impl Share<'_, '_> {
 
     /// It begins to come.
     pub(super) fn is_answered(&self) {
+        self.meter.answered.store(self.meter.since(), Relaxed);
         let mut from = lock(&self.slot.from);
         (from.has_answered, from.stuck) = (true, None);
     }
@@ -337,9 +367,10 @@ impl Share<'_, '_> {
 
     /// Bytes that came over the network.
     pub(super) fn came(&mut self, bytes: u64) {
-        let meter = self.meter;
+        let (meter, at) = (self.meter, self.meter.since());
         meter.wire.fetch_add(bytes, Relaxed);
-        meter.heard.store(meter.since(), Relaxed);
+        meter.heard.store(at, Relaxed);
+        meter.answered.store(at, Relaxed);
         self.is_at(self.bytes + bytes);
         meter.tell(meter.waits.swap(false, Relaxed));
     }
@@ -388,7 +419,12 @@ impl Share<'_, '_> {
     }
 
     fn is_stuck(&self, why: Option<Why>) {
-        lock(&self.slot.from).stuck = why;
+        let at = self.meter.since();
+        if !matches!(why, None | Some(Why::Offline)) {
+            self.meter.answered.store(at, Relaxed);
+        }
+        let mut from = lock(&self.slot.from);
+        (from.stuck, from.since) = (why, at);
     }
 
     /// It is asked for once more.

@@ -9,7 +9,7 @@ use std::{
 };
 
 use gpui::{App, Context, SharedString, Window};
-use moru_frame::{Said, Undo, Word, words::QUIT_TO_BACK_UP};
+use moru_frame::{Said, Undo, Word, pack_menu::Holds, words::QUIT_TO_BACK_UP};
 use moru_launcher::{
     self as launcher, Answer, CancellationToken, Door, Error, Instance, Launcher, Removed, Step,
 };
@@ -19,16 +19,20 @@ use moru_pack::data::{
 };
 
 use super::{MB, Part, words};
-use crate::{Changed, Engine, Job, JobId, jobs::Worker, play::now};
+use crate::{Changed, Engine, Job, JobId, Last, jobs::Worker, play::now};
 
 /// How many of them one goes straight into.
 const RECENT: usize = 3;
 
-pub(super) struct Places {
+/// Every pack has them from the start: whoever comes to its page finds them there.
+pub(crate) struct Places {
     pub state: State,
     pub screenshots_state: State,
-    /// In all.
-    pub played: Duration,
+    /// How often somebody has begun to read them.
+    turn: u32,
+    /// The time that what is here is from, and the pictures: what comes of an earlier one is old.
+    taken: u32,
+    screenshots_taken: u32,
     worlds: Vec<launcher::World>,
     servers: Vec<Asked>,
     screenshots: Vec<Screenshot>,
@@ -42,7 +46,7 @@ pub(super) struct Places {
 }
 
 /// Something that worlds are backed up for first.
-pub(super) struct Handling {
+pub(crate) struct Handling {
     /// What they are called.
     pub worlds: Vec<SharedString>,
     /// How much of them is in no backup yet.
@@ -66,7 +70,9 @@ impl Default for Places {
         Self {
             state: State::Looking,
             screenshots_state: State::Looking,
-            played: Duration::ZERO,
+            turn: 0,
+            taken: 0,
+            screenshots_taken: 0,
             worlds: Vec::new(),
             servers: Vec::new(),
             screenshots: Vec::new(),
@@ -149,7 +155,127 @@ impl Asked {
     }
 }
 
+/// The worlds and the servers that there are in a pack.
+type Found = (
+    Result<Vec<launcher::World>, Error>,
+    Result<Vec<launcher::Server>, Error>,
+);
+/// The pictures taken in it.
+type Taken = Result<Vec<launcher::Screenshot>, Error>;
+
 impl Places {
+    /// Before they are read. What is told of them then is taken with the number this gives.
+    pub fn begin(&mut self) -> u32 {
+        self.turn += 1;
+        self.turn
+    }
+
+    /// Takes all that was read just now, and says whether any of it is new.
+    pub fn take(&mut self, id: &str, turn: u32, found: Found, taken: Taken) -> bool {
+        let are_others = self.take_places(id, turn, found);
+        self.take_screenshots(id, turn, taken) || are_others
+    }
+
+    /// What the servers have said stays.
+    fn take_places(&mut self, id: &str, turn: u32, (worlds, servers): Found) -> bool {
+        if turn < self.taken {
+            return false;
+        }
+        self.taken = turn;
+        let (state, worlds) = match worlds {
+            Ok(worlds) => (State::Here, worlds),
+            Err(error) => {
+                log::warn!("the worlds of {id} can't be read: {error}");
+                (State::Failed, std::mem::take(&mut self.worlds))
+            }
+        };
+        let servers = servers.unwrap_or_default();
+        let had = self.servers.iter().map(|asked| &asked.server);
+        let are_the_same = state == self.state && worlds == self.worlds && servers.iter().eq(had);
+        if are_the_same {
+            return false;
+        }
+        // One that is there again can't be had back.
+        let is_back = |(gone, _): &(World, Removed)| {
+            let mut worlds = worlds.iter();
+            worlds.any(|world| world.folder == *gone.id)
+        };
+        if self.removed.as_ref().is_some_and(is_back) {
+            self.removed = None;
+        }
+        (self.state, self.worlds) = (state, worlds);
+        let before = std::mem::take(&mut self.servers);
+        let servers = servers.into_iter().map(|server| {
+            let before = before
+                .iter()
+                .find(|before| before.server.address == server.address);
+            Asked {
+                answer: before.and_then(|before| before.answer.clone()),
+                is_asked: before.is_none_or(|before| before.is_asked),
+                server,
+            }
+        });
+        self.servers = servers.collect();
+        true
+    }
+
+    fn take_screenshots(&mut self, id: &str, turn: u32, taken: Taken) -> bool {
+        if turn < self.screenshots_taken {
+            return false;
+        }
+        self.screenshots_taken = turn;
+        let (state, taken) = match taken {
+            Ok(taken) => {
+                let shown = taken.into_iter().map(|taken| Screenshot {
+                    picture: taken.path.to_string_lossy().into_owned().into(),
+                    name: None,
+                    date: words::day(taken.taken),
+                });
+                (State::Here, shown.collect())
+            }
+            Err(error) => {
+                log::warn!("the screenshots of {id} can't be read: {error}");
+                (State::Failed, std::mem::take(&mut self.screenshots))
+            }
+        };
+        let are_others = (self.screenshots_state, &self.screenshots) != (state, &taken);
+        (self.screenshots_state, self.screenshots) = (state, taken);
+        are_others
+    }
+
+    /// How many there are, for whoever wants to throw the pack away.
+    pub fn holds(&self) -> Holds {
+        let count = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
+        Holds {
+            worlds: count(self.worlds.len()),
+            screenshots: count(self.screenshots.len()),
+        }
+    }
+
+    pub fn last_picture(&self) -> Option<&SharedString> {
+        Some(&self.screenshots.first()?.picture)
+    }
+
+    /// The world or the server somebody was in last.
+    pub fn last(&self) -> Option<Last> {
+        let world = self.worlds.first().map(|world| {
+            let last = Last {
+                name: world.name.clone().into(),
+                door: Door::World(world.folder.clone()),
+            };
+            (world.last_played, last)
+        });
+        let servers = self.servers.iter().filter_map(|asked| {
+            let last = Last {
+                name: asked.server.name.clone().into(),
+                door: Door::Server(asked.server.address.clone()),
+            };
+            Some((asked.server.last_played?, last))
+        });
+        let all = world.into_iter().chain(servers);
+        Some(all.max_by_key(|(at, _)| *at)?.1)
+    }
+
     pub fn worlds(&self) -> Vec<World> {
         self.worlds.iter().map(world).collect()
     }
@@ -230,7 +356,7 @@ impl Places {
     }
 
     /// When somebody was in one of them last, in milliseconds since 1970.
-    pub fn last(&self) -> Option<u64> {
+    pub fn last_at(&self) -> Option<u64> {
         let worlds = self.worlds.iter().map(|world| world.last_played);
         let servers = self.servers.iter();
         let servers = servers.filter_map(|asked| asked.server.last_played);
@@ -268,10 +394,6 @@ impl Places {
     /// As long as nobody has looked, there may be some.
     pub fn may_have_worlds(&self) -> bool {
         !self.are_known() || !self.worlds.is_empty()
-    }
-
-    pub fn is_at_work(&self) -> bool {
-        self.at_work.is_some()
     }
 
     pub fn last_world(&self) -> Option<String> {
@@ -331,7 +453,25 @@ impl Places {
 }
 
 impl Engine {
+    pub(super) fn places(&self, id: &str) -> Option<&Places> {
+        self.pack(id).map(|pack| &pack.places)
+    }
+
+    fn places_mut(&mut self, id: &str) -> Option<&mut Places> {
+        self.pack_mut(id).map(|pack| &mut pack.places)
+    }
+
+    /// Whether the worlds of a pack are being copied or put back.
+    pub(super) fn is_with_worlds(&self, id: &str) -> bool {
+        self.places(id)
+            .is_some_and(|places| places.at_work.is_some())
+            || self.page(id).is_some_and(|page| page.bench.is_leaving())
+    }
+
     pub(super) fn read_places(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(turn) = self.places_mut(id).map(Places::begin) else {
+            return;
+        };
         self.ask_about(
             id,
             async move |launcher: Launcher, record: Instance| {
@@ -342,34 +482,15 @@ impl Engine {
                 )
             },
             cx,
-            |engine, id, (worlds, servers, played), cx| {
-                let Some(places) = engine.page_mut(id).map(|page| &mut page.places) else {
+            move |engine, id, (worlds, servers, played), cx| {
+                let Some(pack) = engine.pack_mut(id) else {
                     return;
                 };
-                places.played = played.unwrap_or_default();
-                places.state = State::Here;
-                match worlds {
-                    Ok(worlds) => places.worlds = worlds,
-                    Err(error) => {
-                        log::warn!("the worlds of {id} can't be read: {error}");
-                        places.state = State::Failed;
-                    }
-                }
-                let before = std::mem::take(&mut places.servers);
-                let servers = servers.unwrap_or_default().into_iter().map(|server| {
-                    let before = before
-                        .iter()
-                        .find(|before| before.server.address == server.address);
-                    Asked {
-                        answer: before.and_then(|before| before.answer.clone()),
-                        is_asked: before.is_none(),
-                        server,
-                    }
-                });
-                places.servers = servers.collect();
-                if let Some(page) = engine.page_mut(id) {
+                pack.played_for = played.unwrap_or(pack.played_for);
+                if pack.places.take_places(id, turn, (worlds, servers)) {
                     // They are named after the worlds they are in.
-                    page.show_contents(Kind::DataPacks);
+                    engine.show_contents(id, Kind::DataPacks);
+                    cx.emit(Changed::Packs);
                 }
                 engine.ask_servers(id, cx);
             },
@@ -378,7 +499,7 @@ impl Engine {
 
     /// Asks each of a pack's servers whether it is there.
     fn ask_servers(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(places) = self.page(id).map(|page| &page.places) else {
+        let Some(places) = self.places(id) else {
             return;
         };
         let addresses = places
@@ -395,8 +516,8 @@ impl Engine {
                 },
                 cx,
                 move |engine, id, answer, _| {
-                    let places = engine.page_mut(id).map(|page| &mut page.places);
-                    let servers = places.into_iter().flat_map(|places| &mut places.servers);
+                    let places = engine.places_mut(id).into_iter();
+                    let servers = places.flat_map(|places| &mut places.servers);
                     for asked in servers.filter(|asked| asked.server.address == address) {
                         asked.answer.clone_from(&answer);
                         asked.is_asked = false;
@@ -407,41 +528,27 @@ impl Engine {
     }
 
     pub(super) fn read_screenshots(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(turn) = self.places_mut(id).map(Places::begin) else {
+            return;
+        };
         self.ask_about(
             id,
-            async move |launcher: Launcher, record: Instance| {
-                let taken = launcher.screenshots(&record).await?;
-                let shown = taken.into_iter().map(|taken| Screenshot {
-                    picture: taken.path.to_string_lossy().into_owned().into(),
-                    name: None,
-                    date: words::day(taken.taken),
-                });
-                Ok::<_, Error>(shown.collect::<Vec<_>>())
-            },
+            async move |launcher: Launcher, record: Instance| launcher.screenshots(&record).await,
             cx,
-            |engine, id, taken, _| {
-                let Some(places) = engine.page_mut(id).map(|page| &mut page.places) else {
-                    return;
-                };
-                match taken {
-                    Ok(taken) => {
-                        places.screenshots = taken;
-                        places.screenshots_state = State::Here;
-                    }
-                    Err(error) => {
-                        log::warn!("the screenshots of {id} can't be read: {error}");
-                        places.screenshots_state = State::Failed;
-                    }
+            move |engine, id, taken, cx| {
+                let places = engine.places_mut(id);
+                if places.is_some_and(|places| places.take_screenshots(id, turn, taken)) {
+                    cx.emit(Changed::Packs);
                 }
             },
         );
     }
 
-    fn refuse(&mut self, id: &str, why: Option<SharedString>, cx: &mut Context<Self>) {
-        if let Some(page) = self.page_mut(id)
-            && page.places.refused != why
+    pub(super) fn refuse(&mut self, id: &str, why: Option<SharedString>, cx: &mut Context<Self>) {
+        if let Some(places) = self.places_mut(id)
+            && places.refused != why
         {
-            page.places.refused = why;
+            places.refused = why;
             cx.emit(Changed::Page);
         }
     }
@@ -485,7 +592,7 @@ impl Engine {
     /// Throws a world away. It can be had back until another one goes.
     pub(super) fn remove_world(&mut self, id: &str, folder: &str, cx: &mut Context<Self>) {
         self.refuse(id, None, cx);
-        let Some(places) = self.page_mut(id).map(|page| &mut page.places) else {
+        let Some(places) = self.places_mut(id) else {
             return;
         };
         let at = places
@@ -494,6 +601,8 @@ impl Engine {
             .position(|world| world.folder == folder);
         let Some(at) = at else { return };
         let gone = world(&places.worlds.remove(at));
+        // What is being read just now has it still.
+        places.taken = places.begin();
         let folder = folder.to_owned();
         cx.emit(Changed::Page);
         self.ask_about(
@@ -503,8 +612,8 @@ impl Engine {
             },
             cx,
             move |engine, id, removed, cx| {
-                match (removed, engine.page_mut(id)) {
-                    (Ok(removed), Some(page)) => page.places.removed = Some((gone, removed)),
+                match (removed, engine.places_mut(id)) {
+                    (Ok(removed), Some(places)) => places.removed = Some((gone, removed)),
                     (Err(error), _) => engine.say(crate::words::error(&error, cx), cx),
                     (Ok(_), None) => {}
                 }
@@ -514,9 +623,7 @@ impl Engine {
     }
 
     pub(super) fn bring_world_back(&mut self, id: &str, cx: &mut Context<Self>) {
-        let removed = self
-            .page_mut(id)
-            .and_then(|page| page.places.removed.take());
+        let removed = self.places_mut(id).and_then(|places| places.removed.take());
         let Some((_, removed)) = removed else { return };
         cx.emit(Changed::Page);
         self.change(
@@ -542,7 +649,7 @@ impl Engine {
     }
 
     pub(super) fn look_at_backups(&mut self, id: &str, folder: &str, cx: &mut Context<Self>) {
-        let Some(places) = self.page_mut(id).map(|page| &mut page.places) else {
+        let Some(places) = self.places_mut(id) else {
             return;
         };
         places.backups = Some((folder.to_owned(), None));
@@ -552,7 +659,7 @@ impl Engine {
 
     /// Those that are looked at. What was read of them before stays until it is read again.
     fn read_backups(&mut self, id: &str, cx: &mut Context<Self>) {
-        let places = self.page(id).map(|page| &page.places);
+        let places = self.places(id);
         let Some((world, _)) = places.and_then(|places| places.backups.as_ref()) else {
             return;
         };
@@ -565,7 +672,7 @@ impl Engine {
             },
             cx,
             |engine, id, (world, all), _| {
-                let places = engine.page_mut(id).map(|page| &mut page.places);
+                let places = engine.places_mut(id);
                 // Somebody may look at another world's by now.
                 if let Some((of, known)) = places.and_then(|places| places.backups.as_mut())
                     && *of == world
@@ -578,7 +685,7 @@ impl Engine {
 
     /// Has the world whose backups are looked at as it was in one of them.
     pub(super) fn restore(&mut self, id: &str, backup: &str, cx: &mut Context<Self>) {
-        let backups = self.page(id).and_then(|page| page.places.backups.as_ref());
+        let backups = self.places(id).and_then(|places| places.backups.as_ref());
         if let Some(world) = backups.map(|(world, _)| world.clone()) {
             self.restore_world(id, &world, backup.into(), cx);
         }
@@ -627,7 +734,7 @@ impl Engine {
         then: impl Fn(&mut Self, &str, &mut Context<Self>) + 'static,
         cx: &mut Context<Self>,
     ) {
-        let Some(places) = self.page(id).map(|page| &page.places) else {
+        let Some(places) = self.places(id) else {
             return;
         };
         let world = places.worlds.iter().find(|world| world.folder == folder);
@@ -671,8 +778,7 @@ impl Engine {
         if self.pack(id).is_some_and(|pack| pack.phase.is_on()) {
             return self.say(QUIT_TO_BACK_UP.say(cx), cx);
         }
-        let Some(page) = self.page(id) else { return };
-        if page.is_with_worlds() {
+        if self.is_with_worlds(id) {
             return self.say(words::AFTER_THE_BACKUP.say(cx), cx);
         }
         let label = handling.worlds.first().cloned().unwrap_or_default();
@@ -701,15 +807,15 @@ impl Engine {
                 }
             });
         let job = self.begin(job, cx);
-        if let Some(page) = self.page_mut(id) {
-            page.places.at_work = Some((job, handling));
+        if let Some(places) = self.places_mut(id) {
+            places.at_work = Some((job, handling));
             cx.emit(Changed::Page);
         }
     }
 
     fn leaves_worlds(&mut self, id: &str, cx: &mut Context<Self>) {
-        let page = self.page_mut(id);
-        if let Some((job, _)) = page.and_then(|page| page.places.at_work.take()) {
+        let places = self.places_mut(id);
+        if let Some((job, _)) = places.and_then(|places| places.at_work.take()) {
             self.forget(job, cx);
             cx.emit(Changed::Page);
         }
@@ -717,7 +823,7 @@ impl Engine {
 
     /// What was through by then is said as if nobody had stopped it.
     pub(super) fn stop_backup(&self, id: &str) {
-        let work = self.page(id).and_then(|page| page.places.at_work.as_ref());
+        let work = self.places(id).and_then(|places| places.at_work.as_ref());
         if let Some(job) = work.and_then(|(job, _)| self.job(*job)) {
             job.stop();
         }

@@ -62,41 +62,50 @@ pub(super) fn dress_as(launcher: &Launcher, id: &str, look: &Look) {
     }
 }
 
+/// What there is set for a pack.
+pub(super) fn shown(engine: &Engine, pack: &crate::Pack) -> data::Settings {
+    let (record, now) = (&pack.record, engine.in_force(pack));
+    let memory = *now.memory.now();
+    let java = |java: JavaShown| data::Java {
+        trouble: java
+            .trouble
+            .map(|trouble| engine.why_not(pack, &java, trouble)),
+        name: java.name,
+        program: java.program,
+    };
+    data::Settings {
+        memory: data::Memory {
+            set: memory.mb.filter(|_| !memory.is_auto),
+            is_own: now.memory.is_own(),
+            needs: engine.enough_for(pack.id()),
+            computer: engine.computer().map(|computer| data::Computer {
+                has_mb: computer.memory_mb,
+                spare_mb: computer.spare_mb,
+            }),
+        },
+        java: now.java.map(java),
+        ways: Ways {
+            window: now.window.map(frame_of),
+            java_args: now.java_args.map(|all| line_of(&all).into()),
+            before: now.before.map(Into::into),
+            after: now.after.map(Into::into),
+            variables: now.variables.map(|all| shown_variables(&all)),
+            // Nobody tries them before the game itself does.
+            args_trouble: None,
+            is_official: engine.who_plays(record.account.as_deref()).is_none(),
+            is_of_pack: true,
+        },
+        group: record.group.clone().map(Into::into),
+        account: record.account.clone().map(Into::into),
+    }
+}
+
 impl Settings {
-    pub fn shown(&self, engine: &Engine, pack: &crate::Pack) -> data::Settings {
-        let (record, now) = (&pack.record, engine.in_force(pack));
-        let memory = *now.memory.now();
-        let java = |java: JavaShown| data::Java {
-            trouble: java
-                .trouble
-                .map(|trouble| engine.why_not(pack, &java, trouble)),
-            name: java.name,
-            program: java.program,
-        };
-        data::Settings {
-            memory: data::Memory {
-                set: memory.mb.filter(|_| !memory.is_auto),
-                is_own: now.memory.is_own(),
-                needs: engine.enough_for(pack.id()),
-                computer: engine.computer().map(|computer| data::Computer {
-                    has_mb: computer.memory_mb,
-                    spare_mb: computer.spare_mb,
-                }),
-            },
-            java: now.java.map(java),
-            ways: Ways {
-                window: now.window.map(frame_of),
-                java_args: now.java_args.map(|all| line_of(&all).into()),
-                before: now.before.map(Into::into),
-                after: now.after.map(Into::into),
-                variables: now.variables.map(|all| shown_variables(&all)),
-                // Nobody tries them before the game itself does.
-                args_trouble: None,
-                is_official: engine.who_plays(record.account.as_deref()).is_none(),
-                is_of_pack: true,
-            },
-            group: record.group.clone().map(Into::into),
-            account: record.account.clone().map(Into::into),
+    /// Whether anybody knows yet if Mangchi is in the pack.
+    pub fn state(&self) -> State {
+        match self.mangchi {
+            Some(_) => State::Here,
+            None => State::Looking,
         }
     }
 
@@ -425,8 +434,7 @@ impl Engine {
             return self.have_loader(id, Some(loader), cx);
         }
         let is_safe = !self.leaves(pack, kind).things;
-        let Some(page) = self.page(id) else { return };
-        let keep = page
+        let keep = pack
             .places
             .to_keep((words::STOPPED_LOADER_STAYS, words::NO_ROOM_LOADER_STAYS));
         let handling = Handling {
@@ -513,7 +521,6 @@ impl Engine {
             cx,
             |engine, (id, removed), cx| match removed {
                 Ok(removed) => {
-                    engine.close_page(&id);
                     engine.drop_pack(&id, cx);
                     let said = words::in_the_trash(&removed.name).say(cx);
                     let back = move |engine: &mut Self, cx: &mut Context<Self>| {

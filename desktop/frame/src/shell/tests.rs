@@ -214,6 +214,30 @@ fn a_name_leads_back_whoever_came_through_there(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_pages_of_a_pack_go_with_it(cx: &mut TestAppContext) {
+    let mut seat = sit(Place::Home, cx);
+    let home = seat.sees();
+    let lose = |seat: &mut Seat| {
+        seat.does(|shell, window, cx| shell.lose("cobbleverse", window, cx));
+    };
+    // Whoever is on one is back where he came from, and still among the downloads.
+    seat.go(pack(Tab::Translation));
+    seat.does(|shell, window, cx| shell.show_downloads(true, window, cx));
+    lose(&mut seat);
+    assert_eq!((seat.is_at(), seat.sees()), (Place::Home, home));
+    let is_open = |shell: &Shell, _: &App| shell.shows_downloads();
+    assert!(seat.shell.read_with(&seat.cx, is_open));
+    // Everybody else stays, and isn't led back to one.
+    seat.go(pack(Tab::Mods));
+    seat.go(versions());
+    seat.go(Place::Browse);
+    lose(&mut seat);
+    assert_eq!(seat.is_at(), Place::Browse);
+    seat.press("escape");
+    assert_eq!((seat.is_at(), seat.sees()), (Place::Home, home));
+}
+
+#[gpui::test]
 fn the_bar_begins_anew(cx: &mut TestAppContext) {
     let mut seat = sit(Place::Home, cx);
     let home = seat.sees();

@@ -236,6 +236,13 @@ impl Releases {
             .retain(|(_, plan)| !matches!(plan, Planned::Looking(_)));
     }
 
+    fn change_plan(&mut self, name: &str, change: impl FnOnce(&mut Plan)) {
+        let plan = self.plans.iter_mut().find(|(to, _)| to == name);
+        if let Some((_, Planned::Here(plan))) = plan {
+            change(Arc::make_mut(plan));
+        }
+    }
+
     fn set_plan(&mut self, name: &SharedString, plan: Planned) {
         match self.plans.iter_mut().find(|(to, _)| to == name) {
             Some((_, there)) => *there = plan,
@@ -259,7 +266,7 @@ impl Releases {
                 crate::words::site(site.unwrap_or(Site::Modrinth)).into()
             },
             change: self.changing(engine, pack, cx),
-            way_back: self.way_back(engine, pack),
+            way_back: self.way_back(pack),
             beside: self.beside.clone(),
             file: self.file.clone().map(|file| match file {
                 Dropped::NoAnswer { file, why, from } => Dropped::NoAnswer {
@@ -450,6 +457,7 @@ fn planned(
         translated: None,
         new_lines: 0,
         my_lines: 0,
+        counted: State::Here,
         estimate: None,
         minecraft: (all.was.game.into(), all.will.game.clone().into()),
         loader: loader_of(&all.will),
@@ -473,7 +481,7 @@ impl Releases {
 
     /// To the version there was before the last change, whenever that was. How one goes there depends on the worlds that were
     /// opened since, so there is none before these are known.
-    fn way_back(&self, engine: &Engine, pack: &crate::Pack) -> Option<WayBack> {
+    fn way_back(&self, pack: &crate::Pack) -> Option<WayBack> {
         let last = self.last.as_ref()?;
         let before = last.from.as_ref()?;
         let is_it =
@@ -481,7 +489,7 @@ impl Releases {
         let known = self.all.iter().find(is_it);
         let to = known.map_or(&before.version_name, |release| &release.name);
         let to = SharedString::from(to.clone());
-        let places = &engine.page(pack.id())?.places;
+        let places = &pack.places;
         let worlds = places.are_known().then(|| places.opened_since(last.at))?;
         let made = |world: &World| {
             let mut kept = last.worlds.iter();
@@ -527,6 +535,7 @@ impl Releases {
             translated: None,
             new_lines: 0,
             my_lines: 0,
+            counted: State::Here,
             estimate: None,
             minecraft: (record.game.clone().into(), will.game.clone().into()),
             loader: loader_of(&will),
@@ -742,7 +751,12 @@ impl Engine {
                 };
                 match found {
                     Ok((pack, preview)) => {
-                        let plan = planned((from, to.clone()), down, preview, speed);
+                        let mut plan = planned((from, to.clone()), down, preview, speed);
+                        // What was counted the last time stays until it has been counted anew.
+                        if let Some(Planned::Here(last)) = releases.plan(&to) {
+                            plan.translated = last.translated;
+                            (plan.new_lines, plan.my_lines) = (last.new_lines, last.my_lines);
+                        }
                         releases.set_plan(&to, Planned::Here(Arc::new(plan)));
                         releases.opened.insert(to.clone(), pack);
                         engine.hear_voices(id, to, cx);
@@ -768,6 +782,10 @@ impl Engine {
             return;
         };
         let cancel = releases.cancel.clone();
+        if let Some(page) = self.page_mut(id) {
+            let looks = |plan: &mut Plan| plan.counted = State::Looking;
+            page.releases.change_plan(&to, looks);
+        }
         let (bench, skips) = (self.bench(), self.translating.skips());
         self.ask_about(
             id,
@@ -779,13 +797,13 @@ impl Engine {
             },
             cx,
             move |engine, id, voices, _| {
-                let releases = engine.page_mut(id).map(|page| &mut page.releases);
-                let (Some(releases), Ok(voices)) = (releases, voices) else {
+                // Nobody looks at it any more, or it is being counted anew.
+                if matches!(voices, Err(Error::Cancelled)) {
                     return;
-                };
-                if let Some(Planned::Here(plan)) = releases.plan(&to) {
-                    let plan = with_voices(Plan::clone(plan), &voices);
-                    releases.set_plan(&to, Planned::Here(Arc::new(plan)));
+                }
+                if let Some(page) = engine.page_mut(id) {
+                    let hears = |plan: &mut Plan| hear(plan, voices.ok().as_ref());
+                    page.releases.change_plan(&to, hears);
                 }
             },
         );
@@ -812,7 +830,8 @@ impl Engine {
             Some(Down::Restore) => Worlds::AsBefore,
             _ => Worlds::AsTheyAre,
         };
-        let has_worlds = page.places.last_world().is_some();
+        let places = self.places(id);
+        let has_worlds = places.is_some_and(|places| places.last_world().is_some());
         let restores = has_worlds && worlds == Worlds::AsBefore;
         self.ask_about(
             id,
@@ -937,7 +956,7 @@ impl Engine {
         let (Some(pack), Some(page)) = (self.pack(id), self.page(id)) else {
             return;
         };
-        let Some(WayBack { to, since }) = page.releases.way_back(self, pack) else {
+        let Some(WayBack { to, since }) = page.releases.way_back(pack) else {
             return;
         };
         if back == Back::Beside {
@@ -949,7 +968,7 @@ impl Engine {
             }
             return;
         }
-        let keep = page
+        let keep = pack
             .places
             .to_keep((words::STOPPED_VERSION_STAYS, words::NO_ROOM_VERSION_STAYS));
         let (worlds, handling) = match (back, since) {
@@ -1109,12 +1128,18 @@ impl Engine {
     }
 }
 
-fn with_voices(plan: Plan, voices: &Voices) -> Plan {
-    let (now, then) = (voices.now.all(), voices.then.all());
-    Plan {
-        translated: now.percent().zip(then.percent()),
-        new_lines: count(voices.new_lines),
-        my_lines: count(then.here),
-        ..plan
+fn hear(plan: &mut Plan, voices: Option<&Voices>) {
+    let shares = voices.and_then(|voices| {
+        let (now, then) = (voices.now.all(), voices.then.all());
+        Some((now.percent()?, then.percent()?))
+    });
+    if let Some((voices, shares)) = voices.zip(shares) {
+        plan.translated = Some(shares);
+        plan.new_lines = count(voices.new_lines);
+        plan.my_lines = count(voices.then.all().here);
     }
+    plan.counted = match shares {
+        Some(_) => State::Here,
+        None => State::Failed,
+    };
 }

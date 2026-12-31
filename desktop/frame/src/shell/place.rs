@@ -103,6 +103,22 @@ impl Place {
         }
     }
 
+    /// The pack it is about, by its id.
+    fn pack(&self) -> Option<&SharedString> {
+        match self {
+            Self::Pack(pack, _)
+            | Self::Versions(pack, _)
+            | Self::Translate(pack)
+            | Self::Review(Some(pack))
+            | Self::Export(pack) => Some(pack),
+            _ => None,
+        }
+    }
+
+    pub(super) fn is_of(&self, pack: &str) -> bool {
+        self.pack().is_some_and(|its| its == pack)
+    }
+
     /// Whether both are pages of the same thing, so that one doesn't leave it by turning from one to the other.
     pub(super) fn is_with(&self, other: &Self) -> bool {
         match (self, other) {

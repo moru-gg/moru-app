@@ -258,6 +258,7 @@ fn of_the_tab() -> Vec<Shot<Sample>> {
                 worlds: State::Looking,
                 screenshots: State::Looking,
                 translations: State::Looking,
+                settings: State::Looking,
             };
         })
         .bar(|bar| *bar = Bar::fetching("받는 중 1개", 1, "9.4MB/s", 59)),

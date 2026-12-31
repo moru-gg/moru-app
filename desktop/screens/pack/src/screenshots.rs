@@ -9,7 +9,7 @@ use moru_ui::{Breadth, Colors, Icon, Touch, Type, icon_button, picture, pressabl
 
 use crate::{
     PackScreen,
-    data::{Game, Pack, Screenshot},
+    data::{Game, Pack, Screenshot, State},
     words,
 };
 
@@ -100,14 +100,27 @@ fn caption(taken: &Screenshot, cx: &gpui::App) -> Div {
         .child(div().flex_none().child(date.tabular().color(p.fg_muted)))
 }
 
-/// Whether one stands beside the worlds. A pack that has just crashed is looked at for one thing.
-pub fn has_place(pack: &Pack) -> bool {
-    !pack.screenshots.is_empty() && !matches!(pack.game, Game::Crashed { .. })
+impl PackScreen {
+    /// Whether one stands beside the worlds. Before anybody has looked for them there is a place for one. A pack that has just
+    /// crashed is looked at for one thing.
+    pub(crate) fn has_photo(&self, pack: &Pack) -> bool {
+        let is_unknown = pack.reading.screenshots == State::Looking && pack.coming.is_none();
+        if is_unknown && self.comes.is_none() {
+            self.held.photo.set(true);
+        }
+        let is_there = !pack.screenshots.is_empty() || self.held.photo.get();
+        is_there && !matches!(pack.game, Game::Crashed { .. })
+    }
 }
 
 /// None where there is no place for one.
 pub fn beside(screen: &PackScreen, pack: &Pack, window: &mut Window, cx: &mut Cx) -> Option<Div> {
-    let (taken, at, count) = now(screen, pack).filter(|_| has_place(pack))?;
+    if !screen.has_photo(pack) {
+        return None;
+    }
+    let Some((taken, at, count)) = now(screen, pack) else {
+        return Some(div());
+    };
     let touch = Touch::on("photo", window, cx);
     let turns = turns(&cx.entity(), (at, count), cx);
     let style = Type {

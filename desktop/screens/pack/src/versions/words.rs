@@ -220,14 +220,15 @@ pub fn difference(difference: Difference, cx: &App) -> SharedString {
     parts.collect::<Vec<_>>().join(", ").into()
 }
 
+pub const UNCOUNTED: Word = Word(
+    "번역률은 바꾼 뒤에 알 수 있어요",
+    "Translation coverage is available after switching",
+);
+
 /// 「한국어 97%, 바꾼 뒤 한국어 91%」
 pub fn coverage(now: Option<u8>, then: Option<u8>, to: &Languages, cx: &App) -> SharedString {
-    const UNKNOWN: Word = Word(
-        "번역률은 바꾼 뒤에 알 수 있어요",
-        "Translation coverage is available after switching",
-    );
     let Some(then) = then else {
-        return UNKNOWN.say(cx);
+        return UNCOUNTED.say(cx);
     };
     let then = translated(then, to, cx);
     let then = either(

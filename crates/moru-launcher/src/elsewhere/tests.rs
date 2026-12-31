@@ -299,6 +299,88 @@ async fn what_the_curseforge_app_got_since_then_is_the_packs_as_well() {
     }
 }
 
+/// Whatever is odd in it: a pack is the same as if all of it were held.
+#[test]
+fn nothing_that_counts_is_left_out_of_what_the_curseforge_app_wrote() {
+    fn places(value: &Value, above: &str, all: &mut Vec<String>) {
+        all.push(above.to_owned());
+        let below: Vec<(String, &Value)> = match value {
+            Value::Object(fields) => fields
+                .iter()
+                .map(|(name, one)| (name.clone(), one))
+                .collect(),
+            Value::Array(list) => list
+                .iter()
+                .enumerate()
+                .map(|(at, one)| (at.to_string(), one))
+                .collect(),
+            _ => Vec::new(),
+        };
+        for (name, one) in below {
+            places(one, &format!("{above}/{name}"), all);
+        }
+    }
+
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("minecraftinstance.json");
+    let record = json!({
+        "name": "Craft", "gameVersion": "1.20.1", "profileImagePath": path, "customAuthor": null,
+        "isMemoryOverride": true, "allocatedMemory": 8192, "javaArgsOverride": "-Xmx8G -XX:+UseG1GC",
+        "lastPlayed": "2026-12-20T11:00:00Z", "timePlayed": 612, "projectID": 5, "fileID": 6,
+        "baseModLoader": {"name": "forge-47.4.0", "minecraftVersion": "1.20.1", "type": 1},
+        "installedModpack": {"addonID": 7, "name": "A Pack", "gameID": 432,
+            "thumbnailUrl": "https://a/avatars/thumbnails/1/2/256/256/3.png",
+            "installedFile": {"id": 8, "displayName": "A Pack 1.2"}},
+        "manifest": {"name": "The Pack", "version": "1.2", "image": "https://a/4.png",
+            "files": [{"projectID": 1, "fileID": 11}, {"projectID": 2, "fileID": 12}]},
+        "installedAddons": [
+            {"addonID": 1, "fileNameOnDisk": "a.jar", "webSiteURL": "https://www.curseforge.com/m/a",
+                "installedFile": {"id": 11, "fileName": "A.jar", "fileLength": 3, "downloadUrl": "https://a/a.jar",
+                    "hashes": [{"type": 2, "value": "x"}, {"type": 1, "value": "ABCD"}],
+                    "modules": [{"name": "META-INF", "fingerprint": 1.5}]}},
+            {"addonID": 2, "installedFile": {"id": 12, "fileNameOnDisk": "b.jar", "fileName": "B.jar",
+                "hashes": [{"algo": 1, "value": "EF"}]}},
+            {"addonID": 3, "installedFile": {"id": 13, "fileName": "mine.jar"}},
+        ],
+    });
+    let read = Instant::now();
+    let told = |record: Result<Value, Error>| {
+        let pack = record.map(|record| records::curseforge(folder.path(), &record));
+        let pack = pack.map(|pack| pack.map(|pack| Theirs { read, ..pack }));
+        format!("{pack:?}")
+    };
+    let same = |text: &str| {
+        fs::write(&path, text).unwrap();
+        let partly = partly::read(&path, records::CURSEFORGES);
+        assert_eq!(told(partly), told(files::read_json(&path)), "{text}");
+    };
+
+    let text = record.to_string();
+    same(&text);
+    same(&format!("\u{feff}{text}"));
+    same(&text.replace("\"name\":", "\"name\":\"Before\",\"name\":"));
+    same(&text.replace("META-INF", "\\ud800"));
+    for end in (0..text.len()).step_by(7) {
+        same(&text[..end]);
+    }
+    let mut all = Vec::new();
+    places(&record, "", &mut all);
+    for place in all {
+        for odd in [
+            json!(null),
+            json!("12"),
+            json!(12),
+            json!(-1.5),
+            json!([]),
+            json!({}),
+        ] {
+            let mut record = record.clone();
+            *record.pointer_mut(&place).unwrap() = odd;
+            same(&record.to_string());
+        }
+    }
+}
+
 /// As the app itself has written it, without most of its mods.
 #[tokio::test]
 async fn curseforge_only_says_where_the_picture_of_a_pack_is() {

@@ -20,6 +20,9 @@ use crate::{
 /// How large the picture of one is.
 const SIDE: f32 = 25.;
 
+/// How wide the place beside a newer version is, for what there is to say of how a mod speaks.
+const SPEECH: f32 = 104.;
+
 /// How high the question below one is when nothing in it needs another line.
 pub const QUESTION: Pixels = px(58.);
 
@@ -242,6 +245,14 @@ fn actions(
             .into_any_element(),
     };
     let update = update.map(|update| update.tabular().into_any_element());
+    // How it speaks may be known later than what is newer, whose button stays where it is.
+    let speech = match update.is_some() {
+        true => {
+            let place = div().flex().flex_none().justify_end().min_w(px(SPEECH));
+            Some(place.children(speech).into_any_element())
+        }
+        false => speech,
+    };
     let before = [to_pack, update, speech, order];
     let last = [turns.into_any_element(), remove];
     before.into_iter().flatten().chain(last)

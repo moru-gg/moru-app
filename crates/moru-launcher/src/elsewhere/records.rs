@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
+use super::partly::{self, Keep};
 use super::{Other, Theirs, loader_of_id, source};
 use crate::base::whereabouts;
 use crate::error::Error;
@@ -44,8 +45,7 @@ pub(super) fn read(folder: &Path, known: Option<&Theirs>) -> Option<Result<Their
         if let Some(known) = known.filter(|known| written.is_some() && known.written == written) {
             return Some(Ok(known.clone()));
         }
-        let read = read_json(folder, CURSEFORGE, curseforge);
-        return Some(read.map(|theirs| Theirs { written, ..theirs }));
+        return Some(read_curseforge(folder).map(|theirs| Theirs { written, ..theirs }));
     }
     if folder.join(prism::PARTS).is_file() {
         return Some(prism(folder));
@@ -79,14 +79,10 @@ pub(super) fn read(folder: &Path, known: Option<&Theirs>) -> Option<Result<Their
     Some(read(folder, &record).ok_or_else(nothing))
 }
 
-fn read_json(
-    folder: &Path,
-    name: &str,
-    read: fn(&Path, &Value) -> Option<Theirs>,
-) -> Result<Theirs, Error> {
-    let path = folder.join(name);
-    let record = files::read_json(&path)?;
-    read(folder, &record)
+fn read_curseforge(folder: &Path) -> Result<Theirs, Error> {
+    let path = folder.join(CURSEFORGE);
+    let record = partly::read(&path, CURSEFORGES)?;
+    curseforge(folder, &record)
         .ok_or_else(|| Error::unreadable(path.display().to_string(), "no version of the game"))
 }
 
@@ -115,7 +111,66 @@ fn java_args(text: &str) -> Vec<String> {
         .collect()
 }
 
-fn curseforge(folder: &Path, record: &Value) -> Option<Theirs> {
+/// All that [`curseforge`] looks at. Of a large pack the rest is many times as
+/// much memory as the file is long.
+pub(super) const CURSEFORGES: Keep = Keep::Only(&[
+    ("allocatedMemory", Keep::All),
+    (
+        "baseModLoader",
+        Keep::Only(&[("minecraftVersion", Keep::All), ("name", Keep::All)]),
+    ),
+    ("fileID", Keep::All),
+    ("gameVersion", Keep::All),
+    (
+        "installedAddons",
+        Keep::Only(&[
+            ("addonID", Keep::All),
+            ("fileNameOnDisk", Keep::All),
+            (
+                "installedFile",
+                Keep::Only(&[
+                    ("downloadUrl", Keep::All),
+                    ("fileLength", Keep::All),
+                    ("fileName", Keep::All),
+                    ("fileNameOnDisk", Keep::All),
+                    ("hashes", Keep::All),
+                    ("id", Keep::All),
+                ]),
+            ),
+            ("webSiteURL", Keep::All),
+        ]),
+    ),
+    (
+        "installedModpack",
+        Keep::Only(&[
+            ("addonID", Keep::All),
+            (
+                "installedFile",
+                Keep::Only(&[("displayName", Keep::All), ("id", Keep::All)]),
+            ),
+            ("name", Keep::All),
+            ("thumbnailUrl", Keep::All),
+        ]),
+    ),
+    ("isMemoryOverride", Keep::All),
+    ("javaArgsOverride", Keep::All),
+    ("lastPlayed", Keep::All),
+    (
+        "manifest",
+        Keep::Only(&[
+            ("files", Keep::Only(&[("fileID", Keep::All)])),
+            ("image", Keep::All),
+            ("name", Keep::All),
+            ("version", Keep::All),
+        ]),
+    ),
+    ("name", Keep::All),
+    ("profileImagePath", Keep::All),
+    ("projectID", Keep::All),
+    ("timePlayed", Keep::All),
+]);
+
+pub(super) fn curseforge(folder: &Path, record: &Value) -> Option<Theirs> {
     let loader = &record["baseModLoader"];
     let game = text(&record["gameVersion"]).or_else(|| text(&loader["minecraftVersion"]))?;
     let version = Version {

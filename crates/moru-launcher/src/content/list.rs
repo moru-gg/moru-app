@@ -91,13 +91,20 @@ pub(super) fn contents(
     }
 }
 
+/// The files that are mods, switched off or not, as they are called on the disk.
+pub(super) fn mod_files(game: &Path) -> Vec<String> {
+    let files = files::all_in(&game.join("mods")).into_iter();
+    let files = files.map(|on_disk| format!("mods/{on_disk}"));
+    files
+        .filter(|on_disk| is_mod(on_disk.strip_suffix(OFF).unwrap_or(on_disk)))
+        .collect()
+}
+
 fn mods(game: &Path, base: &Base, store: &Store, instance: &Instance) -> Vec<Content> {
     let ours = instance.mangchi.as_ref().map(|name| format!("mods/{name}"));
     let version = instance.version();
-    let mut read: Vec<(String, Option<ModInfo>)> = files::all_in(&game.join("mods"))
+    let mut read: Vec<(String, Option<ModInfo>)> = mod_files(game)
         .into_par_iter()
-        .map(|on_disk| format!("mods/{on_disk}"))
-        .filter(|on_disk| is_mod(on_disk.strip_suffix(OFF).unwrap_or(on_disk)))
         .map(|on_disk| {
             let info = ModInfo::read(&game.join(&on_disk), &version);
             (on_disk, info)

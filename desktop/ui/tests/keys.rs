@@ -1,9 +1,11 @@
 //! What a person does with only a keyboard, and what an input method does to a field.
 
+use std::time::Duration;
+
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, Focusable as _, InteractiveElement as _,
-    IntoElement, KeyBinding, ParentElement, Render, ScrollHandle, Styled, TestAppContext,
-    VisualTestContext, Window, actions, div, px,
+    IntoElement, KeyBinding, ParentElement, Render, ScrollDelta, ScrollEvent, ScrollHandle, Styled,
+    TestAppContext, VisualTestContext, Window, actions, div, point, px,
 };
 use moru_ui::{
     Field, FieldEvent, Tone, button, checkbox, drawer, range, rows, scroll, select, toggle,
@@ -208,6 +210,59 @@ fn a_choice_and_a_number_are_set_with_keys(cx: &mut TestAppContext) {
     assert_eq!(number(&cx), 16);
     press("home left", &mut cx);
     assert_eq!(number(&cx), 4);
+}
+
+/// Something to choose from on a page that is longer than the window.
+struct Long {
+    page: ScrollHandle,
+}
+
+impl Render for Long {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let options = (0..60)
+            .map(|n| n.to_string().into())
+            .collect::<Vec<gpui::SharedString>>();
+        div().size_full().child(
+            scroll("page", &self.page)
+                .child(select("number", "Number", options, None))
+                .child(div().h(px(5000.))),
+        )
+    }
+}
+
+#[gpui::test]
+fn a_list_shut_while_it_glides_leaves_the_page_alone(cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        moru_ui::init(Tone::Dark, cx).unwrap();
+        cx.set_reduce_motion(false);
+    });
+    let (long, mut cx) = cx.add_window_view(|_, _| Long {
+        page: ScrollHandle::new(),
+    });
+    let wheel = |cx: &mut VisualTestContext| {
+        cx.simulate_event(ScrollEvent {
+            position: point(px(20.), px(100.)),
+            delta: ScrollDelta::Lines(point(0., -15.)),
+            ..ScrollEvent::default()
+        })
+    };
+    let pictures = |count: usize, cx: &mut VisualTestContext| {
+        for _ in 0..count {
+            cx.advance_clock(Duration::from_millis(10));
+            cx.run_until_parked_with_frame();
+        }
+        long.read_with(cx, |long, _| -f32::from(long.page.offset().y))
+    };
+    cx.update(|window, cx| window.focus_next(cx));
+    press("enter", &mut cx);
+    pictures(1, &mut cx);
+    wheel(&mut cx);
+    assert_eq!(pictures(2, &mut cx), 0.);
+    press("escape", &mut cx);
+    assert_eq!(pictures(20, &mut cx), 0.);
+    // Without the list it is the page that the wheel is turned over.
+    wheel(&mut cx);
+    assert!(pictures(20, &mut cx) > 400.);
 }
 
 struct Beside {

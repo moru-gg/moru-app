@@ -274,12 +274,12 @@ fn applies_in(path: &str, places: &Places) -> Both {
 
 impl Page {
     /// Whether worlds may lose something when they go.
-    fn would_miss(&self, going: &Going) -> bool {
+    fn would_miss(&self, going: &Going, places: &Places) -> bool {
         let mut all = self.contents[going.kind as usize].all.iter();
         let has_things = |content: &launcher::Content| {
             content.has_things && content.is_on && going.paths.contains(&content.path)
         };
-        all.any(has_things) && self.places.may_have_worlds()
+        all.any(has_things) && places.may_have_worlds()
     }
 
     fn names_of(&self, going: &Going) -> Vec<SharedString> {
@@ -289,7 +289,7 @@ impl Page {
     }
 
     /// Makes anew what the screen has of them, after something about them has become known.
-    pub(super) fn show_contents(&mut self, kind: Kind) {
+    fn show_contents(&mut self, kind: Kind, places: &Places) {
         let counted = self.speech.as_deref().filter(|_| kind == Kind::Mods);
         let contents = &mut self.contents[kind as usize];
         // Where nobody knows what came with the pack, nobody can say what the person put there.
@@ -298,7 +298,7 @@ impl Page {
         let shown = contents.all.iter().map(|content| {
             let speech = speech(content, counted, &contents.fresh);
             let icon = contents.icons.get(&content.path);
-            let mut shown = show(content, icon, speech, &self.places);
+            let mut shown = show(content, icon, speech, places);
             shown.mine &= is_known;
             shown
         });
@@ -330,6 +330,14 @@ impl Page {
 }
 
 impl Contents {
+    /// Before anybody has looked.
+    pub fn unread() -> Self {
+        Self {
+            state: State::Looking,
+            ..Self::default()
+        }
+    }
+
     /// Takes what was read just now. What the sites said about files that are still the same stays.
     fn take(&mut self, mut all: Vec<launcher::Content>) -> bool {
         let mut is_known = true;
@@ -527,6 +535,15 @@ async fn icons(
 }
 
 impl Engine {
+    /// Makes anew what a page has of one kind, after something about it has become known.
+    pub(super) fn show_contents(&mut self, id: &str, kind: Kind) {
+        let mut pages = self.pages.all.iter_mut();
+        let page = pages.find(|page| page.id == id);
+        if let (Some(page), Some(pack)) = (page, self.packs.get(id)) {
+            page.show_contents(kind, &pack.places);
+        }
+    }
+
     pub(super) fn read_contents(&mut self, id: &str, kind: Kind, cx: &mut Context<Self>) {
         let Some(page) = self.page_mut(id) else {
             return;
@@ -534,7 +551,7 @@ impl Engine {
         let contents = page.contents_mut(kind);
         contents.turn += 1;
         let turn = contents.turn;
-        if contents.shown.is_empty() {
+        if contents.state == State::Failed {
             contents.state = State::Looking;
         }
         self.ask_about(
@@ -559,8 +576,11 @@ impl Engine {
                         return;
                     }
                 };
-                let asked = contents.asked;
-                page.show_contents(kind);
+                let (asked, count) = (contents.asked, contents.all.len());
+                if let Some(pack) = engine.pack_mut(id).filter(|_| kind == Kind::Mods) {
+                    pack.mods = Some(count);
+                }
+                engine.show_contents(id, kind);
                 if !is_known {
                     engine.get_icons(id, kind, cx);
                 }
@@ -583,7 +603,7 @@ impl Engine {
             move |engine, id, icons, _| {
                 if let Some(page) = engine.page_mut(id) {
                     page.contents_mut(kind).icons = icons;
-                    page.show_contents(kind);
+                    engine.show_contents(id, kind);
                 }
             },
         );
@@ -620,7 +640,7 @@ impl Engine {
                             // It was read again meanwhile; what was said about the files is still true.
                             contents.take(now);
                         }
-                        page.show_contents(kind);
+                        engine.show_contents(id, kind);
                     }
                     Err(error) => {
                         log::info!("nobody says what is newer in {id}: {error}");
@@ -644,7 +664,7 @@ impl Engine {
             now(&mut page.contents_mut(kind).all);
             // What was being read is older than this.
             page.contents_mut(kind).turn += 1;
-            page.show_contents(kind);
+            self.show_contents(id, kind);
             cx.emit(Changed::Page);
         }
         self.change(id, Part::Contents(kind), change, cx);
@@ -759,10 +779,11 @@ impl Engine {
         if names.is_empty() {
             return;
         }
-        if page.is_with_worlds() {
+        if self.is_with_worlds(id) {
             return self.say(words::AFTER_THE_BACKUP.say(cx), cx);
         }
-        match page.would_miss(&going) {
+        let places = self.places(id);
+        match places.is_some_and(|places| page.would_miss(&going, places)) {
             true => self.let_go_after_backup(id, going, names, cx),
             false => self.let_go_now(id, going, names, cx),
         }
@@ -822,8 +843,8 @@ impl Engine {
                 let gone = gone.lock().expect("nobody panics with it").take();
                 if let Some(gone) = gone {
                     engine.leave(id, &gone.going, cx);
-                    let page = engine.page(id);
-                    let are_kept = page.is_some_and(|page| page.places.last_world().is_some());
+                    let places = engine.places(id);
+                    let are_kept = places.is_some_and(|places| places.last_world().is_some());
                     engine.say_gone(id, &names, gone, are_kept, cx);
                 }
                 engine.are_others(id, kind, cx);
@@ -868,7 +889,7 @@ impl Engine {
             going.leave(&mut contents.all);
             // What was being read is older than this.
             contents.turn += 1;
-            page.show_contents(going.kind);
+            self.show_contents(id, going.kind);
             cx.emit(Changed::Page);
         }
     }
@@ -929,8 +950,8 @@ impl Engine {
 
     /// The world one plays in, for data packs, which belong to one.
     fn world_for(&self, id: &str, kind: Kind) -> Option<String> {
-        let page = self.page(id).filter(|_| kind == Kind::DataPacks)?;
-        page.places.last_world()
+        let places = self.places(id).filter(|_| kind == Kind::DataPacks)?;
+        places.last_world()
     }
 
     pub(super) fn add_files(

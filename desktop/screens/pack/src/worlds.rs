@@ -8,14 +8,14 @@ use gpui::{
 use moru_frame::{Place, Tab, parts::log, words as common};
 use moru_ui::{
     Breadth, Button, Colors, Icon, Item, Mood, Room, Touch, Type, button, icon, is_short,
-    line_icon, menu_button, notice, pressable, text,
+    line_icon, menu_button, notice, pressable, spinner, text,
 };
 
 use crate::{
     PackScreen, backups,
     data::{Act, Can, Game, Mode, Pack, Players, Server, State, World, WorldWork},
     game,
-    parts::{columns, looking, panes},
+    parts::{columns, panes},
     screenshots, words,
 };
 
@@ -45,6 +45,11 @@ impl Fit {
 
     fn above_worlds(self) -> f32 {
         if self.is_short { 10. } else { 18. }
+    }
+
+    /// How high the row of a world is at least.
+    fn row(self) -> f32 {
+        if self.is_short { 65. } else { 84. }
     }
 
     fn above_list(self) -> f32 {
@@ -231,7 +236,12 @@ fn own_worlds(
     let is_free = is_free(pack);
     let count = pack.worlds.len();
     let rows = match (count, pack.reading.worlds) {
-        (0, State::Looking) => vec![looking(cx).into_any_element()],
+        // As high as the first one will be.
+        (0, State::Looking) => {
+            let turning = spinner(20., cx.colors().fg_subtle, cx);
+            let row = div().flex().items_center().justify_center();
+            vec![row.h(px(fit.row())).child(turning).into_any_element()]
+        }
         (0, state) => {
             let words = match state {
                 State::Failed => words::UNREAD,
@@ -372,11 +382,11 @@ fn row(
     let id = SharedString::from(format!("enter-{}", place.id));
     let touch = Touch::on(id.clone(), window, cx);
     let inside = inside(&mut place, is_free.then_some(&touch), fit, cx);
-    let (above, sides, high) = match (fit.is_short, fit.is_compact) {
-        (false, false) => (12., 16., 84.),
-        (false, true) => (12., 11., 84.),
-        (true, false) => (8., 16., 65.),
-        (true, true) => (8., 11., 65.),
+    let (above, sides) = match (fit.is_short, fit.is_compact) {
+        (false, false) => (12., 16.),
+        (false, true) => (12., 11.),
+        (true, false) => (8., 16.),
+        (true, true) => (8., 11.),
     };
     let p = cx.colors();
     let row = div()
@@ -384,7 +394,7 @@ fn row(
         .items_center()
         .gap(px(if fit.is_compact { 4. } else { 14. }))
         .w_full()
-        .min_h(px(high))
+        .min_h(px(fit.row()))
         .px(px(sides))
         .py(px(above))
         .when(ix > 0, |row| row.border_t_1().border_color(p.line));

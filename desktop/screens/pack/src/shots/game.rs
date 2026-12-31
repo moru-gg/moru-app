@@ -286,6 +286,10 @@ pub(super) fn all_worlds() -> Vec<Shot<Sample>> {
             pack.servers.clear();
             pack.reading.worlds = State::Looking;
         }),
+        play("pack-worlds-no-pictures-yet", |pack| {
+            pack.screenshots.clear();
+            pack.reading.screenshots = State::Looking;
+        }),
         play("pack-worlds-no-answer", |pack| {
             pack.servers[0].players = None
         }),

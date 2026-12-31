@@ -14,8 +14,8 @@ use gpui::{
 };
 use moru_frame::{Desk, Place, Shell, Site, Word};
 use moru_ui::{
-    Blank, Breadth, Button, Colors, Drawer, Field, FieldEvent, Icon, Type, blank, button,
-    icon_button, one_of, page_button, rows, text,
+    Blank, Breadth, Button, Colors, Drawer, Field, FieldEvent, Icon, Side, Type, blank, button,
+    icon_button, page_button, rows, side, sides, text,
 };
 
 use self::item::At;
@@ -28,6 +28,9 @@ use crate::{
 
 /// Files dragged over any part of the tab light its strip up.
 const GROUP: &str = "mods";
+/// How many there usually are at most: there is room for that many before anybody knows.
+const MANY: usize = 999;
+const SOME: usize = 99;
 
 /// Why it is better to ask first.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -474,14 +477,13 @@ impl Mods {
 
     /// What there is of each kind, and where there is more.
     fn kinds(&self, pack: &Pack, window: &Window, cx: &mut Context<Self>) -> Div {
-        let kinds = Kind::ALL.map(|kind| {
-            let word = words::so_many(words::kind(kind), pack.count(kind), cx);
-            (kind, word)
+        let kinds = Kind::ALL.into_iter().enumerate().map(|(ix, kind)| {
+            let most = if kind == Kind::Mods { MANY } else { SOME };
+            let count = (words::kind(kind), pack.total(kind), most);
+            let show = move |mods: &mut Self, cx: &mut Context<Self>| mods.show_kind(kind, cx);
+            counted(("kinds", ix), count, self.kind == kind, show, cx)
         });
-        let view = cx.entity();
-        let show = move |kind, _: &mut Window, cx: &mut App| {
-            view.update(cx, |mods, cx| mods.show_kind(kind, cx));
-        };
+        let kinds = sides(kinds.collect(), cx);
         let mut mods = pack.mods.iter();
         let can_update = self.kind == Kind::Mods
             && !matches!(pack.work, Work::Updating { .. } | Work::Updated(_))
@@ -506,7 +508,7 @@ impl Mods {
             .items_center()
             .justify_between()
             .gap(px(8.))
-            .child(one_of("kinds", kinds.into(), self.kind, show, cx))
+            .child(kinds)
             .child(div().flex().gap(px(8.)).children(update_all).child(find))
     }
 
@@ -514,7 +516,8 @@ impl Mods {
     fn tools(&self, pack: &Pack, is_wide: bool, window: &Window, cx: &mut Context<Self>) -> Div {
         let line = match self.kind {
             Kind::Mods if !self.chosen.is_empty() => Some(self.bulk(window, cx)),
-            Kind::Mods => Some(self.filters(pack, cx)),
+            // Which of these there are goes by what is in the list.
+            Kind::Mods => pack.count(Kind::Mods).map(|_| self.filters(pack, cx)),
             Kind::ResourcePacks => {
                 let order = text(words::ORDER.say(cx)).style(Type::of(13., 500, 18.));
                 Some(div().child(order.color(cx.colors().fg_muted)))
@@ -532,20 +535,19 @@ impl Mods {
     }
 
     fn filters(&self, pack: &Pack, cx: &mut Context<Self>) -> Div {
-        let filters = Filter::ALL.into_iter().filter_map(|(filter, word)| {
+        let filters = Filter::ALL.into_iter().enumerate();
+        let filters = filters.filter_map(|(ix, (filter, word))| {
             let count = filter.count(pack);
-            let is_worth_it =
-                !filter.is_rare() || self.filter == filter || count.is_some_and(|count| count > 0);
-            is_worth_it.then(|| (filter, words::so_many(word, count, cx)))
+            let is_on = self.filter == filter;
+            let is_worth_it = !filter.is_rare() || is_on || count.is_some_and(|count| count > 0);
+            let show = move |mods: &mut Self, cx: &mut Context<Self>| mods.show_filter(filter, cx);
+            let most = match filter {
+                Filter::All | Filter::Untranslated => MANY,
+                _ => SOME,
+            };
+            is_worth_it.then(|| counted(("filters", ix), (word, count, most), is_on, show, cx))
         });
-        let filters = filters.collect();
-        let view = cx.entity();
-        let show = move |filter, _: &mut Window, cx: &mut App| {
-            view.update(cx, |mods, cx| mods.show_filter(filter, cx));
-        };
-        div()
-            .flex()
-            .child(one_of("filters", filters, self.filter, show, cx))
+        div().flex().child(sides(filters.collect(), cx))
     }
 
     /// As high as what it takes the place of.
@@ -746,6 +748,20 @@ impl Mods {
     }
 }
 
+/// One of a few beside each other, with how many there are, and room for `most`. What is known only later pushes none of the
+/// others.
+fn counted(
+    id: (&'static str, usize),
+    (word, count, most): (Word, Option<usize>, usize),
+    is_on: bool,
+    show: impl Fn(&mut Mods, &mut Context<Mods>) + 'static,
+    cx: &mut Context<Mods>,
+) -> Side {
+    side(id, words::so_many(word, count, cx), is_on, false)
+        .room_for(words::so_many(word, Some(most), cx))
+        .on_click(cx.listener(move |mods, _, _, cx| show(mods, cx)))
+}
+
 fn mark_of(kind: Kind) -> Icon {
     match kind {
         Kind::Mods => Icon::Package,
@@ -792,9 +808,10 @@ impl Render for Mods {
         let added = added.map(|added| news::added(added, can_translate, cx).into_any_element());
         let below = |above: f32, part: AnyElement| div().mt(px(above)).child(part);
         let nothing_yet = pack.content(self.kind).is_empty();
+        let is_read = !nothing_yet || pack.state(self.kind) != State::Looking;
         let list = match (self.found.is_empty(), pack.state(self.kind)) {
             (false, _) => self.list(pack.clone(), is_wide, cx).into_any_element(),
-            (true, State::Looking) if nothing_yet => looking(cx).into_any_element(),
+            _ if !is_read => looking(cx).into_any_element(),
             (true, State::Failed) if nothing_yet => {
                 unread(crate::words::UNREAD.say(cx), cx).into_any_element()
             }
@@ -833,7 +850,8 @@ impl Render for Mods {
                 body.child(self.tools(&pack, is_wide, window, cx).mt(px(above)))
             })
             .child(below(if is_bare { 0. } else { 12. }, list))
-            .when(!is_empty, |body| {
+            // Nobody knows where the list ends before it is there.
+            .when(!is_empty && is_read, |body| {
                 body.child(self.by_files(window, cx).mt(px(12.)))
             })
     }

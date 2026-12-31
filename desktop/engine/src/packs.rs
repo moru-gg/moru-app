@@ -7,7 +7,7 @@ use std::{
 };
 
 use gpui::{Context, SharedString};
-use moru_frame::{Closing, Now, pack_menu::Holds};
+use moru_frame::{Closing, Now};
 use moru_launcher::{
     self as launcher, AccountError, CancellationToken, Coming, Control, Door, Error, Instance,
     Launcher, Loading, Remedy, Speaks, Trouble,
@@ -17,6 +17,7 @@ use crate::{
     Changed, Engine,
     jobs::Far,
     look::{self, Look},
+    pack::Places,
     shared::{self, Note},
 };
 
@@ -30,19 +31,27 @@ pub(crate) struct Packs {
     pub(crate) wanted: Option<String>,
 }
 
+impl Packs {
+    pub(crate) fn get(&self, id: &str) -> Option<&Pack> {
+        self.all.iter().find(|pack| pack.id() == id)
+    }
+
+    pub(crate) fn iter_mut(&mut self) -> impl Iterator<Item = &mut Pack> {
+        self.all.iter_mut()
+    }
+}
+
 pub struct Pack {
     pub record: Instance,
     /// When it was played last, in milliseconds since 1970.
     pub played: Option<u64>,
     /// How long in all, in other launchers too.
     pub played_for: Duration,
-    pub last: Option<Last>,
     pub look: Look,
-    /// The last picture taken in it.
-    pub screenshot: Option<SharedString>,
     /// What it shows behind its own menu.
     pub menu: Option<SharedString>,
-    pub holds: Holds,
+    /// Where somebody has played in it.
+    pub(crate) places: Places,
     pub phase: Phase,
     /// While it is being started, until everything in the game is loaded.
     pub start: Option<Start>,
@@ -66,6 +75,8 @@ pub struct Pack {
     pub coming: Option<Coming>,
     /// How much of it speaks the player's language, in percent. None as long as nobody knows.
     pub translated: Option<u8>,
+    /// How many mods there are in it. That is known before anybody has looked into them.
+    pub(crate) mods: Option<usize>,
     /// The translation from moru.gg that somebody meant for it, and whether it is in there.
     pub(crate) note: Option<Note>,
 }
@@ -185,11 +196,9 @@ impl Pack {
             record: read.record,
             played: read.played,
             played_for: read.played_for,
-            last: None,
             look: read.look,
-            screenshot: None,
             menu: None,
-            holds: Holds::default(),
+            places: Places::default(),
             phase: Phase::default(),
             start: None,
             closing: None,
@@ -202,12 +211,23 @@ impl Pack {
             place: None,
             coming: read.coming,
             translated: None,
+            mods: None,
             note: read.note,
         }
     }
 
     pub fn id(&self) -> &str {
         &self.record.id
+    }
+
+    /// The world or the server somebody was in last.
+    pub fn last(&self) -> Option<Last> {
+        self.places.last()
+    }
+
+    /// The last picture taken in it.
+    pub fn screenshot(&self) -> Option<SharedString> {
+        self.places.last_picture().cloned()
     }
 
     /// How far its start is, once there is anything to say of it.
@@ -310,7 +330,7 @@ impl Engine {
     }
 
     pub fn pack(&self, id: &str) -> Option<&Pack> {
-        self.packs.all.iter().find(|pack| pack.id() == id)
+        self.packs.get(id)
     }
 
     pub(crate) fn pack_mut(&mut self, id: &str) -> Option<&mut Pack> {
@@ -456,55 +476,33 @@ impl Engine {
         });
     }
 
-    /// Finds out what takes longer: where it was played last, and the pictures of it.
+    /// Finds out what takes longer: where somebody has played in it, and the pictures of it.
     fn look_closer(&mut self, id: &str, cx: &mut Context<Self>) {
-        let Some(pack) = self.pack(id) else {
+        // Of one that is still on its way there is nothing yet.
+        let Some(pack) = self.pack_mut(id).filter(|pack| !pack.is_new()) else {
             return;
         };
-        let (launcher, record) = (self.launcher.clone(), pack.record.clone());
+        let (turns, record) = (pack.places.begin(), pack.record.clone());
+        let launcher = self.launcher.clone();
         let look = async move || {
-            let worlds = launcher.worlds(&record).await.unwrap_or_default();
-            let count = |count: usize| u32::try_from(count).unwrap_or(u32::MAX);
-            let mut holds = Holds {
-                worlds: count(worlds.len()),
-                ..Holds::default()
-            };
-            let world = worlds.into_iter().next().map(|world| {
-                let last = Last {
-                    name: world.name.into(),
-                    door: Door::World(world.folder),
-                };
-                (world.last_played, last)
-            });
-            let servers = launcher.servers(&record).await.unwrap_or_default();
-            let server = servers.into_iter().filter_map(|server| {
-                let last = Last {
-                    name: server.name.into(),
-                    door: Door::Server(server.address),
-                };
-                Some((server.last_played?, last))
-            });
-            let last = world.into_iter().chain(server).max_by_key(|(at, _)| *at);
-            let shots = launcher.screenshots(&record).await.unwrap_or_default();
-            holds.screenshots = count(shots.len());
-            let shot = shots.into_iter().next();
-            let shot = shot.map(|shot| shot.path.to_string_lossy().into_owned().into());
+            let mods = launcher.count_mods(&record).await.ok();
+            let worlds = launcher.worlds(&record).await;
+            let servers = launcher.servers(&record).await;
+            let shots = launcher.screenshots(&record).await;
             let menu = launcher.menu_picture(&record).await;
             let menu = menu.and_then(|menu| look::lay_menu(&launcher, &record.id, &menu));
-            (record.id, last.map(|(_, last)| last), shot, menu, holds)
+            (record.id, mods, (worlds, servers), shots, menu)
         };
         self.work(
             look,
             cx,
-            |engine, (id, last, screenshot, menu, holds), cx| {
-                if let Some(pack) = engine.pack_mut(&id)
-                    && (pack.last != last
-                        || pack.screenshot != screenshot
-                        || pack.menu != menu
-                        || pack.holds != holds)
-                {
-                    (pack.last, pack.screenshot, pack.menu) = (last, screenshot, menu);
-                    pack.holds = holds;
+            move |engine, (id, mods, found, shots, menu), cx| {
+                let Some(pack) = engine.pack_mut(&id) else {
+                    return;
+                };
+                let are_others = pack.places.take(&id, turns, found, shots);
+                if are_others || pack.menu != menu || pack.mods != mods {
+                    (pack.menu, pack.mods) = (menu, mods);
                     cx.emit(Changed::Packs);
                 }
             },
@@ -514,6 +512,7 @@ impl Engine {
     /// Takes one that was removed off the list.
     pub(crate) fn drop_pack(&mut self, id: &str, cx: &mut Context<Self>) {
         self.packs.all.retain(|pack| pack.id() != id);
+        self.close_page(id);
         self.rates.forget(id);
         self.leave_unplayed(cx);
         cx.emit(Changed::Packs);

@@ -1,7 +1,7 @@
 //! What is chosen from: chips, the switch between kinds, tabs, the small two-way switch, toggles and checkboxes.
 
 use gpui::{
-    App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement,
+    App, ClickEvent, Div, ElementId, Hsla, InteractiveElement, IntoElement, ParentElement, Pixels,
     RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window,
     accesskit::{Role, Toggled},
     div,
@@ -14,7 +14,7 @@ use crate::{
     icon::{Icon, icon},
     motion::{Curve, Moving, SNAP},
     page::{Room, is_short},
-    text::{Type, text},
+    text::{Text, Type, text},
     touch::{Click, Touch, click},
 };
 
@@ -222,22 +222,33 @@ pub struct Tab {
     id: ElementId,
     label: SharedString,
     note: Option<gpui::AnyElement>,
+    /// How much of its end has nothing in it yet.
+    empty: Pixels,
     on: bool,
     tight: bool,
     disabled: bool,
     click: Option<Click>,
 }
 
+/// Between the word of a tab and what stands behind it.
+const BESIDE: Pixels = px(8.);
+
 pub fn tab(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool) -> Tab {
     Tab {
         id: id.into(),
         label: label.into(),
         note: None,
+        empty: px(0.),
         on,
         tight: false,
         disabled: false,
         click: None,
     }
+}
+
+fn number(count: usize) -> Text {
+    let words = text(count.to_string());
+    words.style(Type::NOTE).tabular().weight(500)
 }
 
 impl Tab {
@@ -256,14 +267,21 @@ impl Tab {
         self.note = Some(note.into_any_element());
         self
     }
+    /// How many there are.
     pub fn count(self, count: usize, cx: &App) -> Self {
-        self.note(
-            text(count.to_string())
-                .style(Type::NOTE)
-                .tabular()
-                .weight(500)
-                .color(cx.colors().fg_muted),
-        )
+        self.note(number(count).color(cx.colors().fg_muted))
+    }
+    /// The same where nobody has known that from the start. The place for it is there before it, so that the next tab stays
+    /// where it is.
+    pub fn counted_later(mut self, count: Option<usize>, window: &Window, cx: &App) -> Self {
+        let place = number(100).width(window);
+        let count = count.map(number);
+        self.empty = match &count {
+            Some(count) => (place - count.width(window)).max(px(0.)),
+            None => place + BESIDE,
+        };
+        let count = count.map(|count| count.color(cx.colors().fg_muted));
+        self.note(div().min_w(place).children(count))
     }
 }
 clickable!(Tab);
@@ -288,7 +306,7 @@ impl RenderOnce for Tab {
             .flex()
             .flex_none()
             .items_center()
-            .gap(px(8.))
+            .gap(BESIDE)
             .h(px(if is_short(window) { 36. } else { 38. }))
             .px(px(sides))
             .child(
@@ -302,7 +320,7 @@ impl RenderOnce for Tab {
                     div()
                         .absolute()
                         .left(px(8.))
-                        .right(px(8.))
+                        .right(px(8.) + self.empty)
                         .bottom_0()
                         .h(px(2.))
                         .rounded(px(2.))
@@ -327,6 +345,7 @@ pub struct Side {
     id: ElementId,
     label: SharedString,
     count: Option<SharedString>,
+    room_for: Option<SharedString>,
     on: bool,
     good: bool,
     click: Option<Click>,
@@ -343,6 +362,7 @@ pub fn side(
         id: id.into(),
         label: label.into(),
         count: None,
+        room_for: None,
         on,
         good,
         click: None,
@@ -354,6 +374,11 @@ impl Side {
     /// How many there are of it, behind the word.
     pub fn count(mut self, count: impl Into<SharedString>) -> Self {
         self.count = Some(count.into());
+        self
+    }
+    /// Never narrower than with these words, which may come later.
+    pub fn room_for(mut self, words: impl Into<SharedString>) -> Self {
+        self.room_for = Some(words.into());
         self
     }
 }
@@ -373,12 +398,18 @@ impl RenderOnce for Side {
             10.
         };
         let style = Type::of(14., if self.on { 640 } else { 500 }, 20.);
+        let room = self.room_for.map(|words| {
+            let words = text(words).style(style).tabular();
+            words.width(window) + px(2. * sides)
+        });
         let element = div()
             .id(self.id)
             .relative()
             .flex()
             .flex_none()
             .items_center()
+            .justify_center()
+            .when_some(room, |element, room| element.min_w(room))
             .h(px(27.))
             .px(px(sides))
             .gap(px(6.))

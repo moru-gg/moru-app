@@ -9,7 +9,7 @@ mod versions;
 mod voices;
 mod words;
 
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{cell::RefCell, path::PathBuf, sync::Arc, time::Duration};
 
 use gpui::{App, Context, Entity, SharedString};
 use moru_frame::{Both, Desk, Far, Site, Word};
@@ -25,12 +25,13 @@ use crate::{
     look::{self, Picture},
 };
 use contents::{Bench, Contents, Search};
-use places::Places;
+pub(crate) use places::Places;
 use versions::Releases;
 use voices::Voices;
 
-/// How many pages are kept: the one that is looked at, and the last ones before it.
-const KEPT: usize = 4;
+/// How many pages are kept: the one that is looked at, and the last ones before it. Whoever comes back finds one as he left
+/// it.
+const KEPT: usize = 12;
 /// How soon somebody is on a page who was led there because of what it says.
 const LED: Duration = Duration::from_secs(2);
 const MB: u64 = 1024 * 1024;
@@ -72,6 +73,8 @@ struct Screen {
 #[derive(PartialEq)]
 struct Shown {
     packs: Vec<(SharedString, Arc<Pack>, Option<Sheets>)>,
+    /// Whether these are all there are, and not only none yet.
+    are_known: bool,
     can: Can,
 }
 
@@ -94,7 +97,13 @@ impl Source for Screen {
     fn pack(&self, id: &str) -> Arc<Pack> {
         let shown = self.shows.now();
         let there = shown.packs.iter().find(|(of, ..)| of == id);
-        there.map_or_else(|| Arc::new(nobody(id)), |(_, pack, _)| pack.clone())
+        let none = || {
+            Arc::new(Pack {
+                is_gone: shown.are_known,
+                ..nobody(id)
+            })
+        };
+        there.map_or_else(none, |(_, pack, _)| pack.clone())
     }
 
     fn offers(&self, id: &str, kind: Kind) -> Arc<Offers> {
@@ -145,8 +154,20 @@ pub(crate) struct Pages {
     all: Vec<Page>,
 }
 
+impl Pages {
+    fn look_at(&mut self, id: &str) {
+        let at = self.all.iter().position(|page| page.id == id);
+        if let Some(at) = at.filter(|at| *at > 0) {
+            let page = self.all.remove(at);
+            self.all.insert(0, page);
+        }
+    }
+}
+
 pub(crate) struct Page {
     id: String,
+    /// What stood beside it the last time that somebody looked.
+    sheets: RefCell<Option<Sheets>>,
     contents: [Contents; 4],
     /// Where somebody looks for more, once he has.
     site: Option<Site>,
@@ -154,9 +175,10 @@ pub(crate) struct Page {
     searches: [[Search; 4]; 2],
     /// What is being done to the mods.
     bench: Bench,
-    places: Places,
     settings: settings::Settings,
     releases: Releases,
+    /// Whether somebody has found its version by the name its site has for it when he came. A pack often says another one.
+    was_named: bool,
     voices: Voices,
     game: game::Watch,
     /// How it speaks, once somebody has counted.
@@ -178,40 +200,45 @@ impl Page {
     fn new(id: &str) -> Self {
         Self {
             id: id.to_owned(),
-            contents: Default::default(),
+            sheets: RefCell::default(),
+            contents: std::array::from_fn(|_| Contents::unread()),
             site: None,
             searches: Default::default(),
             bench: Bench::default(),
-            places: Places::default(),
             settings: settings::Settings::default(),
             releases: Releases::default(),
+            was_named: false,
             voices: Voices::default(),
             game: game::Watch::default(),
             speech: None,
             counts_again: false,
         }
     }
-
-    /// Whether its worlds are being copied or put back.
-    fn is_with_worlds(&self) -> bool {
-        self.places.is_at_work() || self.bench.is_leaving()
-    }
 }
 
 fn shown(engine: &Engine, cx: &App) -> Shown {
+    let looked_at = engine.pages.all.first().map(|page| &*page.id);
     let packs = engine.packs().iter().map(|pack| {
         let page = engine.page(pack.id());
         let id = SharedString::from(pack.id().to_owned());
-        let sheets = page.map(|page| Sheets {
-            offers: Kind::ALL.map(|kind| Arc::new(engine.offers(page, kind))),
-            choices: Arc::new(engine.choices(pack)),
-            versions: Arc::new(page.releases.shown(engine, pack, cx)),
-            plans: page.releases.plans(engine),
+        let sheets = page.and_then(|page| {
+            let mut sheets = page.sheets.borrow_mut();
+            // It takes a while to make them, and nobody sees those of the others.
+            if sheets.is_none() || looked_at == Some(pack.id()) {
+                *sheets = Some(Sheets {
+                    offers: Kind::ALL.map(|kind| Arc::new(engine.offers(page, kind))),
+                    choices: Arc::new(engine.choices(pack)),
+                    versions: Arc::new(page.releases.shown(engine, pack, cx)),
+                    plans: page.releases.plans(engine),
+                });
+            }
+            sheets.clone()
         });
         (id, Arc::new(show(engine, pack, page, cx)), sheets)
     });
     Shown {
         packs: packs.collect(),
+        are_known: engine.knows_packs(),
         can: Can {
             choose: true,
             translate: true,
@@ -229,7 +256,7 @@ pub(crate) fn behind(pack: &crate::Pack) -> Option<SharedString> {
     let chosen = match &look.behind {
         look::Behind::Auto => None,
         look::Behind::Menu => pack.menu.clone(),
-        look::Behind::Screenshot => pack.screenshot.clone(),
+        look::Behind::Screenshot => pack.screenshot(),
         look::Behind::Own(picture) => Some(picture.clone()),
     };
     chosen.or_else(|| best(pack))
@@ -237,8 +264,8 @@ pub(crate) fn behind(pack: &crate::Pack) -> Option<SharedString> {
 
 fn best(pack: &crate::Pack) -> Option<SharedString> {
     let cover = pack.look.cover.as_ref();
-    let best = cover.or(pack.menu.as_ref()).or(pack.screenshot.as_ref());
-    best.cloned()
+    let best = cover.or(pack.menu.as_ref());
+    best.or(pack.places.last_picture()).cloned()
 }
 
 /// All that could stand there.
@@ -265,7 +292,7 @@ fn backdrops(pack: &crate::Pack) -> Vec<Backdrop> {
         ),
         one(
             Behind::Screenshot,
-            pack.screenshot.clone(),
+            pack.screenshot(),
             *chosen == look::Behind::Screenshot,
         ),
         one(Behind::Own(path), own, true),
@@ -277,6 +304,7 @@ fn backdrops(pack: &crate::Pack) -> Vec<Backdrop> {
 fn nobody(id: &str) -> Pack {
     Pack {
         id: id.to_owned().into(),
+        is_gone: false,
         name: SharedString::default(),
         local_name: None,
         author: SharedString::default(),
@@ -284,6 +312,7 @@ fn nobody(id: &str) -> Pack {
         loader_version: SharedString::default(),
         minecraft: SharedString::default(),
         version: SharedString::default(),
+        version_read: None,
         newer: None,
         coming: None,
         art: None,
@@ -302,6 +331,7 @@ fn nobody(id: &str) -> Pack {
             worlds: State::Looking,
             screenshots: State::Looking,
             translations: State::Looking,
+            settings: State::Looking,
         },
         languages: Languages::default(),
         by_mod: false,
@@ -325,6 +355,7 @@ fn nobody(id: &str) -> Pack {
         checking: None,
         mangchi: None,
         without_mangchi: None,
+        mod_files: None,
         recent: Vec::new(),
         worlds: Vec::new(),
         servers: Vec::new(),
@@ -405,34 +436,23 @@ fn show(engine: &Engine, pack: &crate::Pack, page: Option<&Page>, cx: &App) -> P
         ..nobody(&record.id)
     };
     // Of one that isn't whole yet there is nothing to show.
-    let Some(page) = page.filter(|_| !pack.is_new()) else {
+    if pack.is_new() {
         return shown;
-    };
-    let [mods, shaders, resource_packs, data_packs] = &page.contents;
-    let speech = page.speech.as_ref();
-    // The mod shows them where it is in the pack and has some. Everywhere else their files go in.
-    let by_mod = page.voices.is_by_mod();
-    Pack {
-        version: page.releases.now(pack).unwrap_or(shown.version),
-        newer: page.releases.newer(pack),
-        played_for: played_for(page.places.played),
-        last_played: pack.played.max(page.places.last()).map(places::ago),
-        game: page.game(engine, pack),
+    }
+    let (places, sums) = (&pack.places, engine.sums(&record.id));
+    // This much is known of every pack, and is there the moment somebody comes to it.
+    let shown = Pack {
+        played_for: played_for(pack.played_for),
+        last_played: pack.played.max(places.last_at()).map(places::ago),
+        game: game::game(engine, pack, page),
         closing: pack.closing,
         place: pack.place.clone(),
         offers_sign_in: engine.players().is_empty(),
         reading: Reading {
-            contents: page.contents.each_ref().map(|contents| contents.state),
-            newer: match page.contents[Kind::Mods as usize].knows_newer {
-                true => State::Here,
-                false => State::Looking,
-            },
-            worlds: page.places.state,
-            screenshots: page.places.screenshots_state,
-            translations: match by_mod {
-                true => page.voices.state,
-                false => engine.state_of_offers(&record.id, cx),
-            },
+            worlds: places.state,
+            screenshots: places.screenshots_state,
+            translations: engine.state_of_offers(&record.id, cx),
+            ..shown.reading
         },
         by_mod: engine.shows_by_mod(&record.id),
         seen: engine.when_seen(&record.id, &engine.usual_languages(cx).1, false),
@@ -441,39 +461,66 @@ fn show(engine: &Engine, pack: &crate::Pack, page: Option<&Page>, cx: &App) -> P
         other_ai: engine.plan_beside(&record.id),
         has_new_worlds: engine.misses_a_world(&record.id),
         with_offer: engine.tally(&record.id).and_then(Tally::with_offer),
-        gift: match by_mod {
-            true => None,
-            false => engine.gift(pack, speech.map(|speech| speech.all())),
-        },
-        // What the mod has is there for everybody, and is looked for without a name.
-        by_name: engine.asked_by_name(&record.id, cx).filter(|_| !by_mod),
-        translations: match by_mod {
-            true => page.voices.shown(),
-            false => engine.shown_offers(&record.id),
-        },
-        chosen: match by_mod {
-            true => page.voices.chosen(),
-            false => engine.offer_in(pack),
-        },
-        translated: speech
-            .and_then(|speech| speech.all().percent())
+        mod_files: pack.mods,
+        gift: engine.gift(pack, sums.map(|sums| sums.all)),
+        by_name: engine.asked_by_name(&record.id, cx),
+        translations: engine.shown_offers(&record.id),
+        chosen: engine.offer_in(pack),
+        translated: sums
+            .and_then(|sums| sums.all.percent())
             .or(shown.translated),
-        numbers: speech.map(|speech| numbers(speech)),
+        numbers: sums.map(|sums| sums.numbers),
         lines: engine.tally(&record.id).map(counted),
-        counts_again: engine.counts_again(&record.id),
         is_uncounted: engine.is_uncountable(&record.id),
         estimate: engine.estimate(pack.id()),
-        mangchi: page.settings.mangchi(),
         without_mangchi: pack.without_mangchi.clone(),
-        recent: page.places.recent(),
-        worlds: page.places.worlds(),
-        servers: page.places.servers(),
-        world_work: page.places.work(engine),
-        backups: page.places.backups(&record.game),
-        removed_world: page.places.removed(),
-        screenshots: page.places.screenshots(),
+        recent: places.recent(),
+        worlds: places.worlds(),
+        servers: places.servers(),
+        world_work: places.work(engine),
+        backups: places.backups(&record.game),
+        removed_world: places.removed(),
+        screenshots: places.screenshots(),
         backdrops: backdrops(pack),
-        settings: page.settings.shown(engine, pack),
+        settings: settings::shown(engine, pack),
+        ..shown
+    };
+    let Some(page) = page else {
+        return shown;
+    };
+    // The mod shows the translations where it is in the pack and has some. Everywhere else their files go in.
+    let shown = match page.voices.is_by_mod() {
+        true => Pack {
+            reading: Reading {
+                translations: page.voices.state,
+                ..shown.reading
+            },
+            gift: None,
+            // What the mod has is there for everybody, and is looked for without a name.
+            by_name: None,
+            translations: page.voices.shown(),
+            chosen: page.voices.chosen(),
+            ..shown
+        },
+        false => shown,
+    };
+    let [mods, shaders, resource_packs, data_packs] = &page.contents;
+    Pack {
+        // It has the name he has read for as long as he stays.
+        version_read: (!page.was_named).then(|| shown.version.clone()),
+        version: page.releases.now(pack).unwrap_or(shown.version),
+        newer: page.releases.newer(pack),
+        reading: Reading {
+            contents: page.contents.each_ref().map(|contents| contents.state),
+            newer: match page.contents[Kind::Mods as usize].knows_newer {
+                true => State::Here,
+                false => State::Looking,
+            },
+            settings: page.settings.state(),
+            ..shown.reading
+        },
+        counts_again: engine.counts_again(&record.id),
+        mangchi: page.settings.mangchi(),
         mods: mods.shown.clone(),
         shaders: shaders.shown.clone(),
         resource_packs: resource_packs.shown.clone(),
@@ -498,7 +545,7 @@ fn counted(tally: Tally) -> Counted {
     }
 }
 
-fn numbers(speech: &Speech) -> Numbers {
+pub(crate) fn numbers(speech: &Speech) -> Numbers {
     let count = |lines: usize| u32::try_from(lines).unwrap_or(u32::MAX);
     let speakers = speech.speakers.iter();
     let quests = speakers.filter_map(|speaker| speaker.lines.get(&Purpose::Quests));
@@ -544,6 +591,7 @@ impl Engine {
                 return;
             }
         }
+        self.pages.look_at(id);
         let leaves_it = matches!(act, Act::Open | Act::OpenFolder(_) | Act::RemovePack);
         if self.pack(id).is_some_and(crate::Pack::is_new) && !leaves_it {
             return self.say(crate::words::why(&Error::Coming, cx), cx);
@@ -655,14 +703,15 @@ impl Engine {
 
     /// Somebody looks at a pack: what is known of it is there at once, and read anew.
     fn open_page(&mut self, id: &str, cx: &mut Context<Self>) {
-        if self.pack(id).is_none() {
+        let Some(pack) = self.packs.get(id) else {
             return;
-        }
+        };
         let pages = &mut self.pages.all;
-        let page = match pages.iter().position(|page| page.id == id) {
+        let mut page = match pages.iter().position(|page| page.id == id) {
             Some(at) => pages.remove(at),
             None => Page::new(id),
         };
+        page.was_named = page.releases.now(pack).is_some();
         pages.insert(0, page);
         pages.truncate(KEPT);
         let signs_in = self.signing.is_for(id);
@@ -680,6 +729,7 @@ impl Engine {
             }
         }
         self.has_seen_shared(id);
+        self.refuse(id, None, cx);
         cx.emit(Changed::Page);
         self.put_change_away(id, cx);
         self.read_page(id, cx);
@@ -719,14 +769,16 @@ impl Engine {
     }
 
     /// Of a pack that is no longer there.
-    fn close_page(&mut self, id: &str) {
+    pub(crate) fn close_page(&mut self, id: &str) {
         self.pages.all.retain(|page| page.id != id);
     }
 
     /// What was thrown away on any page can't be had back from there any more.
     pub(crate) fn forget_removed(&mut self) {
+        for pack in self.packs.iter_mut() {
+            pack.places.forget_removed();
+        }
         for page in &mut self.pages.all {
-            page.places.forget_removed();
             page.bench.forget_updated();
         }
     }
@@ -736,11 +788,14 @@ impl Engine {
         if self.page(id).is_none() {
             return;
         }
-        for kind in Kind::ALL {
-            self.read(id, Part::Contents(kind), cx);
-        }
-        for part in [Part::Places, Part::Screenshots, Part::Settings] {
-            self.read(id, part, cx);
+        // Of one that is still on its way that would be nothing, which isn't how it will be.
+        if !self.pack(id).is_some_and(crate::Pack::is_new) {
+            for kind in Kind::ALL {
+                self.read(id, Part::Contents(kind), cx);
+            }
+            for part in [Part::Places, Part::Screenshots, Part::Settings] {
+                self.read(id, part, cx);
+            }
         }
         self.find_translations(id, cx);
         self.look_inside(id, cx);
@@ -809,7 +864,7 @@ impl Engine {
             page.has_heard_all();
             page.speech = Some(speech);
             page.counts_again = false;
-            page.show_contents(Kind::Mods);
+            self.show_contents(id, Kind::Mods);
             cx.emit(Changed::Page);
         }
     }

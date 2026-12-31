@@ -24,6 +24,7 @@ serde_json.workspace = true
 gpui = { workspace = true, features = ["test-support"] }
 anyhow.workspace = true
 moru-downloads = { workspace = true, features = ["sample"] }
+moru-ui = { workspace = true, features = ["shots"] }
 
 [[example]]
 name = "home-shots"

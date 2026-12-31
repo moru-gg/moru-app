@@ -855,6 +855,7 @@ impl Element for Text {
                         size: size(row.width, high),
                     };
                     crate::mistakes::line(&self.content, letters, bounds.size.width, window);
+                    crate::standing::drawn(&self.content, letters, window);
                 }
                 if let Some(dots) = rows.ellipsis.as_ref().filter(|_| is_last) {
                     let color = self.color_at(hard.start + hard.layout.len.saturating_sub(1), base);

@@ -10,7 +10,7 @@ use moru_ui::{
 
 use super::{
     VersionsScreen, change_to,
-    data::{Down, Plan, PlayedWorld},
+    data::{Down, Plan, PlayedWorld, State},
     is_compact,
     parts::{Cx, beside, calm, cancel, does, from_to, head, stack},
     review::back,
@@ -45,12 +45,14 @@ pub fn down(
         words::mods_will_change(plan, cx),
         None,
     )];
-    if let Some((before, after)) = plan.translated {
-        rows.push((
-            words::TRANSLATION.say(cx),
-            words::translation_returns(before, after, cx),
-            None,
-        ));
+    let translation = match (plan.translated, plan.counted) {
+        (Some((before, after)), _) => Some(words::translation_returns(before, after, cx)),
+        (None, State::Looking) => Some("—".into()),
+        (None, State::Failed) => Some(words::UNCOUNTED.say(cx)),
+        (None, State::Here) => None,
+    };
+    if let Some(translation) = translation {
+        rows.push((words::TRANSLATION.say(cx), translation, None));
     }
     rows.push((words::FILES.say(cx), files(plan, cx), None));
     let left = stack()

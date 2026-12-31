@@ -137,7 +137,7 @@ fn mine(engine: &Engine, pack: &crate::Pack) -> Pack {
         }),
         cover: look.cover.as_ref().map(art),
         menu: pack.menu.as_ref().map(art),
-        screenshot: pack.screenshot.as_ref().map(art),
+        screenshot: pack.places.last_picture().map(art),
         behind: match &look.behind {
             look::Behind::Auto => Behind::Auto,
             look::Behind::Menu => Behind::Menu,
@@ -172,7 +172,7 @@ fn mine(engine: &Engine, pack: &crate::Pack) -> Pack {
             is_here: true,
         }),
         is_own: record.source.is_none() && !pack.is_new(),
-        holds: pack.holds,
+        holds: pack.places.holds(),
         memory: Memory {
             gigabytes: memory.now().mb.map(gigabytes),
             is_own: memory.is_own(),

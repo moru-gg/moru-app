@@ -60,82 +60,91 @@ fn maker(driver: &str) -> Option<(SharedString, SharedString)> {
     Some((maker.into(), page.into()))
 }
 
-impl Page {
-    /// What the game of its pack is doing.
-    pub(super) fn game(&self, engine: &Engine, pack: &crate::Pack) -> Game {
-        if let Some(since) = pack.plays_since() {
-            return Game::Running {
-                since: clock(since),
-                memory: self.game.memory_mb.and_then(|taken| {
-                    let given = engine.in_force(pack).memory;
-                    let given = given.own.unwrap_or(given.usual).mb?;
-                    Some(((taken * MB) as f32 / GB as f32, gigabytes(given)))
-                }),
-            };
+/// What the game of a pack is doing. Whoever has been on its page knows more of it.
+pub(super) fn game(engine: &Engine, pack: &crate::Pack, page: Option<&Page>) -> Game {
+    let watch = page.map(|page| &page.game);
+    if let Some(since) = pack.plays_since() {
+        return Game::Running {
+            since: clock(since),
+            memory: watch.and_then(|watch| {
+                let taken = watch.memory_mb?;
+                let given = engine.in_force(pack).memory;
+                let given = given.own.unwrap_or(given.usual).mb?;
+                Some(((taken * MB) as f32 / GB as f32, gigabytes(given)))
+            }),
+        };
+    }
+    match &pack.phase {
+        Phase::Off => Game::Off,
+        Phase::HandedOver => Game::HandedOver,
+        Phase::NoLauncher => Game::NoLauncher,
+        Phase::Nobody { missed, .. } if engine.players().is_empty() => {
+            let (why, then) = missed.as_ref().map(words::no_player).unzip();
+            Game::Nobody {
+                why: why.map(Into::into),
+                then: then.flatten().map(Into::into),
+            }
         }
-        match &pack.phase {
-            Phase::Off => Game::Off,
-            Phase::HandedOver => Game::HandedOver,
-            Phase::NoLauncher => Game::NoLauncher,
-            Phase::Nobody { missed, .. } if engine.players().is_empty() => {
-                let (why, then) = missed.as_ref().map(words::no_player).unzip();
-                Game::Nobody {
-                    why: why.map(Into::into),
-                    then: then.flatten().map(Into::into),
-                }
+        // Somebody has signed in since, for something else.
+        Phase::Nobody { .. } => Game::Off,
+        Phase::Starting(_) | Phase::Running { .. } => {
+            let far = pack.starting();
+            let comes = far.as_ref().is_some_and(|far| far.megabytes.is_some());
+            match pack.start.as_ref().is_some_and(|start| start.hands_over) {
+                true if !comes => Game::Opening,
+                _ => Game::Starting(far),
             }
-            // Somebody has signed in since, for something else.
-            Phase::Nobody { .. } => Game::Off,
-            Phase::Starting(_) | Phase::Running { .. } => {
-                let far = pack.starting();
-                let comes = far.as_ref().is_some_and(|far| far.megabytes.is_some());
-                match pack.start.as_ref().is_some_and(|start| start.hands_over) {
-                    true if !comes => Game::Opening,
-                    _ => Game::Starting(far),
-                }
-            }
-            Phase::Trouble(trouble) => Game::Crashed {
-                trouble: self.told(trouble, pack),
-                log: self.game.log.clone(),
-                seeks: pack.seeks_remedy,
-            },
-            Phase::NoStart(why) => Game::Crashed {
-                trouble: Trouble::NoStart { why: why.clone() },
+        }
+        Phase::Trouble(trouble) => Game::Crashed {
+            trouble: Mods::of(page).told(trouble, pack),
+            log: watch.map(|watch| watch.log.clone()).unwrap_or_default(),
+            seeks: pack.seeks_remedy,
+        },
+        Phase::NoStart(why) => Game::Crashed {
+            trouble: Trouble::NoStart { why: why.clone() },
+            log: SharedString::default(),
+            seeks: false,
+        },
+        Phase::NoPlayer(why) => {
+            let (what, then) = words::no_player(why);
+            Game::Crashed {
+                trouble: Trouble::NoPlayer {
+                    why: what.into(),
+                    then: then.map(Into::into),
+                    // Of the others it isn't the account that is in the way.
+                    signs_in: !matches!(
+                        why,
+                        AccountError::Offline
+                            | AccountError::TooOften
+                            | AccountError::Unkept { .. }
+                    ),
+                },
                 log: SharedString::default(),
                 seeks: false,
-            },
-            Phase::NoPlayer(why) => {
-                let (what, then) = words::no_player(why);
-                Game::Crashed {
-                    trouble: Trouble::NoPlayer {
-                        why: what.into(),
-                        then: then.map(Into::into),
-                        // Of the others it isn't the account that is in the way.
-                        signs_in: !matches!(
-                            why,
-                            AccountError::Offline
-                                | AccountError::TooOften
-                                | AccountError::Unkept { .. }
-                        ),
-                    },
-                    log: SharedString::default(),
-                    seeks: false,
-                }
             }
         }
     }
+}
 
-    /// What a mod is called, by one of the names it has among mods. One that isn't there has only that.
-    fn mod_called(&self, id: &str) -> SharedString {
-        let mut mods = self.contents[Kind::Mods as usize].all.iter();
+/// The mods of a pack, by what a person calls them. There are none where nobody has read them yet.
+struct Mods<'a>(&'a [launcher::Content]);
+
+impl<'a> Mods<'a> {
+    fn of(page: Option<&'a Page>) -> Self {
+        Self(page.map_or(&[], |page| &page.contents[Kind::Mods as usize].all[..]))
+    }
+
+    /// By one of the names it has among mods. One that isn't there has only that.
+    fn called(&self, id: &str) -> SharedString {
+        let mut mods = self.0.iter();
         let known = mods.find(|one| one.ids.iter().any(|own| own == id));
         known.map_or(id, |known| &known.name).to_owned().into()
     }
 
-    /// The same by its file.
-    fn mod_in(&self, path: &Path) -> SharedString {
+    /// By its file.
+    fn in_file(&self, path: &Path) -> SharedString {
         let file = name(path);
-        let mut mods = self.contents[Kind::Mods as usize].all.iter();
+        let mut mods = self.0.iter();
         let known = mods.find(|one| name(one.path.as_ref()) == file);
         known.map_or(file, |known| known.name.clone()).into()
     }
@@ -158,10 +167,12 @@ impl Page {
                 enough,
             },
             launcher::Trouble::MissingMods(missing) => {
-                let mods = &self.contents[Kind::Mods as usize].all;
                 // One that only has it inside isn't it.
                 let called = |missing: &launcher::MissingMod| {
-                    let itself = mods.iter().find(|one| one.ids.first() == Some(&missing.id));
+                    let itself = self
+                        .0
+                        .iter()
+                        .find(|one| one.ids.first() == Some(&missing.id));
                     let name = itself.map_or(missing.called(), |one| &one.name);
                     name.to_owned().into()
                 };
@@ -171,15 +182,15 @@ impl Page {
                 }
             }
             launcher::Trouble::TwiceTheSame { id, .. } => Trouble::Twice {
-                name: self.mod_called(id),
+                name: self.called(id),
                 can,
             },
             launcher::Trouble::BrokenFile { path } => Trouble::Broken {
-                name: self.mod_in(path),
+                name: self.in_file(path),
                 can,
             },
             launcher::Trouble::WrongLoader { path, loader } => Trouble::WrongLoader {
-                name: self.mod_in(path),
+                name: self.in_file(path),
                 theirs: loader.map(|loader| loader.name().into()),
                 ours: record
                     .loader
@@ -206,7 +217,7 @@ impl Page {
                 page: driver.as_deref().and_then(maker),
             },
             launcher::Trouble::Mod { id } => Trouble::Mod {
-                name: self.mod_called(id),
+                name: self.called(id),
                 can,
             },
             launcher::Trouble::Unknown => Trouble::Unknown,
@@ -217,16 +228,16 @@ impl Page {
 impl Engine {
     /// Starts a pack, or goes straight into one of its worlds or onto one of its servers.
     pub(super) fn enter(&mut self, id: &str, place: Option<&str>, cx: &mut Context<Self>) {
-        let door = place.and_then(|place| self.page(id)?.places.door(place));
+        let door = place.and_then(|place| self.places(id)?.door(place));
         self.play(id, door.unwrap_or(Door::Title), cx);
     }
 
     /// What the world or the server is called that a game goes straight into.
     pub(crate) fn name_behind(&self, id: &str, door: &Door) -> Option<SharedString> {
-        let seen = self.page(id).and_then(|page| page.places.name_behind(door));
+        let seen = self.places(id).and_then(|places| places.name_behind(door));
         seen.or_else(|| {
-            let last = self.pack(id)?.last.as_ref()?;
-            (last.door == *door).then(|| last.name.clone())
+            let last = self.pack(id)?.last()?;
+            (last.door == *door).then_some(last.name)
         })
     }
 

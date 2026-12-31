@@ -171,6 +171,9 @@ pub struct Plan {
     pub new_lines: u32,
     /// Lines the person has corrected, which stay as they are.
     pub my_lines: u32,
+    /// Whether these three have been counted. It takes longer than the rest.
+    #[serde(skip)]
+    pub counted: State,
     /// What translating the new lines with one's own AI takes.
     pub estimate: Option<Estimate>,
     pub minecraft: (SharedString, SharedString),

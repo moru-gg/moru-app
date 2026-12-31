@@ -208,11 +208,16 @@ pub struct Reading {
     pub worlds: State,
     pub screenshots: State,
     pub translations: State,
+    /// Whether Mangchi is in it, and which one.
+    pub settings: State,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Pack {
     pub id: SharedString,
+    /// It isn't there any more, only somebody is still on its page.
+    #[serde(skip)]
+    pub is_gone: bool,
     pub name: SharedString,
     /// Its name in the player's language, where it has one.
     pub local_name: Option<SharedString>,
@@ -223,6 +228,9 @@ pub struct Pack {
     pub loader_version: SharedString,
     pub minecraft: SharedString,
     pub version: SharedString,
+    /// What somebody has read of that when he came, where its site calls it something else.
+    #[serde(default)]
+    pub version_read: Option<SharedString>,
     /// The version there is by now, if there is a newer one.
     pub newer: Option<SharedString>,
     /// How far its first version is, as long as there is nothing yet that could be played.
@@ -334,6 +342,9 @@ pub struct Pack {
     #[serde(skip)]
     pub settings: Settings,
 
+    /// How many mods there are by the names of their files, before anybody has listed them.
+    #[serde(skip)]
+    pub mod_files: Option<usize>,
     // Hundreds of them, which stay the same while everything else changes.
     #[serde(skip)]
     pub mods: Arc<Vec<Content>>,
@@ -430,6 +441,12 @@ impl Pack {
     pub fn count(&self, kind: Kind) -> Option<usize> {
         let count = self.content(kind).len();
         (count > 0 || self.state(kind) == State::Here).then_some(count)
+    }
+
+    /// The same for the number alone, which is known sooner.
+    pub fn total(&self, kind: Kind) -> Option<usize> {
+        let by_name = self.mod_files.filter(|_| kind == Kind::Mods);
+        self.count(kind).or(by_name)
     }
 }
 

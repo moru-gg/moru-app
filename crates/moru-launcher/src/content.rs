@@ -99,6 +99,12 @@ impl Launcher {
         .await
     }
 
+    /// How many mods there are in a pack, those that are switched off among them. None of them is opened for it.
+    pub async fn count_mods(&self, instance: &Instance) -> Result<usize, Error> {
+        let game = self.game_folder(instance);
+        worker(move || Ok(list::mod_files(&game).len())).await
+    }
+
     /// The picture of one, as its maker drew it.
     pub async fn picture(&self, instance: &Instance, content: &Content) -> Option<Vec<u8>> {
         let game = self.game_folder(instance);

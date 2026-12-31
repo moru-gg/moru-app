@@ -2,12 +2,12 @@
 
 use std::{
     cell::RefCell,
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs,
     path::PathBuf,
     rc::Rc,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
-    time::{Duration, Instant, SystemTime},
+    sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError},
+    time::{Duration, Instant},
 };
 
 use gpui::{Context, SharedString};
@@ -62,6 +62,9 @@ struct Turn(Arc<Turns>);
 #[derive(Clone)]
 pub struct Gallery {
     known: Rc<RefCell<HashMap<String, Known>>>,
+    folder: PathBuf,
+    /// The names of those that were there from the last time, once somebody has looked.
+    kept: Arc<OnceLock<HashSet<String>>>,
     ask: Ask,
 }
 
@@ -83,6 +86,14 @@ impl Gallery {
             Some(Known::Missing(since)) if since.elapsed() < AGAIN => return None,
             Some(Known::Missing(_)) | None => {}
         }
+        let name = name(url);
+        if self.kept.get().is_some_and(|kept| kept.contains(&name)) {
+            // Nobody has to wait for one of these, not even for a moment.
+            let file = self.folder.join(name).to_string_lossy().into_owned();
+            let file = SharedString::from(file);
+            known.insert(url.to_owned(), Known::Here(file.clone()));
+            return Some(file);
+        }
         known.insert(url.to_owned(), Known::Coming);
         let url = url.to_owned();
         self.ask.of(move |engine, cx| engine.get_picture(url, cx));
@@ -102,24 +113,33 @@ impl Gallery {
 impl Pictures {
     pub fn new(launcher: &Launcher, ask: Ask) -> Self {
         let folder = launcher.root().join("pictures");
-        let old = folder.clone();
+        let kept = Arc::new(OnceLock::new());
+        let (old, there) = (folder.clone(), kept.clone());
         threads().spawn_blocking(move || {
+            let mut fresh = HashSet::new();
             for file in fs::read_dir(old).into_iter().flatten().flatten() {
-                let read = file.metadata().and_then(|file| file.modified());
-                let age = read.map(|at| SystemTime::now().duration_since(at).unwrap_or_default());
-                if age.is_ok_and(|age| age > 2 * FRESH) {
-                    fs::remove_file(file.path()).ok();
+                let Ok(about) = file.metadata() else { continue };
+                let age = about.modified().map(|at| at.elapsed().unwrap_or_default());
+                match age {
+                    Ok(age) if age > 2 * FRESH => drop(fs::remove_file(file.path())),
+                    Ok(age) if age < FRESH && about.len() > 0 => {
+                        fresh.extend(file.file_name().into_string());
+                    }
+                    _ => {}
                 }
             }
+            there.set(fresh).ok();
         });
         Self {
             getter: Getter {
-                folder,
+                folder: folder.clone(),
                 downloads: Downloads::new(AGENT).expect("the launcher has made one just like it"),
                 turns: Arc::default(),
             },
             gallery: Gallery {
                 known: Rc::default(),
+                folder,
+                kept,
                 ask,
             },
             are_new: false,
@@ -254,6 +274,22 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_from_the_last_time_is_there_at_once() {
+        let (ask, _asked) = Ask::new();
+        let here = "https://cdn.modrinth.com/data/AANobbMI/icon.png";
+        let gallery = Gallery {
+            known: Rc::default(),
+            folder: "pictures".into(),
+            kept: Arc::new(OnceLock::from(HashSet::from([name(here)]))),
+            ask,
+        };
+        let file = PathBuf::from("pictures").join(name(here));
+        assert_eq!(gallery.get(here).unwrap(), *file.to_string_lossy());
+        assert_eq!(gallery.count(), 1);
+        assert_eq!(gallery.get("https://cdn.modrinth.com/data/other.png"), None);
+    }
 
     #[test]
     fn a_picture_has_the_name_of_its_address() {

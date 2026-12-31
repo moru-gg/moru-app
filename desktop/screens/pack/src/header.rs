@@ -17,7 +17,7 @@ use moru_ui::{
 
 use crate::{
     PackScreen,
-    data::{Act, Can, Game, Pack},
+    data::{Act, Can, Game, Kind, Pack},
     game,
     parts::beside,
     standing::{First, Standing, is_busy},
@@ -75,7 +75,8 @@ fn plain_cover() -> Div {
 fn facts(pack: &Pack, cx: &App) -> Vec<SharedString> {
     let version = match pack.own {
         true => common::MADE_BY_YOU.say(cx),
-        false => pack.version.clone(),
+        // Another name for the same version would push away what stands behind it.
+        false => pack.version_read.as_ref().unwrap_or(&pack.version).clone(),
     };
     let game = match pack.minecraft.is_empty() {
         true => SharedString::default(),
@@ -177,6 +178,11 @@ fn next(screen: &PackScreen, pack: &Pack, cx: &App) -> Option<(SharedString, Ico
     Some((words.say(cx), icon, to))
 }
 
+/// How wide the button for the translation is at least.
+fn least(sizes: Sizes) -> f32 {
+    if sizes.is_narrow { 112. } else { 136. }
+}
+
 fn translating(
     screen: &PackScreen,
     pack: &Pack,
@@ -219,7 +225,7 @@ fn translating(
             }
             To::Translation => screen.go(place.clone(), window, cx),
         }));
-    let least: f32 = if sizes.is_narrow { 112. } else { 136. };
+    let least = least(sizes);
     let is_under_way = pack.translating.is_some();
     let slot = screen.slot.clone();
     // As wide as it was while the translation went on, for as long as one stays here.
@@ -366,9 +372,17 @@ pub fn band(
             }
             _ => false,
         };
+    let reads = Standing::of(pack) == Standing::Reading;
     let translate = is_quiet
         .then(|| translating(screen, pack, first, sizes, cx))
         .flatten();
+    // Whatever comes of it, the one beside it stays where it is.
+    let held = &screen.held.translation;
+    held.set(held.get() || translate.is_some() || is_quiet && reads);
+    let translate = translate.or_else(|| {
+        let place = div().flex_none().w(px(least(sizes)));
+        (is_quiet && held.get()).then(|| place.into_any_element())
+    });
     let actions = div()
         .flex()
         .flex_none()
@@ -388,6 +402,7 @@ pub fn band(
     let cover = match &pack.art {
         Some(art) => picture(art.clone())
             .focus(50., 53.)
+            .begins_with_its_card()
             .absolute()
             .inset_0()
             .into_any_element(),
@@ -458,10 +473,15 @@ pub fn tabs(
         cx,
     );
     let mods = one("tab-mods", Tab::Mods, common::MODS.say(cx), cx);
-    // How many there are is said once somebody has looked.
-    let mods = match pack.mods.len() {
-        0 => mods,
-        count => mods.count(count, cx),
+    let count = pack.total(Kind::Mods);
+    if count.is_none() {
+        screen.held.count.set(true);
+    }
+    let count = count.filter(|count| *count > 0);
+    let mods = match (screen.held.count.get(), count) {
+        (true, count) => mods.counted_later(count, window, cx),
+        (false, Some(count)) => mods.count(count, cx),
+        (false, None) => mods,
     };
     // A world is written into just now, or there is none yet.
     let is_taken = pack.coming.is_some() || Standing::of(pack).writes_files(pack);

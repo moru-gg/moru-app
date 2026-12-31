@@ -174,7 +174,7 @@ pub struct Getting {
     pub arrived: Vec<Arrived>,
     /// Nothing comes at the moment. It goes on by itself.
     pub waits: Option<Why>,
-    /// Then, whom it waits for, when that site has only not said anything yet.
+    /// Then, whom it waits for, when that site is only slow.
     pub silent: Option<Arc<str>>,
     /// How many files were here before, from another pack.
     pub reused: u32,

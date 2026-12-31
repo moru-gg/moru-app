@@ -14,8 +14,9 @@ use std::{
 use gpui::{App, Context};
 use moru_core::lock::{self, Lock};
 use moru_launcher::{
-    By, CancellationToken, Error, Instance, Languages, Launcher, Offered, Sources, Speech,
+    By, CancellationToken, Error, Instance, Languages, Launcher, Lines, Offered, Sources, Speech,
 };
+use moru_pack::data::Numbers;
 use moru_rate::data;
 use moru_web_client::WebClient;
 use tokio::time::sleep;
@@ -93,6 +94,7 @@ pub(crate) struct Rates {
 #[derive(Default)]
 struct Known {
     speech: Option<Arc<Speech>>,
+    sums: Option<Sums>,
     /// The same as the pack's page has it.
     rate: Option<Arc<data::Rate>>,
     has_failed: bool,
@@ -100,6 +102,25 @@ struct Known {
     offer: Option<(String, Offered)>,
     /// Whether that is still being read.
     reads_offer: bool,
+}
+
+/// What a count comes to. Every screen says something of it, each time that anything changes, and a large pack has hundreds of
+/// mods to go through for it.
+#[derive(Clone, Copy)]
+pub(crate) struct Sums {
+    pub tally: Tally,
+    pub all: Lines,
+    pub numbers: Numbers,
+}
+
+impl Sums {
+    fn of(speech: &Speech) -> Self {
+        Self {
+            tally: Tally::of(speech),
+            all: speech.all(),
+            numbers: crate::pack::numbers(speech),
+        }
+    }
 }
 
 #[derive(PartialEq)]
@@ -245,7 +266,11 @@ impl Engine {
 
     /// None as long as nobody has counted.
     pub fn tally(&self, id: &str) -> Option<Tally> {
-        self.speech_of(id).map(|speech| Tally::of(speech))
+        self.sums(id).map(|sums| sums.tally)
+    }
+
+    pub(crate) fn sums(&self, id: &str) -> Option<&Sums> {
+        self.rates.known.get(id)?.sums.as_ref()
     }
 
     /// Whether what is said of it is how it is now.
@@ -417,15 +442,16 @@ impl Engine {
             let known = self.rates.known.entry(id.clone()).or_default();
             match speech {
                 Ok(speech) => {
-                    let speech = Arc::new(speech);
+                    let (sums, speech) = (Sums::of(&speech), Arc::new(speech));
                     (known.speech, known.has_failed) = (Some(speech.clone()), false);
+                    known.sums = Some(sums);
                     known.rate = Some(Arc::new(screen::shown_of(
                         &speech,
                         &languages,
                         runs_mangchi,
                     )));
                     if let Some(pack) = self.pack_mut(&id) {
-                        pack.translated = speech.all().percent();
+                        pack.translated = sums.all.percent();
                     }
                     self.speaks(&id, speech, cx);
                     self.read_lines_again(&id, cx);

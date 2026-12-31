@@ -2,11 +2,11 @@
 //! line of the translation takes of its own.
 
 use gpui::{
-    AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, App, InteractiveElement, IntoElement, ParentElement, SharedString, Styled, Window,
+    div, prelude::FluentBuilder, px,
 };
 use moru_frame::Word;
-use moru_ui::{Colors, Icon, Type, icon, text};
+use moru_ui::{Colors, Icon, Type, gliding, icon, text};
 
 use super::{
     boards::{Board, is_cut},
@@ -404,15 +404,14 @@ fn without_room(
                             .child(text(said(line, false)).style(FIGURES).wrap().color(danger)),
                     )
             });
-            div()
+            let rows = div()
                 .id("without-room")
                 .flex()
                 .flex_col()
                 .gap(px(8.))
                 .max_h(px(board.size.1 * zoom))
-                .overflow_y_scroll()
-                .children(rows)
-                .into_any_element()
+                .children(rows);
+            gliding(rows).into_any_element()
         }
     };
     let from = match (board.is_page(), both) {
