@@ -6,7 +6,8 @@ of moru is doing. Then another version of a modpack that is there; and the large
 modpack of its own with that version is given up as well, and then made.
 `forge-slow`: Forge's server needs 20 seconds for a list and 40 for a file. `forge-odd`: it also says of files it has, once each, that there are none; and the modpack is given up
 while moru waits for it, and then got.
-`turns`: with 33 modpacks, how often the window changes from a press on a page or a tab until it stands still, and how long that takes.
+`wheel`: with 33 modpacks, the wheel turned at a person's pace, 5 and 15 clicks a second, in the list of them, in 둘러보기 and in the mods of a large one; and a letter typed while
+the list still glides. `still`: a modpack's page is opened, its tabs, back, and all of it once more: what the window shows in the first second after each press, every 50 ms.
 With `-defended` behind any of them Windows Defender looks at every file, as it does on a person's computer; the image of the runner has that switched off."""
 import collections, ctypes, glob, json, os, pathlib, re, shutil, subprocess, sys, time
 from ctypes import byref, wintypes
@@ -599,6 +600,146 @@ def browse(moru, is_fast):
     say(f"    looked around: {moru.how()}")
 
 
+def animates():
+    """Windows' 「애니메이션 효과」, which nearly everybody has on. moru asks for it when it starts."""
+    before, now, lines = wintypes.BOOL(), wintypes.BOOL(), wintypes.UINT()
+    user.SystemParametersInfoW(0x1042, 0, byref(before), 0)
+    user.SystemParametersInfoW(0x1043, 0, ctypes.c_void_p(1), 3)
+    user.SystemParametersInfoW(0x1042, 0, byref(now), 0)
+    user.SystemParametersInfoW(0x0068, 0, byref(lines), 0)
+    say(f"    animations of Windows: {'on' if before.value else 'off'} before, {'on' if now.value else 'OFF'} now; a click of the wheel is {lines.value} lines")
+
+
+def points_at(moru, x, y):
+    front(moru.window)
+    point = wintypes.POINT(x, y)
+    user.ClientToScreen(moru.window, byref(point))
+    user.SetCursorPos(point.x, point.y)
+    time.sleep(0.8)
+
+
+def clicks(count, pace, by=-120, start=0.2):
+    turn = lambda: user.mouse_event(0x0800, 0, 0, ctypes.c_uint32(by).value, 0)
+    return [(start + one / pace, turn) for one in range(count)]
+
+
+def glides(name, eye, look, seconds, acts):
+    """Films the list while the wheel is turned, and says how it went."""
+    seen, looks, done = eye.film(look, seconds, acts)
+    steps = eye.went(seen)
+    total = sum(far for _, far in steps)
+    (OUT / f"wheel-{name}.txt").write_text("clicks " + " ".join(f"{one * 1000:.0f}" for one in done) + "\n" + "\n".join(f"{when * 1000:.0f} {far}" for when, far in steps), encoding="utf-8")
+    if not steps:
+        return bad(name, "NOTHING moved")
+    back = [far for _, far in steps if far * total < 0]
+    say(f"    {name}: {len(acts)} clicks, {total} points in {len(steps)} steps, the longest {max((far for _, far in steps), key=abs)}; the first after {(steps[0][0] - done[0]) * 1000:.0f} ms, "
+        f"at rest {(steps[-1][0] - done[-1]) * 1000:.0f} ms after the last click; {len(back)} steps back; looked every {seconds * 1000 / looks:.0f} ms")
+    if back:
+        bad(name, f"it went back: {back}")
+
+
+def wheel(moru):
+    import eye
+
+    key(0x1B)
+    # The way there, its search, the part of the list that is looked at, how many clicks it is long enough for, and how long it takes to find something.
+    for name, way, (x, y), (left, top, width, height), count, settles in (
+        ("home", [(285, 24), (606, 131)], (110, 131), (24, 190, 240, 390), 6, 2.5),
+        ("browse", [(368, 24), (269, 84)], (280, 130), (20, 200, 240, 380), 12, 8),
+        ("mods", [(285, 24), (55, 220), (125, 161)], (150, 259), (60, 350, 240, 240), 12, 2.5),
+    ):
+        for place in way:
+            press(moru.window, *place)
+            time.sleep(4)
+        time.sleep(settles)
+        picture(f"wheel-{name}", moru.window)
+        look, middle = eye.Eye(left + 8, top + 31, width, height), (left + width // 2, top + height // 2)
+        points_at(moru, *middle)
+        for pace in 5, 15:
+            glides(f"{name}, {pace} a second", eye, look, count / pace + 1, clicks(count, pace))
+            if pace == 5:
+                picture(f"wheel-{name}-down", moru.window)
+            glides(f"{name}, back up, {pace} a second", eye, look, count / pace + 1, clicks(count, pace, 120))
+            eye.film(look, 2, clicks(20, 20, 120))
+        found = []
+        for is_gliding in False, True:
+            press(moru.window, x, y)
+            points_at(moru, *middle)
+            if is_gliding:
+                seen, _, done = eye.film(look, 1.2, clicks(5, 15) + [(0.2 + 4 / 15 + 0.04, lambda: types("a"))])
+                steps = [(round((when - done[-1]) * 1000), far) for when, far in eye.went(seen)]
+                say(f"    {name}, a letter 40 ms after the last of 5 clicks: before it {sum(far for when, far in steps if when < 0)} points, after it {[one for one in steps if one[0] >= 0]}")
+            else:
+                types("a")
+            time.sleep(settles)
+            found.append(look.look())
+            picture(f"wheel-{name}-letter-{'gliding' if is_gliding else 'at-rest'}", moru.window)
+            press(moru.window, x, y)
+            user.keybd_event(0x11, 0, 0, 0)
+            key(ord("A"))
+            user.keybd_event(0x11, 0, 2, 0)
+            key(0x08)
+            time.sleep(settles)
+        _, other = eye.changed(*found)
+        say(f"    {name}, the list after a letter typed while it glides: {other:.1%} of it is another than after one typed at rest")
+        if other > 0.05:
+            bad(name, f"a letter typed while it glides leaves the list somewhere else: {other:.0%}")
+
+
+def presses(moru, eye, look, name, x, y):
+    """What the window shows from a press there on: every 50 ms on one sheet, and in words when what changed, and what was there already and has moved."""
+    from PIL import Image, ImageDraw
+
+    global number
+    points_at(moru, x, y)
+
+    def pressed():
+        user.mouse_event(2, 0, 0, 0, 0)
+        user.mouse_event(4, 0, 0, 0, 0)
+
+    seen, looks, [at] = eye.film(look, 1.2, [(0.1, pressed)])
+    seen = [((when - at) * 1000, one) for when, one in seen]
+    shown = lambda ms: [one for when, one in seen if when <= ms][-1]
+    sheet = Image.new("RGB", (6 * 454, 4 * 324), (90, 90, 90))
+    draw = ImageDraw.Draw(sheet)
+    for place, ms in enumerate([0, *range(50, 1001, 50), 1090][:24]):
+        column, row = place % 6, place // 6
+        sheet.paste(Image.fromarray(shown(ms)).resize((450, 300)), (column * 454 + 2, row * 324 + 20))
+        draw.text((column * 454 + 6, row * 324 + 3), f"{ms} ms", fill=(255, 255, 255))
+    number += 1
+    sheet.save(OUT / f"{number:02}-still-{name.replace(' ', '-')}.jpg", quality=88)
+    said, moved = [], []
+    for (_, before), (when, after) in zip(seen, seen[1:]):
+        box, share = eye.changed(before, after)
+        if when > 0 and box and share > 0.0005:
+            said.append(f"{when:.0f} ms {share:.1%} {box}")
+            if len(said) > 1:
+                moved += [f"{when:.0f} ms: {by:+} at {left}" for left, by in eye.pushed(before, after, 180)]
+    say(f"    {name}: {len(said)} pictures: {'; '.join(said) or 'NOTHING changed'}{' | MOVED ' + ', '.join(moved) if moved else ''} | looked every {1200 / looks:.0f} ms")
+    if not said:
+        bad(name, "nothing changed after the press")
+
+
+def still(moru):
+    import eye
+
+    look = eye.Eye(8, 31, 900, 600)
+    key(0x1B)
+    for x, y in (285, 24), (606, 131):
+        press(moru.window, x, y)
+        time.sleep(3)
+    for when in "", " again":
+        for name, x, y in (("pack", 55, 220), ("mods", 125, 161), ("screenshots", 185, 161), ("translation", 244, 161), ("settings", 326, 161), ("worlds", 48, 161), ("versions", 285, 161),
+                           ("an older version", 200, 345), ("back to the pack", 31, 79), ("back home", 30, 93)):
+            presses(moru, eye, look, name + when, x, y)
+            time.sleep(2.5)
+        # Somebody goes elsewhere before that pack is opened again.
+        presses(moru, eye, look, "browse" + when, 368, 24)
+        time.sleep(4)
+        presses(moru, eye, look, "home" + when, 285, 24)
+        time.sleep(3)
+
+
 def main():
     moru = Moru()
     if CASE == "linked":
@@ -629,7 +770,7 @@ def main():
             hosts.write("\n192.0.2.1 media.forgecdn.net\n")
         subprocess.run(["ipconfig", "/flushdns"], capture_output=True)
         moru = Moru()
-    if CASE.startswith("many") or CASE == "turns":
+    if CASE in ("many", "wheel", "still"):
         get(moru, "rlcraft", "large", 180, 90)
         moru.close()
         copies()
@@ -638,16 +779,16 @@ def main():
         moru = Moru()
     elif IS_DEFENDED:
         defend()
-    if CASE == "turns":
-        time.sleep(30)
-        return turns(moru)
-    if not CASE.endswith(("fresh", "many")):
+    if CASE.endswith(("browsed", "scrolled")):
         browse(moru, CASE.endswith("scrolled"))
     came = get(moru, "all the mods 9", "atm9", 600, 90, SECOND, ATM9)
     if came is None:
         stacks(moru, "1")
         time.sleep(20)
         stacks(moru, "2")
+    if CASE in ("wheel", "still"):
+        time.sleep(20)
+        return {"wheel": wheel, "still": still}[CASE](moru)
     another_version(moru, "older")
     if came is None:
         say("    moru is closed and opened again")
@@ -657,51 +798,11 @@ def main():
         get(moru, "all the mods 9", "atm9-again", 600, 90, SECOND, ATM9)
 
 
-def turn(moru, name, x, y, seconds=3):
-    """Presses there, and looks at the window as often as it can be looked at. When it changes for the first time and for the last, and how many different pictures come."""
-    import zlib
-
-    from PIL import ImageGrab
-
-    front(moru.window)
-    point = wintypes.POINT(x, y)
-    user.ClientToScreen(moru.window, byref(point))
-    user.SetCursorPos(point.x, point.y)
-    time.sleep(0.8)
-    look = lambda: zlib.crc32(ImageGrab.grab((8, 31, 908, 631)).tobytes())
-    last, looks, changes = look(), 0, []
-    user.mouse_event(2, 0, 0, 0, 0)
-    user.mouse_event(4, 0, 0, 0, 0)
-    began = time.perf_counter()
-    while (since := time.perf_counter() - began) < seconds:
-        now = look()
-        looks += 1
-        if now != last:
-            last = now
-            changes.append(time.perf_counter() - began)
-    if not changes:
-        return bad(name, "nothing changed after the press")
-    say(f"    {name}: {len(changes)} pictures, the first after {changes[0] * 1000:.0f} ms, the last after {changes[-1] * 1000:.0f} ms; looked every {seconds * 1000 / looks:.0f} ms")
-    if "again" not in name:
-        picture(name, moru.window)
-
-
-def turns(moru):
-    """The pages one goes through all day. The second time everything has been there before."""
-    key(0x1B)
-    for when in "", ", again", ", again and again":
-        for name, x, y in (("browse", 368, 24), ("home", 285, 24), ("pack", 55, 220), ("mods", 125, 161), ("translation", 244, 161), ("versions", 285, 161)):
-            turn(moru, f"{name}{when}", x, y)
-        # The versions are a page of their own.
-        turn(moru, f"home from the versions{when}", 285, 24)
-        for name, x, y in (("translate", 185, 24), ("play", 123, 24)):
-            turn(moru, f"{name}{when}", x, y)
-
-
 OUT.mkdir(parents=True, exist_ok=True)
 subprocess.run([SETUP, "/S"], check=True, timeout=180)
 ROOT.mkdir(parents=True, exist_ok=True)
 (ROOT / "settings.json").write_text('{"language":"ko","side":"play","keepsWindow":true}')
+animates()
 try:
     main()
 except (Exception, SystemExit) as error:
