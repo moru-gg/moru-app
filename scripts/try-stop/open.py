@@ -1,13 +1,13 @@
-"""open.py <installer> <pictures> <fresh | browsed>: gets a large modpack from CurseForge in the installed moru, and when it isn't opened within three minutes, says
+"""open.py <installer> <pictures> <fresh | browsed | scrolled | many | many-scrolled>: gets a large modpack from CurseForge in the installed moru, and when it isn't opened within three minutes, says
 what every thread of moru is doing. Then, in the same moru, another version of a modpack that is there; and the large one once more after moru was closed.
-`browsed`: somebody has scrolled through 둘러보기 before that."""
-import collections, ctypes, glob, os, pathlib, re, subprocess, sys, time
+`browsed`: somebody has looked through 둘러보기 before that. `scrolled`: far down and fast. `many`: there are 33 modpacks that nobody has counted yet."""
+import collections, ctypes, glob, json, os, pathlib, re, shutil, subprocess, sys, time
 from ctypes import byref, wintypes
 
 import psutil
 
 SETUP, OUT = (pathlib.Path(word).resolve() for word in sys.argv[1:3])
-IS_BROWSED = sys.argv[3] == "browsed"
+CASE = sys.argv[3]
 INSTALLED = pathlib.Path(os.environ["LOCALAPPDATA"]) / "moru 2" / "moru2.exe"
 ROOT = pathlib.Path(os.environ["USERPROFILE"]) / "moru"
 
@@ -231,7 +231,7 @@ def debugger():
 
 def stacks(moru, name):
     """What every thread is doing; threads that do the same are said once."""
-    say(f"    {moru.how()}")
+    say(f"    {moru.how()}; over 10 s: {moru.process.cpu_percent(10.0):.0f} % of one processor, of {psutil.cpu_count()}")
     found = moru.process.net_connections()
     say("    connections:", ", ".join(sorted(f"{one.raddr.ip}:{one.raddr.port} {one.status}" for one in found if one.raddr)) or "none")
     asks = os.environ | {"_NT_SYMBOL_PATH": r"srv*C:\symbols*https://msdl.microsoft.com/download/symbols"}
@@ -303,8 +303,29 @@ class Mode(ctypes.Structure):
                 ("d", wintypes.DWORD * 10)]
 
 
-def browse(moru):
-    """A minute through what CurseForge has, in a window as large as the screen can be, and three modpacks looked at."""
+def copies():
+    """Until there are 33 modpacks. Two of three come from CurseForge, and moru has counted nothing in them."""
+    own = [folder for folder in (ROOT / "i").iterdir() if (folder / "instance.json").exists()]
+    counted = shutil.ignore_patterns("speech-*", "look", "log.txt", "runs.jsonl", "lock", "running.json")
+    for number in range(33 - len(own)):
+        # The larger one is there seven times.
+        of = own[0] if len(own) == 1 else sorted(own, key=lambda one: "rlcraft" not in one.name)[0 if number % 5 == 0 else 1]
+        there = ROOT / "i" / f"copy-{number:02}"
+        shutil.copytree(of, there, ignore=counted)
+        kept = json.loads((there / "instance.json").read_text(encoding="utf-8"))
+        kept.update(id=there.name, name=f"{kept['name']} {number + 2}")
+        if number % 5 in (1, 3):
+            kept["source"] = None
+        (there / "instance.json").write_text(json.dumps(kept, ensure_ascii=False), encoding="utf-8")
+    for folder in own:
+        for name in counted(str(folder), [one.name for one in folder.iterdir()]):
+            one = folder / name
+            shutil.rmtree(one) if one.is_dir() else one.unlink()
+    say(f"    {len(packs())} modpacks, {megabytes()} MB")
+
+
+def browse(moru, is_fast):
+    """A minute through what CurseForge has, in a window as large as the screen can be, and three modpacks looked at. When it `is_fast`: only down."""
     modes, mode = [], Mode(size=ctypes.sizeof(Mode))
     while user.EnumDisplaySettingsW(None, len(modes), byref(mode)):
         modes.append((mode.width * mode.height, mode.width, mode.height))
@@ -320,12 +341,19 @@ def browse(moru):
     time.sleep(3)
     picture("browse-large", moru.window)
     user.SetCursorPos(wide // 3, high // 2)
-    for turn in range(240):
-        user.mouse_event(0x0800, 0, 0, ctypes.c_uint32(-240 if turn % 60 < 50 else 480).value, 0)
-        time.sleep(0.25)
-        if turn % 40 == 39:
-            say(f"    scrolling, {turn // 4 + 1} s: {moru.how()}")
+    began = last = time.monotonic()
+    turn = 0
+    while time.monotonic() - began < (90 if is_fast else 60):
+        turn += 1
+        user.mouse_event(0x0800, 0, 0, ctypes.c_uint32(-2400 if is_fast else -240 if turn % 60 < 50 else 480).value, 0)
+        time.sleep(0.05 if is_fast else 0.25)
+        if time.monotonic() - last > 8:
+            last = time.monotonic()
+            say(f"    scrolling, {last - began:.0f} s: {moru.how()}")
     picture("browse-scrolled", moru.window)
+    if is_fast:
+        front(moru.window, (0, 0, 916, 639))
+        return
     front(moru.window, (0, 0, 916, 639))
     time.sleep(2)
     for number, (x, y) in enumerate(((110, 260), (320, 260), (110, 430))):
@@ -342,8 +370,13 @@ ROOT.mkdir(parents=True, exist_ok=True)
 try:
     moru = Moru()
     get(moru, "fabulously optimized", "small", 120, 60)
-    if IS_BROWSED:
-        browse(moru)
+    if CASE.startswith("many"):
+        get(moru, "rlcraft", "large", 180, 90)
+        moru.close()
+        copies()
+        moru = Moru()
+    if not CASE.endswith(("fresh", "many")):
+        browse(moru, CASE.endswith("scrolled"))
     came = get(moru, "all the mods 9", "atm9", 180, 90)
     stacks(moru, "1")
     if came is None:

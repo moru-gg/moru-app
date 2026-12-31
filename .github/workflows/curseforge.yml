@@ -18,9 +18,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [fresh, browsed]
+        # many: 모드팩 33개가 있을 때. scrolled: 둘러보기를 빠르게 끝까지 내린 뒤
+        case: [fresh, browsed, scrolled, many, many-scrolled]
     runs-on: windows-2025
-    timeout-minutes: 45
+    timeout-minutes: 60
     defaults:
       run:
         shell: bash
