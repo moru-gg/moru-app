@@ -284,7 +284,7 @@ def stacks(moru, name):
                 threads[tuple(frames)].append(title)
             title = (re.findall(r'"(.*)"', line) or [line.split()[0]])[0]
             frames = []
-        elif frames is not None and (place := re.match(r"^[0-9a-f]+ [0-9a-f`]+ [0-9a-f`]+ (.*)$", line)):
+        elif frames is not None and (place := re.match(r"^[0-9a-f`]+ [0-9a-f`]+ +(\S.*)$", line)):
             frames.append(place[1])
     say(f"    {sum(map(len, threads.values()))} threads, {len(threads)} different ones:")
     for frames, who in sorted(threads.items(), key=lambda one: -len(one[1])):
@@ -307,7 +307,7 @@ def green_button(moru, seconds):
 
 
 def another_version(moru, name):
-    """바꾸기 전에 살펴보기 for an older version of the small one, and 모드팩 따로 만들기 there."""
+    """바꾸기 전에 살펴보기 for an older version of the small one, and the green button there."""
     key(0x1B)
     subprocess.run([INSTALLED, "--open", "moru://pack/curseforge/396246"], timeout=60)
     time.sleep(6)
@@ -329,11 +329,13 @@ def another_version(moru, name):
     picture(f"{name}-looked", moru.window)
     if not place:
         return
-    had = packs()
+    versions = lambda: sorted(str((json.loads(text(file) or "{}").get("source") or {}).get("version")) for file in (ROOT / "i").glob("*/instance.json"))
+    had = versions()
     press(moru.window, *place)
     began = time.monotonic()
-    there = wait_for(lambda: packs() - had, 120, 1)
-    say(f"    {name}, 모드팩 따로 만들기: {f'{time.monotonic() - began:.0f} s' if there else 'not in 2 minutes'}")
+    is_through = wait_for(lambda: versions() != had, 300, 1)
+    say(f"    {name}, the other version: {f'{time.monotonic() - began:.0f} s' if is_through else 'not in 5 minutes'}")
+    time.sleep(3)
     picture(f"{name}-made", moru.window)
 
 
