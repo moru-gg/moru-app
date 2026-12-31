@@ -129,7 +129,7 @@ impl Source for Screen {
         let shown = self.shows.now();
         let plans = shown.sheets(id).map(|sheets| &sheets.plans);
         let plan = plans.and_then(|plans| plans.iter().find(|(to, _)| to == version));
-        plan.map_or(Planned::Looking, |(_, plan)| plan.clone())
+        plan.map_or_else(Planned::default, |(_, plan)| plan.clone())
     }
 
     fn act(&mut self, id: &str, act: Act) -> Option<SharedString> {
@@ -582,6 +582,12 @@ impl Engine {
             Act::FindVersions => self.find_versions(id, cx),
             Act::LookIntoVersion(version) => self.look_into_version(id, version, cx),
             Act::PlanVersion(version) => self.plan_version(id, version, cx),
+            Act::StopPlanning => {
+                if let Some(page) = self.page_mut(id) {
+                    page.releases.stop_planning();
+                    cx.emit(Changed::Page);
+                }
+            }
             Act::ChangeVersion { to, down, .. } => self.change_version(id, &to, down, cx),
             Act::CancelChange | Act::EndChange => self.end_change(id, cx),
             Act::RetryChange => self.retry_change(id, cx),

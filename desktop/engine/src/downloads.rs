@@ -146,7 +146,9 @@ fn show(engine: &Engine, job: &Job, cx: &App) -> Download {
         id: job.id.to_string().into(),
         name: job.name.clone(),
         version: job.version.clone(),
-        icon: pack.and_then(|pack| pack.look.icon.clone()),
+        icon: pack
+            .or_else(|| engine.pack(&job.like))
+            .and_then(|pack| pack.look.icon.clone()),
         what: match (engine.is_java(job.id), engine.is_music(job.id)) {
             (true, _) => What::Java,
             (_, true) => What::Music,

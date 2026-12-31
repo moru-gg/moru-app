@@ -40,6 +40,8 @@ pub struct Course {
     getting: Getting,
     /// The pack's own file is being read through.
     is_opening: bool,
+    /// It is being asked for what the game and its loader take.
+    is_listing: bool,
     /// Nothing goes on before a game is closed.
     is_held_up: bool,
     by_hand: Arc<[ByHand]>,
@@ -102,6 +104,11 @@ impl Course {
 
     pub fn is_opening(&self) -> bool {
         self.is_opening
+    }
+
+    /// Whether it is being asked for what the game and its loader take.
+    pub fn is_listing(&self) -> bool {
+        self.is_listing
     }
 
     /// Whether it waits for a game that runs to be closed.
@@ -172,7 +179,7 @@ impl Course {
                 self.by_hand = files;
             }
             Stage::Getting(getting) => {
-                self.is_opening = false;
+                (self.is_opening, self.is_listing) = (false, getting.is_listing);
                 for lot in Lot::ALL {
                     if getting.of[lot] != Amount::default() {
                         self.has_come(lot, &getting, at);
@@ -186,6 +193,7 @@ impl Course {
                 pack.begins(at);
                 pack.goes_on();
             }
+            Stage::Listing => (self.is_opening, self.is_listing) = (false, true),
             Stage::Building { done, of } => {
                 let loader = self.at(Step::Get(Lot::Loader));
                 loader.built = Some((done, of));
@@ -290,8 +298,11 @@ mod tests {
         course.hear(Stage::Opening, after(5));
         assert!(course.is_opening());
         assert_eq!(took(&course, Lot::Pack, 6), (false, Some(5)));
+        course.hear(Stage::Listing, after(6));
+        assert!(course.is_listing() && !course.is_opening());
         have.mods.count = 2;
         course.hear(getting(have), after(7));
+        assert!(!course.is_listing());
         assert_eq!(took(&course, Lot::Pack, 9), (true, Some(6)));
         assert_eq!(course.now().unwrap().step, Step::Get(Lot::Mods));
 

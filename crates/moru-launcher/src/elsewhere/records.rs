@@ -33,10 +33,19 @@ pub(crate) fn is_theirs(name: &str) -> bool {
     THEIRS.iter().any(|start| name.starts_with(start))
 }
 
-/// The pack in `folder`; none when no launcher keeps one there.
-pub(super) fn read(folder: &Path) -> Option<Result<Theirs, Error>> {
-    if folder.join(CURSEFORGE).is_file() {
-        return Some(read_json(folder, CURSEFORGE, curseforge));
+/// The pack in `folder`; none when no launcher keeps one there. `known` is
+/// what was read of it the last time.
+pub(super) fn read(folder: &Path, known: Option<&Theirs>) -> Option<Result<Theirs, Error>> {
+    // The CurseForge app writes down all that its site knows of every mod:
+    // many megabytes for a large pack.
+    let written = fs::metadata(folder.join(CURSEFORGE)).ok();
+    if let Some(written) = written.filter(fs::Metadata::is_file) {
+        let written = written.modified().ok().map(|at| (at, written.len()));
+        if let Some(known) = known.filter(|known| written.is_some() && known.written == written) {
+            return Some(Ok(known.clone()));
+        }
+        let read = read_json(folder, CURSEFORGE, curseforge);
+        return Some(read.map(|theirs| Theirs { written, ..theirs }));
     }
     if folder.join(prism::PARTS).is_file() {
         return Some(prism(folder));

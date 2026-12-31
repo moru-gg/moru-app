@@ -298,7 +298,7 @@ async fn a_broken_file_of_another_launchers_pack_comes_again_or_is_asked_for() {
     files::write(&folder.join("mods/theirs.jar"), &one.bytes).unwrap();
     let (launcher, cancel) = (curse.launcher(Some(KEY)), CancellationToken::new());
     let roots = vec![curse.world.folder.path().join("app")];
-    let found = launcher.look_for_theirs(roots).await.unwrap();
+    let found = launcher.look_for_theirs(roots, Vec::new()).await.unwrap();
     let copy = launcher.copy(&found.packs[0], &|_| {}, &cancel).await;
     let instance = copy.unwrap();
     let path = launcher.game_folder(&instance).join("mods/theirs.jar");

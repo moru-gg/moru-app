@@ -4,9 +4,10 @@ use gpui::{
     AnyElement, App, ClickEvent, IntoElement, ParentElement, SharedString, Styled, Window, div,
     prelude::FluentBuilder, px,
 };
-use moru_frame::{NoCurseForge, words as common};
+use moru_frame::{Far, NoCurseForge, words as common};
 use moru_ui::{
-    Colors, Icon, Mood, Type, button, fact, line_icon, mix, notice, pill, spinner, text,
+    Colors, Icon, Mood, Type, button, fact, line_icon, mix, notice, page_button, pill, plate,
+    progress, spinner, text,
 };
 
 use super::{
@@ -35,10 +36,60 @@ pub fn looking(what: moru_frame::Word, cx: &mut Cx) -> AnyElement {
         .into_any_element()
 }
 
-/// Before it is known what going to a version would change.
-pub fn not_yet(cx: &mut Cx) -> Vec<AnyElement> {
-    let head = head(words::REVIEW.say(cx), back(cx), None, cx);
-    vec![head.into_any_element(), looking(words::COMPARING, cx)]
+/// Before it is known what going to a version would change: from which one to which, and how far the files are that say it.
+pub fn not_yet(
+    pack: &Pack,
+    to: &SharedString,
+    version: Option<&Version>,
+    far: &Far,
+    window: &mut Window,
+    cx: &mut Cx,
+) -> Vec<AnyElement> {
+    let p = cx.colors();
+    let versions = from_to(&pack.version, to, p.sage, cx).into_any_element();
+    let head = head(words::REVIEW.say(cx), back(cx), Some(versions), cx);
+    let stop = page_button(button("stop-planning", common::CANCEL.say(cx)), window)
+        .on_click(cx.listener(|screen, _, _, cx| screen.choose_again(cx)));
+    let about = match version {
+        Some(version) => words::dated(version, cx),
+        None => words::present(pack, cx),
+    };
+    let strip = strip(pack, about, Some(stop.into_any_element()), window, cx);
+    let line = text(words::COMPARING.say(cx)).style(Type::of(15., 600, 22.));
+    let mark = match far.percent {
+        0 => spinner(16., p.fg_subtle, cx).into_any_element(),
+        percent => text(format!("{percent}%"))
+            .style(Type::of(15., 600, 22.))
+            .tabular()
+            .color(p.info)
+            .into_any_element(),
+    };
+    let waits = far.line(cx);
+    let body = plate(cx)
+        .flex()
+        .flex_col()
+        .gap(px(12.))
+        .px(px(18.))
+        .py(px(16.))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .gap(px(10.))
+                .child(div().flex_1().min_w_0().child(line.ellipsis()))
+                .child(div().flex_none().child(mark)),
+        )
+        .child(progress(f32::from(far.percent) / 100., p.info, cx).h(px(6.)))
+        .when(!waits.is_empty(), |body| {
+            let waits = text(waits).style(Type::NOTE).tabular().ellipsis();
+            body.child(waits.color(p.fg_muted))
+        });
+    vec![
+        head.into_any_element(),
+        strip.into_any_element(),
+        body.into_any_element(),
+    ]
 }
 
 pub fn unknown(to: &SharedString, why: Option<NoCurseForge>, cx: &mut Cx) -> Vec<AnyElement> {

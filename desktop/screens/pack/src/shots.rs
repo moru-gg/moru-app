@@ -6,7 +6,7 @@ mod translation;
 
 use gpui::{AnyView, App, AppContext as _, Context, WeakEntity, Window};
 use moru_frame::{
-    Both, Desk, NoCurseForge, Place, Shell, Tab,
+    Both, Desk, Far, NoCurseForge, Place, Shell, Tab,
     shots::{Shot, shot},
 };
 use moru_rate::{
@@ -233,6 +233,16 @@ fn all_versions() -> Vec<Shot<Sample>> {
             .data(|sample| sample.versions.go_unanswered(NoCurseForge::Closed)),
         page("versions-curseforge-busy")
             .data(|sample| sample.versions.go_unanswered(NoCurseForge::Busy)),
+        review("versions-comparing").data(|sample| sample.versions.looking = Some(Far::default())),
+        review("versions-comparing-files").data(|sample| {
+            sample.versions.looking = Some(Far {
+                percent: 24,
+                megabytes: Some((12, 49)),
+                speed: Some(8.1),
+                now: Some(moru_frame::Now::Pack),
+                ..Far::default()
+            });
+        }),
         review("versions-preview"),
         review("versions-preview-ai")
             .then(|screen: &mut Screen, _, cx| screen.translate_new(true, cx)),

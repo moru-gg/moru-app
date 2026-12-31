@@ -51,6 +51,7 @@ use moru_frame::{Folder, Said};
 use moru_launcher::Microsoft;
 pub use moru_launcher::{Launcher, Process, TRY, shortcut_folders};
 use moru_web_client::WebClient;
+use tokio::task::JoinHandle;
 
 pub use accounts::{SIGN_OUT, accounts, sign_out_all};
 pub use browse::browse;
@@ -293,7 +294,15 @@ impl Engine {
         cx: &mut Context<Self>,
         then: impl FnOnce(&mut Self, Done, &mut Context<Self>) + 'static,
     ) {
-        let work = ground::spawn(work);
+        Self::after(ground::spawn(work), cx, then);
+    }
+
+    /// Does `then` with what comes of `work`, which is under way already.
+    fn after<Done: Send + 'static>(
+        work: JoinHandle<Done>,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, Done, &mut Context<Self>) + 'static,
+    ) {
         cx.spawn(async move |engine, cx| {
             // What has panicked is in the log.
             if let Ok(done) = work.await {

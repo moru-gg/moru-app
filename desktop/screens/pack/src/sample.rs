@@ -558,10 +558,11 @@ impl Source for Sample {
     }
 
     fn plan(&self, id: &str, version: &str) -> Planned {
-        match self.versions.plan(&self.pack(id), version) {
-            Some(plan) => Planned::Here(Arc::new(plan)),
-            None => Planned::Looking,
+        if let Some(far) = &self.versions.looking {
+            return Planned::Looking(far.clone());
         }
+        let plan = self.versions.plan(&self.pack(id), version);
+        plan.map_or_else(Planned::default, |plan| Planned::Here(Arc::new(plan)))
     }
 
     fn act(&mut self, id: &str, act: Act) -> Option<SharedString> {
@@ -578,6 +579,7 @@ impl Source for Sample {
             Act::FindVersions
             | Act::LookIntoVersion(_)
             | Act::PlanVersion(_)
+            | Act::StopPlanning
             | Act::ChangeVersion { .. }
             | Act::CancelChange
             | Act::RetryChange

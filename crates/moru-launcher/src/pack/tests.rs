@@ -1,3 +1,6 @@
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
+
 use serde_json::json;
 
 use super::*;
@@ -95,9 +98,57 @@ async fn a_pack_of_modrinths_has_its_list_and_what_goes_over_it() {
 
     // The person's file is gone, moru's copy is not.
     let kept = pack.archive.clone().unwrap();
-    let again = place.launcher.open_kept(&kept).await.unwrap();
+    let cancel = CancellationToken::new();
+    let again = place.launcher.open_kept(&kept, &cancel).await.unwrap();
     assert_eq!(again.pieces, pack.pieces);
     assert_eq!(pack.fetches(&place.launcher).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_pack_is_read_while_something_else_goes_through_thousands_of_files() {
+    let place = place();
+    let [has_begun, is_over] = [false, false].map(|is| Arc::new(AtomicBool::new(is)));
+    let (begins, ends) = (has_begun.clone(), is_over.clone());
+    let others = tokio::task::spawn_blocking(move || {
+        let files = rayon::current_num_threads() * 50;
+        (0..files).into_par_iter().for_each(|_| {
+            begins.store(true, Relaxed);
+            std::thread::sleep(Duration::from_millis(20));
+        });
+        ends.store(true, Relaxed);
+    });
+    while !has_begun.load(Relaxed) {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    let index = index(&[]);
+    let members: [(&str, &[u8]); 2] = [("modrinth.index.json", &index), ("overrides/a", b"a")];
+    assert_eq!(open(&place, &members).await.unwrap().pieces.len(), 1);
+    assert!(!is_over.load(Relaxed), "it waited for all of that");
+    others.await.unwrap();
+}
+
+/// As when a virus scanner goes through a file that has just come.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn whoever_waits_for_a_file_that_does_not_open_can_leave() {
+    let place = place();
+    let sha1 = "a".repeat(40);
+    let file = place.launcher.store().file(&sha1);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    // Nobody can open it for reading before somebody writes to it.
+    let made = std::process::Command::new("mkfifo").arg(&file).status();
+    assert!(made.unwrap().success());
+    let cancel = CancellationToken::new();
+    let leave = async {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancel.cancel();
+    };
+    let open = place.launcher.open_kept(&sha1, &cancel);
+    let left = futures_util::future::join(open, leave);
+    let left = tokio::time::timeout(Duration::from_secs(5), left).await;
+    // Its thread would keep the test from ending.
+    drop(std::fs::OpenOptions::new().write(true).open(&file).unwrap());
+    assert!(matches!(left.expect("he can").0, Err(Error::Cancelled)));
 }
 
 #[tokio::test]

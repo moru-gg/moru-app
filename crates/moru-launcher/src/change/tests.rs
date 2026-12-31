@@ -150,7 +150,8 @@ impl Played {
 
     async fn preview(&self, pack: &Pack) -> Preview {
         let cancel = CancellationToken::new();
-        let preview = self.world.launcher.preview(&self.id, pack, &cancel);
+        let launcher = &self.world.launcher;
+        let preview = launcher.preview(&self.id, pack, &|_| {}, &cancel);
         preview.await.unwrap()
     }
 
@@ -514,7 +515,11 @@ async fn an_installation_is_remembered_before_anything_of_it_is_here() {
     let stages = std::sync::Mutex::new(Vec::new());
     let tell = |stage| stages.lock().unwrap().push(stage);
     again.go_on(&id, &tell, &cancel).await.unwrap();
-    assert!(stages.lock().unwrap().contains(&Stage::Opening));
+    let place = |stage: Stage| {
+        let stages = stages.lock().unwrap();
+        stages.iter().position(|told| *told == stage).unwrap()
+    };
+    assert!(place(Stage::Opening) < place(Stage::Listing));
     assert_eq!(again.coming(&id).await.unwrap(), None);
     let instance = again.instance(&id).await.unwrap();
     assert_eq!(
@@ -902,13 +907,11 @@ async fn an_older_version_is_made_beside_the_one_there_is() {
 
     let old = opened(&played.world, "1.0").await;
     let launcher = &played.world.launcher;
-    let beside = launcher
-        .begin_beside(&played.id, "My Pack 1.0", &old)
-        .await
-        .unwrap();
+    let cancel = CancellationToken::new();
+    let beside = launcher.begin_beside(&played.id, "My Pack 1.0", &old, &|_| {}, &cancel);
+    let beside = beside.await.unwrap();
     // Until all of it is done there is nothing to play.
     assert!(launcher.coming(&beside.id).await.unwrap().unwrap().is_new);
-    let cancel = CancellationToken::new();
     launcher.go_on(&beside.id, &|_| {}, &cancel).await.unwrap();
     let beside = launcher.instance(&beside.id).await.unwrap();
     assert_eq!(beside.name, "My Pack 1.0");
@@ -927,6 +930,33 @@ async fn an_older_version_is_made_beside_the_one_there_is() {
     assert_eq!(launcher.last_change(&beside.id).await.unwrap(), None);
     assert!(!game.join("backups").exists());
     assert_eq!(played.sums(), before);
+}
+
+#[tokio::test]
+async fn nothing_is_left_of_a_version_beside_that_somebody_stopped() {
+    let played = installed(world_with(JAVA, |shelf, _| two_versions(shelf)), "1.0").await;
+    let old = opened(&played.world, "1.0").await;
+    let launcher = &played.world.launcher;
+    let home = launcher.home(&played.id).unwrap();
+    // Before its first file is copied, or as the last one is.
+    for is_late in [false, true] {
+        let cancel = CancellationToken::new();
+        if !is_late {
+            cancel.cancel();
+        }
+        let told = Mutex::new(Vec::new());
+        let tell = |stage| {
+            told.lock().unwrap().push(stage);
+            cancel.cancel();
+        };
+        let beside = launcher.begin_beside(&played.id, "Pack 1.0", &old, &tell, &cancel);
+        assert!(matches!(beside.await, Err(Error::Cancelled)));
+        let told = told.into_inner().unwrap();
+        let is_all = |stage: &Stage| matches!(stage, Stage::Placing { done, of } if done == of);
+        assert_eq!(told.iter().any(is_all), is_late);
+        let packs: Vec<_> = fs::read_dir(home.parent().unwrap()).unwrap().collect();
+        assert_eq!(packs.len(), 1, "{packs:?}");
+    }
 }
 
 #[tokio::test]
@@ -949,16 +979,17 @@ async fn a_newer_version_beside_another_launchers_pack_leaves_that_as_it_is() {
     let before = sums(&theirs);
 
     let launcher = &played.world.launcher;
-    let found = launcher.look_for_theirs(vec![app]).await.unwrap();
+    let found = launcher
+        .look_for_theirs(vec![app], Vec::new())
+        .await
+        .unwrap();
     let linked = launcher.link(&found.packs[0]).await.unwrap();
     let new = opened(&played.world, "2.0").await;
     let cancel = CancellationToken::new();
-    let preview = launcher.preview(&linked.id, &new, &cancel);
+    let preview = launcher.preview(&linked.id, &new, &|_| {}, &cancel);
     assert!(names(&preview.await.unwrap().adds).contains(&"The fresh"));
-    let beside = launcher
-        .begin_beside(&linked.id, "Pack 2.0", &new)
-        .await
-        .unwrap();
+    let beside = launcher.begin_beside(&linked.id, "Pack 2.0", &new, &|_| {}, &cancel);
+    let beside = beside.await.unwrap();
     launcher.go_on(&beside.id, &|_| {}, &cancel).await.unwrap();
 
     let beside = launcher.instance(&beside.id).await.unwrap();

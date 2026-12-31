@@ -35,7 +35,7 @@ async fn finish(worker: &Worker, site: &WebClient, id: &str) -> Result<(), Error
 }
 
 /// Makes a place for a new pack, and gets what belongs into it. Begun again, it goes on with the pack it has made.
-fn bring(
+pub(crate) fn bring(
     name: String,
     version: String,
     site: Arc<WebClient>,

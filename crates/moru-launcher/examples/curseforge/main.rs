@@ -438,7 +438,7 @@ impl Trial {
 
         let pack = self.launcher.open_release(&of.new.item, &|_| {}, cancel);
         let pack: Pack = pack.await.map_err(|error| told(&error))?;
-        let preview = self.launcher.preview(id, &pack, cancel).await;
+        let preview = self.launcher.preview(id, &pack, &|_| {}, cancel).await;
         let preview = preview.map_err(|error| told(&error))?;
         let begun = self.launcher.begin_change(id, &pack, Worlds::AsTheyAre);
         begun.await.map_err(|error| told(&error))?;

@@ -16,6 +16,7 @@ use crate::files::{self, inside};
 use crate::java::Java;
 use crate::progress::Together;
 use crate::setup::Version;
+use crate::slow::watched;
 use crate::store::Store;
 use crate::version::{Maven, VersionFile, compare};
 use crate::{CancellationToken, Launcher};
@@ -234,14 +235,17 @@ impl Launcher {
         version: &Version,
         loader: &LoaderVersion,
         game: &VersionFile,
+        together: &Together<'_>,
         cancel: &CancellationToken,
     ) -> Result<Plan, Error> {
         let mut plan = match loader.kind {
             LoaderKind::Fabric | LoaderKind::Quilt => {
-                self.fabric_plan(&version.game, loader, cancel).await?
+                let plan = self.fabric_plan(&version.game, loader, cancel);
+                watched(|| format!("{} is asked for", loader.kind.name()), plan).await?
             }
             LoaderKind::Forge | LoaderKind::NeoForge => {
-                self.forge_plan(&version.game, loader, game, cancel).await?
+                self.forge_plan(&version.game, loader, game, together, cancel)
+                    .await?
             }
         };
         // Older installers name it in ways of their own.

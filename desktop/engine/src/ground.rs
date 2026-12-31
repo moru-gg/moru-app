@@ -31,15 +31,25 @@ static THREADS: LazyLock<Runtime> = LazyLock::new(|| {
         .expect("a computer that opens a window has threads")
 });
 
+/// Threads that only wait for what the others do. There are never more than so many of a kind: were they the same, enough
+/// of them could wait at once that none is left to do anything, and all of moru would stand still for good.
+static WAITING: LazyLock<Runtime> = LazyLock::new(|| {
+    Builder::new_current_thread()
+        .thread_name("moru-waits")
+        .build()
+        .expect("a computer that opens a window has threads")
+});
+
 pub(crate) fn threads() -> &'static Handle {
     THREADS.handle()
 }
 
 /// Does `work` on a thread of its own. The future is made there and stays there, so it may hold on to what can't be sent.
+/// What there can be hundreds of at once, and can be sent, goes to [`threads`] instead.
 pub(crate) fn spawn<Done: Send + 'static>(
     work: impl AsyncFnOnce() -> Done + Send + 'static,
 ) -> task::JoinHandle<Done> {
-    threads().spawn_blocking(move || threads().block_on(work()))
+    WAITING.spawn_blocking(move || threads().block_on(work()))
 }
 
 /// Where translations are looked up and shared, and where a newer moru comes from: moru.gg, or whoever stands in for it, to

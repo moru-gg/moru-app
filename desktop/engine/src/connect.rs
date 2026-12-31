@@ -1,7 +1,7 @@
 //! How a screen gets at the engine: it is given a finished value and hands closures back.
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     rc::Rc,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -56,22 +56,29 @@ pub fn connect<Source: ?Sized + 'static, T: PartialEq + 'static>(
     let source = source(Shows(shown.clone()), engine.read(cx).ask.clone());
     let desk = cx.new(|_| Desk::new(source));
     let told = desk.downgrade();
-    cx.subscribe(engine, move |engine, changed: &Changed, cx| {
-        if !of.contains(changed) {
-            return;
-        }
+    let is_due = Rc::new(Cell::new(false));
+    let due = is_due.clone();
+    let show = Rc::new(move |engine: &Entity<Engine>, cx: &mut App| {
+        due.set(false);
         let began = Instant::now();
         let now = make(engine.read(cx), cx);
         let is_new = **shown.borrow() != now;
         let took = began.elapsed();
         if took > Duration::from_micros(100) {
             let what = std::any::type_name::<T>();
-            let of = format!("{changed:?}{}", if is_new { "" } else { " same" });
+            let of = if is_new { "" } else { "same" }.to_owned();
             MADE.lock().unwrap().push((began, what, of, took));
         }
         if is_new {
             *shown.borrow_mut() = Arc::new(now);
             told.update(cx, |_, cx| cx.notify()).ok();
+        }
+    });
+    cx.subscribe(engine, move |engine, changed: &Changed, cx| {
+        if of.contains(changed) && !is_due.replace(true) {
+            // After everything else that was said along with it.
+            let show = show.clone();
+            cx.defer(move |cx| show(&engine, cx));
         }
     })
     .detach();

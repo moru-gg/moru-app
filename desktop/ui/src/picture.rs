@@ -37,6 +37,8 @@ const TRACE: f32 = 400.;
 const TRACED: u32 = 512 * 512;
 /// How many traces there are at most. All of them are less than a megabyte.
 const TRACES: usize = 512;
+/// Those that are ready within so long are shown together, as the whole window is drawn for them.
+const TOGETHER: Duration = Duration::from_millis(50);
 /// How long after the start it is looked which copies are of no use any more: nothing else should have to wait for it.
 const TIDY: Duration = Duration::from_secs(30);
 
@@ -174,6 +176,8 @@ struct Gallery {
     turn: u64,
     /// Somebody looks when those that nobody asks for any more may go.
     is_clearing: bool,
+    /// Some are ready that are shown in a moment.
+    are_ready: bool,
     /// What a row of a list asks for while it is being built.
     of_row: Option<Vec<Key>>,
     copies: Option<Copies>,
@@ -181,10 +185,12 @@ struct Gallery {
 
 impl Global for Gallery {}
 
-/// Whether some that are in sight aren't there yet.
+/// Whether some that are in sight aren't there yet, or aren't drawn.
 pub fn are_pictures_coming(cx: &App) -> bool {
-    let mut kept = cx.global::<Gallery>().kept.values();
-    kept.any(|kept| kept.in_sight && matches!(kept.slot, Slot::Waiting | Slot::Loading(_)))
+    let gallery = cx.global::<Gallery>();
+    let is_coming =
+        |kept: &Kept| kept.in_sight && matches!(kept.slot, Slot::Waiting | Slot::Loading(_));
+    gallery.are_ready || gallery.kept.values().any(is_coming)
 }
 
 pub(crate) fn init(cx: &mut App) {
@@ -389,10 +395,25 @@ impl Gallery {
                 }
                 Self::go_on(cx);
                 if in_sight {
-                    cx.refresh_windows();
+                    Self::show(cx);
                 }
             });
         })
+    }
+
+    /// Has those that are ready drawn, and with them all that are in a moment.
+    fn show(cx: &mut App) {
+        if std::mem::replace(&mut cx.global_mut::<Self>().are_ready, true) {
+            return;
+        }
+        cx.spawn(async move |cx| {
+            cx.background_executor().timer(TOGETHER).await;
+            cx.update(|cx| {
+                cx.global_mut::<Self>().are_ready = false;
+                cx.refresh_windows();
+            });
+        })
+        .detach();
     }
 
     /// What wasn't asked for in the frame that has just been drawn is out of sight.
@@ -1045,6 +1066,9 @@ mod tests {
 
     impl Seat {
         fn settle(&mut self) {
+            self.cx.run_until_parked_with_frame();
+            // What is ready is drawn after a moment.
+            self.cx.advance_clock(TOGETHER);
             for _ in 0..4 {
                 self.cx.run_until_parked_with_frame();
             }

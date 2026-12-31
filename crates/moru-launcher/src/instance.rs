@@ -10,18 +10,19 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
-use crate::Launcher;
 use crate::defaults::Window;
 use crate::download::worker;
 use crate::elsewhere::{Other, is_theirs};
 use crate::error::Error;
 use crate::files;
 use crate::loader::LoaderVersion;
+use crate::progress::{Stage, Tell, aloud};
 use crate::setup::Version;
 use crate::sites::Site;
 use crate::swap;
 use crate::time::now;
 use crate::trash::Removed;
+use crate::{CancellationToken, Launcher};
 
 const FORMAT: u32 = 1;
 pub(crate) const RECORD: &str = "instance.json";
@@ -394,7 +395,8 @@ impl Launcher {
         with_worlds: bool,
     ) -> Result<Instance, Error> {
         let first = self.instance(id).await?;
-        self.copy_pack(&first, name, move |file| with_worlds || !is_played(file))
+        let wanted = move |file: &str| with_worlds || !is_played(file);
+        self.copy_pack(&first, name, wanted, &|_| {}, &CancellationToken::new())
             .await
     }
 
@@ -405,6 +407,8 @@ impl Launcher {
         first: &Instance,
         name: &str,
         wanted: impl Fn(&str) -> bool + Send + Sync + 'static,
+        tell: Tell<'_>,
+        cancel: &CancellationToken,
     ) -> Result<Instance, Error> {
         let mut copy = first.clone();
         copy.id = new_id(name)?;
@@ -417,13 +421,23 @@ impl Launcher {
         let game = self.game_folder(first);
         let is_linked = first.place.is_some();
         let record = self.record(&copy)?;
-        worker(move || {
+        let stop = cancel.clone();
+        aloud(tell, move |told| {
             let part = files::part(&home);
             let done = (|| {
                 // What the other launcher keeps there about its own pack.
                 let is_note = |name: &str| is_trace(name) || is_linked && is_theirs(name);
                 let wanted = |name: &str| !is_note(name) && wanted(name);
-                files::copy_folder(&game, &part.join(GAME), &wanted)?;
+                let each = |done: u32, of: u32| {
+                    if stop.is_cancelled() {
+                        return Err(Error::Cancelled);
+                    }
+                    if done.is_multiple_of(64) || done == of {
+                        told(Stage::Placing { done, of });
+                    }
+                    Ok(())
+                };
+                files::copy_folder_with(&game, &part.join(GAME), &wanted, &each)?;
                 for beside in [LOOK, SHARED] {
                     let there = from.join(beside);
                     if there.is_dir() {

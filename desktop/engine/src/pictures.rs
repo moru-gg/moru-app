@@ -6,13 +6,13 @@ use std::{
     fs,
     path::PathBuf,
     rc::Rc,
-    sync::Arc,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant, SystemTime},
 };
 
 use gpui::{Context, SharedString};
 use moru_launcher::{CancellationToken, Error, Launcher, download::Downloads};
-use tokio::sync::Semaphore;
+use tokio::sync::oneshot;
 
 use crate::{
     Ask, Changed, Engine,
@@ -25,12 +25,16 @@ const AT_ONCE: usize = 8;
 const FRESH: Duration = Duration::from_secs(30 * 24 * 3600);
 /// How long one that didn't come is left alone.
 const AGAIN: Duration = Duration::from_secs(30);
+/// Those that come within so long are shown together: each time everything on the screen is made and drawn anew.
+const TOGETHER: Duration = Duration::from_millis(100);
 /// Files of longer names are what breaks on Windows.
 const LONGEST: usize = 120;
 
 pub(crate) struct Pictures {
     getter: Getter,
     gallery: Gallery,
+    /// Some have come that are shown in a moment.
+    are_new: bool,
 }
 
 /// Gets pictures for who isn't on the window's thread.
@@ -38,8 +42,21 @@ pub(crate) struct Pictures {
 pub(crate) struct Getter {
     folder: PathBuf,
     downloads: Downloads,
-    turns: Arc<Semaphore>,
+    turns: Arc<Turns>,
 }
+
+/// Lets [`AT_ONCE`] come at a time. Whoever came last is next: what somebody has scrolled past can wait.
+#[derive(Default)]
+struct Turns(Mutex<Line>);
+
+#[derive(Default)]
+struct Line {
+    taken: usize,
+    waiting: Vec<oneshot::Sender<Turn>>,
+}
+
+/// Leave to get one, until it is dropped.
+struct Turn(Arc<Turns>);
 
 /// Looks up pictures of the network where they are drawn, so that nobody waits for those nobody sees.
 #[derive(Clone)]
@@ -99,12 +116,13 @@ impl Pictures {
             getter: Getter {
                 folder,
                 downloads: Downloads::new(AGENT).expect("the launcher has made one just like it"),
-                turns: Arc::new(Semaphore::new(AT_ONCE)),
+                turns: Arc::default(),
             },
             gallery: Gallery {
                 known: Rc::default(),
                 ask,
             },
+            are_new: false,
         }
     }
 
@@ -129,11 +147,46 @@ impl Getter {
     /// Has the picture of `url` in a file.
     pub async fn get(&self, url: &str) -> Result<PathBuf, Error> {
         let file = self.folder.join(name(url));
-        let _turn = self.turns.acquire().await;
+        let _turn = self.turns.turn().await;
         let cancel = CancellationToken::new();
         let get = self.downloads.document(url, &file, FRESH, &cancel);
         get.await?;
         Ok(file)
+    }
+}
+
+impl Turns {
+    async fn turn(self: &Arc<Self>) -> Turn {
+        let comes = {
+            let mut line = self.line();
+            if line.taken < AT_ONCE {
+                line.taken += 1;
+                return Turn(self.clone());
+            }
+            let (next, comes) = oneshot::channel();
+            line.waiting.push(next);
+            comes
+        };
+        comes.await.expect("nobody who waits is forgotten")
+    }
+
+    fn line(&self) -> MutexGuard<'_, Line> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Drop for Turn {
+    fn drop(&mut self) {
+        let next = {
+            let mut line = self.0.line();
+            let next = line.waiting.pop();
+            line.taken -= usize::from(next.is_none());
+            next
+        };
+        if let Some(next) = next {
+            // One that has given up drops it, and so passes it on.
+            drop(next.send(Turn(self.0.clone())));
+        }
     }
 }
 
@@ -163,25 +216,38 @@ impl Engine {
     }
 
     fn get_picture(&mut self, url: String, cx: &mut Context<Self>) {
-        let get = self.pictures.get(url.clone());
-        self.work(
-            async || get.await,
-            cx,
-            move |engine, file, cx| {
-                let mut known = engine.pictures.gallery.known.borrow_mut();
-                match file {
-                    Ok(file) => {
-                        let file = file.to_string_lossy().into_owned();
-                        known.insert(url, Known::Here(file.into()));
-                        cx.emit(Changed::Pictures);
-                    }
-                    Err(error) => {
-                        log::info!("a picture doesn't come: {error}");
-                        known.insert(url, Known::Missing(Instant::now()));
-                    }
+        // Whoever scrolls asks for hundreds, and nearly all of them only wait for their turn: that takes no thread.
+        let get = threads().spawn(self.pictures.get(url.clone()));
+        Self::after(get, cx, move |engine, file, cx| {
+            let known = match file {
+                Ok(file) => {
+                    engine.show_pictures(cx);
+                    Known::Here(file.to_string_lossy().into_owned().into())
                 }
-            },
-        );
+                Err(error) => {
+                    log::info!("a picture doesn't come: {error}");
+                    Known::Missing(Instant::now())
+                }
+            };
+            let mut all = engine.pictures.gallery.known.borrow_mut();
+            all.insert(url, known);
+        });
+    }
+
+    /// Says in a moment that there are new ones.
+    fn show_pictures(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.pictures.are_new, true) {
+            return;
+        }
+        cx.spawn(async move |engine, cx| {
+            cx.background_executor().timer(TOGETHER).await;
+            let show = |engine: &mut Self, cx: &mut Context<Self>| {
+                engine.pictures.are_new = false;
+                cx.emit(Changed::Pictures);
+            };
+            engine.update(cx, show).ok();
+        })
+        .detach();
     }
 }
 

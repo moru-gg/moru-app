@@ -486,6 +486,8 @@ pub enum Act {
     LookIntoVersion(SharedString),
     /// Finds out what going to this version would change.
     PlanVersion(SharedString),
+    /// Nobody waits for that any more.
+    StopPlanning,
     /// Goes there: `down` says how, where one's worlds may not come along.
     ChangeVersion {
         to: SharedString,

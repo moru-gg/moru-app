@@ -6,9 +6,10 @@ mod records;
 #[cfg(test)]
 mod tests;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 use rayon::prelude::*;
@@ -69,7 +70,13 @@ pub struct Theirs {
     pub linked: Option<String>,
     /// What its launcher says that the pack brought.
     pub(crate) pieces: Pieces,
+    /// As it was when this was read of it, where reading it takes a while.
+    written: Option<Written>,
 }
+
+/// When a file was written, and how long it is: as long as both stay the
+/// same, so does what is in it.
+type Written = (std::time::SystemTime, u64);
 
 /// What was found, and the packs nobody could make sense of.
 #[derive(Debug, Default)]
@@ -132,6 +139,7 @@ impl Theirs {
             pictures: Vec::new(),
             linked: None,
             pieces: Pieces::new(),
+            written: None,
         }
     }
 }
@@ -261,7 +269,9 @@ pub(crate) fn app_folders(also: &[PathBuf]) -> Vec<PathBuf> {
     all.filter(|folder| folder.ends_with("Instances")).collect()
 }
 
-fn look_in(roots: &[PathBuf]) -> Elsewhere {
+fn look_in(roots: &[PathBuf], known: &[Arc<Theirs>]) -> Elsewhere {
+    let known = known.iter().map(|theirs| (&*theirs.place.home, &**theirs));
+    let known: HashMap<_, _> = known.collect();
     let mut found = Elsewhere::default();
     let mut seen = HashSet::new();
     let mut folders = Vec::new();
@@ -285,7 +295,7 @@ fn look_in(roots: &[PathBuf]) -> Elsewhere {
     let read: Vec<_> = folders
         .par_iter()
         .filter(|folder| folder.is_dir())
-        .filter_map(|folder| records::read(folder))
+        .filter_map(|folder| records::read(folder, known.get(&**folder).copied()))
         .collect();
     for pack in read {
         match pack {
@@ -312,25 +322,39 @@ fn read_again(place: &Place) -> Option<Theirs> {
         let mut all = modrinth::packs(root).ok()?.into_iter();
         return all.find(|pack| pack.place.home == place.home);
     }
-    records::read(&place.home)?.ok()
+    records::read(&place.home, None)?.ok()
 }
 
 impl Launcher {
     /// All packs other launchers have, those played last first. `also` are
     /// folders the person chose: of a launcher, of its packs, or a pack.
     pub async fn elsewhere(&self, also: &[PathBuf]) -> Result<Elsewhere, Error> {
+        self.elsewhere_again(also, Vec::new()).await
+    }
+
+    /// The same once more: what is `known` isn't read anew where nobody has
+    /// written to it since.
+    pub async fn elsewhere_again(
+        &self,
+        also: &[PathBuf],
+        known: Vec<Arc<Theirs>>,
+    ) -> Result<Elsewhere, Error> {
         let mut roots = also.to_vec();
         if let Some(folders) = Folders::here() {
             roots.extend(folders.moved_curseforge());
             roots.extend(folders.roots());
         }
-        self.look_for_theirs(roots).await
+        self.look_for_theirs(roots, known).await
     }
 
-    pub(crate) async fn look_for_theirs(&self, roots: Vec<PathBuf>) -> Result<Elsewhere, Error> {
+    pub(crate) async fn look_for_theirs(
+        &self,
+        roots: Vec<PathBuf>,
+        known: Vec<Arc<Theirs>>,
+    ) -> Result<Elsewhere, Error> {
         let here = self.instances().await?.all;
         worker(move || {
-            let mut found = look_in(&roots);
+            let mut found = look_in(&roots, &known);
             for pack in &mut found.packs {
                 let mut here = here.iter();
                 let linked = here.find(|here| here.place.as_ref() == Some(&pack.place));

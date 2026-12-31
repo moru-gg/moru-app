@@ -19,11 +19,12 @@ use std::io;
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures_util::StreamExt;
 use rayon::prelude::*;
+use rayon::{ThreadPool, ThreadPoolBuilder};
 use reqwest::header::{
     ACCEPT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, HeaderMap, HeaderValue, LOCATION,
     RANGE, RETRY_AFTER,
@@ -1141,10 +1142,9 @@ impl Tries {
 fn missing(mut files: Vec<Fetch>, cancel: &CancellationToken) -> (Vec<Arc<Fetch>>, Fetched) {
     let mut places = HashSet::with_capacity(files.len());
     files.retain(|file| places.insert(file.path.clone()));
-    let right: Vec<bool> = files
-        .par_iter()
-        .map(|file| !cancel.is_cancelled() && is_right(&file.path, file.size, &file.checksums))
-        .collect();
+    let is_here =
+        |file: &Fetch| !cancel.is_cancelled() && is_right(&file.path, file.size, &file.checksums);
+    let right: Vec<bool> = up_front(|| files.par_iter().map(is_here).collect());
     let mut done = Fetched::default();
     let mut missing = Vec::new();
     for (file, right) in files.into_iter().zip(right) {
@@ -1213,13 +1213,31 @@ fn shown(url: &str) -> String {
 }
 
 fn retry_after(headers: &HeaderMap) -> Option<Duration> {
-    let value = headers.get(RETRY_AFTER)?.to_str().ok()?.trim();
+    // Modrinth says when it begins to count anew.
+    let asked = headers.get(RETRY_AFTER);
+    let asked = asked.or_else(|| headers.get("x-ratelimit-reset"))?;
+    let value = asked.to_str().ok()?.trim();
     value.parse().map(Duration::from_secs).ok().or_else(|| {
         httpdate::parse_http_date(value)
             .ok()?
             .duration_since(SystemTime::now())
             .ok()
     })
+}
+
+/// Threads for what somebody waits for: to see what has to come, and to open
+/// a pack. Whatever else reads or copies thousands of files does so on
+/// rayon's own, and those begin nothing new before all of that is done.
+static FRONT: LazyLock<ThreadPool> = LazyLock::new(|| {
+    let cores = std::thread::available_parallelism().map_or(1, usize::from);
+    let pool = ThreadPoolBuilder::new()
+        .num_threads(cores.div_ceil(2))
+        .thread_name(|at| format!("moru-front-{at}"));
+    pool.build().expect("the threads can start")
+});
+
+pub(crate) fn up_front<T: Send>(work: impl FnOnce() -> T + Send) -> T {
+    FRONT.install(work)
 }
 
 /// File work, off the threads the network runs on.

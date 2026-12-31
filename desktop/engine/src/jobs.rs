@@ -61,6 +61,8 @@ pub struct Job {
     pub id: JobId,
     /// The pack it is for, by its id; empty as long as there is none.
     pub pack: SharedString,
+    /// The one it will be like: until it has a picture of its own, it is seen by that one's.
+    pub(crate) like: SharedString,
     pub name: SharedString,
     /// Which version of it, where it is a version of something.
     pub version: SharedString,
@@ -150,6 +152,34 @@ struct Told {
     translation: Option<(Instant, Option<Instant>)>,
 }
 
+impl Told {
+    /// How far it is where nothing is waited for but the files that come, in percent.
+    fn files(&self) -> u8 {
+        let getting = self.course.getting();
+        let part = getting.have.bytes() as f32 / getting.of.bytes().max(1) as f32;
+        let (from, to) = self.share;
+        (from + (to - from) * part) as u8
+    }
+}
+
+/// Tells how far something is that a screen waits for, and that isn't among the downloads.
+pub(crate) struct Teller(watch::Sender<Told>);
+
+impl Teller {
+    pub fn tell(&self, stage: Stage) {
+        self.0
+            .send_modify(|told| told.course.hear(stage, Instant::now()));
+    }
+
+    /// What is told from now on is about this part of the whole, in percent.
+    pub fn share(&self, from: f32, to: f32) {
+        self.0.send_modify(|told| {
+            told.share = (from, to);
+            told.course = Course::default();
+        });
+    }
+}
+
 impl Worker {
     pub fn tell(&self) -> Tell<'_> {
         &*self.tell
@@ -195,6 +225,7 @@ impl Job {
         Self {
             id: 0,
             pack: pack.into(),
+            like: SharedString::default(),
             name: name.into(),
             version: SharedString::default(),
             progress: Progress::Waiting,
@@ -222,6 +253,11 @@ impl Job {
 
     pub fn version(mut self, version: impl Into<SharedString>) -> Self {
         self.version = version.into();
+        self
+    }
+
+    pub fn like(mut self, pack: impl Into<SharedString>) -> Self {
+        self.like = pack.into();
         self
     }
 
@@ -498,6 +534,10 @@ impl Far {
         }
         if course.is_opening() {
             return Some(Now::Opening);
+        }
+        // The loader is what that can take long for.
+        if course.is_listing() {
+            return Some(Now::Loader);
         }
         course.now().map(at)
     }
@@ -841,6 +881,36 @@ impl Engine {
                 .ok();
         })
         .detach();
+    }
+
+    /// `hears` is told how far it is, not more often than anybody can read, until nobody tells it any more.
+    pub(crate) fn hear_from(
+        &self,
+        hears: impl Fn(&mut Self, moru_frame::Far, &mut Context<Self>) + 'static,
+        cx: &mut Context<Self>,
+    ) -> Teller {
+        let (told, mut heard) = watch::channel(Told {
+            share: (0., 100.),
+            ..Told::default()
+        });
+        cx.spawn(async move |engine, cx| {
+            let mut far = Far::default();
+            while heard.changed().await.is_ok() {
+                let told = heard.borrow_and_update().clone();
+                far.hear(&told);
+                far.percent = far.percent.max(told.files()).min(99);
+                let shown = far.shown();
+                if engine
+                    .update(cx, |engine, cx| hears(engine, shown, cx))
+                    .is_err()
+                {
+                    break;
+                }
+                cx.background_executor().timer(OFTEN).await;
+            }
+        })
+        .detach();
+        Teller(told)
     }
 
     /// How far one is that says nothing itself, as it waits for its turn.

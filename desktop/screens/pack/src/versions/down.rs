@@ -178,7 +178,7 @@ fn summary(
     let act = change_to(plan, Some(down), false);
     let go = go
         .primary()
-        .on_click(cx.listener(move |screen, _, _, cx| screen.act(act.clone(), cx)));
+        .on_click(cx.listener(move |screen, _, window, cx| screen.change(act.clone(), window, cx)));
     let cancel = cancel(cx);
     let game = words::game(&plan.minecraft.1, &plan.loader, cx);
     let rows = vec![

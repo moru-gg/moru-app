@@ -25,7 +25,8 @@ use crate::error::Error;
 use crate::files::{self, inside};
 use crate::games::FRESH;
 use crate::java::Java;
-use crate::progress::{Stage, Together};
+use crate::progress::{Lot, Stage, Together};
+use crate::slow::watched;
 use crate::store::Store;
 use crate::version::{Library, Maven, Remote, VersionFile, compare};
 use crate::{CancellationToken, Launcher};
@@ -214,25 +215,31 @@ impl Launcher {
         game_id: &str,
         loader: &LoaderVersion,
         game: &VersionFile,
+        together: &Together<'_>,
         cancel: &CancellationToken,
     ) -> Result<Plan, Error> {
-        let (name, site) = self.installer(game_id, loader, cancel).await?;
+        let what = format!("{} {} for {game_id}", loader.kind.name(), loader.version);
+        let installer = self.installer(game_id, loader, cancel);
+        let (name, site) =
+            watched(|| format!("the list with {what} is asked for"), installer).await?;
         let maven = Maven::parse(&name)
             .ok_or_else(|| Error::unreadable(&name, "not the name of an installer"))?;
         let jar = inside(&self.0.store.libraries(), &maven.path())?;
         if !jar.is_file() {
-            let url = format!("{site}/{}", maven.path());
-            let sha1 = self.checksum_beside(&url, cancel).await;
-            let sha1 = sha1.map_err(|error| match error {
-                Error::Refused { status: 404, .. } => Error::NoVersion {
-                    what: format!("{} {} for {game_id}", loader.kind.name(), loader.version),
-                },
-                error => error,
-            })?;
-            let checksum =
-                Checksum::parse(&sha1).ok_or_else(|| Error::unreadable(&url, "a bad checksum"))?;
-            let fetch = Fetch::new(url, &jar, checksum);
-            self.0.downloads.get(vec![fetch], &|_| {}, cancel).await?;
+            let come = async {
+                let url = format!("{site}/{}", maven.path());
+                let sha1 = self.checksum_beside(&url, cancel).await;
+                let sha1 = sha1.map_err(|error| match error {
+                    Error::Refused { status: 404, .. } => Error::NoVersion { what: what.clone() },
+                    error => error,
+                })?;
+                let checksum = Checksum::parse(&sha1);
+                let checksum = checksum.ok_or_else(|| Error::unreadable(&url, "a bad checksum"))?;
+                let fetch = Fetch::new(url, &jar, checksum);
+                let heard = together.batch_of_unknown(Lot::Loader);
+                self.0.downloads.get(vec![fetch], &heard, cancel).await
+            };
+            watched(|| format!("the installer of {what} comes"), come).await?;
         }
         let id = loader.id(game_id);
         let (store, mappings) = (

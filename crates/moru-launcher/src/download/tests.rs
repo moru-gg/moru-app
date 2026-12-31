@@ -449,20 +449,22 @@ async fn what_an_older_file_left_is_thrown_away() {
 #[tokio::test]
 async fn a_busy_site_gets_the_pause_it_asks_for() {
     let body = bytes(4_000);
-    let served = body.clone();
-    let site = site(move |times, _| match times {
-        0 => Reply::new(429, "").header("retry-after", "1"),
-        _ => Reply::ok(served.clone()),
-    })
-    .await;
     let desk = Desk::new();
-    let files: Vec<_> = (0..20)
-        .map(|at| desk.fetch(site.url("/"), &format!("{at}.ogg"), &body))
-        .collect();
-    let began = std::time::Instant::now();
-    let done = desk.get(&files).await.unwrap();
-    assert!(began.elapsed() >= Duration::from_secs(1));
-    assert_eq!((done.files, done.again), (20, 1));
+    for asks in ["retry-after", "x-ratelimit-reset"] {
+        let served = body.clone();
+        let site = site(move |times, _| match times {
+            0 => Reply::new(429, "").header(asks, "1"),
+            _ => Reply::ok(served.clone()),
+        })
+        .await;
+        let files: Vec<_> = (0..20)
+            .map(|at| desk.fetch(site.url("/"), &format!("{asks}-{at}.ogg"), &body))
+            .collect();
+        let began = std::time::Instant::now();
+        let done = desk.get(&files).await.unwrap();
+        assert!(began.elapsed() >= Duration::from_secs(1), "{asks}");
+        assert_eq!((done.files, done.again), (20, 1));
+    }
 
     let closed = Site::new(|_| Reply::new(429, "").header("retry-after", "3600")).await;
     let began = std::time::Instant::now();

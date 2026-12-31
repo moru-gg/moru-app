@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use gpui::SharedString;
-use moru_frame::NoCurseForge;
+use moru_frame::{Far, NoCurseForge};
 use serde::Deserialize;
 
 use super::data::*;
@@ -23,6 +23,8 @@ pub struct Sample {
     drawn: Drawn,
     pub state: State,
     pub unanswered: Option<NoCurseForge>,
+    /// How far it is until somebody knows what a version would change.
+    pub looking: Option<Far>,
     pub change: Change,
     pub way_back: Option<WayBack>,
     pub file: Option<Dropped>,
@@ -35,6 +37,7 @@ impl Default for Sample {
             drawn: serde_json::from_str(drawn).expect("the fixture is checked in"),
             state: State::default(),
             unanswered: None,
+            looking: None,
             change: Change::default(),
             way_back: None,
             file: None,
@@ -218,6 +221,7 @@ impl Sample {
                 });
                 Some(format!("{before} 버전으로 되돌렸어요").into())
             }
+            Act::StopPlanning => None,
             Act::CancelChange | Act::EndChange => {
                 self.change = Change::None;
                 None

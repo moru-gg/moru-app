@@ -146,11 +146,25 @@ pub(crate) fn copy_folder(
     to: &Path,
     wanted: &(dyn Fn(&str) -> bool + Sync),
 ) -> Result<(), Error> {
+    copy_folder_with(from, to, wanted, &|_, _| Ok(()))
+}
+
+/// The same, where `each` hears after every file how many are there and how
+/// many there will be. Nothing more is copied once it fails.
+pub(crate) fn copy_folder_with(
+    from: &Path,
+    to: &Path,
+    wanted: &(dyn Fn(&str) -> bool + Sync),
+    each: &(dyn Fn(u32, u32) -> Result<(), Error> + Sync),
+) -> Result<(), Error> {
     fs::create_dir_all(to).map_err(|error| Error::file(to, error))?;
-    let all = all_in(from);
-    all.par_iter()
-        .filter(|name| wanted(name))
-        .try_for_each(|name| copy(&from.join(name), &to.join(name)))
+    let mut all = all_in(from);
+    all.retain(|name| wanted(name));
+    let (done, of) = (AtomicU32::new(0), all.len() as u32);
+    all.par_iter().try_for_each(|name| {
+        copy(&from.join(name), &to.join(name))?;
+        each(done.fetch_add(1, Ordering::Relaxed) + 1, of)
+    })
 }
 
 /// A copy that can be written to without changing the first.
