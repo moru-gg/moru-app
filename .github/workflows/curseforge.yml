@@ -1,6 +1,6 @@
 name: Open modpack
 
-# 설치된 앱에서 큰 모드팩을 받은 뒤 여는 과정 확인. 멈추면 스레드마다 하는 일 기록
+# 설치된 앱에서 큰 모드팩을 받는 동안 Forge 서버의 응답이 늦거나 404일 때 확인
 on:
   push:
     branches: [try/curseforge]
@@ -18,11 +18,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # many: 모드팩 33개가 있을 때. linked: CurseForge 앱에 있는 모드팩의 다른 버전
-        # defended: Windows Defender 실시간 검사 켬(러너 이미지의 기본값은 끔)
-        case: [fresh, fresh-defended, many, many-defended, linked-defended]
+        # forge-slow: 목록 20초, 파일 40초 뒤 응답. forge-odd: 있는 파일도 처음 한 번은 404
+        case: [forge-slow, forge-odd]
     runs-on: windows-2025
-    timeout-minutes: 90
+    timeout-minutes: 45
     defaults:
       run:
         shell: bash

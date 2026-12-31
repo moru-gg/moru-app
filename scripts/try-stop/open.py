@@ -1,9 +1,12 @@
-"""open.py <installer> <pictures> <fresh | browsed | scrolled | many | many-scrolled>: gets a large modpack from CurseForge in the installed moru, and when it isn't opened within three minutes, says
-what every thread of moru is doing. Then, in the same moru, another version of a modpack that is there; and the large one once more after moru was closed.
-`browsed`: somebody has looked through 둘러보기 before that. `scrolled`: far down and fast. `many`: there are 33 modpacks that nobody has counted yet. With `-defended` behind it,
-Windows Defender looks at every file, as it does on a person's computer; the image of the runner has that switched off. `slow-pictures-scrolled`: the server
-of CurseForge's pictures doesn't answer, so that hundreds of them wait while somebody scrolls. `linked`: the large one is the CurseForge app's, and moru has none
-of its files. What another version of it takes is all that is looked at then."""
+"""open.py <installer> <pictures> <case>: gets a large modpack from CurseForge in the installed moru, and when it isn't opened within three minutes, says what every thread
+of moru is doing. Then another version of a modpack that is there; and the large one once more after moru was closed, when it hung.
+`fresh`: there is one small modpack. `many`: there are 33 that nobody has counted yet. `browsed`: somebody has looked through 둘러보기 before that. `scrolled`: far down and fast.
+`slow-pictures-scrolled`: the server of CurseForge's pictures doesn't answer, so that hundreds of them wait while somebody scrolls.
+`linked`: the large one is the CurseForge app's, and moru has none of its files. What going to another version changes is looked at and given up, and then looked at to the end; the
+modpack of its own with that version is given up as well, and then made.
+`forge-slow`: Forge's server needs 20 seconds for a list and 40 for a file. `forge-odd`: it also says of files it has, once each, that there are none; and the modpack is given up
+while moru waits for it, and then got.
+With `-defended` behind any of them Windows Defender looks at every file, as it does on a person's computer; the image of the runner has that switched off."""
 import collections, ctypes, glob, json, os, pathlib, re, shutil, subprocess, sys, time
 from ctypes import byref, wintypes
 
@@ -233,8 +236,13 @@ def which():
     return "; ".join(said[:4])
 
 
-def get(moru, words, name, seconds, most, card=FIRST, project=None):
-    """둘러보기, CurseForge, the search, the green button of the first one, or of that on `card`. How long until it is there, or None when nothing more than `most` MB came in `seconds`."""
+def folders():
+    """Every modpack and every beginning of one."""
+    return {one.name for one in (ROOT / "i").glob("*")}
+
+
+def ask_for(moru, words, name, card=FIRST, project=None):
+    """둘러보기, CurseForge, the search, the green button of the first one, or of that on `card`. Which there were before, and how much was in the folder."""
     key(0x1B)
     for x, y in (368, 24), (269, 84), (280, 130):
         press(moru.window, x, y)
@@ -252,22 +260,53 @@ def get(moru, words, name, seconds, most, card=FIRST, project=None):
     rows = [y for _, y in green(640, 420, 641, 598)]
     if not rows:
         raise SystemExit("nothing was found")
-    had, before = packs(), megabytes()
+    had, before = folders(), megabytes()
     press(moru.window, 640, (rows[0] + rows[-1]) // 2)
-    began, moved, last, seen, is_looked = time.monotonic(), None, 0, 0, False
-    since = lambda: time.monotonic() - began
     if project:
         is_it = wait_for(lambda: any(f'"{project}"' in text(file) for file in (ROOT / "i").glob("*/*.json")), 30)
         say(f"    {name}: {'the right modpack' if is_it else 'NOT THE MODPACK THAT WAS SOUGHT'}: {which()}")
         if not is_it:
             picture(f"{name}-wrong", moru.window)
             raise SystemExit("another modpack was taken")
+    return had, before
+
+
+def gives_up(moru, name):
+    """The cross beside 「잠시 멈추기」, and 「받기 그만두기」 in the question it asks: left of the green one."""
+    press(moru.window, 594, drawer_button())
+    time.sleep(1.2)
+    picture(f"{name}-asks")
+    stays = green(300, 240, 700, 420)
+    if not stays:
+        raise SystemExit("the question before the end did not come")
+    rows = [y for _, y in stays]
+    press(moru.window, min(x for x, _ in stays) - 50, (min(rows) + max(rows)) // 2)
+
+
+def given_up(moru, name, had, before):
+    """Gives up the one that comes, and says how long it takes until nothing of it is among the modpacks."""
+    gives_up(moru, name)
+    began = time.monotonic()
+    is_gone = wait_for(lambda: folders() == had, 60)
+    say(f"    {name}, 받기 그만두기: {f'gone after {time.monotonic() - began:.1f} s' if is_gone else f'STILL THERE after 60 s: {folders() - had}'}; {megabytes() - before} MB more in the folder than before")
+    time.sleep(1)
+    picture(f"{name}-no-more", moru.window)
+    if not is_gone:
+        stacks(moru, name)
+
+
+def get(moru, words, name, seconds, most, card=FIRST, project=None, is_looked=False):
+    """How long until it is there, or None when nothing more than `most` MB came in `seconds`."""
+    had, before = ask_for(moru, words, name, card, project)
+    began, moved, last, seen = time.monotonic(), None, 0, 0
+    since = lambda: time.monotonic() - began
     while since() < 1200:
         time.sleep(2)
         now = megabytes() - before
         if now > most and not moved:
             moved = since()
             say(f"    {name}: it goes on, {now} MB after {moved:.0f} s")
+            picture(f"{name}-goes-on", moru.window)
         if packs() - had:
             say(f"    {name}: THERE after {since():.0f} s, {now} MB; {moru.how()}")
             picture(f"{name}-there", moru.window)
@@ -275,7 +314,7 @@ def get(moru, words, name, seconds, most, card=FIRST, project=None):
         if since() - last > 20:
             last = since()
             say(f"    {name}: {last:.0f} s, {now} MB, {moru.how()}")
-            if seen < 4:
+            if seen < 9:
                 seen += 1
                 picture(f"{name}-after-{last:.0f}", moru.window)
         if not moved and 180 < since() < seconds and not is_looked:
@@ -394,16 +433,57 @@ def another_version(moru, name, is_linked=False):
     time.sleep(1.5)
     picture(f"{name}-looks", moru.window)
     before, most = megabytes(), 600 if is_linked else 120
-    place, took = green_button(moru, most)
+    if is_linked:
+        # 「그만두기」 is at the right, in the row with the name.
+        time.sleep(1.5)
+        picture(f"{name}-looks-on", moru.window)
+        press(moru.window, 835, 145)
+        place, took = green_button(moru, 20)
+        picture(f"{name}-looks-no-more", moru.window)
+        say(f"    {name}, 그만두기 while it looks: {f'the versions are there again after {took:.1f} s' if place else 'NOTHING in 20 s'}, {megabytes() - before} MB came")
+        if not place:
+            return stacks(moru, f"{name}-looks-no-more")
+        press(moru.window, *place)
+        time.sleep(1.5)
+    began = time.monotonic()
+    place = None
+    for turn in range(most // 4):
+        place, _ = green_button(moru, 4)
+        if place:
+            break
+        if turn < 5:
+            picture(f"{name}-looks-{turn}", moru.window)
+    took = time.monotonic() - began
     say(f"    {name}, 바꾸기 전에 살펴보기: {f'{took + 1.5:.0f} s' if place else f'not in {most // 60} minutes'}, {megabytes() - before} MB came; {moru.how()}")
     picture(f"{name}-looked", moru.window)
     if not place:
         return stacks(moru, f"{name}-looks")
     versions = lambda: sorted(str((json.loads(text(file) or "{}").get("source") or {}).get("version")) for file in (ROOT / "i").glob("*/instance.json"))
-    had = versions()
+    had, all_of, before = versions(), folders(), megabytes()
     press(moru.window, *place)
+    if is_linked:
+        time.sleep(4)
+        picture(f"{name}-made-beside", moru.window)
+        say(f"    {name}, 따로 만들기 after 4 s: {folders() - all_of}, {megabytes() - before} MB")
+        given_up(moru, f"{name}-made-beside", all_of, before)
+        place, _ = green_button(moru, 5)
+        if not place:
+            # The drawer is still there.
+            key(0x1B)
+            place, _ = green_button(moru, 15)
+        if not place:
+            return say(f"    {name}: the button that makes it is gone")
+        before = megabytes()
+        press(moru.window, *place)
     began = time.monotonic()
-    is_through = wait_for(lambda: versions() != had and len(packs()) == len(versions()), 900 if is_linked else 300, 1)
+    is_there = lambda: versions() != had and len(packs()) == len(versions())
+    is_through = None
+    for turn in range(90 if is_linked else 30):
+        is_through = wait_for(is_there, 10, 1)
+        if is_through:
+            break
+        if turn < 6:
+            picture(f"{name}-made-{turn}", moru.window)
     say(f"    {name}, the other version: {f'{time.monotonic() - began:.0f} s' if is_through else 'not in time'}, {megabytes() - before} MB came; {moru.how()}")
     if not is_through:
         stacks(moru, f"{name}-changes")
@@ -494,6 +574,20 @@ try:
         moru = Moru()
         another_version(moru, "linked", True)
         raise SystemExit("that is all")
+    if CASE.startswith("forge"):
+        import forge
+
+        slow = forge.Slow(OUT.parent / "forge", 40, is_odd=CASE == "forge-odd")
+        say(f"    Forge's server is this one now: {slow.stands_in()}")
+        if CASE == "forge-odd":
+            had, before = ask_for(moru, "all the mods 9", "given-up", SECOND, ATM9)
+            wait_for(lambda: megabytes() - before > 45, 90)
+            time.sleep(12)
+            picture("given-up-waits", moru.window)
+            given_up(moru, "given-up", had, before)
+        came = get(moru, "all the mods 9", "atm9", 900 if CASE == "forge-odd" else 300, 90, SECOND, ATM9, is_looked=True)
+        say(f"    Forge's server: {slow.heard()}")
+        raise SystemExit("that is all")
     get(moru, "fabulously optimized", "small", 120, 60)
     if CASE.startswith("slow-pictures"):
         moru.close()
@@ -513,8 +607,8 @@ try:
     if not CASE.endswith(("fresh", "many")):
         browse(moru, CASE.endswith("scrolled"))
     came = get(moru, "all the mods 9", "atm9", 600, 90, SECOND, ATM9)
-    stacks(moru, "1")
     if came is None:
+        stacks(moru, "1")
         time.sleep(20)
         stacks(moru, "2")
     another_version(moru, "older")
