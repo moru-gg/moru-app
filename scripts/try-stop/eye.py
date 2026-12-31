@@ -57,15 +57,15 @@ def grey(picture):
 def shift(before, after, most=240):
     """How far down one has gone from the first picture to the second, in points: what was there stands that much higher. How well that fits, and how well it would without."""
     height = len(before)
-    best = still = float(numpy.abs(before - after).mean())
-    far = 0
+    still = float(numpy.abs(before - after).mean())
+    wrongs = {0: still}
     for by in range(1, min(most, height - 40)):
-        for way in by, -by:
-            one, other = (before[by:], after[:height - by]) if way > 0 else (before[:height - by], after[by:])
-            wrong = float(numpy.abs(one - other).mean())
-            if wrong < best * 0.98:
-                best, far = wrong, way
-    return far, best, still
+        wrongs[by] = float(numpy.abs(before[by:] - after[:height - by]).mean())
+        wrongs[-by] = float(numpy.abs(before[:height - by] - after[by:]).mean())
+    best = min(wrongs.values())
+    # Where the same picture is there again and again, the nearest one that fits is meant.
+    far = min((far for far, wrong in wrongs.items() if wrong <= best * 1.5 + 0.2), key=abs)
+    return far, wrongs[far], still
 
 
 def went(seen):
@@ -87,14 +87,18 @@ def changed(before, after):
     return (int(columns[0]), int(rows[0]), int(columns[-1]) + 1, int(rows[-1]) + 1), float(other.mean())
 
 
-def pushed(before, after, top):
-    """Blocks below `top` that were there already and stand higher or lower now: (left, by how much)."""
+def pushed(before, after):
+    """What was there already and stands somewhere else now: below the tabs higher or lower, in the head and among the tabs further left or right."""
     found = []
     for left in range(0, before.shape[1] - 140, 150):
-        one, other = grey(before[top:, left:left + 150]), grey(after[top:, left:left + 150])
-        if one.std() < 8:
-            continue
+        one, other = (grey(seen[180:, left:left + 150]) for seen in (before, after))
         far, wrong, still = shift(one, other, 200)
-        if abs(far) >= 2 and still > 3 and wrong < still * 0.35:
-            found.append((left, -far))
+        if one.std() > 8 and abs(far) >= 2 and still > 3 and wrong < still * 0.35:
+            found.append(f"{-far:+} down at {left}")
+    for name, top, bottom in ("head", 72, 114), ("tabs", 148, 176):
+        for left in range(0, before.shape[1] - 160, 80):
+            one, other = (seen[top:bottom, left:left + 160].astype(numpy.int16).sum(axis=2).T for seen in (before, after))
+            far, wrong, still = shift(one, other, 100)
+            if one.std() > 8 and abs(far) >= 2 and still > 3 and wrong < still * 0.35:
+                found.append(f"{name} {-far:+} right at {left}")
     return found

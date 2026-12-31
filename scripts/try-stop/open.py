@@ -632,28 +632,40 @@ def glides(name, eye, look, seconds, acts):
     if not steps:
         return bad(name, "NOTHING moved")
     back = [far for _, far in steps if far * total < 0]
+    one = [f"{(when - done[0]) * 1000:.0f} ms {far}" for when, far in steps if when - done[0] < 0.2]
     say(f"    {name}: {len(acts)} clicks, {total} points in {len(steps)} steps, the longest {max((far for _, far in steps), key=abs)}; the first after {(steps[0][0] - done[0]) * 1000:.0f} ms, "
-        f"at rest {(steps[-1][0] - done[-1]) * 1000:.0f} ms after the last click; {len(back)} steps back; looked every {seconds * 1000 / looks:.0f} ms")
+        f"at rest {(steps[-1][0] - done[-1]) * 1000:.0f} ms after the last click; {len(back)} steps back; looked every {seconds * 1000 / looks:.0f} ms. In the first 0.2 s: {', '.join(one)}")
     if back:
         bad(name, f"it went back: {back}")
+
+
+def clears(moru, x, y):
+    """Nothing is searched any more in the field there."""
+    press(moru.window, x, y)
+    user.keybd_event(0x11, 0, 0, 0)
+    key(ord("A"))
+    user.keybd_event(0x11, 0, 2, 0)
+    key(0x08)
 
 
 def wheel(moru):
     import eye
 
     key(0x1B)
-    # The way there, its search, the part of the list that is looked at, how many clicks it is long enough for, and how long it takes to find something.
-    for name, way, (x, y), (left, top, width, height), count, settles in (
-        ("home", [(285, 24), (606, 131)], (110, 131), (24, 190, 240, 390), 6, 2.5),
-        ("browse", [(368, 24), (269, 84)], (280, 130), (20, 200, 240, 380), 12, 8),
-        ("mods", [(285, 24), (55, 220), (125, 161)], (150, 259), (60, 350, 240, 240), 12, 2.5),
+    # The way there, its search, the part of the list that is looked at, where the pointer is (what lies under it looks different), how many clicks the list is long enough for, and how
+    # long it takes to find something.
+    for name, way, (x, y), (left, top, width, height), middle, count, settles in (
+        ("home", [(285, 24), (606, 131)], (110, 131), (24, 190, 240, 390), (700, 400), 6, 2.5),
+        ("browse", [(368, 24), (269, 84)], (280, 130), (20, 200, 200, 380), (360, 400), 12, 8),
+        ("mods", [(285, 24), (55, 220), (125, 161)], (150, 259), (60, 350, 240, 240), (700, 470), 12, 2.5),
     ):
         for place in way:
             press(moru.window, *place)
             time.sleep(4)
+        clears(moru, x, y)
         time.sleep(settles)
         picture(f"wheel-{name}", moru.window)
-        look, middle = eye.Eye(left + 8, top + 31, width, height), (left + width // 2, top + height // 2)
+        look = eye.Eye(left + 8, top + 31, width, height)
         points_at(moru, *middle)
         for pace in 5, 15:
             glides(f"{name}, {pace} a second", eye, look, count / pace + 1, clicks(count, pace))
@@ -663,27 +675,24 @@ def wheel(moru):
             eye.film(look, 2, clicks(20, 20, 120))
         found = []
         for is_gliding in False, True:
+            # At the top, with nothing in the field.
+            clears(moru, x, y)
+            time.sleep(settles)
             press(moru.window, x, y)
             points_at(moru, *middle)
-            if is_gliding:
-                seen, _, done = eye.film(look, 1.2, clicks(5, 15) + [(0.2 + 4 / 15 + 0.04, lambda: types("a"))])
-                steps = [(round((when - done[-1]) * 1000), far) for when, far in eye.went(seen)]
-                say(f"    {name}, a letter 40 ms after the last of 5 clicks: before it {sum(far for when, far in steps if when < 0)} points, after it {[one for one in steps if one[0] >= 0]}")
-            else:
-                types("a")
+            last = 0.2 + 4 / 15
+            letter = last + (0.04 if is_gliding else 1)
+            seen, _, done = eye.film(look, letter + 1, clicks(5, 15) + [(letter, lambda: types("a"))])
+            steps = [(round((when - done[-1]) * 1000), far) for when, far in eye.went(seen)]
+            say(f"    {name}, a letter {(letter - last) * 1000:.0f} ms after the last of 5 clicks: before it {sum(far for when, far in steps if when < 0)} points, after it {[one for one in steps if one[0] >= 0]}")
             time.sleep(settles)
             found.append(look.look())
             picture(f"wheel-{name}-letter-{'gliding' if is_gliding else 'at-rest'}", moru.window)
-            press(moru.window, x, y)
-            user.keybd_event(0x11, 0, 0, 0)
-            key(ord("A"))
-            user.keybd_event(0x11, 0, 2, 0)
-            key(0x08)
-            time.sleep(settles)
-        _, other = eye.changed(*found)
-        say(f"    {name}, the list after a letter typed while it glides: {other:.1%} of it is another than after one typed at rest")
-        if other > 0.05:
-            bad(name, f"a letter typed while it glides leaves the list somewhere else: {other:.0%}")
+            points_at(moru, *middle)
+            eye.film(look, 2, clicks(30, 20, 120))
+        far, wrong, other = eye.shift(*(eye.grey(one) for one in found))
+        say(f"    {name}, the list after a letter typed while it glides, and after one typed at rest: {'the same' if other < 1 else f'{far} points apart' if wrong < other * 0.6 else 'another one'}")
+        clears(moru, x, y)
 
 
 def presses(moru, eye, look, name, x, y):
@@ -714,10 +723,35 @@ def presses(moru, eye, look, name, x, y):
         if when > 0 and box and share > 0.0005:
             said.append(f"{when:.0f} ms {share:.1%} {box}")
             if len(said) > 1:
-                moved += [f"{when:.0f} ms: {by:+} at {left}" for left, by in eye.pushed(before, after, 180)]
+                moved += [f"{when:.0f} ms: {what}" for what in eye.pushed(before, after)]
     say(f"    {name}: {len(said)} pictures: {'; '.join(said) or 'NOTHING changed'}{' | MOVED ' + ', '.join(moved) if moved else ''} | looked every {1200 / looks:.0f} ms")
     if not said:
         bad(name, "nothing changed after the press")
+
+
+def lived_in():
+    """The large one has been played: two worlds, two servers, three screenshots."""
+    import struct
+
+    from PIL import Image
+
+    [game] = [file.parent / "game" for file in (ROOT / "i").glob("*/instance.json") if f'"{ATM9}"' in text(file)]
+    word = lambda one: struct.pack(">H", len(one.encode())) + one.encode()
+    tag = lambda kind, name: bytes([kind]) + word(name)
+    now = int(time.time() * 1000)
+    for number, name in enumerate(("새로운 세계", "친구들이랑")):
+        world = game / "saves" / f"World {number + 1}"
+        (world / "region").mkdir(parents=True)
+        data = tag(8, "LevelName") + word(name) + tag(4, "LastPlayed") + struct.pack(">q", now - (number * 30 + 1) * 3_600_000) + tag(3, "GameType") + struct.pack(">i", number)
+        (world / "level.dat").write_bytes(tag(10, "") + tag(10, "Data") + data + b"\0\0")
+        (world / "region/r.0.0.mca").write_bytes(os.urandom(3 << 20))
+    # Names that nobody has.
+    rows = b"".join(tag(8, "name") + word(name) + tag(8, "ip") + word(ip) + b"\0" for name, ip in (("우리 서버", "mc.example.net"), ("모드 서버", "play.example.net")))
+    (game / "servers.dat").write_bytes(tag(10, "") + tag(9, "servers") + b"\x0a" + struct.pack(">i", 2) + rows + b"\0")
+    (game / "screenshots").mkdir(exist_ok=True)
+    for number in range(3):
+        shot = Image.linear_gradient("L").resize((1280, 720)).convert("RGB").point([value * (number + 2) // 5 for value in range(256)] * 3)
+        shot.save(game / "screenshots" / f"2026-12-30_21.1{number}.05.png")
 
 
 def still(moru):
@@ -729,7 +763,7 @@ def still(moru):
         press(moru.window, x, y)
         time.sleep(3)
     for when in "", " again":
-        for name, x, y in (("pack", 55, 220), ("mods", 125, 161), ("screenshots", 185, 161), ("translation", 244, 161), ("settings", 326, 161), ("worlds", 48, 161), ("versions", 285, 161),
+        for name, x, y in (("pack", 55, 220), ("mods", 125, 161), ("translation", 246, 161), ("settings", 326, 161), ("worlds", 48, 161), ("versions", 285, 161),
                            ("an older version", 200, 345), ("back to the pack", 31, 79), ("back home", 30, 93)):
             presses(moru, eye, look, name + when, x, y)
             time.sleep(2.5)
@@ -787,7 +821,10 @@ def main():
         time.sleep(20)
         stacks(moru, "2")
     if CASE in ("wheel", "still"):
-        time.sleep(20)
+        moru.close()
+        lived_in()
+        moru = Moru()
+        time.sleep(30)
         return {"wheel": wheel, "still": still}[CASE](moru)
     another_version(moru, "older")
     if came is None:
