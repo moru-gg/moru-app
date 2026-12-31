@@ -18,9 +18,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # slow-pictures: CurseForge의 이미지 서버가 응답하지 않을 때 둘러보기를 빠르게 내린 뒤
-        # defended: Windows Defender 실시간 검사 켬(러너 이미지의 기본값은 끔). many: 모드팩 33개가 있을 때
-        case: [slow-pictures-scrolled, fresh-defended, many-defended]
+        # linked: CurseForge 앱에 있는 모드팩의 다른 버전. defended: Windows Defender 실시간 검사 켬(러너 이미지의 기본값은 끔)
+        case: [linked, linked-defended]
     runs-on: windows-2025
     timeout-minutes: 90
     defaults:

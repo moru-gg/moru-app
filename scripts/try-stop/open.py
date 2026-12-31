@@ -2,7 +2,8 @@
 what every thread of moru is doing. Then, in the same moru, another version of a modpack that is there; and the large one once more after moru was closed.
 `browsed`: somebody has looked through 둘러보기 before that. `scrolled`: far down and fast. `many`: there are 33 modpacks that nobody has counted yet. With `-defended` behind it,
 Windows Defender looks at every file, as it does on a person's computer; the image of the runner has that switched off. `slow-pictures-scrolled`: the server
-of CurseForge's pictures doesn't answer, so that hundreds of them wait while somebody scrolls."""
+of CurseForge's pictures doesn't answer, so that hundreds of them wait while somebody scrolls. `linked`: the large one is the CurseForge app's, and moru has none
+of its files. What another version of it takes is all that is looked at then."""
 import collections, ctypes, glob, json, os, pathlib, re, shutil, subprocess, sys, time
 from ctypes import byref, wintypes
 
@@ -307,13 +308,53 @@ def green_button(moru, seconds):
     return None, seconds
 
 
-def another_version(moru, name):
-    """바꾸기 전에 살펴보기 for an older version of the small one, and the green button there."""
+def give_to_the_app():
+    """The large one becomes a pack of the CurseForge app: its folder, and what the app writes down of it. Nothing of it stays in moru's folder."""
+    [folder] = [file.parent for file in (ROOT / "i").glob("*/instance.json")]
+    kept, base = (json.loads((folder / name).read_text(encoding="utf-8")) for name in ("instance.json", "base.json"))
+    there = pathlib.Path(os.environ["USERPROFILE"]) / "curseforge/minecraft/Instances/All the Mods 9 - ATM9"
+    there.parent.mkdir(parents=True)
+    shutil.move(folder / "game", there)
+    addons = []
+    for place, piece in base["pieces"].items():
+        item = piece.get("item") or {}
+        if item.get("site") != "curseforge" or not place.startswith("mods/"):
+            continue
+        name = place.rpartition("/")[2]
+        file = {"id": int(item["version"]), "fileName": name, "fileNameOnDisk": name, "fileLength": piece["size"], "projectId": int(item["project"]),
+                "releaseType": 1, "fileStatus": 4, "hashes": [{"type": 1, "value": piece["sha1"]}]}
+        addons.append({"modSource": 0, "addonID": int(item["project"]), "gameID": 432, "categoryClassID": 6, "name": name, "fileNameOnDisk": name, "status": 4,
+                       "isEnabled": True, "installedFile": file})
+    source, loader = kept["source"], kept["loader"]
+    pack = f"{source['versionName']}.zip"
+    record = {
+        "baseModLoader": {"forgeVersion": loader["version"], "name": f"{loader['kind']}-{loader['version']}", "type": 1, "minecraftVersion": kept["game"]},
+        "manifest": {"manifestType": "minecraftModpack", "manifestVersion": 1, "name": source["name"], "version": source["versionName"], "files": [], "overrides": "overrides"},
+        "installedModpack": {"modSource": 0, "addonID": int(source["project"]), "gameID": 432, "categoryClassID": 4471, "name": source["name"], "fileNameOnDisk": pack, "status": 4,
+                             "isEnabled": True, "installedFile": {"id": int(source["version"]), "fileName": pack, "fileNameOnDisk": pack, "projectId": int(source["project"]),
+                                                                  "releaseType": 1, "fileStatus": 4, "hashes": [{"type": 1, "value": base["archive"]}]}},
+        "projectID": int(source["project"]), "fileID": int(source["version"]), "isVanilla": False, "gameTypeID": 432, "name": "All the Mods 9 - ATM9", "isValid": True,
+        "isEnabled": True, "gameVersion": kept["game"], "installDate": "2026-12-26T04:37:03.9515567Z", "installedAddons": addons}
+    (there / "minecraftinstance.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+    shutil.rmtree(folder)
+    shutil.rmtree(ROOT / "store/files", ignore_errors=True)
+    size = sum(file.stat().st_size for file in there.rglob("*") if file.is_file()) >> 20
+    say(f"    the app has {there.name}, {source['versionName']}: {len(addons)} mods on its list, {size} MB; moru has {megabytes()} MB")
+
+
+def another_version(moru, name, is_linked=False):
+    """바꾸기 전에 살펴보기 for an older version of the small one, or of the only one there is, and the green button there."""
     key(0x1B)
-    subprocess.run([INSTALLED, "--open", "moru://pack/curseforge/396246"], timeout=60)
+    if is_linked:
+        time.sleep(20)
+        picture(f"{name}-home", moru.window)
+        press(moru.window, 55, 220)
+    else:
+        subprocess.run([INSTALLED, "--open", "moru://pack/curseforge/396246"], timeout=60)
     time.sleep(6)
     picture(f"{name}-page", moru.window)
-    press(moru.window, 274, 161)
+    # Beside a longer number of mods.
+    press(moru.window, 288 if is_linked else 274, 161)
     time.sleep(12)
     picture(f"{name}-versions", moru.window)
     press(moru.window, 200, 345)
@@ -325,17 +366,20 @@ def another_version(moru, name):
     press(moru.window, *place)
     time.sleep(1.5)
     picture(f"{name}-looks", moru.window)
-    place, took = green_button(moru, 120)
-    say(f"    {name}, 바꾸기 전에 살펴보기: {f'{took + 1.5:.0f} s' if place else 'not in 2 minutes'}")
+    before, most = megabytes(), 600 if is_linked else 120
+    place, took = green_button(moru, most)
+    say(f"    {name}, 바꾸기 전에 살펴보기: {f'{took + 1.5:.0f} s' if place else f'not in {most // 60} minutes'}, {megabytes() - before} MB came; {moru.how()}")
     picture(f"{name}-looked", moru.window)
     if not place:
-        return
+        return stacks(moru, f"{name}-looks")
     versions = lambda: sorted(str((json.loads(text(file) or "{}").get("source") or {}).get("version")) for file in (ROOT / "i").glob("*/instance.json"))
     had = versions()
     press(moru.window, *place)
     began = time.monotonic()
-    is_through = wait_for(lambda: versions() != had, 300, 1)
-    say(f"    {name}, the other version: {f'{time.monotonic() - began:.0f} s' if is_through else 'not in 5 minutes'}")
+    is_through = wait_for(lambda: versions() != had and len(packs()) == len(versions()), 900 if is_linked else 300, 1)
+    say(f"    {name}, the other version: {f'{time.monotonic() - began:.0f} s' if is_through else 'not in time'}, {megabytes() - before} MB came; {moru.how()}")
+    if not is_through:
+        stacks(moru, f"{name}-changes")
     time.sleep(3)
     picture(f"{name}-made", moru.window)
 
@@ -414,6 +458,15 @@ ROOT.mkdir(parents=True, exist_ok=True)
 (ROOT / "settings.json").write_text('{"language":"ko","side":"play","keepsWindow":true}')
 try:
     moru = Moru()
+    if CASE == "linked":
+        get(moru, "all the mods 9", "atm9", 180, 90)
+        moru.close()
+        give_to_the_app()
+        if IS_DEFENDED:
+            defend()
+        moru = Moru()
+        another_version(moru, "linked", True)
+        raise SystemExit("that is all")
     get(moru, "fabulously optimized", "small", 120, 60)
     if CASE.startswith("slow-pictures"):
         moru.close()
