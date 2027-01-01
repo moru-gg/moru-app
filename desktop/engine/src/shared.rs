@@ -380,6 +380,13 @@ pub async fn settle(
 ) -> Result<bool, Error> {
     let instance = launcher.instance(id).await?;
     let note = read(launcher, id);
+    if note
+        .as_ref()
+        .is_some_and(|note| note.is_in && !note.meant.by_mod)
+        && let Err(error) = files_of(launcher, &instance)?.unmark(&instance.game)
+    {
+        log::warn!("{id}: the game may go without its translation once: {error:?}");
+    }
     if is_there {
         let Some(note) = note.filter(|note| note.is_in && !note.meant.by_mod) else {
             return Ok(false);

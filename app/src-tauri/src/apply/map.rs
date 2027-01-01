@@ -103,9 +103,10 @@ impl Workbench {
             let format = moru_core::output::pack_format_for_minecraft_version(version, u32::MAX);
             let id = options::pack_id(&name.to_string_lossy(), format <= 3);
             // A pack a person chose may say that it is for another version.
-            let is_theirs = corrected == Some(pack);
+            let fits = |version| moru_core::mcmeta::surely_fits(pack, version);
+            let any_version = corrected == Some(pack) && !version.is_some_and(fits);
             let edit = change_options(game, |text| {
-                options::edit(text, Some(&id), None, format <= 3, is_theirs)
+                options::edit(text, Some(&id), None, format <= 3, any_version)
             })?;
             let known =
                 |edit: &SwitchedOn| edit.game == game && edit.edit.pack.as_ref() == Some(&id);
@@ -223,7 +224,7 @@ fn game_with(pack: &Path) -> Option<PathBuf> {
 
 /// Write what `change` makes of the options of `game`, where the app can read
 /// them.
-fn change_options<T>(
+pub(super) fn change_options<T>(
     game: &Path,
     change: impl FnOnce(&str) -> Option<(String, T)>,
 ) -> Result<Option<T>, String> {

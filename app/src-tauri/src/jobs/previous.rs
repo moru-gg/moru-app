@@ -16,6 +16,7 @@ use moru_core::glossary::LangPair;
 use moru_core::lock::{self, Lock};
 use moru_core::scanner::ScanProgress;
 use moru_translate::previous::{self, Kind, Previous, Source, Taken};
+use moru_translate::review::Review;
 use moru_translate::{JobControl, JobDir, JobRecord, JobState, Scope};
 use moru_web_client::CancellationToken;
 use serde::Serialize;
@@ -25,7 +26,7 @@ use super::{Scan, ScopePreview};
 use crate::existing::{MadeFor, order, same_release};
 use crate::locations::identity::{PackIdentity, pack_identity, version};
 use crate::taken::taken;
-use crate::{InstanceMetadata, Workbench, blocking, canonical_dir, path_text, safe_id};
+use crate::{InstanceMetadata, Workbench, blocking, canonical_dir, detail, path_text, safe_id};
 
 #[cfg(test)]
 mod tests;
@@ -161,7 +162,7 @@ impl Workbench {
                 scope: &scope,
             };
             let pack = pack_identity(&selection.path);
-            let own = this.job_source(&selection.path, &pair, &pack, asking);
+            let own = this.job_source(&selection.path, &pair, &pack, asking)?;
             match own.source {
                 Some(source) => this.preview_previous(&selection.path, &pair, &[source]),
                 None => Ok(None),
@@ -214,7 +215,7 @@ impl Workbench {
     ) -> Result<Option<Vec<Source>>, String> {
         let stopped = || control.is_some_and(JobControl::is_stopping);
         let pack = pack_identity(folder);
-        let own = self.job_source(folder, pair, &pack, asking);
+        let own = self.job_source(folder, pair, &pack, asking)?;
         let mut sources: Vec<Source> = own.source.into_iter().collect();
         if stopped() {
             return Ok(None);
@@ -235,14 +236,14 @@ impl Workbench {
     }
 
     /// The newest finished job of this app for another version of the pack,
-    /// or for a part of this one, with the lock its export keeps.
+    /// or for a part of this one, with what it has translated.
     fn job_source(
         &self,
         folder: &Path,
         pair: &LangPair,
         pack: &PackIdentity,
         asking: Asking<'_>,
-    ) -> Own {
+    ) -> Result<Own, String> {
         let mut jobs = self.jobs_of_pack(folder, pack, |record| {
             record.state == JobState::Completed
                 && Some(record.id.as_str()) != asking.job
@@ -268,15 +269,29 @@ impl Workbench {
             if is_again && is_same == Some(true) {
                 return None;
             }
-            let lock = Lock::read(&self.auto_folder(&job)?.join(lock::FILE_NAME)).ok()?;
-            Some(Source {
+            let lock = self.record_of(&job).transpose()?;
+            Some(lock.map(|lock| Source {
                 kind: if is_part { Kind::Part } else { Kind::Job },
                 version: made_for,
                 pack: taken.map(|taken| taken.pack_id),
                 lock,
-            })
+            }))
         });
-        Own { source, is_again }
+        let source = source.transpose()?;
+        Ok(Own { source, is_again })
+    }
+
+    /// What a finished job has translated, as its export records it. Nobody
+    /// makes that again when somebody corrects a line, and once the pack is
+    /// another version nobody can: then it comes from the job itself.
+    fn record_of(&self, job: &JobDir) -> Result<Option<Lock>, String> {
+        let Some(folder) = self.auto_folder(job) else {
+            return Ok(None);
+        };
+        if self.auto_export_is_behind(job)? {
+            return Review::new(job).record().map_err(detail);
+        }
+        Ok(Lock::read(&folder.join(lock::FILE_NAME)).ok())
     }
 
     /// The translation on moru.gg that comes nearest, unless it is of this

@@ -767,6 +767,13 @@ impl Workbench {
         Ok(Some(fresh))
     }
 
+    /// Whether the job has changed since its automatic export.
+    pub(crate) fn auto_export_is_behind(&self, job: &JobDir) -> Result<bool, String> {
+        let notes = Notes::new(self, job)?;
+        let receipt = notes.get::<AutoExportReceipt>("auto")?;
+        receipt.map_or(Ok(false), |receipt| receipt.moved_on(job, &notes))
+    }
+
     /// The automatic export folder the receipt names, while it is still ours.
     pub(crate) fn auto_folder(&self, job: &JobDir) -> Option<PathBuf> {
         let receipt = Notes::new(self, job)

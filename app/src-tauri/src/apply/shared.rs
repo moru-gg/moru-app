@@ -8,6 +8,9 @@
 
 use std::path::{Path, PathBuf};
 
+use moru_core::mcmeta::surely_fits;
+
+use super::map::change_options;
 use super::root::Dir;
 use super::{
     Datapack, GameState, Plan, Receipt, Role, Rows, SAVES, Store, game, options, revert, said_in,
@@ -135,7 +138,9 @@ impl SharedFiles {
         }
         let language = archives.language;
         let language = language.map(|language| options::game_language(language, format <= 2));
-        plan.options(language.as_deref(), format <= 3, true);
+        let fits = |pack| surely_fits(pack, minecraft);
+        let any_version = !archives.resource_pack.is_some_and(fits);
+        plan.options(language.as_deref(), format <= 3, any_version);
         if !plan.installs() {
             return Err(failed("nothing in it could be put in"));
         }
@@ -166,6 +171,24 @@ impl SharedFiles {
             is_on: plan.options.is_some_and(|edit| edit.pack.is_some()),
             left_out: plan.left_out.into_iter().map(|left| left.file).collect(),
         })
+    }
+
+    /// An earlier moru marked every resource pack as one for another version,
+    /// and the game goes without one of its own version that is. This takes the
+    /// mark off ours, and off nothing else.
+    pub fn unmark(&self, minecraft: &str) -> Result<(), NotPut> {
+        let receipt = self.receipt()?;
+        let ours = receipt.and_then(|receipt| receipt.options?.pack.zip(receipt.resource_pack));
+        let Some((id, name)) = ours else {
+            return Ok(());
+        };
+        let fits = || surely_fits(&self.game.join(super::PACKS).join(&name), minecraft);
+        let unmarked = |text: &str| {
+            let text = options::unmark(text, &id)?;
+            (fits() && self.unless_it_runs().is_ok()).then_some((text, ()))
+        };
+        change_options(&self.game, unmarked).map_err(NotPut::Failed)?;
+        Ok(())
     }
 
     /// Everything is as it was before. A file somebody has changed since stays;
@@ -368,6 +391,58 @@ mod tests {
         *options = options.replace("incompatibleResourcePacks:[]\n", "");
         assert_eq!(after, before);
         assert!(!files.is_in());
+    }
+
+    /// The game leaves one that is on the list of those for another version out
+    /// of its next start when it is for its own.
+    #[test]
+    fn only_a_pack_for_another_version_is_marked_as_one() {
+        let lab = Lab::new();
+        let marked = |format: u32, minecraft: &str| {
+            let metadata = moru_core::mcmeta::pack_metadata(format, "");
+            let pack = lab.zip("Pack ko_kr.zip", &[("pack.mcmeta", &metadata)]);
+            let archives = Archives {
+                resource_pack: Some(&pack),
+                ..Archives::default()
+            };
+            assert!(lab.files().put(&archives, minecraft).unwrap().is_on);
+            let options = lab.game()["options.txt"].clone();
+            assert!(options.contains("\"file/Pack.zip\",\"file/Pack ko_kr.zip\"]"));
+            lab.files().take_out().unwrap();
+            options.contains("incompatibleResourcePacks:[\"file/Pack ko_kr.zip\"]")
+        };
+        assert!(!marked(15, "1.20.1"));
+        assert!(marked(34, "1.20.1"));
+        assert!(!marked(84, "26.1.2"));
+        assert!(marked(84, "26.3"));
+    }
+
+    #[test]
+    fn the_mark_of_an_earlier_moru_goes_from_ours_alone() {
+        let lab = Lab::new();
+        let options = lab.folder.path().join("game/options.txt");
+        let unmarked = |format: u32| {
+            let metadata = moru_core::mcmeta::pack_metadata(format, "");
+            let pack = lab.zip("Pack ko_kr.zip", &[("pack.mcmeta", &metadata)]);
+            let archives = Archives {
+                resource_pack: Some(&pack),
+                ..Archives::default()
+            };
+            lab.files().put(&archives, "1.20.1").unwrap();
+            let marked = "version:3465\nresourcePacks:[\"vanilla\",\"file/Pack.zip\",\"file/Pack ko_kr.zip\"]\n\
+                          incompatibleResourcePacks:[\"file/Pack.zip\",\"file/Pack ko_kr.zip\"]\nlang:ko_kr\n";
+            fs::write(&options, marked).unwrap();
+            lab.files().unmark("1.20.1").unwrap();
+            let is = fs::read_to_string(&options).unwrap();
+            lab.files().take_out().unwrap();
+            let was = marked.replace(",\"file/Pack ko_kr.zip\"]\nlang", "]\nlang");
+            assert!(is == marked || is == was, "{is}");
+            is == was
+        };
+        assert!(unmarked(15));
+        assert!(!unmarked(34));
+        // Nothing of ours is in there any more.
+        assert!(lab.files().unmark("1.20.1").is_ok());
     }
 
     #[test]

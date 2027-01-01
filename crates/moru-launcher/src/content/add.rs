@@ -1018,7 +1018,7 @@ fn rename_choice(
         Kind::ResourcePack => {
             let is_old = compare(&instance.game, "1.13").is_lt();
             let (old, new) = (pack_id(old, is_old), pack_id(new, is_old));
-            change_packs(game, |packs| {
+            change_packs(game, &instance.game, |packs| {
                 for name in packs.iter_mut().filter(|name| **name == old) {
                     name.clone_from(&new);
                 }

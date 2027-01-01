@@ -1170,3 +1170,83 @@ async fn a_map_in_a_game_is_translated_where_it_is_and_put_back() {
         result = tokio::time::timeout(Duration::from_secs(120), scenario) => result.unwrap(),
     }
 }
+
+/// A map's pack from elsewhere goes among the game's. The game leaves one of
+/// its own version out of its next start when it is marked for another one.
+#[tokio::test(flavor = "multi_thread")]
+async fn only_a_maps_pack_for_another_version_is_marked_as_one() {
+    let (model, model_origin) = listener().await;
+    let scenario = async {
+        for (format, is_marked) in [(15, false), (34, true)] {
+            let temp = tempfile::tempdir().unwrap();
+            let root = temp.path().canonicalize().unwrap();
+            let game = root.join("game");
+            let map = game.join("saves/Old Castle");
+            write_map(&map, "tellraw @a {\"translate\":\"story.compass\"}\n");
+            fs::create_dir_all(game.join("resourcepacks")).unwrap();
+            let options = "version:3465\nresourcePacks:[\"vanilla\"]\nlang:en_us\n";
+            fs::write(game.join("options.txt"), options).unwrap();
+            let metadata = moru_core::mcmeta::pack_metadata(format, "");
+            let files = [
+                ("pack.mcmeta", metadata.as_bytes()),
+                (
+                    "assets/story/lang/en_us.json",
+                    br#"{"story.compass":"Trail Compass"}"#.as_slice(),
+                ),
+            ];
+            let files = files.map(|(name, data)| NewMember {
+                name,
+                data,
+                deflate: true,
+            });
+            let pack = root.join("Castle.zip");
+            fs::write(&pack, write_zip(&files).unwrap()).unwrap();
+            let shell = Arc::new(MapShell {
+                map,
+                pack,
+                exports: root.join("data/exports"),
+                opened: Mutex::default(),
+            });
+            let environment = Environment::Portable {
+                fixture: root.clone(),
+                model_origin: Some(model_origin.clone()),
+                web_origin: None,
+            };
+            let wb = Workbench::new(root.join("data"), environment, shell).unwrap();
+            wb.save_settings(Settings {
+                translate_model: "ollama/fixture".into(),
+                review: Some(moru_translate::ReviewDepth::Off),
+                ..Settings::default()
+            })
+            .await
+            .unwrap();
+            wb.choose_map(false).await.unwrap();
+            wb.choose_map_pack(false).await.unwrap();
+            wb.scan_selected("en_us".into(), "ko_kr".into(), |_| {})
+                .await
+                .unwrap();
+            let order = Order {
+                share: Some(false),
+                apply: Some(true),
+                scope: Some(Scope {
+                    way: MapWay::Overwrite,
+                    ..Scope::default()
+                }),
+                ..Order::default()
+            };
+            run(&wb, order).await;
+            wb.finish_due(now_ms()).await;
+            let options = fs::read_to_string(game.join("options.txt")).unwrap();
+            assert!(
+                options.contains("resourcePacks:[\"vanilla\",\"file/Castle"),
+                "{options}"
+            );
+            let marked = options.contains("incompatibleResourcePacks:[\"file/Castle");
+            assert_eq!(marked, is_marked, "{options}");
+        }
+    };
+    tokio::select! {
+        () = serve(model, "200 OK", "application/x-ndjson", reply) => unreachable!(),
+        result = tokio::time::timeout(Duration::from_secs(60), scenario) => result.unwrap(),
+    }
+}

@@ -431,7 +431,19 @@ pub struct GenerationResult {
 /// is an error.
 pub fn generate(config: &OutputConfig, files: &[FileOutput]) -> io::Result<GenerationResult> {
     let mut result = generate_trees(config, files)?;
-    result.lock = build_lock(config, files, &mut result);
+    let source = |file: &FileOutput| {
+        let read = archive::read_path_over(
+            Path::new(&config.modpack_root),
+            &file.source_path,
+            config.overlay.as_deref(),
+        );
+        read.or_else(|error| {
+            // The texts in a mod's code make a file where the mod has none.
+            let is_code = file.full.keys().all(|key| code_text::is_key(key));
+            is_code.then(Vec::new).ok_or(error)
+        })
+    };
+    result.lock = build_lock(config, files, &mut result, source);
     let path = join(&config.output_dir, lock::FILE_NAME);
     match &result.lock {
         Some(lock) => {
@@ -707,13 +719,25 @@ pub fn file_id(config: &OutputConfig, source_path: &str, namespace: &str) -> Opt
     Some(id.replace('\\', "/"))
 }
 
+/// What `files` translated, as `moru.lock` records it, for whoever has no pack
+/// to read them in any more: a line goes by its own text, and no file by all of
+/// it.
+pub fn record(config: &OutputConfig, files: &[FileOutput]) -> Option<Lock> {
+    let mut result = GenerationResult {
+        refused: refused(files),
+        ..GenerationResult::default()
+    };
+    build_lock(config, files, &mut result, |_| Ok(Vec::new()))
+}
+
 /// What `files` translated, as `moru.lock` records it; `None` when no file
 /// came with its source text. It never claims a line the output went
-/// without.
+/// without. `source` reads a file as the pack ships it.
 fn build_lock(
     config: &OutputConfig,
     files: &[FileOutput],
     result: &mut GenerationResult,
+    source: impl Fn(&FileOutput) -> io::Result<Vec<u8>>,
 ) -> Option<Lock> {
     if files.iter().all(|file| file.source.is_empty()) {
         return None;
@@ -773,23 +797,15 @@ fn build_lock(
         if entries.is_empty() {
             continue;
         }
-        // Two sources merged into one output file (the same lang path in
-        // two jars) can't share one source hash; the first one is kept.
-        if lock.files().contains_key(&id) {
-            *skipped += entries.len();
+        // Two sources can end in one output file (the same lang path in two
+        // jars). Each line has a hash of its own text to go by.
+        if let Some(recorded) = lock.entries_mut(&id) {
+            for (key, entry) in entries {
+                recorded.entry(key).or_insert(entry);
+            }
             continue;
         }
-        let source = archive::read_path_over(
-            Path::new(&config.modpack_root),
-            &file.source_path,
-            config.overlay.as_deref(),
-        )
-        .or_else(|error| {
-            // The texts in a mod's code make a file where the mod has none.
-            let is_code = file.full.keys().all(|key| code_text::is_key(key));
-            is_code.then(Vec::new).ok_or(error)
-        });
-        match source {
+        match source(file) {
             Ok(bytes) => lock.insert_file(id, &bytes, entries),
             // The translation is in the pack; only its record is missing.
             Err(_) => *skipped += entries.len(),

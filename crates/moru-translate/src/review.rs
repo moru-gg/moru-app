@@ -18,7 +18,8 @@ use std::io;
 
 use indexmap::IndexMap;
 use moru_core::glossary::{LangPair, store::RunGlossary};
-use moru_core::output::{FileOutput, GenerationResult, LeftOut, OutputConfig, RefusedRow};
+use moru_core::lock::Lock;
+use moru_core::output::{self, FileOutput, GenerationResult, LeftOut, OutputConfig, RefusedRow};
 use serde::{Deserialize, Serialize};
 
 use crate::brief::Brief;
@@ -26,6 +27,8 @@ use crate::job::{JobDir, JobError, JobRecord, source_digest};
 use crate::lane::{EntryStatus, LaneFile};
 use crate::model::TranslationModel;
 use crate::previous::Previous;
+use crate::result::finished_files;
+use crate::run::output_config;
 
 pub use headway::Headway;
 pub use materialize::Translated;
@@ -754,6 +757,16 @@ impl<'a> Review<'a> {
             materialize::Purpose::Publish,
             previous.as_ref(),
         )
+    }
+
+    /// What an export of the finished job would record now, by the job's own
+    /// rows: the pack may be another version since. `None` without a line.
+    pub fn record(&self) -> Result<Option<Lock>, ReviewError> {
+        let Some(files) = finished_files(self.job)? else {
+            return Ok(None);
+        };
+        let (files, _) = self.file_outputs(&files)?;
+        Ok(output::record(&output_config(self.job, "")?, &files))
     }
 
     /// Rises with every committed change and undo. Recorded with a

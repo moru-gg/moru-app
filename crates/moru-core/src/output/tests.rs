@@ -1289,7 +1289,7 @@ fn text_in_the_code_of_a_mod_without_a_lang_file_is_in_the_lock() {
 }
 
 #[test]
-fn a_lang_path_shared_by_two_sources_locks_the_first() {
+fn a_lang_path_shared_by_two_sources_locks_the_lines_of_both() {
     let tmp = tempfile::tempdir().unwrap();
     jar(
         tmp.path(),
@@ -1322,10 +1322,11 @@ fn a_lang_path_shared_by_two_sources_locks_the_first() {
     let lock = result.lock.unwrap();
     assert_eq!(
         (lock.files().len(), lock.entry_count(), result.lock_skipped),
-        (1, 1, 1)
+        (1, 2, 0)
     );
     let only = &lock.files()["resourcepack/assets/m/lang/ko_kr.json"];
     assert_eq!(only.source_hash(), lock::hash(JAR_LANG.as_bytes()));
+    assert_eq!(only.entries()["z"].source_hash(), lock::hash(b"Zeta"));
 }
 
 #[test]

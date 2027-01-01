@@ -53,7 +53,6 @@
 ### 번역
 - Minecraft 1.21보다 낮은 버전의 모드팩에서는 망치 모드가 이미 번역해 표시하는 FTB Quests의 퀘스트를 번역할 줄로 셀 수 있습니다. 그대로 번역하면 이 줄에도 AI 사용량이 듭니다. 확인한 두 모드팩에서는 번역할 줄의 12%와 39%였습니다. 직접 번역하지 않은 모드팩인데 게임에서 퀘스트가 이미 한국어이면 "번역하기" → "번역할 내용"에서 "퀘스트"를 해제하고 시작합니다. 아직 번역되지 않은 퀘스트도 함께 제외됩니다.
 - 검수에서 고친 줄은 저장만으로 게임에 들어가지 않습니다. 번역 → 작업 → "결과 보기"에서 "고친 줄 넣기"를 누릅니다.
-- 이 버전의 검수에서 고친 줄은 다음 번역에서 고치기 전 번역으로 돌아갈 수 있습니다. 모드팩을 업데이트한 뒤 번역할 때, 일부만 번역한 모드팩의 나머지를 번역할 때, "번역할 내용"을 바꿔 번역할 때입니다. 고친 내용은 검수의 이전 번역에 남아 있습니다.
 - moru.gg에 공유한 번역에서 "고친 줄 넣기"를 누르면 "moru.gg에 번역을 올렸어요"라고 표시되지만 고친 줄은 올라가지 않습니다. 같은 화면에서 "고친 줄도 올리기"를 누릅니다.
 - 모드팩에는 직접 번역한 것이 하나만 들어갑니다. 번역 → 작업에서 이전 번역의 "게임에 넣기"를 누르면 지금 들어 있는 번역이 빠집니다. 빠진 번역은 작업에 남습니다.
 - 직접 번역한 모드팩에 망치 모드 없이 무료 번역을 넣으면 무료 번역에 있는 줄은 무료 번역으로 바뀝니다. "되돌리기"를 누르면 직접 번역한 줄로 돌아옵니다.
@@ -93,7 +92,6 @@ The first beta of moru 3. Windows only.
 - Games don't start if the Windows user name has characters outside the language of Windows. Choose `C:\` in Settings → Files & downloads → "Modpack folder" → "Move"
 - In modpacks for Minecraft versions below 1.21, FTB Quests text that Mangchi already shows translated can be counted as untranslated. Translating it again uses your AI: 12% and 39% of the lines in the two modpacks checked. If you haven't translated the modpack yourself and its quests are already translated in the game, uncheck "Quests" in "Translate" → "What to translate" before you start. This also leaves out quests that aren't translated yet
 - Lines corrected in Review aren't in the game until you choose "Add your edits" in Translate → Jobs → "View result"
-- Lines you corrected in Review with this version can go back to their earlier wording in the next translation: after a modpack update, when you translate the rest of a partly translated modpack, or when you change "What to translate". Your corrections stay in the earlier translation in Review
 - On a translation shared with moru.gg, "Add your edits" says it was uploaded, but the edits stay on your computer. Choose "Upload your edits" on the same page
 - A modpack holds one translation of your own at a time. "Add to game" on an older one in Translate → Jobs takes the current one out of the game. It stays in Jobs
 - Without Mangchi, adding a free translation to a modpack you translated yourself replaces your lines that it also contains. "Undo" brings your lines back

@@ -106,7 +106,8 @@ pub(super) fn language(text: &str) -> Option<String> {
 /// The file with `pack` last in `resourcePacks` and, given `lang`, the game in
 /// that language; also the edit, none when nothing changes. None when the
 /// pack list does not read as a list of names: the game ignores such a line,
-/// and so does applying. `any_version`: the pack may be marked for another one.
+/// and so does applying. `any_version`: the pack may be marked for another one;
+/// the next start of the game goes without one that isn't.
 pub(super) fn edit(
     text: &str,
     pack: Option<&str>,
@@ -135,7 +136,7 @@ pub(super) fn edit(
         // unless this one has it too.
         let odd = last(&lines, INCOMPATIBLE);
         let known = odd.and_then(|(_, value)| names(value)).unwrap_or_default();
-        if any_version && !legacy && !known.iter().any(|name| same_pack(name, pack)) {
+        if any_version && !known.iter().any(|name| same_pack(name, pack)) {
             let list: Vec<_> = known.into_iter().chain([pack.to_owned()]).collect();
             let line = format!("{INCOMPATIBLE}:{}", serde_json::to_string(&list).ok()?);
             match odd {
@@ -163,6 +164,20 @@ pub(super) fn edit(
         lang,
     });
     Some((rebuild(text, &lines, &replaced, &[], &added), edit))
+}
+
+/// The file without `pack` among those for another version. None when it isn't
+/// there.
+pub(super) fn unmark(text: &str, pack: &str) -> Option<String> {
+    let lines = lines(text);
+    let (index, value) = last(&lines, INCOMPATIBLE)?;
+    let was = names(value)?;
+    let list: Vec<_> = was.iter().filter(|name| !same_pack(name, pack)).collect();
+    if list.len() == was.len() {
+        return None;
+    }
+    let line = format!("{INCOMPATIBLE}:{}", serde_json::to_string(&list).ok()?);
+    Some(rebuild(text, &lines, &[(index, line)], &[], &[]))
 }
 
 /// Take back `edit` from a file the game has rewritten since: our pack leaves
@@ -311,6 +326,12 @@ mod tests {
             "resourcePacks:[\"vanilla\",\"file/A.zip\"]\nincompatibleResourcePacks:[\"file/Old.zip\",\"file/A.zip\"]\n"
         );
         assert_eq!(revert(&out, &changed.unwrap()), text);
+        // So does 1.12.2.
+        let (out, _) = edit("resourcePacks:[]\n", Some("A.zip"), None, true, true).unwrap();
+        assert_eq!(
+            out,
+            "resourcePacks:[\"A.zip\"]\nincompatibleResourcePacks:[\"A.zip\"]\n"
+        );
     }
 
     #[test]

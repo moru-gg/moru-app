@@ -251,6 +251,12 @@ impl Lock {
         self.files.insert(id.into(), file);
     }
 
+    /// The lines of the recorded file `id`, to add those of another source
+    /// that ends in it too. It still goes by the hash of its first one.
+    pub(crate) fn entries_mut(&mut self, id: &str) -> Option<&mut BTreeMap<String, LockEntry>> {
+        self.files.get_mut(id).map(|file| &mut file.entries)
+    }
+
     pub fn files(&self) -> &BTreeMap<String, FileLock> {
         &self.files
     }

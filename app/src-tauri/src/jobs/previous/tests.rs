@@ -718,3 +718,190 @@ fn pack_names_match_however_they_are_cased() {
     assert!(!same_name("All the Mods 9", "All the Mods 10"));
     assert!(!same_name(" ", " "));
 }
+
+const GEAR: &str = "Turn the gear";
+const TREE: &str = "Punch a tree";
+const MINE: &str = "제가 고친 말";
+
+/// Puts that line of `id` into somebody's own words, and those into the game.
+/// The files it was exported to are from before, and nothing makes them again.
+async fn correct(wb: &Workbench, id: &str, line: &str) {
+    let rows = wb.review_rows(id.to_owned(), ReviewFilter::All).await;
+    let row = rows
+        .unwrap()
+        .into_iter()
+        .find(|row| row.source_text == line);
+    let row = row.unwrap().id;
+    let edit = ManualEdit {
+        id: row.clone(),
+        text: MINE.into(),
+    };
+    let edited = wb.review_edit(id.to_owned(), vec![edit]).await.unwrap();
+    let edited = wb.review_commit(id.to_owned(), edited, vec![row]);
+    edited.await.unwrap();
+    let placed = wb.take_step(id.to_owned(), FinishStep::Place, false);
+    placed.await.unwrap();
+}
+
+/// What the desk has for that line of `id`, if the game has the same.
+async fn shown(wb: &Workbench, id: &str, line: &str) -> Option<String> {
+    let rows = wb.review_rows(id.to_owned(), ReviewFilter::All).await;
+    let row = rows
+        .unwrap()
+        .into_iter()
+        .find(|row| row.source_text == line);
+    let words = row?.translated_text?;
+    let pack = PathBuf::from(&now(wb, id).modpack);
+    let quests = pack.join("config/ftbquests/quests/chapters/one.snbt");
+    let in_quests = fs::read_to_string(quests).unwrap().contains(&words);
+    let mut packs = fs::read_dir(pack.join("resourcepacks"))
+        .into_iter()
+        .flatten();
+    let in_pack = packs.any(|made| {
+        let mut made = Archive::open(&made.unwrap().path()).unwrap();
+        let of_mod = made.read("assets/create/lang/ko_kr.json").unwrap();
+        of_mod.is_some_and(|of_mod| {
+            let of_mod: serde_json::Value = serde_json::from_slice(&of_mod).unwrap();
+            of_mod["gui.create.gear"] == *words
+        })
+    });
+    (now(wb, id).applied && (in_quests || in_pack)).then_some(words)
+}
+
+fn says_version(pack: &Path, version: Option<&str>) {
+    let manifest = serde_json::json!({"manifestType": "minecraftModpack", "name": "Fixture",
+        "version": version});
+    fs::write(pack.join("manifest.json"), manifest.to_string()).unwrap();
+}
+
+/// A pack translated without what `left_out` names, with one line corrected
+/// since.
+async fn corrected(root: &Path, version: Option<&str>, left_out: &Scope) -> (Workbench, String) {
+    let pack = root.join("pack");
+    write_pack(&pack);
+    says_version(&pack, version);
+    let server = ModelServer::start().await;
+    let wb = open(root, &server, "ollama/fixture").await;
+    let first = translate_all_but(&wb, left_out).await;
+    correct(&wb, &first, GEAR).await;
+    assert_eq!(shown(&wb, &first, GEAR).await.as_deref(), Some(MINE));
+    (wb, first)
+}
+
+/// The mod comes in another file, which has one line more.
+fn is_updated(pack: &Path) {
+    says_version(pack, Some("1.3.0"));
+    let words = r#"{"gui.create.gear":"Turn the gear","gui.create.shaft":"Place the shaft",
+        "gui.create.belt":"Lay a belt"}"#;
+    mod_jar(pack, "create", "Create", words, None);
+    let mods = pack.join("mods");
+    fs::rename(mods.join("create-1.0.jar"), mods.join("create-2.0.jar")).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_corrected_line_stays_in_an_updated_pack() {
+    let temp = tempfile::tempdir().unwrap();
+    let (wb, _) = corrected(temp.path(), Some("1.2.0"), &Scope::default()).await;
+    is_updated(&temp.path().join("pack"));
+    let next = translate_all_but(&wb, &Scope::default()).await;
+    assert_eq!(shown(&wb, &next, GEAR).await.as_deref(), Some(MINE));
+    // And in the one after that, though nobody corrected it there.
+    says_version(&temp.path().join("pack"), Some("1.4.0"));
+    let last = translate_all_but(&wb, &Scope::default()).await;
+    assert_eq!(shown(&wb, &last, GEAR).await.as_deref(), Some(MINE));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_corrected_line_stays_in_a_pack_without_a_version() {
+    let temp = tempfile::tempdir().unwrap();
+    let (wb, _) = corrected(temp.path(), None, &Scope::default()).await;
+    let flower = r#"{"item.petal":"Pick a flower"}"#;
+    let pack = temp.path().join("pack");
+    mod_jar(&pack, "botania", "Botania", flower, None);
+    let next = translate_all_but(&wb, &Scope::default()).await;
+    assert_eq!(shown(&wb, &next, GEAR).await.as_deref(), Some(MINE));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_corrected_line_stays_when_the_rest_is_translated() {
+    let temp = tempfile::tempdir().unwrap();
+    let no_quests = Scope {
+        kinds: [TextKind::Quests].into(),
+        ..Scope::default()
+    };
+    let (wb, _) = corrected(temp.path(), Some("1.2.0"), &no_quests).await;
+    let next = translate_all_but(&wb, &Scope::default()).await;
+    assert_eq!(shown(&wb, &next, GEAR).await.as_deref(), Some(MINE));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_corrected_line_of_a_shared_translation_stays() {
+    let site = site_with(&only_quests()).await;
+    for is_taken in [true, false] {
+        let trail = Trail::new("1.2", &site).await;
+        // Somebody takes it ready-made, or lets his own begin with it.
+        let first = match is_taken {
+            true => {
+                let (source, target) = ("en_us".into(), "ko_kr".into());
+                let taken = trail
+                    .wb
+                    .take_existing("fixture-pack".into(), source, target, |_| {});
+                taken.await.unwrap().id
+            }
+            false => translate_all_but(&trail.wb, &Scope::default()).await,
+        };
+        correct(&trail.wb, &first, TREE).await;
+        assert_eq!(
+            shown(&trail.wb, &first, TREE).await.as_deref(),
+            Some(MINE),
+            "{is_taken}"
+        );
+        if !is_taken {
+            let manifest = trail.root.path().join("pack/manifest.json");
+            let newer = fs::read_to_string(&manifest).unwrap();
+            fs::write(&manifest, newer.replace("\"1.2\"", "\"1.3\"")).unwrap();
+        }
+        let next = translate_all_but(&trail.wb, &Scope::default()).await;
+        assert_ne!(next, first);
+        assert_eq!(
+            shown(&trail.wb, &next, TREE).await.as_deref(),
+            Some(MINE),
+            "{is_taken}"
+        );
+    }
+}
+
+/// An export needs the pack as it was and a folder to write to. The line needs
+/// neither.
+#[cfg(unix)]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_corrected_line_stays_where_nothing_can_be_exported_again() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let (wb, first) = corrected(temp.path(), Some("1.2.0"), &Scope::default()).await;
+    let pack = temp.path().join("pack");
+    is_updated(&pack);
+    fs::remove_file(pack.join("mods/jade-1.0.jar")).unwrap();
+    let job = wb.open_job(&first).unwrap();
+    let exports = job.dir.join("exports");
+    let allow = |mode| fs::set_permissions(&exports, fs::Permissions::from_mode(mode)).unwrap();
+    allow(0o555);
+    assert!(wb.refresh_auto_export(&job).is_err());
+    let next = translate_all_but(&wb, &Scope::default()).await;
+    allow(0o755);
+    assert_eq!(shown(&wb, &next, GEAR).await.as_deref(), Some(MINE));
+}
+
+/// Nobody gets his old words back without a word because the new ones can't be
+/// read.
+#[tokio::test(flavor = "multi_thread")]
+async fn no_old_words_come_back_when_the_corrected_ones_cannot_be_read() {
+    let temp = tempfile::tempdir().unwrap();
+    let (wb, first) = corrected(temp.path(), Some("1.2.0"), &Scope::default()).await;
+    is_updated(&temp.path().join("pack"));
+    let job = wb.open_job(&first).unwrap();
+    fs::write(job.dir.join("review.json"), "{").unwrap();
+    let next = run(&wb, all_of_it()).await;
+    assert_ne!(next.state, JobState::Completed);
+    assert!(now(&wb, &first).applied && !now(&wb, &next.id).applied);
+}

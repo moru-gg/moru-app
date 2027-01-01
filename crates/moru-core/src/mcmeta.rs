@@ -5,11 +5,15 @@
 //! the end, where the moru.gg link sits, so the description is trimmed from
 //! the front instead.
 
+#[cfg(feature = "native")]
+use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
 use serde_json::{Value, json};
 
+#[cfg(feature = "native")]
+use crate::archive::Archive;
 use crate::font::advance;
 use crate::parsers::json::to_pretty;
 use crate::text;
@@ -166,6 +170,8 @@ pub const DEFAULT_PACK_FORMAT: u32 = 15;
 /// From this format `pack.mcmeta` takes `min_format`/`max_format`
 /// instead of `pack_format` (MC 1.21.9).
 pub const MINOR_VERSION_ERA_FORMAT: u32 = 65;
+/// From this format a pack can name a range beside its own one (MC 1.20.2).
+const RANGE_ERA_FORMAT: u32 = 18;
 
 /// First release using each resource-pack format, newest first.
 const RESOURCE_PACK_FORMATS: &[(&[u32], u32)] = &[
@@ -261,6 +267,92 @@ pub fn pack_format_for_minecraft_version(mc_version: Option<&str>, fallback: u32
         .map_or(fallback, |&(_, format)| format)
 }
 
+/// Whether the game certainly takes the resource pack at `pack`, a ZIP or a
+/// folder, for one of its own version. False for what can't be told.
+#[cfg(feature = "native")]
+pub fn surely_fits(pack: &Path, minecraft: &str) -> bool {
+    const NAME: &str = "pack.mcmeta";
+    const LARGEST: u64 = 1024 * 1024;
+    let metadata = if pack.is_dir() {
+        std::fs::read(pack.join(NAME)).ok()
+    } else {
+        Archive::open(pack)
+            .and_then(|mut zip| zip.read_capped(NAME, LARGEST))
+            .ok()
+            .flatten()
+    };
+    let fits = metadata.and_then(|metadata| is_within(&metadata, known_format(minecraft)?));
+    fits.unwrap_or(false)
+}
+
+/// The resource-pack format of a release this list goes as far as.
+fn known_format(minecraft: &str) -> Option<u32> {
+    let release = release_tuple(minecraft)?;
+    let newest = RESOURCE_PACK_FORMATS[0].0.iter().map(|&n| u64::from(n));
+    // A third number only mends the release before it.
+    if release.iter().copied().take(newest.len()).gt(newest) {
+        return None;
+    }
+    let format = pack_format_for_minecraft_version(Some(minecraft), 0);
+    (format > 0).then_some(format)
+}
+
+/// Whether a game that reads `format` is within what `pack.mcmeta` names. None
+/// when the game can't read that, or a minor number decides.
+fn is_within(metadata: &[u8], format: u32) -> Option<bool> {
+    let metadata: Value = serde_json::from_slice(metadata).ok()?;
+    let pack = metadata.get("pack")?;
+    let game = u64::from(format);
+    if format >= MINOR_VERSION_ERA_FORMAT
+        && let (Some(from), Some(to)) = (pack.get("min_format"), pack.get("max_format"))
+    {
+        let (from, from_minor) = with_minor(from)?;
+        let (to, to_minor) = with_minor(to)?;
+        if (game == from && from_minor.is_some_and(|minor| minor > 0))
+            || (game == to && to_minor.is_some())
+        {
+            return None;
+        }
+        return Some((from..=to).contains(&game));
+    }
+    let own = pack.get("pack_format")?.as_u64()?;
+    let range = match pack.get("supported_formats") {
+        Some(range) if format >= RANGE_ERA_FORMAT => range_of(range)?,
+        _ => own..=own,
+    };
+    // The game goes by the pack's own number when the range leaves it out.
+    Some(if range.contains(&own) {
+        range.contains(&game)
+    } else {
+        own == game
+    })
+}
+
+/// `84`, `[84]` or `[84, 1]`.
+fn with_minor(value: &Value) -> Option<(u64, Option<u64>)> {
+    match value {
+        Value::Array(parts) => match parts.as_slice() {
+            [major] => Some((major.as_u64()?, None)),
+            [major, minor] => Some((major.as_u64()?, Some(minor.as_u64()?))),
+            _ => None,
+        },
+        _ => Some((value.as_u64()?, None)),
+    }
+}
+
+/// `18`, `[18, 34]` or `{"min_inclusive": 18, "max_inclusive": 34}`.
+fn range_of(value: &Value) -> Option<std::ops::RangeInclusive<u64>> {
+    let (from, to) = match value {
+        Value::Array(ends) => match ends.as_slice() {
+            [from, to] => (from, to),
+            _ => return None,
+        },
+        Value::Object(ends) => (ends.get("min_inclusive")?, ends.get("max_inclusive")?),
+        _ => (value, value),
+    };
+    Some(from.as_u64()?..=to.as_u64()?)
+}
+
 /// The first release that reads packs of `format`, or of the last one before
 /// it that has a number of its own.
 pub fn release_of_format(format: u64) -> Option<String> {
@@ -289,6 +381,57 @@ pub fn pack_metadata(pack_format: u32, description: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pack_fits_the_game_by_what_it_says_of_itself() {
+        let fits = |pack: &str, minecraft: &str| {
+            let metadata = format!(r#"{{"pack":{{"description":"",{pack}}}}}"#);
+            known_format(minecraft).and_then(|format| is_within(metadata.as_bytes(), format))
+        };
+        for (pack, minecraft, expected) in [
+            (r#""pack_format":15"#, "1.20.1", Some(true)),
+            (r#""pack_format":15"#, "1.21.1", Some(false)),
+            (r#""pack_format":34"#, "1.20.1", Some(false)),
+            // Before 1.20.2 the game doesn't look at a range.
+            (
+                r#""pack_format":15,"supported_formats":[15,34]"#,
+                "1.21.1",
+                Some(true),
+            ),
+            (
+                r#""pack_format":18,"supported_formats":[15,34]"#,
+                "1.20.1",
+                Some(false),
+            ),
+            (
+                r#""pack_format":18,"supported_formats":{"min_inclusive":18,"max_inclusive":32}"#,
+                "1.20.4",
+                Some(true),
+            ),
+            (
+                r#""pack_format":34,"supported_formats":[15,32]"#,
+                "1.20.4",
+                Some(false),
+            ),
+            (r#""min_format":84,"max_format":84"#, "26.1.2", Some(true)),
+            (
+                r#""min_format":[84,0],"max_format":88"#,
+                "26.1.2",
+                Some(true),
+            ),
+            (r#""min_format":[84,1],"max_format":88"#, "26.1.2", None),
+            (r#""min_format":84,"max_format":[84,0]"#, "26.1.2", None),
+            (r#""min_format":84,"max_format":84"#, "26.3", Some(false)),
+            (r#""pack_format":64"#, "26.3", Some(false)),
+            (r#""min_format":104,"max_format":104"#, "26.4.1", Some(true)),
+            (r#""min_format":104,"max_format":104"#, "26.5", None),
+            (r#""min_format":34,"max_format":34"#, "1.21.1", None),
+            (r#""pack_format":"15""#, "1.20.1", None),
+            (r#""pack_format":15"#, "25w31a", None),
+        ] {
+            assert_eq!(fits(pack, minecraft), expected, "{pack} in {minecraft}");
+        }
+    }
 
     #[test]
     fn widths() {
