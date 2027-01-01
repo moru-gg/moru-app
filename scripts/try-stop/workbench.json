@@ -1,0 +1,60 @@
+{
+ "settings": {
+  "lead_model": "",
+  "translate_model": "ollama/echo",
+  "review_model": "",
+  "terms_model": "",
+  "summarize_model": "",
+  "review_merge_model": "",
+  "propose_terms": true,
+  "fallbacks": {},
+  "presets": {},
+  "compaction": {},
+  "model_efforts": {},
+  "report_untranslatable": true,
+  "approved_chat_models": [],
+  "custom_server": "",
+  "ui_locale": "ko",
+  "compact_short_batches": true,
+  "translation": {
+   "max_concurrent": null,
+   "batch_size": 30,
+   "max_batch_chars": 8000,
+   "max_refine": 2,
+   "use_graph": true,
+   "no_tm": false,
+   "speech_level": "auto",
+   "term_style": "auto",
+   "curate_terms": true,
+   "term_questions": true,
+   "reuse_previous": true,
+   "budget_usd": null,
+   "slow": false
+  },
+  "check_existing": true,
+  "report_errors": true,
+  "share_mods": true,
+  "auto_upload": false
+ },
+ "later": {
+  "own.auto_upload": false,
+  "own.ui_locale": "ko",
+  "own.translation.skip_mods": [],
+  "theme": null,
+  "target": "",
+  "notify": true,
+  "ai": "ollama",
+  "claude_path": "",
+  "pictures_model": "",
+  "role_efforts": {},
+  "preset": "balanced",
+  "review": null,
+  "auto_apply": true,
+  "translation.skip_mods": [],
+  "translation.auto_resume": true,
+  "seen": [
+   "asks_to_share"
+  ]
+ },
+ "installation_id": "11111111-1111-4111-8111-111111111111"
+}
