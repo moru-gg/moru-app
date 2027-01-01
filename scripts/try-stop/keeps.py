@@ -43,11 +43,25 @@ def wait_for(done, seconds):
     return None
 
 
-def through(count):
-    """The newest of so many jobs, once it is through and it is settled whether it is in the game."""
+def changed():
+    """Every job with the time it was written last."""
+    return {job[1]: (job[1] / "job.json").stat().st_mtime_ns for job in game.jobs(DATA)}
+
+
+def through(before):
+    """The newest job, once it is through and it is settled whether it is in the game. The rest of a pack goes on with the job that is there, so that one only has to be another than `before`."""
+    settled = None
+
     def done():
+        nonlocal settled
         jobs = game.jobs(DATA)
-        return jobs[-1] if len(jobs) == count and jobs[-1][2] in ("completed", "failed", "cancelled") and jobs[-1][3] not in (None, "todo") else None
+        is_new = jobs and changed().get(jobs[-1][1]) != before.get(jobs[-1][1])
+        if not is_new or jobs[-1][2] not in ("completed", "failed", "cancelled") or jobs[-1][3] in (None, "todo"):
+            settled = None
+            return None
+        # It may be written once more before it runs.
+        settled = settled or time.monotonic()
+        return jobs[-1] if time.monotonic() - settled > 4 else None
 
     began = time.monotonic()
     job = wait_for(done, 240)
@@ -55,7 +69,6 @@ def through(count):
     if not job:
         picture("stuck")
         raise SystemExit("a translation didn't come through")
-    time.sleep(2.5)
     return job
 
 
@@ -66,14 +79,15 @@ def shows(what, *wanted):
     check(f"{what}: the game has {', '.join(wanted)}", is_so, "it has " + (", ".join(f"{name} with {len(lines)} of {len(keys.get(name, lines))} lines" for name, lines in sorted(shown.items())) or "nothing"))
 
 
-def begins(name, count):
+def begins(name):
     """The green button of the page before a translation, and the page after it."""
     place = hands.green(60)
     picture(f"{name}-start")
     if not place:
         raise SystemExit("nothing to begin with")
+    before = changed()
     hands.press(*place)
-    through(count)
+    through(before)
     picture(f"{name}-done")
 
 
@@ -83,7 +97,7 @@ def page():
     hands.press(124, 200, 3)
 
 
-def one(name, row, count):
+def one(name, row):
     """One more mod comes into the pack, and is translated by itself, if that is offered. In its row: 「이 모드 번역하기」, whose words are lighter than a percentage."""
     keys[name] = game.add(ROOT, name)
     page()
@@ -94,7 +108,7 @@ def one(name, row, count):
     say(f"    {name}: 이 모드 번역하기 is {'offered' if is_offered else 'NOT OFFERED'}")
     if is_offered:
         hands.press(688, row, 4)
-        begins(name, count)
+        begins(name)
     return is_offered
 
 
@@ -119,27 +133,26 @@ def whole():
     page()
     picture("page")
     hands.press(743, 98, 4)
-    begins("whole", 1)
+    begins("whole")
 
 
 def walk():
     whole()
     shows("the whole pack", *game.MODS)
-    had, last = list(game.MODS), 1
+    had = list(game.MODS)
     # The rows are in the order of the names, each 54 high, and Mangchi is always the first.
     lower = 54 if WHAT == "mangchi" else 0
     for name, row in ("kites", 417 + lower), ("anvils", 363 + lower):
-        if one(name, row, last + 1):
-            last += 1
+        if one(name, row):
             shows(f"then {name}", *had, name)
             had.append(name)
-    if last > 1:
+    if len(had) > len(game.MODS):
         taken_out(*had[:-1])
         shows("다시 게임에 넣기", *had)
     page()
     picture("page-before-the-rest")
     hands.press(743, 98, 4)
-    begins("rest", last + 1)
+    begins("rest")
     shows("the rest", *game.MODS, *game.LATER)
     taken_out()
     shows("다시 게임에 넣기", *game.MODS, *game.LATER)
