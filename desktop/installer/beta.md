@@ -45,12 +45,24 @@
 
 ## 알려진 문제
 
+### 실행
 - 자녀 계정과 나이를 확인하지 않은 계정은 모루에서 로그인하지 못할 수 있습니다. 이 경우 공식 런처로 실행합니다.
 - 게임 이름이 없는 계정은 공식 런처에서 이름을 먼저 정합니다.
 - Windows 사용자 이름에 Windows 언어에 없는 글자가 있으면(예: 영어 Windows의 한글 이름) 게임을 실행할 수 없습니다. 설정 → 파일과 받기 → "모드팩 폴더"에서 "옮기기"를 누르고 `C:\`를 선택합니다.
+
+### 번역
 - Minecraft 1.21보다 낮은 버전의 모드팩에서는 망치 모드가 이미 번역해 표시하는 FTB Quests의 퀘스트를 번역할 줄로 셀 수 있습니다. 그대로 번역하면 이 줄에도 AI 사용량이 듭니다. 확인한 두 모드팩에서는 번역할 줄의 12%와 39%였습니다. 직접 번역하지 않은 모드팩인데 게임에서 퀘스트가 이미 한국어이면 "번역하기" → "번역할 내용"에서 "퀘스트"를 해제하고 시작합니다. 아직 번역되지 않은 퀘스트도 함께 제외됩니다.
 - 검수에서 고친 줄은 저장만으로 게임에 들어가지 않습니다. 번역 → 작업 → "결과 보기"에서 "고친 줄 넣기"를 누릅니다.
+- moru.gg에 공유한 번역에서 "고친 줄 넣기"를 누르면 "moru.gg에 번역을 올렸어요"라고 표시되지만 고친 줄은 올라가지 않습니다. 같은 화면에서 "고친 줄도 올리기"를 누릅니다.
 - 모드팩에는 직접 번역한 것이 하나만 들어갑니다. 번역 → 작업에서 이전 번역의 "게임에 넣기"를 누르면 지금 들어 있는 번역이 빠집니다. 빠진 번역은 작업에 남습니다.
+- 직접 번역한 모드팩에 망치 모드 없이 무료 번역을 넣으면 무료 번역에 있는 줄은 무료 번역으로 바뀝니다. "되돌리기"를 누르면 직접 번역한 줄로 돌아옵니다.
+- 무료 번역을 넣은 뒤 남은 줄이 망치 모드만 표시할 수 있는 줄이면 번역이 "게임에 넣지 못했어요"로 끝납니다. 이미 넣은 무료 번역은 유지됩니다.
+- 게임을 실행하는 동안 "되돌리기"를 누르면 "게임에서 바로 되돌렸어요"라고 표시하지만, 망치 모드가 표시하는 번역은 게임을 다시 시작해야 빠집니다.
+- 2.2.0에서 Modrinth App, ATLauncher, GDLauncher, FTB App의 모드팩에 넣은 번역은 게임 버전이 1.20이나 1.20.1이 아니면 표시되지 않을 수 있습니다. "플레이"를 누르고 망치 모드를 추가하면 표시됩니다.
+- 사용 한도를 기다리는 번역은 API 키로 연결한 다른 AI로 바로 바꿀 수 없습니다. 설정 → AI 연결에서 한도에 걸린 AI의 "연결 끊기"를 누르고, 번역 → 작업 → "진행 상황 보기"에서 "그만두기"를 누른 다음, 같은 작업에서 "이어서 번역하기" → "다른 AI 고르기"를 누릅니다. 이미 번역한 줄은 그대로 사용합니다.
+- AI에 충전한 금액을 다 써서 멈춘 번역은 충전한 뒤 모루를 켜 두면 15분에서 1시간 안에 이어집니다. 바로 이어서 하려면 설정 → AI 연결에서 API 키 연결을 끊고 다시 연결합니다.
+
+### 모드팩
 - 번역할 줄을 세는 동안 지운 모드팩은 "되돌리기"가 실패할 수 있습니다. 이 경우 설정 → 파일과 받기 → "모드팩 폴더"에서 "열기"를 누르고 `i` 폴더에서 알림에 표시된 이름의 폴더를 바탕 화면으로 옮긴 다음, "최근 지운 항목"에서 "되돌리기"를 누릅니다.
 
 ## 2.2.0으로 되돌리기
@@ -75,10 +87,19 @@ The first beta of moru 3. Windows only.
 - Uses the matching lines of a translation on moru.gg and translates only the rest. Requires a translation published with moru 2.0 or later
 - Installed in place of moru 2. Translation jobs, settings and sign-ins are kept
 - Not supported: macOS, Linux, Japanese and Chinese as app languages, exporting modpacks as CurseForge ZIPs, translating a single mod of a modpack that already has your translation
-- Known issue: games don't start if the Windows user name has characters outside the language of Windows. Choose `C:\` in Settings → Files & downloads → "Modpack folder" → "Move"
-- Known issue: in modpacks for Minecraft versions below 1.21, FTB Quests text that Mangchi already shows translated can be counted as untranslated. Translating it again uses your AI: 12% and 39% of the lines in the two modpacks checked. If you haven't translated the modpack yourself and its quests are already translated in the game, uncheck "Quests" in "Translate" → "What to translate" before you start. This also leaves out quests that aren't translated yet
-- Known issue: lines corrected in Review aren't in the game until you choose "Add your edits" in Translate → Jobs → "View result"
-- Known issue: a modpack holds one translation of your own at a time. "Add to game" on an older one in Translate → Jobs takes the current one out of the game. It stays in Jobs
-- Known issue: restoring a modpack can fail if it was deleted while its lines were being counted. In Settings → Files & downloads → "Modpack folder" → "Open", move the folder in `i` that the message names to the desktop, then choose "Restore" under "Recently deleted"
+
+### Known issues
+- Games don't start if the Windows user name has characters outside the language of Windows. Choose `C:\` in Settings → Files & downloads → "Modpack folder" → "Move"
+- In modpacks for Minecraft versions below 1.21, FTB Quests text that Mangchi already shows translated can be counted as untranslated. Translating it again uses your AI: 12% and 39% of the lines in the two modpacks checked. If you haven't translated the modpack yourself and its quests are already translated in the game, uncheck "Quests" in "Translate" → "What to translate" before you start. This also leaves out quests that aren't translated yet
+- Lines corrected in Review aren't in the game until you choose "Add your edits" in Translate → Jobs → "View result"
+- On a translation shared with moru.gg, "Add your edits" says it was uploaded, but the edits stay on your computer. Choose "Upload your edits" on the same page
+- A modpack holds one translation of your own at a time. "Add to game" on an older one in Translate → Jobs takes the current one out of the game. It stays in Jobs
+- Without Mangchi, adding a free translation to a modpack you translated yourself replaces your lines that it also contains. "Undo" brings your lines back
+- If the lines left after a free translation are ones only Mangchi can display, translating them ends with "Translation finished, but couldn’t be added to the game". The free translation stays in the game
+- "Undo" while the game is running says "Reverted in the game right away", but text that Mangchi displays stays translated until you restart the game
+- Translations added with 2.2.0 to modpacks of Modrinth App, ATLauncher, GDLauncher or FTB App may not appear unless the game is 1.20 or 1.20.1. Choose "Play" and add Mangchi to display them
+- A translation waiting for a usage limit can't be switched directly to another AI connected with an API key. Choose "Disconnect" for the AI that hit its limit in Settings → AI connections, then "Stop" in Translate → Jobs → "View progress". Open the same job again and choose "Resume translation" → "Choose another AI". Lines already translated are kept
+- A translation that stopped because your AI balance ran out resumes 15 minutes to an hour after you top up, while moru is open. To resume right away, disconnect the API key in Settings → AI connections and connect it again
+- Restoring a modpack can fail if it was deleted while its lines were being counted. In Settings → Files & downloads → "Modpack folder" → "Open", move the folder in `i` that the message names to the desktop, then choose "Restore" under "Recently deleted"
 
 To return to 2.2.0, run the [2.2.0 installer](https://github.com/moru-gg/moru-app/releases/download/v2.2.0/moru_2.2.0_x64-setup.exe) and leave "Delete translations and settings too" unchecked in the uninstaller of moru 3. Microsoft accounts are signed out.
