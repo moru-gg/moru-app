@@ -590,6 +590,34 @@ async fn undo_leaves_what_changed_after_applying() {
 }
 
 #[tokio::test]
+async fn files_that_may_only_be_read_are_replaced_and_stay_so() {
+    let f = Fixture::new();
+    f.job("one");
+    let files = ["options.txt", CHAPTER].map(|name| f.pack.join(name));
+    for file in &files {
+        let mut may = file.metadata().unwrap().permissions();
+        may.set_readonly(true);
+        fs::set_permissions(file, may).unwrap();
+    }
+    let only_read = || {
+        let mut all = files.iter().map(|file| file.metadata().unwrap());
+        all.all(|info| info.permissions().readonly())
+    };
+    let before = f.snapshot();
+
+    assert!(f.applied("one").await.enabled);
+    assert!(text(&files[1]).contains("작업대 확인"));
+    assert!(only_read());
+
+    assert!(matches!(
+        f.undo("one").await.unwrap(),
+        UndoOutcome::Undone { kept: 0 }
+    ));
+    assert!(only_read());
+    assert_eq!(f.snapshot(), before);
+}
+
+#[tokio::test]
 async fn applying_again_starts_from_the_originals() {
     let f = Fixture::new();
     f.job("one");

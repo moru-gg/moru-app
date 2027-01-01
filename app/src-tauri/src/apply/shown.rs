@@ -77,6 +77,21 @@ impl Workbench {
         note.ok().flatten().flatten()
     }
 
+    /// The job's instance is in `grant` now, and in it what the job has put
+    /// there in either way.
+    pub(crate) fn game_moved(&self, job: &JobDir, grant: &DirectoryGrant) -> Result<(), String> {
+        let notes = Notes::new(self, job)?;
+        if let Some(mut note) = notes.get::<Option<AppliedNote>>(NOTE)?.flatten() {
+            note.grant = grant.clone();
+            notes.put(NOTE, Some(&note))?;
+        }
+        if let Some(mut note) = self.shown_note(job) {
+            note.grant = grant.clone();
+            notes.put(SHOWN, Some(&note))?;
+        }
+        Ok(())
+    }
+
     /// Whether the mod shows this job's translation in its instance.
     pub(super) fn is_shown(&self, job: &JobDir) -> bool {
         self.shown_note(job).is_some()

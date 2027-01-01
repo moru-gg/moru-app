@@ -10,10 +10,11 @@ use tempfile::TempDir;
 
 use super::{Kind, Previous, Scope, ScopePreview, Workbench, closest_older, same_name};
 use crate::jobs::fixtures::{
-    InGame, ModelServer, Refusal, Site, Told, go_on, mod_jar, open, open_in, run, write_pack,
+    InGame, ModelServer, Refusal, Site, Told, go_on, mod_jar, now, open, open_at, open_in, run,
+    write_pack,
 };
 use crate::jobs::{FinishStep, Keep, Order, Tone};
-use crate::{Shown, lock, path_text};
+use crate::{ApplyOutcome, Shown, UndoOutcome, lock, path_text};
 
 fn found(versions: &[&str]) -> impl Iterator<Item = (PathBuf, String)> {
     versions
@@ -124,6 +125,87 @@ async fn the_next_job_has_the_part_that_was_done_before() {
     assert_eq!(kept.reused(), 1);
     // The others were left out then, and have not come since.
     assert_eq!(kept.sources[0].kind, Kind::Part);
+}
+
+/// All that is in `was` is in `now` since, as after a way to another disk: that
+/// is another folder.
+fn carry(was: &Path, now: &Path) {
+    fs::create_dir_all(now).unwrap();
+    for entry in fs::read_dir(was).unwrap() {
+        let entry = entry.unwrap();
+        fs::rename(entry.path(), now.join(entry.file_name())).unwrap();
+    }
+    fs::remove_dir(was).unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pack_that_goes_elsewhere_with_all_others_keeps_its_translation() {
+    const QUESTS: &str = "config/ftbquests/quests/chapters/one.snbt";
+    const MINE: &str = "나무를 때려요";
+    for has_mod in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().canonicalize().unwrap().join("pack");
+        let game_of = |packs: &Path| packs.join("trail-ab12/game");
+        let (old, new) = (root.join("old/i"), root.join("new/i"));
+        write_pack(&game_of(&old));
+        fs::create_dir(game_of(&old).join("logs")).unwrap();
+        let ended = "[main/INFO]: Stopping!\n";
+        fs::write(game_of(&old).join("logs/latest.log"), ended).unwrap();
+        let (server, game) = (ModelServer::start().await, Arc::new(InGame::default()));
+        game.put_mod(has_mod);
+        let open = async |folder: PathBuf| {
+            let (told, game) = (Told::default(), game.clone());
+            let model = "ollama/fixture";
+            open_at(temp.path(), folder, &server, model, told, None, game).await
+        };
+
+        // Its quests are translated, and the one line is corrected by hand.
+        let wb = open(game_of(&old)).await;
+        let order = Order {
+            scope: Some(only_quests()),
+            ..Order::default()
+        };
+        let first = run(&wb, order).await.id;
+        let rows = wb.review_rows(first.clone(), ReviewFilter::All).await;
+        let quest = rows.unwrap().remove(0).id;
+        let edit = ManualEdit {
+            id: quest.clone(),
+            text: MINE.into(),
+        };
+        let edited = wb.review_edit(first.clone(), vec![edit]).await.unwrap();
+        let edited = wb.review_commit(first.clone(), edited, vec![quest]);
+        edited.await.unwrap();
+        wb.finish_due(now_ms()).await;
+        drop(wb);
+
+        carry(&game_of(&old), &game_of(&new));
+        let wb = open(game_of(&new)).await;
+        wb.follow_packs(new.clone()).await.unwrap();
+        let says = |text: &str| match has_mod {
+            true => game.shows(text),
+            false => {
+                let quests = fs::read_to_string(game_of(&new).join(QUESTS));
+                quests.unwrap().contains(text)
+            }
+        };
+        assert_eq!(now(&wb, &first).modpack, path_text(&game_of(&new)));
+        let applied = wb.apply_state(first.clone()).await.unwrap().applied;
+        assert!(!applied.unwrap().behind && says(MINE));
+
+        // It comes out of the game there, and goes in again.
+        let undone = wb.undo_apply(first.clone(), false).await.unwrap();
+        assert!(matches!(undone, UndoOutcome::Undone { kept: 0 }));
+        assert!(!says(MINE));
+        let applied = wb.apply_to_instance(first.clone(), false, true).await;
+        assert!(matches!(applied.unwrap(), ApplyOutcome::Applied { .. }));
+        assert!(says(MINE));
+
+        // The rest is all that is left to do, and nothing of it is lost.
+        assert_eq!(kept(&wb, &Scope::default()).await, Some((1, 4)));
+        let rest = translate_all_but(&wb, &Scope::default()).await;
+        assert!(says(MINE) && now(&wb, &rest).applied);
+        assert!(!now(&wb, &first).applied);
+    }
 }
 
 /// A computer with this version of a pack that moru.gg knows by its number.

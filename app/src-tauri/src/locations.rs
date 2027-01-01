@@ -475,6 +475,30 @@ pub(crate) struct Instance {
     pub(crate) metadata: InstanceMetadata,
 }
 
+/// Where the folder of the pack that `path` is in was, and where in `packs` it
+/// is now. None for what is in there already, and for any other folder.
+fn followed(path: &Path, packs: &Path) -> Option<(PathBuf, PathBuf)> {
+    if path.starts_with(packs) {
+        return None;
+    }
+    path.ancestors().find_map(|was| {
+        let (all, id) = (was.parent()?, was.file_name()?);
+        let now = packs.join(id);
+        let is_here =
+            all.file_name() == packs.file_name() && now.join(path.strip_prefix(was).ok()?).exists();
+        is_here.then(|| (was.to_owned(), now))
+    })
+}
+
+/// `path` since everything in `was` is in `now`. None when it wasn't in there.
+fn there(path: &str, was: &Path, now: &Path) -> Option<String> {
+    let plain = (dunce::simplified(was), dunce::simplified(now));
+    [(was, now), plain].into_iter().find_map(|(was, now)| {
+        let rest = Path::new(path).strip_prefix(was).ok()?;
+        Some(path_text(&now.join(rest)))
+    })
+}
+
 impl Workbench {
     pub(crate) fn bind_job_instance(
         &self,
@@ -803,8 +827,7 @@ impl Workbench {
             let mut job = job;
             let grant = DirectoryGrant::source(&path.canonicalize().map_err(detail)?)?;
             let found = grant.metadata();
-            let notes = Notes::new(&this, &job)?;
-            let before = notes
+            let before = Notes::new(&this, &job)?
                 .get::<Instance>("instance")?
                 .map(|instance| instance.metadata);
             let renamed = before
@@ -813,26 +836,79 @@ impl Workbench {
             if renamed || found.map != job.record.options.map {
                 return Err(OTHER.into());
             }
-            let was = std::mem::replace(&mut job.record.modpack, path_text(&grant.path));
-            let instance = Instance {
-                grant,
-                metadata: found,
-            };
-            notes.put("instance", instance)?;
-            if job.checkpoint.exists() {
-                job.checkpoint
-                    .moved(moru_translate::run::checkpoint_header(&job.record))
-                    .map_err(detail)?;
-            }
-            job.save().map_err(detail)?;
-            if job.record.options.map {
-                this.map_moved(&job, Path::new(&was))?;
-            }
+            this.bind_moved(&mut job, grant, found)?;
             drop(lease);
             this.job_found(&job)?;
             this.view(&job, true).map(Some)
         })
         .await
+    }
+
+    /// The job's pack is in `grant` now, and with it what the job has put into
+    /// the game. The record comes last: cut off before that, all of it is done
+    /// again.
+    fn bind_moved(
+        &self,
+        job: &mut JobDir,
+        grant: DirectoryGrant,
+        metadata: InstanceMetadata,
+    ) -> Result<(), String> {
+        let was = std::mem::replace(&mut job.record.modpack, path_text(&grant.path));
+        self.game_moved(job, &grant)?;
+        Notes::new(self, job)?.put("instance", Instance { grant, metadata })?;
+        if job.checkpoint.exists() {
+            job.checkpoint
+                .moved(moru_translate::run::checkpoint_header(&job.record))
+                .map_err(detail)?;
+        }
+        if job.record.options.map {
+            self.map_moved(job, Path::new(&was))?;
+        }
+        job.save().map_err(detail)
+    }
+
+    /// All packs are in `packs` now, each in the folder of its id. Whoever
+    /// moved them there takes the jobs along: one that still has a pack's old
+    /// folder goes on in the new one. To be called before any job runs.
+    pub async fn follow_packs(&self, packs: PathBuf) -> Result<(), String> {
+        let this = self.clone();
+        blocking(move || {
+            let Ok(packs) = packs.canonicalize() else {
+                return Ok(());
+            };
+            for id in this.job_ids() {
+                let Ok(job) = this.open_job(&id) else {
+                    continue;
+                };
+                let Some((was, now)) = followed(Path::new(&job.record.modpack), &packs) else {
+                    continue;
+                };
+                if let Err(error) = this.follow(job, &was, &now) {
+                    let now = now.display();
+                    moru_core::warn!("job {id} can't go on with its pack in {now}: {error}");
+                }
+            }
+            Ok(())
+        })
+        .await
+    }
+
+    /// The folder of the job's pack was at `was` and is at `now`.
+    fn follow(&self, mut job: JobDir, was: &Path, now: &Path) -> Result<(), String> {
+        let lease = self.lease(&job.record.id, None)?;
+        let folder = there(&job.record.modpack, was, now).ok_or(REVOKED)?;
+        let grant = DirectoryGrant::source(Path::new(&folder))?;
+        let before = Notes::new(self, &job)?.get::<Instance>("instance")?;
+        // It was made for the pack as it was then, whatever that is called by now.
+        let metadata = before.map_or_else(|| grant.metadata(), |before| before.metadata);
+        let pack = job.record.options.map_pack.as_deref();
+        if let Some(pack) = pack.and_then(|pack| there(pack, was, now)) {
+            job.record.options.map_pack = Some(pack);
+        }
+        self.made_moved(&job, |path| there(path, was, now))?;
+        self.bind_moved(&mut job, grant, metadata)?;
+        drop(lease);
+        self.job_found(&job)
     }
 
     /// The name the person gave the job.
@@ -1041,6 +1117,28 @@ mod tests {
     use moru_translate::{JobRecord, JobState};
     use serde_json::Value;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn only_what_was_in_a_pack_that_is_here_follows_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let (old, packs) = (temp.path().join("old/i"), temp.path().join("new/i"));
+        fs::create_dir_all(packs.join("trail-ab12/game/saves/Home")).unwrap();
+        for inside in ["game", "game/saves/Home"] {
+            let was = old.join("trail-ab12").join(inside);
+            let found = (old.join("trail-ab12"), packs.join("trail-ab12"));
+            assert_eq!(followed(&was, &packs), Some(found));
+        }
+        // Of another launcher, of a pack that is gone, and a world that is.
+        let elsewhere = [
+            temp.path().join("Instances/trail-ab12/game"),
+            old.join("castle-cd34/game"),
+            old.join("trail-ab12/game/saves/Away"),
+            packs.join("trail-ab12/game"),
+        ];
+        for path in elsewhere {
+            assert_eq!(followed(&path, &packs), None, "{}", path.display());
+        }
+    }
 
     #[derive(Default)]
     struct Picker {

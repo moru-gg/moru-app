@@ -69,9 +69,8 @@ impl Engine {
             }
         })
         .detach();
-        let (root, is_korean) = (self.launcher.root().to_owned(), is_korean(cx));
-        let data = data_folder(self.launcher.first_root(), &root);
-        let open = async move || open(&root, data, window, is_korean).await;
+        let (launcher, is_korean) = (self.launcher.clone(), is_korean(cx));
+        let open = async move || open(&launcher, window, is_korean).await;
         self.work(open, cx, |engine, opened, cx| match opened {
             Ok(opened) => engine.begin_translating(opened, cx),
             Err(error) => {
@@ -235,11 +234,12 @@ impl Engine {
 }
 
 async fn open(
-    root: &Path,
-    data: PathBuf,
+    launcher: &Launcher,
     window: shell::Window,
     is_korean: bool,
 ) -> Result<Opened, String> {
+    let root = launcher.root();
+    let data = data_folder(launcher.first_root(), root);
     let far = fs::read(data.join(FAR)).ok();
     let far = far.and_then(|text| serde_json::from_slice(&text).ok());
     let model = env::var(MODEL).ok();
@@ -249,6 +249,7 @@ async fn open(
     let bench = Bench::new(data.clone(), environment, Arc::new(window))?;
     let patch = to_change(&bench.settings(), is_korean);
     bench.patch_settings(patch).await?;
+    bench.follow_packs(launcher.packs()).await?;
     Ok(Opened {
         state: bench.workspace_state().await?,
         far: far.unwrap_or_default(),

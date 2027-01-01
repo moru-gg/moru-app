@@ -568,18 +568,27 @@ pub(crate) async fn open_in(
     game: Arc<InGame>,
 ) -> Workbench {
     let pack = root.canonicalize().unwrap().join("pack");
+    open_at(root, pack, server, model, told, site, game).await
+}
+
+/// The same with the pack in `folder`, somewhere below its usual one.
+pub(crate) async fn open_at(
+    root: &Path,
+    folder: PathBuf,
+    server: &ModelServer,
+    model: &str,
+    told: Told,
+    site: Option<&Site>,
+    game: Arc<InGame>,
+) -> Workbench {
     let wb = Workbench::new(
         root.join("data"),
         Environment::Portable {
-            fixture: pack.clone(),
+            fixture: root.canonicalize().unwrap().join("pack"),
             model_origin: Some(server.origin.clone()),
             web_origin: site.map(|site| site.origin.clone()),
         },
-        Arc::new(FixtureShell {
-            folder: pack,
-            told,
-            game,
-        }),
+        Arc::new(FixtureShell { folder, told, game }),
     )
     .unwrap();
     // These runs are about something else: their pair counts as just synced.

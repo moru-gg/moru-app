@@ -5,6 +5,8 @@
 //! open without delete sharing, so none of them can be renamed, removed or
 //! swapped for a junction while it is in use.
 
+#[cfg(any(windows, test))]
+use std::fs;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::Path;
@@ -36,6 +38,31 @@ fn check(digest: String, expected: &str) -> io::Result<()> {
     } else {
         Err(io::Error::other("the content changed while it was copied"))
     }
+}
+
+/// Windows replaces no file with the read-only tick, so that is off for the
+/// moment it takes.
+#[cfg(any(windows, test))]
+fn replace(
+    from: &Path,
+    to: &Path,
+    rename: impl Fn(&Path, &Path) -> io::Result<()>,
+) -> io::Result<()> {
+    let permissions = || to.symlink_metadata().map(|now| now.permissions());
+    let tick = |is| {
+        let mut permissions = permissions()?;
+        permissions.set_readonly(is);
+        fs::set_permissions(to, permissions)
+    };
+    let moved = rename(from, to);
+    let is_denied = |error: &io::Error| error.kind() == io::ErrorKind::PermissionDenied;
+    if !moved.as_ref().is_err_and(is_denied) || !permissions().is_ok_and(|now| now.readonly()) {
+        return moved;
+    }
+    tick(false)?;
+    let moved = rename(from, to);
+    let _ = tick(true);
+    moved
 }
 
 #[cfg(unix)]
@@ -191,7 +218,7 @@ mod unix {
 mod windows {
     use super::*;
     use moru_core::golden::is_link;
-    use std::fs::{self, OpenOptions};
+    use std::fs::OpenOptions;
     use std::os::windows::fs::OpenOptionsExt;
     use std::path::PathBuf;
     use std::rc::Rc;
@@ -308,7 +335,9 @@ mod windows {
                 file.sync_all()
             })();
             drop(file);
-            let written = written.and_then(|()| fs::rename(&temp, self.path.join(name)));
+            let target = self.path.join(name);
+            let written =
+                written.and_then(|()| replace(&temp, &target, |from, to| fs::rename(from, to)));
             if written.is_err() {
                 let _ = fs::remove_file(&temp);
             }
@@ -332,5 +361,50 @@ mod windows {
             }
             Ok(names)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    /// Whether `old` was replaced, how often that was tried, and what `old` is
+    /// then. The system says `first`, and then `then` or moves it.
+    fn replaced(
+        ticked: bool,
+        first: io::ErrorKind,
+        then: Option<io::ErrorKind>,
+    ) -> (bool, u32, String, bool) {
+        let folder = tempfile::tempdir().unwrap();
+        let (new, old) = (folder.path().join("new"), folder.path().join("old"));
+        fs::write(&new, "new").unwrap();
+        fs::write(&old, "old").unwrap();
+        let mut permissions = old.metadata().unwrap().permissions();
+        permissions.set_readonly(ticked);
+        fs::set_permissions(&old, permissions).unwrap();
+        let tried = Cell::new(0);
+        let moved = replace(&new, &old, |from, to| {
+            tried.set(tried.get() + 1);
+            match (tried.get(), then) {
+                (1, _) => Err(first.into()),
+                (_, Some(then)) => Err(then.into()),
+                _ => fs::rename(from, to),
+            }
+        });
+        let is_ticked = old.metadata().unwrap().permissions().readonly();
+        let is = fs::read_to_string(&old).unwrap();
+        (moved.is_ok(), tried.get(), is, is_ticked)
+    }
+
+    #[test]
+    fn only_a_denied_file_with_the_read_only_tick_is_replaced_without_it() {
+        use io::ErrorKind::{PermissionDenied as Denied, ResourceBusy as Busy};
+        let old = || "old".to_owned();
+        assert_eq!(replaced(true, Denied, None), (true, 2, "new".into(), true));
+        assert_eq!(replaced(true, Denied, Some(Busy)), (false, 2, old(), true));
+        assert_eq!(replaced(true, Busy, None), (false, 1, old(), true));
+        assert_eq!(replaced(false, Denied, None), (false, 1, old(), false));
     }
 }

@@ -87,10 +87,10 @@ impl JobStamp {
         }
     }
 
+    /// Its pack may be in another folder by now.
     pub(super) fn matches(&self, record: &JobRecord) -> bool {
         self.id == record.id
             && self.created_ms == record.created_ms
-            && self.modpack == record.modpack
             && self.source == record.source
             && self.target == record.target
             && self.model == record.model

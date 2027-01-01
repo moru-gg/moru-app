@@ -301,7 +301,8 @@ pub(crate) fn new_id(name: &str) -> Result<String, Error> {
 }
 
 impl Launcher {
-    pub(crate) fn packs(&self) -> PathBuf {
+    /// The folder with the homes of all packs.
+    pub fn packs(&self) -> PathBuf {
         self.0.root.join("i")
     }
 

@@ -943,7 +943,7 @@ fn files_below(root: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 async fn a_map_in_a_game_is_translated_where_it_is_and_put_back() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path().canonicalize().unwrap();
-    let game = root.join("game");
+    let game = root.join("old/i/trail-ab12/game");
     let map = game.join("saves/Old Castle");
     let intro =
         "tellraw @a {\"text\":\"Open the map\"}\ntellraw @a {\"translate\":\"story.compass\"}\n";
@@ -1074,6 +1074,20 @@ async fn a_map_in_a_game_is_translated_where_it_is_and_put_back() {
             (&again["pack"]["path"], &again["pending"]),
             (&found["pack"]["path"], &json!(2))
         );
+
+        // The game goes elsewhere with all others. The job has its map there.
+        let (old, new) = (root.join("old"), root.join("new"));
+        fs::rename(&old, &new).unwrap();
+        wb.follow_packs(new.join("i")).await.unwrap();
+        let there = |path: &Path| new.join(path.strip_prefix(&old).unwrap());
+        let (game, map) = (there(&game), there(&map));
+        let before = before.into_iter().map(|(path, file)| (there(&path), file));
+        let before: BTreeMap<_, _> = before.collect();
+        let job = now(&wb, &id);
+        assert!(job.applied && job.modpack == path_text(&map));
+        for made in job.after.unwrap().made {
+            assert!(Path::new(&made.path).starts_with(dunce::simplified(&game)));
+        }
         // Only the job can put it back.
         let kept = json!(wb.delete_jobs(vec![id.clone()]).await.unwrap());
         assert_eq!(kept["refused"][0]["reason"], "applied", "{kept}");

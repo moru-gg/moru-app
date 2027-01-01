@@ -700,6 +700,25 @@ impl Workbench {
             .collect()
     }
 
+    /// What came out of the job's map lies where `there` says now, if it does.
+    pub(crate) fn made_moved(
+        &self,
+        job: &JobDir,
+        there: impl Fn(&str) -> Option<String>,
+    ) -> Result<(), String> {
+        let Some(mut after) = After::load(&job.dir) else {
+            return Ok(());
+        };
+        for made in &mut after.made {
+            for path in [&mut made.path, &mut made.directory] {
+                if let Some(now) = there(path) {
+                    *path = now;
+                }
+            }
+        }
+        after.save(&job.dir)
+    }
+
     /// What came out of the job's map is not there any more.
     pub(crate) fn forget_made(&self, job: &JobDir) -> Result<(), String> {
         let mut after = self.after(job);
