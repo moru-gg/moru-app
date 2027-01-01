@@ -78,6 +78,7 @@ pub use elsewhere::{Elsewhere, Other, Theirs, Weight};
 pub use errand::{Begun, Errand};
 pub use error::Error;
 pub use export::{Format, Outline, Part, Wish};
+pub use files::plain;
 pub use game::{
     At, Computer, Control, Door, End, Ending, Event, Level, Line, Loading, Memory, MissingMod,
     Phase, Play, Remedy, Running, Trouble, last_lines,

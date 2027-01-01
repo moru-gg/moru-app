@@ -747,6 +747,7 @@ impl Engine {
         match price(&self.translating.notes(id).finished.prices) {
             Some(Ok(quote)) => {
                 let order = order(quote);
+                let order = self.taken_up(id, order);
                 let go_on = async move |bench: Bench, id: String| go_on(bench, id, order).await;
                 self.tell_and_keep(id, go_on, cx);
             }

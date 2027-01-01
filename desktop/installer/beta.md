@@ -41,12 +41,14 @@
 - 대화로 번역 실행, 1.x 번역 메모리 가져오기
 - xAI, Mistral, Groq 등의 API 키 추가. 2.2.0에 저장한 키는 계속 사용합니다.
 - 모드팩을 CurseForge ZIP으로 내보내기
+- 번역을 넣은 모드팩에서 모드 하나만 골라 번역하기. 남은 줄은 한 번에 번역합니다.
 
 ## 알려진 문제
 
 - 자녀 계정과 나이를 확인하지 않은 계정은 모루에서 로그인하지 못할 수 있습니다. 이 경우 공식 런처로 실행합니다.
 - 게임 이름이 없는 계정은 공식 런처에서 이름을 먼저 정합니다.
 - Windows 사용자 이름에 Windows 언어에 없는 글자가 있으면(예: 영어 Windows의 한글 이름) 게임을 실행할 수 없습니다. 설정 → 파일과 받기 → "모드팩 폴더"에서 "옮기기"를 누르고 `C:\`를 선택합니다.
+- Minecraft 1.21보다 낮은 버전의 모드팩에서는 망치 모드가 이미 번역해 표시하는 FTB Quests의 퀘스트를 번역할 줄로 셀 수 있습니다. 그대로 번역하면 이 줄에도 AI 사용량이 듭니다. 확인한 두 모드팩에서는 번역할 줄의 11%와 약 3분의 1이었습니다. 직접 번역하지 않은 모드팩인데 게임에서 퀘스트가 이미 한국어이면 "번역하기" → "번역할 내용"에서 "퀘스트"를 해제하고 시작합니다. 아직 번역되지 않은 퀘스트도 함께 제외됩니다.
 - 번역할 줄을 세는 동안 지운 모드팩은 "되돌리기"가 실패할 수 있습니다. 이 경우 설정 → 파일과 받기 → "모드팩 폴더"에서 "열기"를 누르고 `i` 폴더에서 알림에 표시된 이름의 폴더를 바탕 화면으로 옮긴 다음, "최근 지운 항목"에서 "되돌리기"를 누릅니다.
 
 ## 2.2.0으로 되돌리기
@@ -70,8 +72,9 @@ The first beta of moru 3. Windows only.
 - Translates text hardcoded in mods. The [Mangchi mod](https://github.com/moru-gg/mangchi) is included and displays it in the game
 - Uses the matching lines of a translation on moru.gg and translates only the rest. Requires a translation published with moru 2.0 or later
 - Installed in place of moru 2. Translation jobs, settings and sign-ins are kept
-- Not supported: macOS, Linux, Japanese and Chinese as app languages, exporting modpacks as CurseForge ZIPs
+- Not supported: macOS, Linux, Japanese and Chinese as app languages, exporting modpacks as CurseForge ZIPs, translating a single mod of a modpack that already has your translation
 - Known issue: games don't start if the Windows user name has characters outside the language of Windows. Choose `C:\` in Settings → Files & downloads → "Modpack folder" → "Move"
+- Known issue: in modpacks for Minecraft versions below 1.21, FTB Quests text that Mangchi already shows translated can be counted as untranslated. Translating it again uses your AI: 11% and about a third of the lines in the two modpacks checked. If you haven't translated the modpack yourself and its quests are already translated in the game, uncheck "Quests" in "Translate" → "What to translate" before you start. This also leaves out quests that aren't translated yet
 - Known issue: restoring a modpack can fail if it was deleted while its lines were being counted. In Settings → Files & downloads → "Modpack folder" → "Open", move the folder in `i` that the message names to the desktop, then choose "Restore" under "Recently deleted"
 
 To return to 2.2.0, run the [2.2.0 installer](https://github.com/moru-gg/moru-app/releases/download/v2.2.0/moru_2.2.0_x64-setup.exe) and leave "Delete translations and settings too" unchecked in the uninstaller of moru 3. Microsoft accounts are signed out.

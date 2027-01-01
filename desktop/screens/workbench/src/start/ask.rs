@@ -284,8 +284,8 @@ fn decided_so_far(start: &Start, cx: &mut Context<Workbench>) -> Vec<Decided> {
               cx: &mut Context<Workbench>| screen.ask(asks, window, cx)
     };
     let what = decided("what", words::WHAT.say(cx), what(start, cx));
-    let what = match start.is_rest {
-        // There is nothing else in it.
+    let what = match start.is_rest || start.only_whole {
+        // There is nothing to choose.
         true => what.fixed(),
         false => what.on_click(cx.listener(ask(Asks::What))),
     };

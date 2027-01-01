@@ -179,6 +179,8 @@ struct Asked {
     before: Vec<Before>,
     /// It is translated without the mods it only names.
     takes_file: bool,
+    /// What the last translation left out isn't left out again: this one takes the place of what is in the game.
+    only_whole: bool,
     /// Who can say whether 망치 is in the pack: without it nobody sees the text in the code of mods.
     of: Option<(Launcher, Instance)>,
     /// What moru.gg has for that pack in these languages, as far as it is known.
@@ -187,7 +189,7 @@ struct Asked {
 
 /// What is left out unless somebody says otherwise. Whether pictures are translated and how a map comes out stay as they
 /// were the `last` time, and what nobody would see stays out.
-fn usual_scope<'a>(
+pub(super) fn usual_scope<'a>(
     mods: impl Iterator<Item = &'a String>,
     skips: &[String],
     last: &Scope,
@@ -200,6 +202,20 @@ fn usual_scope<'a>(
         way: last.way,
         ..Scope::default()
     }
+}
+
+/// The next translation of a pack takes the place of the one in the game. So what somebody leaves out stays in after all,
+/// unless it is out of that one too, or always is.
+pub(super) fn leave_in(mut scope: Scope, usual: &Scope, given_way: Option<&Scope>) -> Scope {
+    let is_out = |has: &dyn Fn(&Scope) -> bool| has(usual) || given_way.is_some_and(has);
+    scope.mods.retain(|id| is_out(&|of| of.mods.contains(id)));
+    scope
+        .files
+        .retain(|path| is_out(&|of| of.files.contains(path)));
+    scope
+        .purposes
+        .retain(|purpose| is_out(&|of| of.purposes.contains(purpose)));
+    scope
 }
 
 /// What comes of it.
@@ -360,7 +376,7 @@ async fn see(
         };
         // A look begins with what the last translation left out. Once that one is through, the rest is what is wanted.
         let mut rest_of_it = None;
-        if before.is_some() && !usual.within(&scan.scope) {
+        if (before.is_some() || asked.only_whole) && !usual.within(&scan.scope) {
             let (source, target) = pair.clone();
             let counted = bench.scope_preview(source, target, usual.clone(), None, None);
             let counted = counted.await?;
@@ -545,6 +561,12 @@ impl Found {
     /// Whether nothing is left out that usually isn't.
     fn is_whole(&self) -> bool {
         self.usual.within(&self.scan.scope)
+    }
+
+    /// Whether mods or kinds of text are left out there that usually aren't. Words in pictures and in code are no such kinds.
+    fn is_a_part(&self, scope: &Scope) -> bool {
+        let usual = &self.usual;
+        !(scope.mods.is_subset(&usual.mods) && scope.files.is_empty() && scope.purposes.is_empty())
     }
 
     /// The translation of a map that isn't in it, though nothing is missing in that.
@@ -941,6 +963,7 @@ impl Engine {
         let offer = offer.and_then(|_| self.known_offer(page)).cloned();
         // What moru.gg has goes into a pack as files. Only of a map it is a job like those that are made here.
         let takes_taken = pack.map || of.is_none();
+        let only_whole = !pack.map && !self.takes_parts(page);
         let translating = &mut self.translating;
         let settings = &translating.settings;
         let through = translating.jobs.iter().filter(|job| {
@@ -976,6 +999,7 @@ impl Engine {
                 })
                 .collect(),
             takes_file,
+            only_whole,
         };
         translating.turn += 1;
         let turn = translating.turn;
@@ -1378,6 +1402,7 @@ impl Engine {
             speech: say::speech(look.tone.speech.unwrap_or(usual.speech_level)),
             terms: say::terms(look.tone.terms.unwrap_or(usual.term_style)),
             is_rest: false,
+            only_whole: false,
             blocked: None,
             limit: usual.budget_usd,
             queues: jobs.any(|job| working::is_at_work(&job.now)),
@@ -1476,6 +1501,10 @@ impl Engine {
                 cost: cost.clone(),
             }),
             is_rest: found.rest.is_some(),
+            only_whole: !found.is_map
+                && self
+                    .given_way(&look.page, None)
+                    .is_some_and(|of| of.is_none_or(|scope| !found.is_a_part(scope))),
             blocked,
             // What moru.gg has is for all of it, as it is.
             free: start.free && found.is_whole() && found.rest.is_none(),
@@ -1859,7 +1888,7 @@ impl Engine {
             }
             Act::SetSlow(on) => look.is_slow = on,
             Act::SetScope(scope) => {
-                if let Some(scope) = look.chosen(&scope) {
+                if let Some(scope) = self.chosen(&scope) {
                     self.count_scope(scope, cx)
                 }
             }
@@ -1968,17 +1997,33 @@ impl Engine {
         }
     }
 
+    /// The choice as the translator has it.
+    fn chosen(&self, scope: &data::Scope) -> Option<Scope> {
+        let look = self.translating.look.as_ref()?;
+        let found = look.found.as_ref()?;
+        let mut scope = say::chosen_scope(scope);
+        // Nobody was asked about what the game never shows.
+        if found.hides_code {
+            scope.kinds.insert(TextKind::Code);
+        }
+        let given_way = self.given_way(&look.page, None).filter(|_| !found.is_map);
+        Some(match given_way {
+            Some(of) => leave_in(scope, &found.usual, of),
+            None => scope,
+        })
+    }
+
     /// What it would take without what somebody thinks of leaving out.
     fn price_draft(&mut self, scope: &data::Scope, cx: &mut Context<Self>) {
         let Some(bench) = self.bench() else { return };
+        let Some(scope) = self.chosen(scope) else {
+            return;
+        };
         let Some(look) = &mut self.translating.look else {
             return;
         };
         let turn = look.turn;
         let (source, target) = look.pair.clone();
-        let Some(scope) = look.chosen(scope) else {
-            return;
-        };
         look.draft = Some((scope.clone(), None));
         let asked = scope.clone();
         let count = async move || {
@@ -2185,6 +2230,18 @@ impl Engine {
         };
         let Some(found) = look.found() else { return };
         let start = self.start_of(look, found);
+        let scope = &found.scan.scope;
+        let given_way = self.given_way(&look.page, None);
+        let given_way = given_way.filter(|_| !found.is_map && !start.is_rest);
+        // It was chosen before the translation came that it would take the place of.
+        if given_way.is_some_and(|of| leave_in(scope.clone(), &found.usual, of) != *scope) {
+            let page = look.page.clone();
+            let into = self
+                .translating
+                .page(&page)
+                .and_then(|page| page.into.clone());
+            return self.look_for(&page, None, into, cx);
+        }
         let shown = start.offers.as_deref().unwrap_or_default();
         let can_begin = start.blocked.is_none() && !start.runs;
         if !can_begin || !is_agreed(shown, start.chosen, start.slow, agreed) {
@@ -2388,17 +2445,6 @@ fn is_agreed(offers: &[Offer], chosen: data::Preset, is_slow: bool, agreed: &dat
 }
 
 impl Look {
-    /// The choice as the translator has it.
-    fn chosen(&self, scope: &data::Scope) -> Option<Scope> {
-        let found = self.found.as_ref()?;
-        let mut scope = say::chosen_scope(scope);
-        // Nobody was asked about what the game never shows.
-        if found.hides_code {
-            scope.kinds.insert(TextKind::Code);
-        }
-        Some(scope)
-    }
-
     /// Says what went wrong where it stands.
     fn fail(&mut self, why: data::Problem) {
         if self.is_ready {
@@ -2543,6 +2589,26 @@ mod tests {
     }
 
     #[test]
+    fn nothing_is_left_out_that_the_translation_in_the_game_has() {
+        let out = |mods: &[&str], purposes: &[Purpose]| Scope {
+            mods: mods.iter().map(|&id| id.to_owned()).collect(),
+            purposes: purposes.iter().copied().collect(),
+            ..Scope::default()
+        };
+        let usual = out(&["jei"], &[]);
+        let chosen = out(
+            &["jei", "create", "botania"],
+            &[Purpose::Quests, Purpose::Menus],
+        );
+        // Nobody has the quests of that one yet, nor what it says of the mod.
+        let in_game = out(&["botania"], &[Purpose::Quests]);
+        let left = leave_in(chosen.clone(), &usual, Some(&in_game));
+        assert_eq!(left, out(&["jei", "botania"], &[Purpose::Quests]));
+        // What moru.gg has is for all of it.
+        assert_eq!(leave_in(chosen, &usual, None), usual);
+    }
+
+    #[test]
     fn nothing_begins_at_a_price_that_nobody_has_read() {
         let cost = |usd: f64| data::Cost {
             payer: say::payer("google", &[]),
@@ -2648,6 +2714,7 @@ mod tests {
             skips: Vec::new(),
             before: Vec::new(),
             takes_file: false,
+            only_whole: false,
             of: Some((launcher.clone(), pack.clone())),
             offer: None,
         };
@@ -3077,6 +3144,7 @@ mod tests {
                 skips: Vec::new(),
                 before: vec![before],
                 takes_file: false,
+                only_whole: false,
                 of: None,
                 offer: None,
             };
@@ -3135,6 +3203,7 @@ mod tests {
                 skips: Vec::new(),
                 before: Vec::new(),
                 takes_file: false,
+                only_whole: false,
                 of: None,
                 offer: None,
             };

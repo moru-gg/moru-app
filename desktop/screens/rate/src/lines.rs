@@ -78,17 +78,22 @@ fn head(part: &Part, now: Now, sizes: Sizes, cx: &mut Context<Rates>) -> Div {
             rates.leave(cx);
         }));
     let next = match now {
-        Now::Translating(_) => button("see-progress", words::PROGRESS.say(cx))
-            .icon(Icon::Jobs)
-            .on_click(cx.listener(|rates, _, window, cx| rates.go(window, cx))),
-        Now::Nothing | Now::Changing => button("translate-one", words::ONLY_THIS.say(cx))
-            .icon(Icon::Languages)
-            .disabled(now == Now::Changing || part.count.left() == 0)
-            .on_click(cx.listener(|rates, _, window, cx| {
-                if let Some(part) = rates.open.clone() {
-                    rates.translate_one(part.of, window, cx);
-                }
-            })),
+        Now::Translating(_) => Some(
+            button("see-progress", words::PROGRESS.say(cx))
+                .icon(Icon::Jobs)
+                .on_click(cx.listener(|rates, _, window, cx| rates.go(window, cx))),
+        ),
+        Now::Whole => None,
+        Now::Nothing | Now::Changing => Some(
+            button("translate-one", words::ONLY_THIS.say(cx))
+                .icon(Icon::Languages)
+                .disabled(now == Now::Changing || part.count.left() == 0)
+                .on_click(cx.listener(|rates, _, window, cx| {
+                    if let Some(part) = rates.open.clone() {
+                        rates.translate_one(part.of, window, cx);
+                    }
+                })),
+        ),
     };
     div()
         .flex()
@@ -108,7 +113,7 @@ fn head(part: &Part, now: Now, sizes: Sizes, cx: &mut Context<Rates>) -> Div {
                 .child(div().min_w_0().child(name))
                 .child(div().flex_none().child(left)),
         )
-        .child(div().flex_none().child(next.primary()))
+        .children(next.map(|next| div().flex_none().child(next.primary())))
 }
 
 /// `.line-tools`

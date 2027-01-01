@@ -150,7 +150,7 @@ pub(super) fn answer(engine: &mut Engine, asked: Asked, cx: &mut Context<Engine>
             cx.open_url(&url);
             engine.opened(url)
         }
-        Asked::Show(folder) => cx.open_with_system(&folder),
+        Asked::Show(folder) => cx.open_with_system(&moru_launcher::plain(&folder)),
         Asked::Tell(words) => engine.say(words, cx),
     }
     Some(())

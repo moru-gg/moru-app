@@ -459,6 +459,7 @@ impl Engine {
     }
 
     pub(super) fn go_on_with(&mut self, id: &str, order: Order, cx: &mut Context<Self>) {
+        let order = self.taken_up(id, order);
         let go_on = async move |bench: Bench, id: String| bench.resume_job(id, order).await;
         self.tell_and_keep(id, go_on, cx);
     }

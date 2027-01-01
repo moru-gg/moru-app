@@ -26,7 +26,7 @@ pub fn mod_name(jar: &str) -> &str {
     let stem = without_ending(jar);
     let small = stem.to_ascii_lowercase();
     let version = small.char_indices().find(|(ix, letter)| {
-        let rest = &small[(ix + 1).min(small.len())..];
+        let rest = &small[ix + letter.len_utf8()..];
         let number = rest.strip_prefix('v').unwrap_or(rest);
         matches!(letter, '-' | '_')
             && (number.starts_with(|digit: char| digit.is_ascii_digit())
@@ -138,6 +138,8 @@ mod tests {
             ("alexs_mobs-v2.jar", "alexs_mobs"),
             ("farmers-delight_neoforge.jar", "farmers-delight"),
             ("-1.0.jar", "-1.0"),
+            ("램프와 등불.jar", "램프와 등불"),
+            ("[机械动力] create-1.20.1-0.5.1.jar", "[机械动力] create"),
         ] {
             assert_eq!(mod_name(jar), name);
         }

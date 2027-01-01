@@ -83,6 +83,7 @@ fn now(engine: &Engine, id: &str, into: &str) -> Now {
     }
     match engine.counts_again(id) || engine.changes_files(id) {
         true => Now::Changing,
+        false if !engine.takes_parts(id) => Now::Whole,
         false => Now::Nothing,
     }
 }

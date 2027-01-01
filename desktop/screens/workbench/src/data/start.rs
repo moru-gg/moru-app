@@ -172,6 +172,9 @@ pub struct Start {
     /// It only gives an earlier translation what that lacks, in the same words.
     #[serde(default)]
     pub is_rest: bool,
+    /// A part of it would take the place of the translation that is in the game, so nobody chooses one.
+    #[serde(default)]
+    pub only_whole: bool,
     pub blocked: Option<Blocked>,
     /// The most the person lets a translation cost, in US dollars.
     pub limit: Option<f64>,

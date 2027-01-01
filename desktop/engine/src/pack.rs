@@ -335,6 +335,7 @@ fn nobody(id: &str) -> Pack {
         },
         languages: Languages::default(),
         by_mod: false,
+        only_whole: false,
         seen: Default::default(),
         translating: None,
         has_result: false,
@@ -455,6 +456,7 @@ fn show(engine: &Engine, pack: &crate::Pack, page: Option<&Page>, cx: &App) -> P
             ..shown.reading
         },
         by_mod: engine.shows_by_mod(&record.id),
+        only_whole: !engine.takes_parts(&record.id),
         seen: engine.when_seen(&record.id, &engine.usual_languages(cx).1, false),
         translating: engine.unfinished(&record.id),
         has_result: engine.finished(&record.id).is_some(),

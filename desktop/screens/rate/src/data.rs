@@ -147,6 +147,8 @@ pub struct Rate {
 pub enum Now {
     #[default]
     Nothing,
+    /// Nothing either, but a part that is translated by itself would take the place of the translation that is there.
+    Whole,
     /// They are counted again, or a translation goes in or comes out.
     Changing,
     Translating(UnderWay),

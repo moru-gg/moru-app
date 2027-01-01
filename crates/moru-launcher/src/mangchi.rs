@@ -528,7 +528,8 @@ impl Launcher {
     }
 
     /// Puts it into a pack that is to have it and does not have it yet, unless
-    /// a game runs there. Says whether it is in there now.
+    /// a game runs there, and tells it anew what another moru has told it: the
+    /// game may be started without this one. Says whether it is in there now.
     pub async fn ready_mangchi(&self, id: &str, cancel: &CancellationToken) -> Result<bool, Error> {
         let mut instance = self.instance(id).await?;
         let comes = WithMangchi::Wanted { is_there: false };
@@ -537,6 +538,7 @@ impl Launcher {
             instance = self.instance(id).await?;
             self.bring_mangchi(&mut instance).await?;
         }
+        self.tell_mangchi(&instance).await?;
         Ok(self.has_mangchi(&instance).await)
     }
 
@@ -552,13 +554,7 @@ impl Launcher {
     ) -> Result<bool, Error> {
         let mut instance = self.instance(id).await?;
         let goes_into_it = instance.go_into(language);
-        let is_first = instance
-            .translations
-            .first()
-            .is_some_and(|path| path == file);
-        if !is_first || goes_into_it {
-            instance.translations.retain(|path| path != file);
-            instance.translations.insert(0, file.to_owned());
+        if put_first(&mut instance.translations, files::plain(file)) || goes_into_it {
             self.save(&instance).await?;
         }
         let (game, shelves) = (self.game_folder(&instance), self.shelves());
@@ -594,10 +590,13 @@ impl Launcher {
     /// And no more.
     pub async fn hide_own(&self, id: &str, file: &Path) -> Result<(), Error> {
         let mut instance = self.instance(id).await?;
-        if !instance.translations.iter().any(|path| path == file) {
+        let (file, all) = (files::plain(file), instance.translations.len());
+        instance
+            .translations
+            .retain(|path| files::plain(path) != file);
+        if instance.translations.len() == all {
             return Ok(());
         }
-        instance.translations.retain(|path| path != file);
         self.save(&instance).await?;
         self.tell_mangchi(&instance).await
     }
@@ -622,8 +621,20 @@ fn is_without_asking(wish: &Path) -> bool {
     files::read_json::<Wish>(wish).is_ok_and(|wish| wish.without_asking)
 }
 
+/// Whether that changed anything. One noted the way Windows writes it is the
+/// same file.
+fn put_first(all: &mut Vec<PathBuf>, file: PathBuf) -> bool {
+    if all.first() == Some(&file) {
+        return false;
+    }
+    all.retain(|path| files::plain(path) != file);
+    all.insert(0, file);
+    true
+}
+
 /// A way as the mod reads it, which is the same on every system: `C:/…`.
 fn as_told(path: &Path) -> String {
+    let path = files::plain(path);
     let path = path.to_string_lossy();
     if cfg!(windows) {
         path.replace('\\', "/")
@@ -1039,6 +1050,53 @@ mod tests {
         set("ja_jp");
         keeps("ja_jp", "ko_kr");
         assert!(speaks().await.starts_in("ja_jp"));
+    }
+
+    /// On every system, with what Windows says.
+    #[test]
+    fn a_way_is_told_as_everybody_writes_it() {
+        let told = |path: &str| as_told(Path::new(path)).replace('\\', "/");
+        assert_eq!(told(r"\\?\C:\moru\a.json.gz"), "C:/moru/a.json.gz");
+        assert_eq!(told(r"C:\moru\a.json.gz"), "C:/moru/a.json.gz");
+        assert_eq!(told(r"\\?\UNC\nas\moru\a.gz"), "//nas/moru/a.gz");
+        assert_eq!(told("/home/a/a.json.gz"), "/home/a/a.json.gz");
+
+        let (own, other) = (r"C:\moru\a.json.gz", r"C:\moru\b.json.gz");
+        let mut all = vec![other.into(), r"\\?\C:\moru\a.json.gz".into()];
+        assert!(put_first(&mut all, own.into()));
+        assert_eq!(all, [Path::new(own), Path::new(other)]);
+        assert!(!put_first(&mut all, own.into()));
+    }
+
+    #[tokio::test]
+    async fn what_another_moru_told_it_is_told_anew() {
+        let lab = lab(tempfile::tempdir().unwrap(), "mangchi-1.jar");
+        let (launcher, cancel) = (&lab.launcher, CancellationToken::new());
+        let mut pack = lab.pack(&version(LoaderKind::Forge, "1.20.1")).await;
+        pack.wants_mangchi = Some(true);
+        pack.translations = vec![r"\\?\C:\moru\a.json.gz".into()];
+        launcher.save(&pack).await.unwrap();
+        let path = launcher.game_folder(&pack).join(TOLD);
+        let wrong = || {
+            let wrong = br#"{"format": 1, "first": ["//?/C:/moru/a.json.gz"]}"#;
+            files::write(&path, wrong).unwrap();
+        };
+        let first = || {
+            let told: serde_json::Value = files::read_json(&path).unwrap();
+            told["first"][0].as_str().unwrap().replace('\\', "/")
+        };
+        // When its game starts.
+        wrong();
+        launcher.bring_mangchi(&mut pack).await.unwrap();
+        assert_eq!(first(), "C:/moru/a.json.gz");
+
+        // When moru does, as another launcher may start the game.
+        let own = launcher.root().join("a.json.gz");
+        pack.translations = vec![own.clone()];
+        launcher.save(&pack).await.unwrap();
+        wrong();
+        launcher.ready_mangchi(&pack.id, &cancel).await.unwrap();
+        assert_eq!(first(), as_told(&own).replace('\\', "/"));
     }
 
     #[tokio::test]

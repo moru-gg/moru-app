@@ -600,7 +600,7 @@ impl Mods {
             _ => Vec::new(),
         };
         let chosen = self.chosen.clone();
-        let can_translate = self.desk.read(cx).can().translate_mod;
+        let can_translate = self.desk.read(cx).can().translate_mod && !pack.only_whole;
         let view = cx.entity();
         let has_question = move |line: usize| asked.is_some_and(|(ix, _)| ix / across == line);
         let expect = move |line: usize| match has_question(line) {
@@ -795,7 +795,7 @@ impl Mods {
 impl Render for Mods {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let pack = self.pack(cx);
-        let can_translate = self.desk.read(cx).can().translate_mod;
+        let can_translate = self.desk.read(cx).can().translate_mod && !pack.only_whole;
         let has_none = |kind| pack.count(kind) == Some(0);
         // Without anything of any kind there is nothing to go between, and nothing to look through in an empty list.
         let is_bare = Kind::ALL.into_iter().all(has_none);

@@ -19,6 +19,18 @@ use crate::error::Error;
 const PATIENCE: Duration = Duration::from_secs(3);
 const PAUSE: Duration = Duration::from_millis(100);
 
+/// What is `\\?\C:\a` to Windows once links are followed is `C:\a` to the
+/// game, to Java and to the Explorer.
+pub fn plain(path: &Path) -> PathBuf {
+    let Some(text) = path.to_str() else {
+        return path.to_owned();
+    };
+    match text.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}").into(),
+        None => text.strip_prefix(r"\\?\").unwrap_or(text).into(),
+    }
+}
+
 /// Where `name`, out of a list or an archive, is in `folder`.
 pub(crate) fn inside(folder: &Path, name: &str) -> Result<PathBuf, Error> {
     if name.is_empty() || !is_safe_name(name) {

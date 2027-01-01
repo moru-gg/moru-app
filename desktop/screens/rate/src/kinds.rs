@@ -207,7 +207,7 @@ pub fn kinds(
                 .child(div().flex_none().child(what.color(p.fg)))
                 .child(div().min_w_0().child(note.ellipsis().color(p.fg_muted)))
         }
-        Now::Nothing | Now::Changing => div().child(title(words::KIND.say(cx), cx)),
+        Now::Nothing | Now::Whole | Now::Changing => div().child(title(words::KIND.say(cx), cx)),
     };
     div()
         .flex()

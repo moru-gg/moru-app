@@ -268,6 +268,9 @@ pub struct Pack {
     /// moru's own mod shows its translations in the game: at once, and without another file in the pack.
     #[serde(skip)]
     pub by_mod: bool,
+    /// A mod that is translated by itself would take the place of the translation that is in the game.
+    #[serde(skip)]
+    pub only_whole: bool,
     /// When they are seen there.
     #[serde(skip)]
     pub seen: Seen,

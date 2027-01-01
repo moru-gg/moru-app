@@ -35,8 +35,8 @@ use moru_workbench::data::{
     review::{Picture, Review, RowId},
 };
 use translator::{
-    Account, AiConnection, AiKind, AiState, Headway, Job, JobAi, JobsEvent, Now, Quote, RunSays,
-    Settings, WaitsFor,
+    Account, AiConnection, AiKind, AiState, Headway, Job, JobAi, JobsEvent, Now, Order, Quote,
+    RunSays, Settings, WaitsFor,
 };
 
 use crate::{Ask, Changed, Engine, Shows, connect, play::now};
@@ -1145,7 +1145,57 @@ impl Engine {
         self.translate_only(id, Only::World(world.to_owned()), cx);
     }
 
+    /// Whether a part of a pack can be translated by itself. Where there is a translation in the game that it would take the
+    /// place of, only all that is left can be.
+    pub(crate) fn takes_parts(&self, id: &str) -> bool {
+        self.given_way(id, None).is_none()
+    }
+
+    /// What the translation of a pack leaves out that gives way to `another` one, or to a new one. It is in the game, or on its
+    /// way there. None where there is none: 망치 shows moru.gg's beside one's own.
+    fn given_way(&self, id: &str, another: Option<&str>) -> Option<Option<&Scope>> {
+        let given = self.pack(id).and_then(|pack| pack.note.as_ref());
+        if given.is_some_and(|note| note.is_in && !note.meant.by_mod) {
+            return Some(None);
+        }
+        let gives_way = |job: &&Job| {
+            let place = job.after.as_ref().map(|after| after.place.state);
+            let waits = matches!(job.now, Now::Done) && matches!(place, Some("waiting" | "doing"));
+            job.applied || waits || is_open(job)
+        };
+        let mut jobs = self.translating.jobs.iter().filter(|job| !job.is_map);
+        let own = jobs.find(|job| {
+            let is_there = self.translating.place_at(&job.modpack) == id;
+            is_there && another != Some(job.id.as_str()) && gives_way(job)
+        });
+        own.map(|job| job.scope.as_ref())
+    }
+
+    /// The order for one that is taken up again. It doesn't go into the game by itself in place of one that has what it lacks.
+    fn taken_up(&self, id: &str, order: Order) -> Order {
+        let job = self.translating.job(id).filter(|job| !job.is_map);
+        let lacks = job.and_then(|job| {
+            let place = self.translating.place_at(&job.modpack);
+            self.given_way(place, Some(id)).zip(job.scope.as_ref())
+        });
+        let takes_out = lacks.is_some_and(|(of, scope)| {
+            let skips = &self.translating.settings.translation.skip_mods;
+            let usual = looking::usual_scope(scope.mods.iter(), skips, scope);
+            looking::leave_in(scope.clone(), &usual, of) != *scope
+        });
+        match takes_out {
+            true => Order {
+                apply: Some(false),
+                ..order
+            },
+            false => order,
+        }
+    }
+
     fn translate_only(&mut self, id: &str, only: Only, cx: &mut Context<Self>) {
+        if !matches!(only, Only::World(_)) && !self.takes_parts(id) {
+            return self.look_for(id, None, None, cx);
+        }
         if !self.look_only_at(id, &only, cx) {
             self.look_for(id, Some(only), None, cx);
         }
