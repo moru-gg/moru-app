@@ -3,6 +3,7 @@
 //! they say and not by how it is written, since mods write theirs anew every
 //! time the game starts.
 
+pub(crate) mod first_packs;
 mod json;
 mod lines;
 pub(crate) mod options;

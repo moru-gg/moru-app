@@ -63,6 +63,7 @@
 - AI에 충전한 금액을 다 써서 멈춘 번역은 충전한 뒤 모루를 켜 두면 15분에서 1시간 안에 이어집니다. 바로 이어서 하려면 설정 → AI 연결에서 API 키 연결을 끊고 다시 연결합니다.
 
 ### 모드팩
+- 한 번도 실행하지 않은 모드팩에서 모루로 리소스팩을 켜면 모드팩에 포함된 설정이 적용되지 않고 게임이 영어로 시작할 수 있습니다. 모드팩 폴더의 `options.txt`를 지우고 다시 실행한 다음 리소스팩을 다시 켭니다.
 - 번역할 줄을 세는 동안 지운 모드팩은 "되돌리기"가 실패할 수 있습니다. 이 경우 설정 → 파일과 받기 → "모드팩 폴더"에서 "열기"를 누르고 `i` 폴더에서 알림에 표시된 이름의 폴더를 바탕 화면으로 옮긴 다음, "최근 지운 항목"에서 "되돌리기"를 누릅니다.
 
 ## 2.2.0으로 되돌리기
@@ -100,6 +101,7 @@ The first beta of moru 3. Windows only.
 - Translations added with 2.2.0 to modpacks of Modrinth App, ATLauncher, GDLauncher or FTB App may not appear unless the game is 1.20 or 1.20.1. Choose "Play" and add Mangchi to display them
 - A translation waiting for a usage limit can't be switched directly to another AI connected with an API key. Choose "Disconnect" for the AI that hit its limit in Settings → AI connections, then "Stop" in Translate → Jobs → "View progress". Open the same job again and choose "Resume translation" → "Choose another AI". Lines already translated are kept
 - A translation that stopped because your AI balance ran out resumes 15 minutes to an hour after you top up, while moru is open. To resume right away, disconnect the API key in Settings → AI connections and connect it again
+- Turning on a resource pack in moru before the first start of a modpack can make the game start without the settings of the modpack and in English. Delete `options.txt` in the modpack folder, start the game again, then turn the resource pack on again
 - Restoring a modpack can fail if it was deleted while its lines were being counted. In Settings → Files & downloads → "Modpack folder" → "Open", move the folder in `i` that the message names to the desktop, then choose "Restore" under "Recently deleted"
 
 To return to 2.2.0, run the [2.2.0 installer](https://github.com/moru-gg/moru-app/releases/download/v2.2.0/moru_2.2.0_x64-setup.exe) and leave "Delete translations and settings too" unchecked in the uninstaller of moru 3. Microsoft accounts are signed out.

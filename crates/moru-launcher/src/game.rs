@@ -38,7 +38,8 @@ use crate::instance::{Instance, Run, add_run};
 use crate::java::Java;
 use crate::process::{AsksWindows, Found, Process, computer_mb, run_in, runs_in};
 use crate::progress::{Stage, Tell};
-use crate::settings::options::First;
+use crate::settings::first_packs;
+use crate::settings::options::{self, First};
 use crate::setup::{How, Setup};
 use crate::time::{millis, now};
 use crate::{CancellationToken, Launcher};
@@ -250,6 +251,27 @@ impl Launcher {
         let (launcher, instance) = (self.clone(), instance.clone());
         let game = self.game_folder(&instance);
         worker(move || launcher.first(&instance).lay(&game)).await
+    }
+
+    /// Has the resource packs among these files, as paths from the game folder
+    /// on, still be on after the first start of the game, whatever the pack
+    /// switches on by itself then. With `are_in` unset they have gone.
+    pub async fn keep_on(
+        &self,
+        instance: &Instance,
+        files: &[String],
+        are_in: bool,
+    ) -> Result<(), Error> {
+        let names = files.iter().filter_map(|path| {
+            let name = path.strip_prefix("resourcepacks/")?;
+            (!name.contains('/')).then(|| format!("{}{name}", options::FOLDER))
+        });
+        let names: Vec<_> = names.collect();
+        if names.is_empty() || self.running(instance).await?.is_some() {
+            return Ok(());
+        }
+        let game = self.game_folder(instance);
+        worker(move || first_packs::keep(&game, &names, are_in)).await
     }
 
     fn start(

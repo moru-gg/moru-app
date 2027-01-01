@@ -195,7 +195,14 @@ impl Settling {
             return;
         };
         let settled = match launcher.instance(id).await {
-            Ok(pack) => bench.settle(launcher.game_folder(&pack)).await,
+            Ok(pack) => {
+                let folder = launcher.game_folder(&pack);
+                let settled = bench.settle(folder.clone()).await;
+                if let Some(own) = bench.placed_in(&folder) {
+                    shared::keep_on(launcher, &pack, &own.files, true).await;
+                }
+                settled
+            }
             Err(error) => Err(error.to_string()),
         };
         if let Err(error) = settled {

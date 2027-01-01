@@ -338,16 +338,21 @@ pub async fn take_out(launcher: &Launcher, id: &str) -> Result<(), Error> {
     if note.meant.by_mod {
         hide(launcher, &instance, &note, &CancellationToken::new()).await?;
     }
-    match files_of(launcher, &instance)?.take_out() {
-        Ok(_) => write(
-            launcher,
-            id,
-            &Note {
-                is_in: false,
-                turned: None,
-                ..note
-            },
-        ),
+    let files = files_of(launcher, &instance)?;
+    let went = files.files();
+    match files.take_out() {
+        Ok(_) => {
+            keep_on(launcher, &instance, &went, false).await;
+            write(
+                launcher,
+                id,
+                &Note {
+                    is_in: false,
+                    turned: None,
+                    ..note
+                },
+            )
+        }
         Err(NotPut::Running) => Err(Error::Running {
             folder: launcher.game_folder(&instance),
         }),
@@ -355,6 +360,14 @@ pub async fn take_out(launcher: &Launcher, id: &str) -> Result<(), Error> {
             let folder = launcher.game_folder(&instance);
             Err(unwritten(&folder, io::Error::other(why)))
         }
+    }
+}
+
+/// See [`Launcher::keep_on`].
+pub async fn keep_on(launcher: &Launcher, instance: &Instance, files: &[String], are_in: bool) {
+    if let Err(error) = launcher.keep_on(instance, files, are_in).await {
+        let id = &instance.id;
+        log::warn!("{id}: its first start may switch the translation off: {error}");
     }
 }
 
@@ -383,10 +396,12 @@ pub async fn settle(
     if note
         .as_ref()
         .is_some_and(|note| note.is_in && !note.meant.by_mod)
-        && let Err(error) =
-            files_of(launcher, &instance)?.unmark(|pack| surely_fits(&instance, pack))
     {
-        log::warn!("{id}: the game may go without its translation once: {error:?}");
+        let files = files_of(launcher, &instance)?;
+        if let Err(error) = files.unmark(|pack| surely_fits(&instance, pack)) {
+            log::warn!("{id}: the game may go without its translation once: {error:?}");
+        }
+        keep_on(launcher, &instance, &files.files(), true).await;
     }
     if is_there {
         let Some(note) = note.filter(|note| note.is_in && !note.meant.by_mod) else {
@@ -635,6 +650,7 @@ async fn by_files(
             for file in put.left_out {
                 log::info!("{id}: left out {file}");
             }
+            keep_on(launcher, instance, &files.files(), true).await;
             Ok(())
         }
         Err(NotPut::Running) => Err(Kept::new("the game runs", Some(Obstacle::Game))),
@@ -961,6 +977,36 @@ mod tests {
         });
         let from_site = Some(Came::FromSite);
         assert_eq!(told.await.unwrap(), [from_site, from_site, None]);
+    }
+
+    /// Default Options switches off what isn't in its own list, the first time the game starts.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_translation_is_in_the_list_of_the_first_start_too() {
+        let world = World::new(false).await;
+        let game = world.launcher.game_folder(&world.pack().await);
+        let list = game.join("config/defaultoptions-common.toml");
+        let theirs = "defaultResourcePacks = [\"vanilla\", \"file/A.zip\"]\n";
+        let with_ours = theirs.replace("]", ", \"file/Pack ko_kr.zip\"]");
+        fs::write(&list, theirs).unwrap();
+        let there = || fs::read_to_string(&list).unwrap();
+        let never = CancellationToken::new();
+        let settled = async || {
+            let settled = settle(&world.launcher, &world.site, &world.id, false, None, &never);
+            settled.await.unwrap();
+        };
+        // One that an earlier moru has put in.
+        settled().await;
+        assert_eq!(there(), with_ours);
+        take_out(&world.launcher, &world.id).await.unwrap();
+        assert_eq!(there(), theirs);
+        let put = put_in(&world.launcher, &world.site, &world.id, &never);
+        put.await.unwrap();
+        assert_eq!(there(), with_ours);
+        // It has started.
+        let journal = r#"{"journal": [{"id": "resource-packs"}]}"#;
+        fs::write(game.join("defaultoptions.journal.json"), journal).unwrap();
+        settled().await;
+        assert_eq!(there(), theirs);
     }
 
     #[tokio::test(flavor = "multi_thread")]
