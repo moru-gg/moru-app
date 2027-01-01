@@ -28,7 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # 새 설치 파일을 빌드하는 커밋
-          COMMIT: 46e694dd7f3a6600da765a6127673b227153048c
+          COMMIT: 5e603d45f99277b8c6998d58984baf100b6a0a16
         run: |
           while true; do
             run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow Release --commit "$COMMIT" --limit 1 --json databaseId -q '.[].databaseId') || true
@@ -59,7 +59,7 @@ jobs:
       # 2.2.0에서 만든 번역 작업
       - uses: actions/checkout@v4
         with:
-          ref: 46e694dd7f3a6600da765a6127673b227153048c
+          ref: 5e603d45f99277b8c6998d58984baf100b6a0a16
           path: source
           sparse-checkout: crates/moru-runtime/tests/fixtures/job-2.2.0
       - name: Download installers
