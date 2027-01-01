@@ -1,8 +1,9 @@
-"""keeps.py <installer, or moru2.exe where it is installed> <pictures> files|mangchi|over|live <folder for moru's packs> [<the installer before that one>]: a small modpack is translated as a whole, one
+"""keeps.py <installer, or moru2.exe where it is installed> <pictures> files|mangchi|over|linked|live <folder for moru's packs> [<the installer before that one>]: a small modpack is translated as a whole, one
 more mod comes into it, the rest is translated, taken out of the game with 「되돌리기」 and put in again. After each step: which mods the game shows in Korean. With `files` that is a resource pack, with
 `mangchi` the mod shows it. Where one mod can be translated by itself, the others have to stay.
-`over`: the translation is made with the installer before, the other one is laid over it, and moru is opened without anything being pressed."""
-import os, pathlib, subprocess, sys, time, traceback
+`over`: the translation is made with the installer before, the other one is laid over it, and moru is opened without anything being pressed.
+`linked`: the modpack is one of the Modrinth App's and stays in its folder. The version of the game stands only in the app's database, and the resource pack has to be one for that version."""
+import json, os, pathlib, shutil, sqlite3, subprocess, sys, time, traceback, zipfile
 
 sys.path.insert(0, str(pathlib.Path(__file__).parent))
 import game, world
@@ -177,6 +178,45 @@ def over():
     picture("over-page")
 
 
+def modrinth():
+    """The Modrinth App's folder with one pack. Gives the folder of the game."""
+    app = pathlib.Path(os.environ.get("APPDATA") or ROOT.parent / "AppData/Roaming") / "ModrinthApp"
+    if app.exists():
+        raise SystemExit(f"{app} is there already")
+    folder = app / "profiles/Small Pack"
+    (folder / "mods").mkdir(parents=True)
+    (folder / "options.txt").write_text('version:3955\nlang:ko_kr\nresourcePacks:["vanilla"]\n')
+    kept = sqlite3.connect(app / "app.db")
+    kept.executescript("""
+        CREATE TABLE settings (custom_dir TEXT);
+        CREATE TABLE instances (id, path, name, icon_path, applied_content_set_id, last_played, submitted_time_played, recent_time_played);
+        CREATE TABLE instance_content_sets (id, game_version, loader, loader_version);
+        CREATE TABLE instance_links (instance_id, modrinth_project_id, modrinth_version_id);
+        INSERT INTO settings VALUES (NULL);
+        INSERT INTO instances VALUES ('one', 'Small Pack', 'Small Pack', NULL, 'set', NULL, 0, 0);
+        INSERT INTO instance_content_sets VALUES ('set', '1.21.1', 'fabric', '0.20.1');""")
+    kept.close()
+    return folder
+
+
+def linked():
+    whole()
+    shows("the whole pack", *game.MODS)
+    there = list((game.PLACE / "resourcepacks").glob("*.zip"))
+    check("one resource pack has come into the folder", len(there) == 1, [one.name for one in there])
+    for one in there:
+        with zipfile.ZipFile(one) as pack:
+            about, names = json.loads(pack.read("pack.mcmeta"))["pack"], pack.namelist()
+        check("the resource pack is one for 1.21.1", about.get("pack_format") == 34, about)
+        check("its files are called as 1.21.1 reads them", {f"assets/{game.OWN}{name}/lang/ko_kr.json" for name in game.MODS} <= set(names), names)
+    hands.press(176, hands.green(10)[1] + 46)
+    wait_for(lambda: game.jobs(DATA)[-1][3] == "off", 30)
+    time.sleep(2)
+    picture("taken-out")
+    left = list(game.in_game(ROOT)) + [one.name for one in (game.PLACE / "resourcepacks").glob("*.zip")]
+    check("되돌리기 leaves nothing of it in the folder", not left, left)
+
+
 def install(setup):
     began = time.monotonic()
     done = subprocess.run([setup, "/S"] if sys.platform == "win32" else ["wine", setup, "/S"], timeout=300)
@@ -208,13 +248,17 @@ if WHAT == "live":
         time.sleep(0.2)
 else:
     world.serve()
-    keys = game.mods(game.make(ROOT, WHAT != "files") / "mods")
+    place = game.make(ROOT, WHAT not in ("files", "linked"))
+    if WHAT == "linked":
+        shutil.rmtree(place.parent)
+        place = game.PLACE = modrinth()
+    keys = game.mods(place / "mods")
     if SETUP.name != "moru2.exe":
         install(BEFORE if WHAT == "over" else SETUP)
     hands = Hands(PROGRAM, ENV, OUT / "log")
     say(f"======== {WHAT}")
     try:
-        over() if WHAT == "over" else walk()
+        {"over": over, "linked": linked}.get(WHAT, walk)()
     except SystemExit as error:
         check("it goes on to its end", False, error)
     except Exception:

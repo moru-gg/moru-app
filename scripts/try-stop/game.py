@@ -7,6 +7,8 @@ KINDS = ["Copper", "Silver", "Oak", "Birch", "Painted", "Ancient", "Frozen"]
 MODS = {"lanterns": ["Lantern", "Lamp", "Candle", "Torch Holder", "Chandelier"], "compasses": ["Compass", "Map Case", "Spyglass", "Sextant"],
         "orchards": ["Apple Tree", "Fruit Basket", "Garden Gate", "Beehive", "Cider Barrel", "Ladder"]}
 LATER = {"kites": ["Kite", "Kite String", "Wind Vane"], "anvils": ["Anvil", "Forge Hammer"]}
+# The folder of the game, when the pack is another launcher's.
+PLACE = None
 
 
 def jar(folder, name, things):
@@ -67,7 +69,7 @@ def jobs(data):
 
 def in_game(root, is_quiet=False):
     """What the game shows in Korean: of each mod of ours, the key and the words. Of Mangchi's files the first that has a line says it; files of the game are the packs that are switched on."""
-    game, shown = root / "i/small-pack/game", {}
+    game, shown = PLACE or root / "i/small-pack/game", {}
     print = (lambda *_: None) if is_quiet else builtins.print
     for name in (read(game / "mangchi/launcher.json") or {}).get("first", []):
         if name.startswith(("//", "\\\\")):
