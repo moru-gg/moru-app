@@ -46,15 +46,9 @@ pub(crate) fn packs(text: &str) -> Vec<String> {
     Lines::read(text).list(PACKS[0])
 }
 
-/// Whether the game in `folder` certainly takes a pack on its lists for one of
-/// its own version, `game`.
-fn surely_fits(folder: &Path, game: &str, name: &str) -> bool {
-    let name = name.strip_prefix(FOLDER).unwrap_or(name);
-    moru_core::mcmeta::surely_fits(&folder.join("resourcepacks").join(name), game)
-}
-
-/// `text` with these resource packs on, for the game in `folder`.
-pub(crate) fn with_packs(text: &str, packs: &[String], folder: &Path, game: &str) -> String {
+/// `text` with these resource packs on. `fits` is whether the game certainly
+/// takes one of them for its own version.
+pub(crate) fn with_packs(text: &str, packs: &[String], fits: impl Fn(&str) -> bool) -> String {
     let lines = Lines::read(text);
     let (was, odd) = (lines.list(PACKS[0]), lines.list(PACKS[1]));
     // The game takes one for another version off its list again unless it is
@@ -62,9 +56,7 @@ pub(crate) fn with_packs(text: &str, packs: &[String], folder: &Path, game: &str
     // goes without it that time.
     let odd: Vec<&String> = packs
         .iter()
-        .filter(|name| {
-            odd.contains(name) || !was.contains(name) && !surely_fits(folder, game, name)
-        })
+        .filter(|name| odd.contains(name) || !was.contains(name) && !fits(name))
         .collect();
     let text = with_line(text, PACKS[0], ':', &serde_json::json!(packs).to_string());
     with_line(&text, PACKS[1], ':', &serde_json::json!(odd).to_string())
@@ -334,8 +326,7 @@ mod tests {
 
     #[test]
     fn a_pack_that_is_switched_on_stays_on_whatever_version_it_is_for() {
-        let folder = tempfile::tempdir().unwrap();
-        let with_packs = |text: &str, on: &[String]| with_packs(text, on, folder.path(), "1.20.1");
+        let with_packs = |text: &str, on: &[String]| with_packs(text, on, |_| false);
         let text = "fov:0.0\nresourcePacks:[\"vanilla\",\"file/A.zip\"]\nincompatibleResourcePacks:[\"file/A.zip\"]\n";
         let mut on = packs(text);
         on.push("file/B.zip".to_owned());
@@ -355,23 +346,13 @@ mod tests {
     /// The game crosses out one for its own version, and goes without it that time.
     #[test]
     fn only_a_pack_for_another_version_is_on_the_second_list() {
-        let folder = tempfile::tempdir().unwrap();
-        for (name, format) in [("Fits", 15), ("Other", 34)] {
-            let pack = folder.path().join("resourcepacks").join(name);
-            std::fs::create_dir_all(&pack).unwrap();
-            let metadata = moru_core::mcmeta::pack_metadata(format, "");
-            std::fs::write(pack.join("pack.mcmeta"), metadata).unwrap();
-        }
         let on = ["vanilla", "file/Fits", "file/Other"].map(str::to_owned);
-        let text = with_packs(
-            "resourcePacks:[\"vanilla\"]\n",
-            &on,
-            folder.path(),
-            "1.20.1",
+        let text = "resourcePacks:[\"vanilla\"]\n";
+        assert_eq!(
+            with_packs(text, &on, |name| name == "file/Fits"),
+            "resourcePacks:[\"vanilla\",\"file/Fits\",\"file/Other\"]\n\
+             incompatibleResourcePacks:[\"file/Other\"]\n"
         );
-        let expected = "resourcePacks:[\"vanilla\",\"file/Fits\",\"file/Other\"]\n\
-                       incompatibleResourcePacks:[\"file/Other\"]\n";
-        assert_eq!(text, expected);
     }
 
     #[test]

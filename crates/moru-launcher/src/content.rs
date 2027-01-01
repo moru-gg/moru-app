@@ -10,6 +10,7 @@ use std::path::Path;
 
 use crate::catalog::{Kind, Release, runs_with};
 use crate::download::worker;
+use crate::elsewhere::surely_fits;
 use crate::error::Error;
 use crate::files;
 use crate::instance::Instance;
@@ -137,13 +138,13 @@ impl Launcher {
             self.keep_worlds(instance, paths, tell, cancel).await?;
         }
         let (game, paths) = (self.game_folder(instance), paths.to_vec());
-        let version = instance.game.clone();
-        let is_old = compare(&version, "1.13").is_lt();
+        let is_old = compare(&instance.game, "1.13").is_lt();
         let first = shader_file(instance);
         let is_mangchi = is_mangchi(instance, &paths);
         let home = self.home(&instance.id)?;
+        let record = instance.clone();
         worker(move || match kind {
-            Kind::ResourcePack => change_packs(&game, &version, |packs| {
+            Kind::ResourcePack => change_packs(&game, &record, |packs| {
                 for path in &paths {
                     let id = pack_id(path, is_old);
                     packs.retain(|name| *name != id);
@@ -178,10 +179,10 @@ impl Launcher {
     pub async fn move_pack(&self, instance: &Instance, path: &str, up: bool) -> Result<(), Error> {
         let _held = self.quiet(instance).await?;
         let game = self.game_folder(instance);
-        let version = instance.game.clone();
-        let id = pack_id(path, compare(&version, "1.13").is_lt());
+        let id = pack_id(path, compare(&instance.game, "1.13").is_lt());
+        let record = instance.clone();
         worker(move || {
-            change_packs(&game, &version, |packs| {
+            change_packs(&game, &record, |packs| {
                 let Some(place) = packs.iter().position(|name| *name == id) else {
                     return;
                 };
@@ -205,14 +206,14 @@ impl Launcher {
     ) -> Result<(), Error> {
         let _held = self.quiet(instance).await?;
         let game = self.game_folder(instance);
-        let version = instance.game.clone();
-        let is_old = compare(&version, "1.13").is_lt();
+        let is_old = compare(&instance.game, "1.13").is_lt();
         let (id, under) = (
             pack_id(path, is_old),
             under.map(|path| pack_id(path, is_old)),
         );
+        let record = instance.clone();
         worker(move || {
-            change_packs(&game, &version, |packs| {
+            change_packs(&game, &record, |packs| {
                 packs.retain(|name| *name != id);
                 let mut all = packs.iter();
                 let place = match under {
@@ -402,7 +403,7 @@ fn pack_id(path: &str, is_old: bool) -> String {
 
 fn change_packs(
     game: &Path,
-    version: &str,
+    instance: &Instance,
     change: impl FnOnce(&mut Vec<String>),
 ) -> Result<(), Error> {
     let path = game.join(options::FILE);
@@ -410,7 +411,11 @@ fn change_packs(
     let text = String::from_utf8_lossy(&text);
     let mut packs = options::packs(&text);
     change(&mut packs);
-    let changed = options::with_packs(&text, &packs, game, version);
+    let fits = |name: &str| {
+        let name = name.strip_prefix(options::FOLDER).unwrap_or(name);
+        surely_fits(instance, &game.join("resourcepacks").join(name))
+    };
+    let changed = options::with_packs(&text, &packs, fits);
     if changed == text {
         return Ok(());
     }

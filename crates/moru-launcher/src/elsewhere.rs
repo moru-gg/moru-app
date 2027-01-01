@@ -333,6 +333,18 @@ fn read_again(place: &Place) -> Option<Theirs> {
     records::read(&place.home, None)?.ok()
 }
 
+/// Whether the game in a pack certainly takes the resource pack at `file` for
+/// one of its own version. Another launcher may have brought its pack to
+/// another since: it is asked again, and has to say the same as moru's record.
+pub fn surely_fits(instance: &Instance, file: &Path) -> bool {
+    let is_still = |place: &Place| {
+        let theirs = read_again(place);
+        theirs.is_some_and(|theirs| theirs.version.game == instance.game)
+    };
+    moru_core::mcmeta::surely_fits(file, &instance.game)
+        && instance.place.as_ref().is_none_or(is_still)
+}
+
 impl Launcher {
     /// All packs other launchers have, those played last first. `also` are
     /// folders the person chose: of a launcher, of its packs, or a pack.

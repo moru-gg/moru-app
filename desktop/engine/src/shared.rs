@@ -9,7 +9,7 @@ use std::{
 
 use moru_launcher::{
     CancellationToken, Choice, Error, Instance, Languages, Launcher, Lines, SHARED, Site, Sources,
-    version_order,
+    surely_fits, version_order,
 };
 use moru_web_client::{
     CompatibleQuery, CompatibleTranslation, PackArchive, PublishedPack, WebClient, WebError,
@@ -383,7 +383,8 @@ pub async fn settle(
     if note
         .as_ref()
         .is_some_and(|note| note.is_in && !note.meant.by_mod)
-        && let Err(error) = files_of(launcher, &instance)?.unmark(&instance.game)
+        && let Err(error) =
+            files_of(launcher, &instance)?.unmark(|pack| surely_fits(&instance, pack))
     {
         log::warn!("{id}: the game may go without its translation once: {error:?}");
     }
@@ -621,6 +622,9 @@ async fn by_files(
     let archives = Archives {
         resource_pack: resource_pack.as_deref(),
         overrides: overrides.as_deref(),
+        fits: resource_pack
+            .as_deref()
+            .is_some_and(|pack| surely_fits(instance, pack)),
         language: Some(&meant.language),
     };
     let files = files_of(launcher, instance)?;

@@ -162,7 +162,7 @@ impl Workbench {
                 scope: &scope,
             };
             let pack = pack_identity(&selection.path);
-            let own = this.job_source(&selection.path, &pair, &pack, asking)?;
+            let own = this.job_source(&selection.path, &pair, &pack, asking);
             match own.source {
                 Some(source) => this.preview_previous(&selection.path, &pair, &[source]),
                 None => Ok(None),
@@ -215,7 +215,7 @@ impl Workbench {
     ) -> Result<Option<Vec<Source>>, String> {
         let stopped = || control.is_some_and(JobControl::is_stopping);
         let pack = pack_identity(folder);
-        let own = self.job_source(folder, pair, &pack, asking)?;
+        let own = self.job_source(folder, pair, &pack, asking);
         let mut sources: Vec<Source> = own.source.into_iter().collect();
         if stopped() {
             return Ok(None);
@@ -243,7 +243,7 @@ impl Workbench {
         pair: &LangPair,
         pack: &PackIdentity,
         asking: Asking<'_>,
-    ) -> Result<Own, String> {
+    ) -> Own {
         let mut jobs = self.jobs_of_pack(folder, pack, |record| {
             record.state == JobState::Completed
                 && Some(record.id.as_str()) != asking.job
@@ -269,29 +269,37 @@ impl Workbench {
             if is_again && is_same == Some(true) {
                 return None;
             }
-            let lock = self.record_of(&job).transpose()?;
-            Some(lock.map(|lock| Source {
+            let lock = self.record_of(&job)?;
+            Some(Source {
                 kind: if is_part { Kind::Part } else { Kind::Job },
                 version: made_for,
                 pack: taken.map(|taken| taken.pack_id),
                 lock,
-            }))
+            })
         });
-        let source = source.transpose()?;
-        Ok(Own { source, is_again })
+        Own { source, is_again }
     }
 
     /// What a finished job has translated, as its export records it. Nobody
     /// makes that again when somebody corrects a line, and once the pack is
-    /// another version nobody can: then it comes from the job itself.
-    fn record_of(&self, job: &JobDir) -> Result<Option<Lock>, String> {
-        let Some(folder) = self.auto_folder(job) else {
-            return Ok(None);
-        };
-        if self.auto_export_is_behind(job)? {
-            return Review::new(job).record().map_err(detail);
-        }
-        Ok(Lock::read(&folder.join(lock::FILE_NAME)).ok())
+    /// another version nobody can: then it comes from the job itself. Where
+    /// that can't be read, old words are better than no translation.
+    fn record_of(&self, job: &JobDir) -> Option<Lock> {
+        let folder = self.auto_folder(job)?;
+        let exported = || Lock::read(&folder.join(lock::FILE_NAME)).ok();
+        let record = self
+            .auto_export_is_behind(job)
+            .and_then(|is_behind| match is_behind {
+                true => Review::new(job).record().map_err(detail),
+                false => Ok(exported()),
+            });
+        record.unwrap_or_else(|error| {
+            self.0.logs.line(format_args!(
+                "job {}: what was corrected in it can't be read: {error}",
+                job.record.id
+            ));
+            exported()
+        })
     }
 
     /// The translation on moru.gg that comes nearest, unless it is of this

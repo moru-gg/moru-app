@@ -238,6 +238,11 @@ pub trait Shell: Send + Sync + 'static {
     fn runs(&self, _game: &Path) -> Option<(String, String)> {
         None
     }
+    /// Whether the game in this folder certainly takes a resource pack for one
+    /// of its own version. None where nobody knows the game.
+    fn fits(&self, _game: &Path, _pack: &Path) -> Option<bool> {
+        None
+    }
     /// The lines that the game of this folder shows in `target` though none of
     /// its files has them, as a mod knows the translations of moru.gg. `None`
     /// where nobody can tell.

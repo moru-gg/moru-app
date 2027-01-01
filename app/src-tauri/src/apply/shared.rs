@@ -8,8 +8,6 @@
 
 use std::path::{Path, PathBuf};
 
-use moru_core::mcmeta::surely_fits;
-
 use super::map::change_options;
 use super::root::Dir;
 use super::{
@@ -30,6 +28,9 @@ pub struct SharedFiles {
 pub struct Archives<'a> {
     pub resource_pack: Option<&'a Path>,
     pub overrides: Option<&'a Path>,
+    /// Whether the game certainly takes the resource pack for one of its own
+    /// version.
+    pub fits: bool,
     /// What the game is set to with them, `ko_kr`: in another language nobody
     /// would see them.
     pub language: Option<&'a str>,
@@ -138,9 +139,7 @@ impl SharedFiles {
         }
         let language = archives.language;
         let language = language.map(|language| options::game_language(language, format <= 2));
-        let fits = |pack| surely_fits(pack, minecraft);
-        let any_version = !archives.resource_pack.is_some_and(fits);
-        plan.options(language.as_deref(), format <= 3, any_version);
+        plan.options(language.as_deref(), format <= 3, !archives.fits);
         if !plan.installs() {
             return Err(failed("nothing in it could be put in"));
         }
@@ -175,17 +174,17 @@ impl SharedFiles {
 
     /// An earlier moru marked every resource pack as one for another version,
     /// and the game goes without one of its own version that is. This takes the
-    /// mark off ours, and off nothing else.
-    pub fn unmark(&self, minecraft: &str) -> Result<(), NotPut> {
+    /// mark off ours when it `fits`, and off nothing else.
+    pub fn unmark(&self, fits: impl FnOnce(&Path) -> bool) -> Result<(), NotPut> {
         let receipt = self.receipt()?;
         let ours = receipt.and_then(|receipt| receipt.options?.pack.zip(receipt.resource_pack));
         let Some((id, name)) = ours else {
             return Ok(());
         };
-        let fits = || surely_fits(&self.game.join(super::PACKS).join(&name), minecraft);
+        let pack = self.game.join(super::PACKS).join(&name);
         let unmarked = |text: &str| {
             let text = options::unmark(text, &id)?;
-            (fits() && self.unless_it_runs().is_ok()).then_some((text, ()))
+            (fits(&pack) && self.unless_it_runs().is_ok()).then_some((text, ()))
         };
         change_options(&self.game, unmarked).map_err(NotPut::Failed)?;
         Ok(())
@@ -282,6 +281,7 @@ mod tests {
     use std::fs;
 
     use moru_core::archive::{NewMember, write_zip};
+    use moru_core::mcmeta::surely_fits;
 
     use super::*;
 
@@ -403,6 +403,7 @@ mod tests {
             let pack = lab.zip("Pack ko_kr.zip", &[("pack.mcmeta", &metadata)]);
             let archives = Archives {
                 resource_pack: Some(&pack),
+                fits: surely_fits(&pack, minecraft),
                 ..Archives::default()
             };
             assert!(lab.files().put(&archives, minecraft).unwrap().is_on);
@@ -432,7 +433,8 @@ mod tests {
             let marked = "version:3465\nresourcePacks:[\"vanilla\",\"file/Pack.zip\",\"file/Pack ko_kr.zip\"]\n\
                           incompatibleResourcePacks:[\"file/Pack.zip\",\"file/Pack ko_kr.zip\"]\nlang:ko_kr\n";
             fs::write(&options, marked).unwrap();
-            lab.files().unmark("1.20.1").unwrap();
+            let fits = |pack: &Path| surely_fits(pack, "1.20.1");
+            lab.files().unmark(fits).unwrap();
             let is = fs::read_to_string(&options).unwrap();
             lab.files().take_out().unwrap();
             let was = marked.replace(",\"file/Pack ko_kr.zip\"]\nlang", "]\nlang");
@@ -442,7 +444,7 @@ mod tests {
         assert!(unmarked(15));
         assert!(!unmarked(34));
         // Nothing of ours is in there any more.
-        assert!(lab.files().unmark("1.20.1").is_ok());
+        lab.files().unmark(|_| panic!("nothing to ask")).unwrap();
     }
 
     #[test]

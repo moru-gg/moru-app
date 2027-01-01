@@ -1,6 +1,7 @@
 use serde_json::json;
 
 use super::*;
+use crate::catalog::Kind;
 use crate::loader::LoaderKind;
 use crate::{CancellationToken, Config};
 
@@ -138,6 +139,44 @@ async fn a_pack_of_prisms_is_read_played_there_and_copied() {
     assert_eq!((linked.game.as_str(), &linked.loader), ("1.21.1", &None));
     let kept = launcher.instance(&linked.id).await.unwrap();
     assert_eq!(kept, linked);
+}
+
+/// The game throws a resource pack for another version off its list for good,
+/// unless it is marked as one.
+#[tokio::test]
+async fn a_resource_pack_fits_as_long_as_their_launcher_says_the_same_version() {
+    let computer = computer();
+    prism(&computer);
+    let found = computer.find(&["prism"]).await;
+    let launcher = &computer.launcher;
+    let linked = launcher.link(&found.packs[0]).await.unwrap();
+    let game = launcher.game_folder(&linked);
+    let pack = game.join("resourcepacks/Ours");
+    let metadata = moru_core::mcmeta::pack_metadata(15, "");
+    files::write(&pack.join("pack.mcmeta"), metadata.as_bytes()).unwrap();
+    let is_marked = async || {
+        let (path, cancel) = ("resourcepacks/Ours".to_owned(), CancellationToken::new());
+        for on in [false, true] {
+            let paths = std::slice::from_ref(&path);
+            let switched =
+                launcher.switch(&linked, Kind::ResourcePack, paths, on, &|_| {}, &cancel);
+            switched.await.unwrap();
+        }
+        let options = fs::read_to_string(game.join("options.txt")).unwrap();
+        options.contains("incompatibleResourcePacks:[\"file/Ours\"]")
+    };
+    assert!(surely_fits(&linked, &pack) && !is_marked().await);
+
+    // Prism brings its pack to another version, and moru's record is the old one.
+    let parts = |version| json!({"components": [{"uid": "net.minecraft", "version": version}]});
+    let file = "prism/packs/RPG/mmc-pack.json";
+    computer.write(file, parts("1.21.1").to_string());
+    assert!(!surely_fits(&linked, &pack) && is_marked().await);
+    // Where nobody can be asked any more it is as uncertain.
+    fs::remove_file(computer.folder.path().join(file)).unwrap();
+    assert!(!surely_fits(&linked, &pack) && is_marked().await);
+    computer.write(file, parts("1.20.1").to_string());
+    assert!(surely_fits(&linked, &pack) && !is_marked().await);
 }
 
 #[tokio::test]

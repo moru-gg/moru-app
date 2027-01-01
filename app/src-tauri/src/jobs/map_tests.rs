@@ -85,6 +85,12 @@ impl Shell for MapShell {
         lock(&self.opened).push(path.to_owned());
         Ok(())
     }
+
+    /// The version is beside the game.
+    fn fits(&self, game: &Path, pack: &Path) -> Option<bool> {
+        let version = fs::read_to_string(game.with_extension("version")).ok()?;
+        Some(moru_core::mcmeta::surely_fits(pack, &version))
+    }
 }
 
 fn reply(_: &str, body: &[u8]) -> String {
@@ -1172,18 +1178,29 @@ async fn a_map_in_a_game_is_translated_where_it_is_and_put_back() {
 }
 
 /// A map's pack from elsewhere goes among the game's. The game leaves one of
-/// its own version out of its next start when it is marked for another one.
+/// its own version out of its next start when it is marked for another one, and
+/// throws out one for another that isn't, whatever version the map is from.
 #[tokio::test(flavor = "multi_thread")]
 async fn only_a_maps_pack_for_another_version_is_marked_as_one() {
     let (model, model_origin) = listener().await;
     let scenario = async {
-        for (format, is_marked) in [(15, false), (34, true)] {
+        // The map itself is from 1.20.1.
+        for (game_version, format, is_marked) in [
+            (Some("1.20.1"), 15, false),
+            (Some("1.20.1"), 34, true),
+            (Some("1.21.1"), 34, false),
+            (Some("1.21.1"), 15, true),
+            (None, 15, true),
+        ] {
             let temp = tempfile::tempdir().unwrap();
             let root = temp.path().canonicalize().unwrap();
             let game = root.join("game");
             let map = game.join("saves/Old Castle");
             write_map(&map, "tellraw @a {\"translate\":\"story.compass\"}\n");
             fs::create_dir_all(game.join("resourcepacks")).unwrap();
+            if let Some(version) = game_version {
+                fs::write(game.with_extension("version"), version).unwrap();
+            }
             let options = "version:3465\nresourcePacks:[\"vanilla\"]\nlang:en_us\n";
             fs::write(game.join("options.txt"), options).unwrap();
             let metadata = moru_core::mcmeta::pack_metadata(format, "");

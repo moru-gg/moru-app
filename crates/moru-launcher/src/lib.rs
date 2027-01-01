@@ -74,7 +74,7 @@ pub use content::{Content, Offer, Old, Origin, Problem, Put, left_behind};
 pub use course::{Course, Passage, Step};
 pub use defaults::{Defaults, Ways, Window};
 pub use download::Limits;
-pub use elsewhere::{Elsewhere, Other, Theirs, Weight};
+pub use elsewhere::{Elsewhere, Other, Theirs, Weight, surely_fits};
 pub use errand::{Begun, Errand};
 pub use error::Error;
 pub use export::{Format, Outline, Part, Wish};

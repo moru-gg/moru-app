@@ -5,7 +5,7 @@ use std::{collections::HashSet, env, path::Path, sync::Arc};
 
 use gpui::Context;
 use moru_frame::Seen;
-use moru_launcher::{CancellationToken, Error, Instance, Languages, Launcher, Speaks};
+use moru_launcher::{CancellationToken, Error, Instance, Languages, Launcher, Speaks, surely_fits};
 use moru_web_client::WebClient;
 use translator::{Came, Shown, WhoPut, Workbench};
 
@@ -52,6 +52,10 @@ impl ByMod {
         let pack = self.pack_in(game)?;
         let loader = pack.loader.map_or("vanilla", |loader| loader.kind.name());
         Some((pack.game, loader.to_ascii_lowercase()))
+    }
+
+    pub fn fits(&self, game: &Path, pack: &Path) -> Option<bool> {
+        Some(surely_fits(&self.pack_in(game)?, pack))
     }
 
     /// What a translation from moru.gg has put there is known, and what came along with the pack.

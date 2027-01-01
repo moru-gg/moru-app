@@ -102,9 +102,12 @@ impl Workbench {
             let version = job.record.options.minecraft_version.as_deref();
             let format = moru_core::output::pack_format_for_minecraft_version(version, u32::MAX);
             let id = options::pack_id(&name.to_string_lossy(), format <= 3);
-            // A pack a person chose may say that it is for another version.
-            let fits = |version| moru_core::mcmeta::surely_fits(pack, version);
-            let any_version = corrected == Some(pack) && !version.is_some_and(fits);
+            // The game is often a later one than the map, and so than its packs.
+            // Where nobody knows it, one that a person chose may be for any.
+            let any_version = match self.0.shell.fits(game, pack) {
+                Some(fits) => !fits,
+                None => corrected == Some(pack),
+            };
             let edit = change_options(game, |text| {
                 options::edit(text, Some(&id), None, format <= 3, any_version)
             })?;

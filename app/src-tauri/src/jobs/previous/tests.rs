@@ -892,16 +892,28 @@ async fn a_corrected_line_stays_where_nothing_can_be_exported_again() {
     assert_eq!(shown(&wb, &next, GEAR).await.as_deref(), Some(MINE));
 }
 
-/// Nobody gets his old words back without a word because the new ones can't be
-/// read.
+/// Old words are better than no translation, and without those it is all new.
+/// The log says why.
 #[tokio::test(flavor = "multi_thread")]
-async fn no_old_words_come_back_when_the_corrected_ones_cannot_be_read() {
-    let temp = tempfile::tempdir().unwrap();
-    let (wb, first) = corrected(temp.path(), Some("1.2.0"), &Scope::default()).await;
-    is_updated(&temp.path().join("pack"));
-    let job = wb.open_job(&first).unwrap();
-    fs::write(job.dir.join("review.json"), "{").unwrap();
-    let next = run(&wb, all_of_it()).await;
-    assert_ne!(next.state, JobState::Completed);
-    assert!(now(&wb, &first).applied && !now(&wb, &next.id).applied);
+async fn a_pack_is_translated_though_nobody_can_read_what_was_corrected() {
+    for is_exported in [true, false] {
+        let temp = tempfile::tempdir().unwrap();
+        let (wb, first) = corrected(temp.path(), Some("1.2.0"), &Scope::default()).await;
+        is_updated(&temp.path().join("pack"));
+        let job = wb.open_job(&first).unwrap();
+        fs::write(job.dir.join("review.json"), "{").unwrap();
+        if !is_exported {
+            let folder = wb.auto_folder(&job).unwrap();
+            fs::write(folder.join("moru.lock"), "{").unwrap();
+        }
+        let next = translate_all_but(&wb, &Scope::default()).await;
+        let words = shown(&wb, &next, GEAR).await;
+        assert_eq!(words, Some(format!("번역 {GEAR}")));
+        let kept = Previous::load(&wb.open_job(&next).unwrap().dir).unwrap();
+        let reused = kept.map_or(0, |kept| kept.reused());
+        assert_eq!(reused > 0, is_exported, "{reused}");
+        let log = fs::read_to_string(temp.path().join("data/logs/moru.log")).unwrap();
+        let why = format!("job {first}: what was corrected in it can't be read");
+        assert!(log.contains(&why), "{log}");
+    }
 }

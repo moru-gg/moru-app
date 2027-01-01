@@ -298,22 +298,17 @@ fn known_format(minecraft: &str) -> Option<u32> {
 }
 
 /// Whether a game that reads `format` is within what `pack.mcmeta` names. None
-/// when the game can't read that, or a minor number decides.
+/// when that can't be told.
 fn is_within(metadata: &[u8], format: u32) -> Option<bool> {
     let metadata: Value = serde_json::from_slice(metadata).ok()?;
-    let pack = metadata.get("pack")?;
+    let pack = metadata.get("pack")?.as_object()?;
+    // `forge:resource_pack_format`, which Forge goes by instead up to 1.20.1.
+    if pack.keys().any(|key| key.starts_with("forge:")) {
+        return None;
+    }
     let game = u64::from(format);
-    if format >= MINOR_VERSION_ERA_FORMAT
-        && let (Some(from), Some(to)) = (pack.get("min_format"), pack.get("max_format"))
-    {
-        let (from, from_minor) = with_minor(from)?;
-        let (to, to_minor) = with_minor(to)?;
-        if (game == from && from_minor.is_some_and(|minor| minor > 0))
-            || (game == to && to_minor.is_some())
-        {
-            return None;
-        }
-        return Some((from..=to).contains(&game));
+    if format >= MINOR_VERSION_ERA_FORMAT {
+        return is_within_minors(pack, game).then_some(true);
     }
     let own = pack.get("pack_format")?.as_u64()?;
     let range = match pack.get("supported_formats") {
@@ -328,15 +323,44 @@ fn is_within(metadata: &[u8], format: u32) -> Option<bool> {
     })
 }
 
-/// `84`, `[84]` or `[84, 1]`.
-fn with_minor(value: &Value) -> Option<(u64, Option<u64>)> {
+/// The same since 1.21.9, and only when it is certain. What breaks one of these
+/// rules is a pack for no version at all to the game.
+fn is_within_minors(pack: &serde_json::Map<String, Value>, game: u64) -> bool {
+    /// The last format without a minor number.
+    const LAST: u64 = MINOR_VERSION_ERA_FORMAT as u64 - 1;
+    let end = |key, minor| pack.get(key).and_then(|end| with_minor(end, minor));
+    let (Some(from), Some(to)) = (end("min_format", 0), end("max_format", u64::MAX)) else {
+        return false;
+    };
+    // The game's own minor number isn't known here, so it may not decide.
+    if from > (game, 0) || to < (game, u64::MAX) {
+        return false;
+    }
+    let (from, to) = (from.0, to.0);
+    let own = pack.get("pack_format");
+    let is_own_right = own
+        .and_then(Value::as_u64)
+        .is_some_and(|own| own >= 15 && (from..=to).contains(&own));
+    match pack.get("supported_formats") {
+        None => from > LAST && (own.is_none() || is_own_right),
+        Some(range) => {
+            from <= LAST
+                && is_own_right
+                && range_of(range)
+                    .is_some_and(|range| *range.start() == from && [to, LAST].contains(range.end()))
+        }
+    }
+}
+
+/// `84`, `[84]` or `[84, 1]`, with `minor` where there is none.
+fn with_minor(value: &Value, minor: u64) -> Option<(u64, u64)> {
     match value {
         Value::Array(parts) => match parts.as_slice() {
-            [major] => Some((major.as_u64()?, None)),
-            [major, minor] => Some((major.as_u64()?, Some(minor.as_u64()?))),
+            [major] => Some((major.as_u64()?, minor)),
+            [major, minor] => Some((major.as_u64()?, minor.as_u64()?)),
             _ => None,
         },
-        _ => Some((value.as_u64()?, None)),
+        _ => Some((value.as_u64()?, minor)),
     }
 }
 
@@ -414,19 +438,89 @@ mod tests {
                 Some(false),
             ),
             (r#""min_format":84,"max_format":84"#, "26.1.2", Some(true)),
+            (r#""min_format":84,"max_format":84"#, "26.3", None),
+            (r#""min_format":104,"max_format":104"#, "26.4.1", Some(true)),
+            (r#""min_format":104,"max_format":104"#, "26.5", None),
+            // Where a minor number decides, nobody knows the game's.
             (
                 r#""min_format":[84,0],"max_format":88"#,
                 "26.1.2",
                 Some(true),
             ),
             (r#""min_format":[84,1],"max_format":88"#, "26.1.2", None),
+            (
+                r#""min_format":[80,1],"max_format":88"#,
+                "26.1.2",
+                Some(true),
+            ),
             (r#""min_format":84,"max_format":[84,0]"#, "26.1.2", None),
-            (r#""min_format":84,"max_format":84"#, "26.3", Some(false)),
-            (r#""pack_format":64"#, "26.3", Some(false)),
-            (r#""min_format":104,"max_format":104"#, "26.4.1", Some(true)),
-            (r#""min_format":104,"max_format":104"#, "26.5", None),
+            (
+                r#""min_format":80,"max_format":[88,0]"#,
+                "26.1.2",
+                Some(true),
+            ),
+            // Since 1.21.9 the game takes these for packs of no version.
+            (r#""pack_format":84"#, "26.1.2", None),
+            (
+                r#""pack_format":34,"supported_formats":[34,99]"#,
+                "26.3",
+                None,
+            ),
+            (r#""min_format":84"#, "26.1.2", None),
+            (r#""min_format":88,"max_format":80"#, "26.1.2", None),
+            (
+                r#""min_format":84,"max_format":84,"supported_formats":84"#,
+                "26.1.2",
+                None,
+            ),
+            (
+                r#""min_format":84,"max_format":84,"pack_format":84"#,
+                "26.1.2",
+                Some(true),
+            ),
+            (
+                r#""min_format":84,"max_format":84,"pack_format":15"#,
+                "26.1.2",
+                None,
+            ),
+            (r#""min_format":34,"max_format":84"#, "26.1.2", None),
+            (
+                r#""min_format":34,"max_format":84,"supported_formats":[34,64]"#,
+                "26.1.2",
+                None,
+            ),
+            (
+                r#""min_format":34,"max_format":84,"pack_format":34,"supported_formats":[34,64]"#,
+                "26.1.2",
+                Some(true),
+            ),
+            (
+                r#""min_format":34,"max_format":84,"pack_format":34,"supported_formats":[34,84]"#,
+                "26.1.2",
+                Some(true),
+            ),
+            (
+                r#""min_format":34,"max_format":84,"pack_format":34,"supported_formats":[34,70]"#,
+                "26.1.2",
+                None,
+            ),
+            (
+                r#""min_format":34,"max_format":84,"pack_format":34,"supported_formats":[15,64]"#,
+                "26.1.2",
+                None,
+            ),
+            (
+                r#""min_format":13,"max_format":84,"pack_format":13,"supported_formats":[13,64]"#,
+                "26.1.2",
+                None,
+            ),
             (r#""min_format":34,"max_format":34"#, "1.21.1", None),
             (r#""pack_format":"15""#, "1.20.1", None),
+            (
+                r#""pack_format":15,"forge:resource_pack_format":34"#,
+                "1.20.1",
+                None,
+            ),
             (r#""pack_format":15"#, "25w31a", None),
         ] {
             assert_eq!(fits(pack, minecraft), expected, "{pack} in {minecraft}");
