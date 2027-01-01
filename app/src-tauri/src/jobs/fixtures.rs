@@ -499,6 +499,8 @@ pub(crate) struct InGame {
     pub(crate) options: Mutex<Option<&'static str>>,
     /// What the mod has from moru.gg by itself.
     pub(crate) from_site: Mutex<Vec<Shown>>,
+    /// The version and the loader, where only the launcher knows them.
+    pub(crate) runs: Mutex<Option<(String, String)>>,
 }
 
 impl InGame {

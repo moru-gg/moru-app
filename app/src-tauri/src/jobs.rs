@@ -495,16 +495,29 @@ impl Workbench {
         if stop() {
             return Ok(None);
         }
-        let loader = pack_identity(folder).runs_under().map(str::to_owned);
+        let (version, loader) = self.runs(folder);
         Ok(Scan::from_result_controlled(
             scan,
-            minecraft_version::detect(folder),
+            version,
             loader,
             originals,
             scope,
             self.0.shell.who_put(folder),
             &stop,
         ))
+    }
+
+    /// The game's version and what it runs under. Not every launcher writes
+    /// them into the folder: Modrinth's keeps them in a database.
+    pub(crate) fn runs(&self, folder: &Path) -> (Option<String>, Option<String>) {
+        let version = minecraft_version::detect(folder);
+        if version.is_none()
+            && let Some((version, loader)) = self.0.shell.runs(folder)
+        {
+            return (Some(version), Some(loader));
+        }
+        let loader = pack_identity(folder).runs_under().map(str::to_owned);
+        (version, loader)
     }
 
     pub(crate) async fn fetch_job(&self, id: String) -> Result<JobDir, String> {
@@ -848,7 +861,7 @@ impl Workbench {
 
     pub(crate) fn check_job_source(&self, job: &JobDir) -> Result<(), String> {
         self.check_bound_instance(job)?;
-        preparation::verify_source(job)
+        preparation::verify_source(self, job)
     }
 }
 

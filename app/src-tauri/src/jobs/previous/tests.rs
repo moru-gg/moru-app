@@ -2,6 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use moru_core::archive::{Archive, NewMember, write_zip};
 use moru_translate::elsewhere::Lines;
 use moru_translate::job::now_ms;
 use moru_translate::review::{ManualEdit, ReviewFilter};
@@ -205,6 +206,67 @@ async fn a_pack_that_goes_elsewhere_with_all_others_keeps_its_translation() {
         let rest = translate_all_but(&wb, &Scope::default()).await;
         assert!(says(MINE) && now(&wb, &rest).applied);
         assert!(!now(&wb, &first).applied);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_pack_is_translated_for_the_version_that_only_its_launcher_knows() {
+    for (version, source, made, format) in [
+        (Some("1.21.1"), "en_us.json", "ko_kr.json", 34),
+        (Some("1.16.5"), "en_us.json", "ko_kr.json", 6),
+        (Some("1.12.2"), "en_us.lang", "ko_kr.lang", 3),
+        (Some("1.10.2"), "en_US.lang", "ko_KR.lang", 2),
+        // The launcher doesn't know either.
+        (None, "en_us.json", "ko_kr.json", 15),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let pack = temp.path().canonicalize().unwrap().join("pack");
+        let words: &[u8] = match source.ends_with(".json") {
+            true => br#"{"item.gem.name":"Shiny Gem"}"#,
+            false => b"item.gem.name=Shiny Gem\n",
+        };
+        let jar = write_zip(&[NewMember {
+            name: &format!("assets/gems/lang/{source}"),
+            data: words,
+            deflate: true,
+        }]);
+        for (name, bytes) in [
+            ("mods/gems.jar", jar.unwrap().as_slice()),
+            ("logs/latest.log", b"[main/INFO]: Stopping!\n"),
+            ("options.txt", b"lang:en_us\nresourcePacks:[]\n"),
+        ] {
+            let file = pack.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, bytes).unwrap();
+        }
+        let (server, game) = (ModelServer::start().await, Arc::new(InGame::default()));
+        *lock(&game.runs) = version.map(|version| (version.into(), "forge".into()));
+        let (told, model) = (Told::default(), "ollama/fixture");
+        let wb = open_at(temp.path(), pack.clone(), &server, model, told, None, game).await;
+
+        let id = translate_all_but(&wb, &Scope::default()).await;
+        let job = wb.open_job(&id).unwrap();
+        let options = &job.record.options;
+        assert_eq!(options.minecraft_version.as_deref(), version);
+        assert_eq!(options.loader.as_deref(), version.map(|_| "forge"));
+        let is_made_for_it = || {
+            let mut packs = fs::read_dir(pack.join("resourcepacks")).unwrap();
+            let mut made_pack = Archive::open(&packs.next().unwrap().unwrap().path()).unwrap();
+            let about = made_pack.read("pack.mcmeta").unwrap().unwrap();
+            let about: serde_json::Value = serde_json::from_slice(&about).unwrap();
+            assert_eq!(about["pack"]["pack_format"], format);
+            let names = made_pack.names();
+            let words = format!("assets/gems/lang/{made}");
+            assert!(names.contains(&words), "{version:?}: {names:?}");
+        };
+        is_made_for_it();
+
+        // It is still the same version when it goes in again.
+        let undone = wb.undo_apply(id.clone(), false).await.unwrap();
+        assert!(matches!(undone, UndoOutcome::Undone { .. }));
+        let applied = wb.apply_to_instance(id, false, true).await.unwrap();
+        assert!(matches!(applied, ApplyOutcome::Applied { .. }));
+        is_made_for_it();
     }
 }
 

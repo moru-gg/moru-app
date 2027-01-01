@@ -47,6 +47,13 @@ impl ByMod {
         all.into_iter().find(is_it)
     }
 
+    /// The version of the game and what it runs under, as the translator calls it.
+    pub fn runs(&self, game: &Path) -> Option<(String, String)> {
+        let pack = self.pack_in(game)?;
+        let loader = pack.loader.map_or("vanilla", |loader| loader.kind.name());
+        Some((pack.game, loader.to_ascii_lowercase()))
+    }
+
     /// What a translation from moru.gg has put there is known, and what came along with the pack.
     pub fn who_put(&self, game: &Path) -> WhoPut {
         let Some(pack) = self.pack_in(game) else {
@@ -299,7 +306,7 @@ fn seen(speaks: &Speaks, runs: bool, into: &str, comes: bool) -> Seen {
 mod tests {
     use std::{fs, path::PathBuf, slice};
 
-    use moru_launcher::{Config, LoaderKind, LoaderVersion, Mangchi, Version};
+    use moru_launcher::{Config, LoaderKind, LoaderVersion, Mangchi, Other, Place, Version};
     use serde_json::Value;
 
     use super::*;
@@ -381,6 +388,26 @@ mod tests {
         assert_eq!(fs::read_to_string(&options).unwrap(), "lang:de_de\n");
         by_mod.lay_options(root.path()).unwrap();
         assert!(!root.path().join("options.txt").exists());
+    }
+
+    #[test]
+    fn what_a_pack_runs_is_known_though_its_folder_says_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (launcher, [own, mut linked]) = two_packs(root.path());
+        let theirs = root.path().join("profiles/Two");
+        fs::create_dir_all(&theirs).unwrap();
+        linked.place = Some(Place {
+            launcher: Other::Modrinth,
+            home: theirs.clone(),
+            game: theirs.clone(),
+        });
+        threads().block_on(launcher.save(&linked)).unwrap();
+        let by_mod = ByMod::new(launcher.clone());
+        for game in [launcher.game_folder(&own), theirs] {
+            let (version, loader) = by_mod.runs(&game).unwrap();
+            assert_eq!((&*version, &*loader), ("1.20.1", "fabric"));
+        }
+        assert!(by_mod.runs(root.path()).is_none());
     }
 
     #[test]

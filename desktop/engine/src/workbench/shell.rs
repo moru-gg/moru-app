@@ -93,6 +93,10 @@ impl Shell for Window {
         self.by_mod.who_put(game)
     }
 
+    fn runs(&self, game: &Path) -> Option<(String, String)> {
+        self.by_mod.runs(game)
+    }
+
     fn shown(&self, game: &Path, source: &str, target: &str) -> Option<Vec<Shown>> {
         self.by_mod.shown(game, source, target)
     }

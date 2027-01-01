@@ -948,10 +948,10 @@ impl Run<'_> {
     }
 }
 
-pub(super) fn verify_source(job: &JobDir) -> Result<(), String> {
+pub(super) fn verify_source(wb: &Workbench, job: &JobDir) -> Result<(), String> {
     let path = Path::new(&job.record.modpack);
     check_source(path)?;
-    if other_version(job, minecraft_version::detect(path).as_deref()) {
+    if other_version(job, wb.runs(path).0.as_deref()) {
         return Err(VERSION_CHANGED.into());
     }
     Ok(())

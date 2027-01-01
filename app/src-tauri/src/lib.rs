@@ -233,6 +233,11 @@ pub trait Shell: Send + Sync + 'static {
     fn who_put(&self, _game: &Path) -> WhoPut {
         Box::new(|_| None)
     }
+    /// The version of the game in this folder and what it runs under, such as
+    /// `fabric`, or `vanilla` for the game alone.
+    fn runs(&self, _game: &Path) -> Option<(String, String)> {
+        None
+    }
     /// The lines that the game of this folder shows in `target` though none of
     /// its files has them, as a mod knows the translations of moru.gg. `None`
     /// where nobody can tell.

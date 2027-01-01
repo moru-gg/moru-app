@@ -69,6 +69,11 @@ impl Shell for FixtureShell {
         Ok(())
     }
 
+    fn runs(&self, game: &Path) -> Option<(String, String)> {
+        let runs = lock(&self.game.runs).clone();
+        runs.filter(|_| game == self.folder)
+    }
+
     fn shown(&self, game: &Path, _: &str, _: &str) -> Option<Vec<Shown>> {
         (game == self.folder).then(|| match self.game.has_mod() {
             true => lock(&self.game.from_site).clone(),

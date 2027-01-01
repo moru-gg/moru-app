@@ -28,6 +28,16 @@ impl Computer {
             .await;
         found.unwrap()
     }
+
+    /// moru's list has what each of them runs, and where.
+    async fn link_all(&self, found: &Elsewhere) {
+        for theirs in &found.packs {
+            let pack = self.launcher.link(theirs).await.unwrap();
+            assert_eq!(pack.game, theirs.version.game);
+            assert_eq!(pack.loader, theirs.version.loader);
+            assert_eq!(self.launcher.game_folder(&pack), theirs.place.game);
+        }
+    }
 }
 
 fn loader(kind: LoaderKind, version: &str) -> Option<LoaderVersion> {
@@ -498,6 +508,9 @@ async fn packs_of_ftb_atlauncher_and_gdlauncher_are_told_apart() {
     let gdl = of(Other::GdLauncher);
     assert!(gdl.place.game.ends_with("opt/instance"));
     assert_eq!((gdl.memory_mb, gdl.played), (Some(4096), 60));
+    let games = [ftb, at, gdl].map(|pack| pack.version.game.as_str());
+    assert_eq!(games, ["1.21.1", "1.12.2", "26.3"]);
+    computer.link_all(&found).await;
 }
 
 #[tokio::test]
@@ -552,6 +565,7 @@ async fn modrinths_database_is_read_in_its_old_and_its_new_shape() {
             .collect::<Vec<_>>(),
     );
     assert_eq!(files::all_in(computer.folder.path()), before);
+    computer.link_all(&found).await;
 }
 
 #[test]
