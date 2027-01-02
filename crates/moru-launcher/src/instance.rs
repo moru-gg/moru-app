@@ -197,6 +197,8 @@ impl Instance {
 
     /// A new one, that is nowhere yet.
     pub fn new(name: &str, version: &Version) -> Result<Self, Error> {
+        // Whoever looks at a pack asks for what belongs to its version.
+        version.id()?;
         Ok(Self {
             format: FORMAT,
             id: new_id(name)?,

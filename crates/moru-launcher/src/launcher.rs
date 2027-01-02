@@ -195,7 +195,7 @@ impl Launcher {
         fresh: Duration,
         cancel: &CancellationToken,
     ) -> Result<T, Error> {
-        let kept = self.0.store.lists().join(name);
+        let kept = self.0.store.lists().join(files::single(name)?);
         let list = self.0.downloads.document(url, &kept, fresh, cancel).await?;
         files::json(&list.bytes, url)
     }

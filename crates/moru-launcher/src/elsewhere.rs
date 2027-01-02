@@ -117,6 +117,13 @@ impl Other {
 }
 
 impl Theirs {
+    /// The same, if what it runs on can be. Its launcher only hands on what
+    /// the pack says.
+    fn checked(mut self) -> Result<Self, Error> {
+        self.version = self.version.checked()?;
+        Ok(self)
+    }
+
     /// One without anything but what it cannot be without.
     fn new(launcher: Other, home: &Path, game: PathBuf, name: String, version: Version) -> Self {
         let folder = || {
@@ -150,6 +157,19 @@ impl Theirs {
             read: Instant::now(),
         }
     }
+}
+
+/// A file that a record names by its whole way, on this computer. Any other
+/// would be looked for from wherever moru runs, or on a computer that is asked
+/// for it as soon as somebody looks.
+fn whole(text: &str) -> Option<PathBuf> {
+    // `\\?\C:\…` is on this one, too.
+    let plain = text.strip_prefix(r"\\?\");
+    let plain = plain.filter(|plain| plain.as_bytes().get(1) == Some(&b':'));
+    let mut start = plain.unwrap_or(text).bytes().take(2);
+    let is_far = start.len() == 2 && start.all(|byte| matches!(byte, b'/' | b'\\'));
+    let path = PathBuf::from(text);
+    (!is_far && path.is_absolute() && path.is_file()).then_some(path)
 }
 
 /// Where a system keeps what belongs to programs.
@@ -282,7 +302,7 @@ fn look_in(roots: &[PathBuf], known: &[Arc<Theirs>]) -> Elsewhere {
     let known: HashMap<_, _> = known.collect();
     let mut found = Elsewhere::default();
     let mut seen = HashSet::new();
-    let mut folders = Vec::new();
+    let (mut folders, mut read) = (Vec::new(), Vec::new());
     for root in roots {
         for packs in packs_of(root) {
             let Ok(real) = packs.canonicalize() else {
@@ -296,17 +316,17 @@ fn look_in(roots: &[PathBuf], known: &[Arc<Theirs>]) -> Elsewhere {
             folders.extend(entries.map(|entry| entry.path()));
         }
         match modrinth::packs(root) {
-            Ok(packs) => found.packs.extend(packs),
+            Ok(packs) => read.extend(packs.into_iter().map(Ok)),
             Err(error) => found.broken.push(error),
         }
     }
-    let read: Vec<_> = folders
+    let records = folders
         .par_iter()
         .filter(|folder| folder.is_dir())
-        .filter_map(|folder| records::read(folder, known.get(&**folder).copied()))
-        .collect();
+        .filter_map(|folder| records::read(folder, known.get(&**folder).copied()));
+    read.par_extend(records);
     for pack in read {
-        match pack {
+        match pack.and_then(Theirs::checked) {
             Ok(pack) => found.packs.push(pack),
             Err(error) => found.broken.push(error),
         }
@@ -328,9 +348,12 @@ fn read_again(place: &Place) -> Option<Theirs> {
     if place.launcher == Other::Modrinth {
         let root = place.home.parent()?.parent()?;
         let mut all = modrinth::packs(root).ok()?.into_iter();
-        return all.find(|pack| pack.place.home == place.home);
+        let pack = all.find(|pack| pack.place.home == place.home);
+        return pack?.checked().ok();
     }
-    records::read(&place.home, None)?.ok()
+    records::read(&place.home, None)?
+        .and_then(Theirs::checked)
+        .ok()
 }
 
 /// Whether the game in a pack certainly takes the resource pack at `file` for

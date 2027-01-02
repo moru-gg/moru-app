@@ -72,14 +72,21 @@ impl LoaderKind {
 }
 
 impl LoaderVersion {
-    pub(crate) fn id(&self, game: &str) -> String {
+    /// What its version file is called. Anybody can make a pack and say in it
+    /// what it runs on, and this becomes a part of paths and of addresses.
+    pub(crate) fn id(&self, game: &str) -> Result<String, Error> {
         let version = &self.version;
-        match self.kind {
+        let is_plain = |letter: char| letter.is_ascii_alphanumeric() || "._+-".contains(letter);
+        if matches!(&**version, "" | "." | "..") || !version.chars().all(is_plain) {
+            let what = format!("{} {version}", self.kind.name());
+            return Err(Error::unreadable(what, "no version of a loader"));
+        }
+        Ok(match self.kind {
             LoaderKind::Fabric => format!("fabric-loader-{version}-{game}"),
             LoaderKind::Quilt => format!("quilt-loader-{version}-{game}"),
             LoaderKind::Forge => format!("{game}-forge-{version}"),
             LoaderKind::NeoForge => format!("neoforge-{version}"),
-        }
+        })
     }
 }
 
@@ -312,6 +319,71 @@ fn newest<'v>(all: impl Iterator<Item = &'v str>) -> Option<&'v str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fake::game::{JAVA, open, put_json, world_with};
+
+    /// All that each of them had in its list on 30 December 2026. Forge's have
+    /// the version of the game before them.
+    #[test]
+    fn every_version_of_a_loader_has_a_name_for_its_file() {
+        let mut count = 0;
+        for line in include_str!("loader/fixtures/versions.txt").lines() {
+            let mut words = line.split(' ');
+            let kind = words.next().and_then(LoaderKind::parse).unwrap();
+            let game = words.next().unwrap();
+            for version in words {
+                let version = version.to_owned();
+                let id = LoaderVersion { kind, version }.id(game);
+                id.unwrap_or_else(|error| panic!("{error}"));
+                count += 1;
+            }
+        }
+        assert!(count > 7000, "{count}");
+    }
+
+    #[test]
+    fn what_leads_elsewhere_is_no_version_of_a_loader() {
+        for version in [
+            "",
+            ".",
+            "..",
+            "0.16.10/../a",
+            "..\\a",
+            "0.16.10/profile/json#",
+            "C:a",
+            "0.16.10 ",
+            "0.16.10\0",
+            "0.16.10%2f",
+            "영.16",
+        ] {
+            for kind in LoaderKind::ALL {
+                let version = version.to_owned();
+                let id = LoaderVersion { kind, version }.id("1.20.1");
+                assert_eq!(id.unwrap_err().code(), "unreadable");
+            }
+        }
+    }
+
+    /// The version of the game may come out of a pack, or from a translation
+    /// that somebody has made for one.
+    #[tokio::test]
+    async fn the_list_for_a_version_of_the_game_is_kept_among_the_lists() {
+        let shelf = world_with(JAVA, |shelf, _| {
+            let all = json!([{"loader": {"version": "0.16.10", "stable": true}}]);
+            for asked in ["3D%20Shareware%20v1.34", ""] {
+                put_json(shelf, &format!("/fabric/loader/{asked}"), &all);
+            }
+        });
+        let world = open(shelf).await;
+        let settings = world.launcher.root().join("settings.json");
+        files::write(&settings, b"mine").unwrap();
+        let cancel = CancellationToken::new();
+        let loader = |game| world.launcher.loader(LoaderKind::Fabric, game, &cancel);
+        let known = loader("3D Shareware v1.34").await.unwrap();
+        assert_eq!(known.recommended.as_deref(), Some("0.16.10"));
+        let asked = loader("#/../../../settings").await;
+        assert_eq!(files::read(&settings).unwrap(), b"mine");
+        assert_eq!(asked.unwrap_err().code(), "unreadable");
+    }
 
     #[test]
     fn a_beta_is_only_recommended_when_there_is_nothing_else() {

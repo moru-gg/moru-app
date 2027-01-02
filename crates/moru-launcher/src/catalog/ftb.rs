@@ -374,7 +374,8 @@ impl Launcher {
             version: Version {
                 game: game.to_owned(),
                 loader: loader(&manifest.targets),
-            },
+            }
+            .checked()?,
             advised_memory_mb: advised.filter(|mb| *mb > 0),
             java_args: Vec::new(),
             pieces,

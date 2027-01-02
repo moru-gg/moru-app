@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use super::partly::{self, Keep};
-use super::{Other, Theirs, loader_of_id, source};
+use super::{Other, Theirs, loader_of_id, source, whole};
 use crate::base::whereabouts;
 use crate::error::Error;
 use crate::files;
@@ -205,11 +205,10 @@ pub(super) fn curseforge(folder: &Path, record: &Value) -> Option<Theirs> {
             &called.unwrap_or_default(),
         ));
     }
-    pack.icon = text(&record["profileImagePath"])
-        .map(PathBuf::from)
-        .into_iter()
-        .chain(first_picture(&folder.join("profileImage")))
-        .find(|path| path.is_file());
+    let chosen = text(&record["profileImagePath"]);
+    let chosen = chosen.as_deref().and_then(whole);
+    let picture = || first_picture(&folder.join("profileImage"));
+    pack.icon = chosen.or_else(|| picture().filter(|path| path.is_file()));
     // Only who gave the pack another picture has one in those places.
     let small = text(&installed["thumbnailUrl"]);
     let large = small.as_deref().and_then(large_picture);
@@ -293,8 +292,7 @@ fn curseforge_sha1(file: &Value) -> Option<String> {
 }
 
 fn java(value: &Value) -> Option<PathBuf> {
-    let program = text(value).map(PathBuf::from);
-    program.filter(|program| program.is_file())
+    whole(&text(value)?)
 }
 
 fn first_picture(folder: &Path) -> Option<PathBuf> {
@@ -332,9 +330,7 @@ fn prism(folder: &Path) -> Result<Theirs, Error> {
     pack.memory_mb = prism::memory(&settings);
     pack.java_args = prism::java_args(&settings);
     if is("OverrideJavaLocation") {
-        pack.java = of("JavaPath")
-            .map(PathBuf::from)
-            .filter(|java| java.is_file());
+        pack.java = of("JavaPath").and_then(|java| whole(java));
     }
     let number = |key: &str| of(key).and_then(|value| value.parse::<u64>().ok());
     pack.played = number("totalTimePlayed").unwrap_or(0);
@@ -356,7 +352,8 @@ fn prism(folder: &Path) -> Result<Theirs, Error> {
     pack.icon = of("iconKey").and_then(|key| {
         let icons = root?.join("icons");
         let kinds = ["png", "jpg", "jpeg", "webp", "gif", "svg"];
-        let mut all = kinds.iter().map(|kind| icons.join(format!("{key}.{kind}")));
+        let names = kinds.iter().map(|kind| format!("{key}.{kind}"));
+        let mut all = names.filter_map(|name| files::inside(&icons, &name).ok());
         all.find(|path| path.is_file())
     });
     pack.pieces = prism_pieces(folder, &pack.place.game);
@@ -629,7 +626,7 @@ fn gdlauncher(folder: &Path, record: &Value) -> Option<Theirs> {
         let (project, version) = (id(&managed["project_id"])?, id(&managed[version])?);
         Some(source(site, project, version, &pack.name, ""))
     });
-    let picture = text(&record["icon"]).map(|name| folder.join(name));
+    let picture = text(&record["icon"]).and_then(|name| files::inside(folder, &name).ok());
     pack.icon = picture.filter(|path| path.is_file());
     Some(pack)
 }

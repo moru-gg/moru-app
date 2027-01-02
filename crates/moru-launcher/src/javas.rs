@@ -154,6 +154,12 @@ impl Launcher {
         ask(&program.ok_or_else(no_java)?, &[]).await
     }
 
+    /// What a Java says of itself in the file beside it. For one that only a
+    /// pack names: whoever looks at a pack hasn't asked to start anything.
+    pub async fn java_beside(&self, program: &Path) -> Option<Java> {
+        noted(program).await
+    }
+
     /// The person's own Java for a pack: the pack's, or else the usual one for
     /// what its game asks for. It may have gone with an update of the system;
     /// then the pack gets the one that goes with the game.
@@ -280,6 +286,13 @@ fn program(folder: &Path) -> Option<PathBuf> {
 
 /// What a Java says of itself in the file beside it, or else when it runs.
 pub(crate) async fn look(program: &Path) -> Result<Java, Error> {
+    match noted(program).await {
+        Some(java) => Ok(java),
+        None => ask(program, &[]).await,
+    }
+}
+
+async fn noted(program: &Path) -> Option<Java> {
     let above = program.ancestors().skip(2).take(2);
     let notes = above.map(|home| home.join("release"));
     for note in notes {
@@ -294,11 +307,11 @@ pub(crate) async fn look(program: &Path) -> Result<Java, Error> {
             let is_32_bit = arch.is_some_and(|arch| matches!(&*arch, "i386" | "i586" | "x86"));
             java(program, version, value("IMPLEMENTOR"), is_32_bit)
         });
-        if let Some(java) = java {
-            return Ok(java);
+        if java.is_some() {
+            return java;
         }
     }
-    ask(program, &[]).await
+    None
 }
 
 fn java(program: &Path, version: String, maker: Option<String>, is_32_bit: bool) -> Option<Java> {

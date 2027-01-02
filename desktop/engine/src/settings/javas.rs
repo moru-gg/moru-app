@@ -1,7 +1,7 @@
 //! The Javas on this computer: moru's own and the person's. They are found, tried, got and removed.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
@@ -11,7 +11,7 @@ use gpui::{Context, SharedString};
 use moru_launcher::{Error, JAVAS, Java, Runtime, Ways};
 
 use super::words::found_javas;
-use crate::{Changed, Engine, Job, JobId, words};
+use crate::{Changed, Engine, Job, JobId, Pack, words};
 
 #[derive(Default)]
 pub(crate) struct Javas {
@@ -20,6 +20,9 @@ pub(crate) struct Javas {
     found: Vec<Java>,
     /// Those that were chosen by hand and are where nobody looks. None for one that is gone.
     chosen: HashMap<PathBuf, Option<Java>>,
+    /// Those that only a pack names, which may be anybody's: they are started with its game and not before. None for one that
+    /// has nothing beside it to say what it is.
+    of_packs: BTreeMap<PathBuf, Option<Java>>,
     tried: HashMap<PathBuf, Tried>,
     coming: HashMap<u32, JobId>,
     /// What one of them says against the arguments for all packs.
@@ -86,12 +89,40 @@ impl Engine {
         &self.javas.runtimes
     }
 
-    /// Those somebody has put on this computer, the newest first, with those he has pointed out.
+    /// Those somebody has put on this computer, the newest first, with those he has pointed out and those that packs name.
     pub(crate) fn found_javas(&self) -> impl Iterator<Item = &Java> {
-        let chosen = self.javas.chosen.values().flatten();
-        let known = &self.javas.found;
-        let chosen = chosen.filter(|java| known.iter().all(|one| one.program != java.program));
-        known.iter().chain(chosen)
+        let Javas {
+            found,
+            chosen,
+            of_packs,
+            ..
+        } = &self.javas;
+        let of_packs = of_packs.iter();
+        let of_packs = of_packs.filter(|(program, _)| !chosen.contains_key(*program));
+        let named = chosen.values().chain(of_packs.map(|(_, java)| java));
+        let named = named.flatten();
+        let named = named.filter(|java| found.iter().all(|one| one.program != java.program));
+        found.iter().chain(named)
+    }
+
+    /// Whether a pack names one that is there and doesn't say what it is.
+    pub(crate) fn is_unnamed_java(&self, program: &Path) -> bool {
+        let java = self.javas.of_packs.get(program);
+        java.is_some_and(Option::is_none)
+    }
+
+    /// Where such are, of packs whose version of the game asks for this number.
+    pub(crate) fn unnamed_javas(&self, number: u32) -> impl Iterator<Item = &Path> {
+        let asks = |pack: &Pack| number_for(self.games()?.get(&pack.record.game)?.java());
+        let is_for = move |program: &Path| {
+            let mut packs = self.packs().iter();
+            let names = |pack: &Pack| pack.record.java.as_deref() == Some(program);
+            packs.any(|pack| names(pack) && asks(pack) == Some(number))
+        };
+        let unnamed = self.javas.of_packs.iter();
+        let unnamed = unnamed.filter(|(_, java)| java.is_none());
+        let places = unnamed.map(|(program, _)| program.as_path());
+        places.filter(move |program| is_for(program))
     }
 
     /// Every one of them.
@@ -133,36 +164,48 @@ impl Engine {
         cx.emit(Changed::Settings);
         let defaults = self.defaults();
         let packs = self.packs().iter();
-        let own = packs.filter_map(|pack| pack.record.java.clone());
+        let named: Vec<_> = packs.filter_map(|pack| pack.record.java.clone()).collect();
         let pointed_out = self.settings.now().javas.into_iter();
-        let chosen: Vec<_> = own
-            .chain(defaults.javas.values().cloned())
-            .chain(pointed_out)
-            .collect();
+        let chosen = defaults.javas.values().cloned().chain(pointed_out);
+        let chosen: Vec<_> = chosen.collect();
         let launcher = self.launcher.clone();
         let look = async move || {
             let (runtimes, found) = tokio::join!(launcher.runtimes(), launcher.javas());
-            let mut also = HashMap::new();
+            let is_known = |program: &PathBuf| {
+                found.iter().any(|java| java.program == *program)
+                    || runtimes.iter().any(|one| one.java.program == *program)
+            };
+            let (mut also, mut of_packs) = (HashMap::new(), BTreeMap::new());
             for program in chosen {
-                let is_known = found.iter().any(|java| java.program == program)
-                    || runtimes.iter().any(|one| one.java.program == program);
-                if !is_known && !also.contains_key(&program) {
+                if !is_known(&program) && !also.contains_key(&program) {
                     let java = launcher.java_at(&program).await.ok();
                     also.insert(program, java);
                 }
             }
-            (runtimes, found, also)
-        };
-        self.work(look, cx, |engine, (runtimes, found, chosen), cx| {
-            let javas = &mut engine.javas;
-            (javas.runtimes, javas.found, javas.chosen) = (runtimes, found, chosen);
-            (javas.are_known, javas.is_looking) = (true, false);
-            let is_asked = std::mem::take(&mut javas.is_asked);
-            cx.emit(Changed::Settings);
-            if is_asked {
-                engine.say(found_javas(engine.javas().count(), cx), cx);
+            for program in named {
+                let is_new = !is_known(&program) && !also.contains_key(&program);
+                if is_new && !of_packs.contains_key(&program) && program.is_file() {
+                    let java = launcher.java_beside(&program).await;
+                    of_packs.insert(program, java);
+                }
             }
-        });
+            (runtimes, found, also, of_packs)
+        };
+        self.work(
+            look,
+            cx,
+            |engine, (runtimes, found, chosen, of_packs), cx| {
+                let javas = &mut engine.javas;
+                (javas.runtimes, javas.found) = (runtimes, found);
+                (javas.chosen, javas.of_packs) = (chosen, of_packs);
+                (javas.are_known, javas.is_looking) = (true, false);
+                let is_asked = std::mem::take(&mut javas.is_asked);
+                cx.emit(Changed::Settings);
+                if is_asked {
+                    engine.say(found_javas(engine.javas().count(), cx), cx);
+                }
+            },
+        );
     }
 
     /// Starts one with what is usual for all packs: it may refuse an argument, or so much memory.
@@ -219,7 +262,10 @@ impl Engine {
             ..Ways::default()
         };
         // Without any there is nothing to ask, and the start itself will say it.
-        let java = self.javas().find(|java| !java.is_32_bit);
+        let is_of_pack = |java: &Java| self.javas.of_packs.contains_key(&java.program);
+        let java = self
+            .javas()
+            .find(|java| !java.is_32_bit && !is_of_pack(java));
         let Some(java) = java.filter(|_| !ways.java_args.is_empty()) else {
             self.javas.against = None;
             return cx.emit(Changed::Settings);

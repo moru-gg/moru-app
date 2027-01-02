@@ -44,7 +44,7 @@ mod tend;
 mod words;
 mod workbench;
 
-use std::{rc::Rc, sync::Arc};
+use std::{path::Path, rc::Rc, sync::Arc};
 
 use gpui::{App, Context, EventEmitter, SharedString, Window};
 use moru_frame::{Folder, Said};
@@ -210,6 +210,12 @@ impl Changed {
     ];
 }
 
+/// Shows a folder in the system's own window for that. Written with its end it can't be anything else: Windows has names
+/// without one stand for a file first.
+fn show_folder(folder: &Path, cx: &App) {
+    cx.open_with_system(&folder.join(""));
+}
+
 impl EventEmitter<Changed> for Engine {}
 
 /// For the window, which makes room for a game.
@@ -324,7 +330,7 @@ impl Engine {
             }
         };
         self.work(make, cx, move |engine, (path, folder), cx| {
-            cx.open_with_system(&path);
+            show_folder(&path, cx);
             // The system's window may come up behind this one, or take a while.
             engine.say(words::folder_is_open(&name, folder, cx), cx);
         });

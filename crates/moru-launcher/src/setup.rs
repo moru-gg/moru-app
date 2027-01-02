@@ -50,11 +50,20 @@ impl Version {
     }
 
     /// What it is called among the versions, ours and the official launcher's.
-    pub(crate) fn id(&self) -> String {
+    /// The name of the game becomes a part of paths, too, and comes from
+    /// wherever the loader's does.
+    pub(crate) fn id(&self) -> Result<String, Error> {
+        let game = files::single(&self.game)?;
         match &self.loader {
-            None => self.game.clone(),
-            Some(loader) => loader.id(&self.game),
+            None => Ok(game.to_owned()),
+            Some(loader) => loader.id(game),
         }
+    }
+
+    /// The same, out of a pack that says something one can run.
+    pub(crate) fn checked(self) -> Result<Self, Error> {
+        self.id()?;
+        Ok(self)
     }
 }
 
@@ -224,7 +233,7 @@ impl Launcher {
     ) -> Result<Listed, Error> {
         let inner = &self.0;
         let hold = inner.store.hold()?;
-        let id = version.id();
+        let id = version.id()?;
         let game = self.game_file(&version.game, how.fresh, cancel);
         let game = watched(|| format!("Mojang is asked about {}", version.game), game).await?;
         let (need, platform) = (game.java(), runs_as(&game, &inner.platform));
@@ -526,7 +535,10 @@ impl Launcher {
 
     pub(crate) async fn is_installed(&self, version: &Version) -> bool {
         let store = self.0.store.clone();
-        let files = [version.game.clone(), version.id()].map(|id| store.version_file(&id));
+        let Ok(id) = version.id() else {
+            return false;
+        };
+        let files = [&version.game, &id].map(|id| store.version_file(id));
         worker(move || files.iter().all(|file| file.is_file())).await
     }
 
@@ -538,7 +550,7 @@ impl Launcher {
         let (inner, version) = (self.0.clone(), version.clone());
         let mut kept = std::mem::take(keep);
         *keep = worker(move || {
-            let (store, id) = (&inner.store, version.id());
+            let (store, id) = (&inner.store, version.id()?);
             let game: VersionFile = files::read_json(&store.version_file(&version.game))?;
             let loader = match &version.loader {
                 Some(_) => Some(Kept::read(&store.version_file(&id))?),

@@ -541,6 +541,70 @@ async fn what_cannot_start_is_said_and_not_started() {
     }
 }
 
+/// Prism 12 and MultiMC 5 have written their records themselves, Prism with a
+/// Java it has got for the pack. Nobody has started one until then, whoever has
+/// looked at the pack.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_pack_of_another_launcher_starts_with_the_java_that_it_has_there() {
+    use crate::fake::game::{open, world_with};
+    use std::os::unix::fs::PermissionsExt;
+    let world = open(world_with(TOLD, |_, _| {})).await;
+    let folder = world.folder.path().join("theirs");
+    let (java, mark) = (folder.join("jdk 21/bin/java"), folder.join("started"));
+    let script = format!("#!/bin/sh\necho >> '{}'\n{TOLD}", mark.display());
+    files::write(&java, script.as_bytes()).unwrap();
+    fs::set_permissions(&java, fs::Permissions::from_mode(0o755)).unwrap();
+
+    let program = java.display();
+    let parts = r#"{"components": [{"uid": "net.minecraft", "version": "1.21.1"}]}"#;
+    let [prism, multimc] = [
+        include_str!("../elsewhere/fixtures/prism.cfg"),
+        include_str!("../elsewhere/fixtures/multimc.cfg"),
+    ]
+    .map(|cfg| {
+        cfg.replace(
+            "/p/prism/java/java-runtime-epsilon/bin/java",
+            &program.to_string(),
+        )
+    });
+    let ftb = format!(r#"{{"mcVersion": "1.21.1", "embeddedJre": false, "jrePath": "{program}"}}"#);
+    let gdl = format!(
+        r#"{{"game_configuration": {{"version": {{"release": "1.21.1"}}, "java_override": {{"Path": "{program}"}}}}}}"#
+    );
+    for (name, words) in [
+        ("prism/instances/A/mmc-pack.json", parts),
+        ("prism/instances/A/instance.cfg", &prism),
+        ("prism/instances/A/.minecraft/options.txt", ""),
+        ("multimc/multimc.cfg", ""),
+        ("multimc/instances/A/mmc-pack.json", parts),
+        ("multimc/instances/A/instance.cfg", &multimc),
+        ("multimc/instances/A/.minecraft/options.txt", ""),
+        ("ftb/instances/A/instance.json", &ftb),
+        ("gdl/instances/A/instance.json", &gdl),
+        ("gdl/instances/A/instance/options.txt", ""),
+    ] {
+        files::write(&folder.join(name), words.as_bytes()).unwrap();
+    }
+    let roots = ["prism", "multimc", "ftb", "gdl"].map(|root| folder.join(root));
+    let found = world.launcher.look_for_theirs(roots.into(), Vec::new());
+    let found = found.await.unwrap();
+    assert_eq!(found.packs.len(), 4);
+    let mut packs = Vec::new();
+    for theirs in &found.packs {
+        packs.push(world.launcher.link(theirs).await.unwrap());
+    }
+    assert!(!mark.exists());
+    for pack in packs {
+        let launcher = pack.place.as_ref().unwrap().launcher;
+        assert_eq!(pack.java.as_ref(), Some(&java), "{launcher:?}");
+        follow(play(&world, &pack).await.unwrap()).await;
+        let game = world.launcher.game_folder(&pack);
+        assert!(game.join("words.txt").is_file(), "{launcher:?}");
+        fs::remove_file(&mark).expect("it was started");
+    }
+}
+
 /// A Java that says who plays wherever games, loaders and Javas do, and then
 /// ends in the middle of something.
 #[cfg(unix)]

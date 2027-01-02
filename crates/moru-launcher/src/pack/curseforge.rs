@@ -91,7 +91,7 @@ pub(crate) fn read(manifest: &[u8]) -> Result<Option<Told>, Error> {
         version_name: manifest.version,
         site: Site::CurseForge,
         advised_memory_mb: manifest.minecraft.recommended_ram.filter(|mb| *mb > 0),
-        version: Version { game, loader },
+        version: Version { game, loader }.checked()?,
         java_args: Vec::new(),
         pieces: Pieces::new(),
     }))

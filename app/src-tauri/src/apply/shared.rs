@@ -4,9 +4,13 @@
 //! the caller says, which is never in the game folder.
 //!
 //! Strangers made these archives, and some are older than what the site checks
-//! today. So nothing goes in that a computer could run.
+//! today. So only what a translation consists of goes in, and only where one
+//! belongs.
 
+use std::io::Cursor;
 use std::path::{Path, PathBuf};
+
+use moru_core::output::with_words_of;
 
 use super::map::change_options;
 use super::root::Dir;
@@ -40,7 +44,8 @@ pub struct Archives<'a> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Put {
     pub files: usize,
-    /// Those that could not go in, or were no part of a translation.
+    /// Those that could not go in, and `mods/*.zip` for each that is no part of
+    /// a translation.
     pub left_out: Vec<String>,
     /// Whether the game has the resource pack on from its next start.
     pub is_on: bool,
@@ -225,7 +230,7 @@ impl SharedFiles {
 }
 
 /// What a computer runs, a game loads as a mod, or a system opens as something
-/// of the kind. Scripts that a pack's own mods read are what overrides are for.
+/// of the kind.
 const PROGRAMS: &[&str] = &[
     "jar", "class", "litemod", "exe", "com", "scr", "pif", "cpl", "msc", "dll", "ocx", "sys",
     "msi", "msp", "msix", "appx", "bat", "cmd", "ps1", "psm1", "vbs", "vbe", "jse", "wsf", "wsh",
@@ -245,20 +250,138 @@ fn is_program(name: &str) -> bool {
 }
 
 /// Folders of a game that translations have files in.
-const GAME: &[&str] = &[
+const PLACES: &[&str] = &[
     "config",
-    "defaultconfigs",
     "kubejs",
-    "scripts",
+    "kubegroovy",
     "resourcepacks",
     "resources",
     "datapacks",
+    "global_datapacks",
     "global_packs",
     "openloader",
     "patchouli_books",
     "paxi",
+    "ftbguides",
+    "tacz",
     "moru-world-datapacks",
 ];
+
+/// Where packs of texts and pictures are, also in a `.zip`.
+const PACKS: &[&str] = &[
+    "resourcepacks/",
+    "datapacks/",
+    "global_datapacks/",
+    "global_packs/",
+    "openloader/",
+    "paxi/",
+    "config/openloader/",
+    "config/paxi/",
+];
+
+/// The settings of these do more than show something: they let scripts do
+/// more, fetch programs or start one.
+const ACTING: &[&str] = &[
+    "kubejs/config/",
+    "kubegroovy/config/",
+    "config/custommainmenu/",
+    "config/mcef/",
+    "config/replaymod",
+    "config/watermedia/",
+];
+
+/// Menus that somebody has laid out. A button or the menu itself may do
+/// something, so of a layout only the words go in.
+const MENUS: &[&str] = &["config/fancymenu/", "config/drippyloadingscreen/"];
+
+/// What a translation consists of.
+const TEXTS: &str =
+    "json json5 jsonc snbt nbt lang txt md mdx toml cfg properties yaml mcfunction mcmeta";
+const SHOWN: &str = "local png jpg jpeg gif ogg ttf otf ttc";
+
+/// What some mod runs, also out of a data pack.
+const SCRIPTS: &str = "js ts mjs cjs zs groovy lua py";
+
+fn is_of(kinds: &str, ending: &str) -> bool {
+    kinds.split(' ').any(|kind| kind == ending)
+}
+
+/// Whether nothing in a packed pack is run.
+fn is_only_data(pack: &[u8]) -> bool {
+    let Ok(mut pack) = zip::ZipArchive::new(Cursor::new(pack)) else {
+        return false;
+    };
+    (0..pack.len()).all(|index| {
+        let member = pack.by_index_raw(index).ok();
+        let name = member.and_then(|member| Some(folded(&member.name().ok()?)));
+        name.is_some_and(|name| !is_program(&name) && !is_of(SCRIPTS, place_and_ending(&name).1))
+    })
+}
+
+/// A path as Windows reads it, which knows no case and drops dots and spaces
+/// at the end of a name.
+fn folded(path: &str) -> String {
+    let names = path
+        .split('/')
+        .map(|name| name.trim_end_matches(['.', ' ']));
+    names.collect::<Vec<_>>().join("/").to_lowercase()
+}
+
+/// The folder of the game a folded path leads into, and its ending.
+fn place_and_ending(folded: &str) -> (&str, &str) {
+    let (place, rest) = folded.split_once('/').unwrap_or(("", folded));
+    let name = rest.rsplit('/').next().unwrap_or(rest);
+    (
+        place,
+        name.rsplit_once('.').map_or("", |(_, ending)| ending),
+    )
+}
+
+/// What goes in at `path`, if the file is part of a translation and a place
+/// where one belongs. Of what a mod runs only the words do, into the pack's own
+/// file at that place, which `there` reads.
+fn taken(path: &str, bytes: Vec<u8>, there: impl Fn(&str) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    let folded = folded(path);
+    let (place, ending) = place_and_ending(&folded);
+    let is_acting = ACTING.iter().any(|acting| folded.contains(acting));
+    if !PLACES.contains(&place) || is_program(path) || is_acting {
+        return None;
+    }
+    let mut menus = MENUS.iter().filter_map(|menu| folded.split_once(menu));
+    let menu = menus.next().map(|(_, file)| file);
+    let is_shown = menu.is_some_and(|file| file.starts_with("assets/"));
+    let goes_in = match ending {
+        "js" | "ts" => return with_words_of(path, &there(path)?, &bytes),
+        "zip" => PACKS.iter().any(|packs| folded.starts_with(packs)) && is_only_data(&bytes),
+        "txt" if menu.is_some() && !is_shown => {
+            return with_words_of(path, &there(path)?, &bytes);
+        }
+        "txt" | "md" if is_shown => true,
+        _ if menu.is_some() => is_of(SHOWN, ending),
+        _ => is_of(TEXTS, ending) || is_of(SHOWN, ending),
+    };
+    goes_in.then_some(bytes)
+}
+
+/// Where a file was to go and its kind, `mods/*.zip`. What else its path says
+/// may be somebody's name.
+fn outline(path: &str) -> String {
+    const OTHERS: &[&str] = &[
+        "",
+        "mods",
+        "coremods",
+        "libraries",
+        "versions",
+        "saves",
+        "shaderpacks",
+    ];
+    let folded = folded(path);
+    let (place, ending) = place_and_ending(&folded);
+    let is_known = PLACES.contains(&place) || OTHERS.contains(&place);
+    let is_short = ending.len() <= 10 && ending.bytes().all(|byte| byte.is_ascii_alphanumeric());
+    let place = if is_known { place } else { "?" };
+    format!("{place}/*.{}", if is_short { ending } else { "?" })
+}
 
 /// Some have packed the folder instead of what is in it: `overrides/config/…`.
 fn wrapping(names: &[&str]) -> Option<String> {
@@ -270,28 +393,27 @@ fn wrapping(names: &[&str]) -> Option<String> {
     let first = |name: &&str| {
         name.split('/')
             .next()
-            .is_some_and(|name| GAME.contains(&name))
+            .is_some_and(|name| PLACES.contains(&name))
     };
-    (!GAME.contains(&top) && inside.iter().any(first)).then(|| format!("{top}/"))
+    (!PLACES.contains(&top) && inside.iter().any(first)).then(|| format!("{top}/"))
 }
 
 type Files = Vec<(String, Vec<u8>)>;
 
-/// The files of a stranger's archive that may go into a pack, and the names of
-/// those that may not.
-pub(super) fn tidy(files: Files) -> (Files, Vec<String>) {
+/// The files of a stranger's archive that may go into a pack, and the outlines
+/// of those that may not. `there` reads what the pack has at a place.
+pub(super) fn tidy(files: Files, there: impl Fn(&str) -> Option<Vec<u8>>) -> (Files, Vec<String>) {
     let names: Vec<&str> = files.iter().map(|(name, _)| name.as_str()).collect();
     let around = wrapping(&names).unwrap_or_default();
-    let (programs, files): (Files, Files) =
-        files.into_iter().partition(|(name, _)| is_program(name));
-    let bare = |(name, bytes): (String, Vec<u8>)| match name.strip_prefix(&around) {
-        Some(name) => (name.to_owned(), bytes),
-        None => (name, bytes),
-    };
-    (
-        files.into_iter().map(bare).collect(),
-        programs.into_iter().map(|(name, _)| name).collect(),
-    )
+    let (mut ours, mut others) = (Files::with_capacity(files.len()), Vec::new());
+    for (name, bytes) in files {
+        let path = name.strip_prefix(&around).unwrap_or(&name);
+        match taken(path, bytes, &there) {
+            Some(bytes) => ours.push((path.to_owned(), bytes)),
+            None => others.push(outline(path)),
+        }
+    }
+    (ours, others)
 }
 
 #[cfg(test)]
@@ -538,13 +660,190 @@ mod tests {
     }
 
     #[test]
+    fn only_a_translation_goes_in_and_only_where_one_belongs() {
+        let lab = Lab::new();
+        let before = lab.game();
+        let own = [
+            "Patchouli_Books/names.json",
+            "config/fancymenu/locals/ko_kr.local",
+            "config/openloader/resources/names.zip",
+            "datapacks/quests.zip",
+            "kubejs/assets/a/lang/ko_kr.json",
+            "tacz/guns/assets/a/lang/ko_kr.json",
+            "moru-world-datapacks/moru-translation/pack.mcmeta",
+        ];
+        let others = [
+            "config/copies/config/fancymenu/customization/title.txt",
+            "config/fancymenu/customization/title.txt",
+            "config/fancymenu/schedule.json",
+            "config/fancymenu/schedule.txt",
+            "config/helper.zip",
+            "config/tool.py",
+            "coremods/a.json",
+            "kubejs/client_scripts/names.js",
+            "kubejs/config/common.properties",
+            "Mods/1.12.2/helper.zip",
+            "mods./helper.zip",
+            "mods/helper.zip",
+            "openloader/runs.zip",
+            "options.txt",
+            "saves/World/level.dat",
+            "versions/1.21.1/1.21.1.json",
+            "누구의 번역/읽어 주세요.txt",
+        ];
+        let packed = |name: &str| {
+            let member = NewMember {
+                name,
+                data: b"{}",
+                deflate: true,
+            };
+            write_zip(&[member]).unwrap()
+        };
+        let pack = packed("assets/a/lang/ko_kr.json");
+        let runs = packed("data/a/kubejs/more.js");
+        let member = |name: &&'static str| NewMember {
+            name,
+            data: match *name {
+                "openloader/runs.zip" => &runs,
+                name if name.ends_with(".zip") => &pack,
+                _ => b"{}",
+            },
+            deflate: true,
+        };
+        let files: Vec<_> = own.iter().chain(&others).map(member).collect();
+        let overrides = lab.folder.path().join("o.zip");
+        fs::write(&overrides, write_zip(&files).unwrap()).unwrap();
+        let archives = Archives {
+            overrides: Some(&overrides),
+            ..Archives::default()
+        };
+        let put = lab.files().put(&archives, "1.21.1").unwrap();
+        assert_eq!(
+            put.left_out,
+            [
+                "mods/*.zip",
+                "config/*.txt",
+                "config/*.txt",
+                "config/*.json",
+                "config/*.txt",
+                "config/*.zip",
+                "config/*.py",
+                "coremods/*.json",
+                "kubejs/*.js",
+                "kubejs/*.properties",
+                "mods/*.zip",
+                "mods/*.zip",
+                "openloader/*.zip",
+                "/*.txt",
+                "saves/*.dat",
+                "versions/*.json",
+                "?/*.txt",
+            ]
+        );
+        let mut there = lab.game();
+        for name in &own[..6] {
+            assert!(there.remove(*name).is_some(), "{name}");
+        }
+        assert_eq!(there, before);
+    }
+
+    const SCRIPT: &str = "kubejs/startup_scripts/names.js";
+    const NAMES: &str =
+        "onEvent('item.registry', event => {\n  event.create('a').displayName('Axe')\n})";
+
+    #[test]
+    fn a_script_says_other_words_and_does_nothing_else() {
+        let put = |text: &str| {
+            let lab = Lab::new();
+            let place = lab.folder.path().join("game").join(SCRIPT);
+            fs::create_dir_all(place.parent().unwrap()).unwrap();
+            fs::write(&place, NAMES).unwrap();
+            let overrides = lab.zip("o.zip", &[(SCRIPT, text), ("config/a.json", "{}")]);
+            let archives = Archives {
+                overrides: Some(&overrides),
+                ..Archives::default()
+            };
+            lab.files().put(&archives, "1.18.2").unwrap();
+            fs::read_to_string(&place).unwrap()
+        };
+        let korean = NAMES.replace("Axe", "도끼");
+        assert_eq!(put(&korean), korean);
+        assert_eq!(put(&korean.replace('\n', "\r\n")), korean);
+        let does_more = korean.replace("displayName", "maxStackSize(1).displayName");
+        assert_eq!(put(&does_more), NAMES);
+        assert_eq!(put(&korean.replace("'도끼'", "`${more()}`")), NAMES);
+        // Words that end before their quote does, or go on in the next line.
+        for words in [
+            "도끼'); more('",
+            "도끼\\\\'); more('",
+            "도끼\n",
+            "도끼\u{2028}",
+        ] {
+            assert_eq!(put(&NAMES.replace("Axe", words)), NAMES, "{words:?}");
+        }
+    }
+
+    #[test]
+    fn a_menu_says_other_words_and_does_nothing_else() {
+        let menu = "config/fancymenu/customization/title.txt";
+        let english = "type = fancymenu_layout\n\nelement {\n  element_type = custom_button\n  \
+                       label = Play\n  value = /say Hi\n}\n";
+        let put = |text: &str| {
+            let lab = Lab::new();
+            let place = lab.folder.path().join("game").join(menu);
+            fs::create_dir_all(place.parent().unwrap()).unwrap();
+            fs::write(&place, english).unwrap();
+            let overrides = lab.zip("o.zip", &[(menu, text), ("config/a.json", "{}")]);
+            let archives = Archives {
+                overrides: Some(&overrides),
+                ..Archives::default()
+            };
+            lab.files().put(&archives, "1.20.1").unwrap();
+            fs::read_to_string(&place).unwrap()
+        };
+        let korean = english.replace("Play", "놀기");
+        assert_eq!(put(&korean), korean);
+        assert_eq!(put(&korean.replace("/say Hi", "/say Ho")), english);
+        assert_eq!(put(&format!("{korean}more {{\n}}\n")), english);
+    }
+
+    #[test]
+    fn a_script_of_another_version_of_the_pack_stays_out_alone() {
+        let lab = Lab::new();
+        let other = "kubejs/startup_scripts/tools.js";
+        let newer = NAMES.replace("create('a')", "create('b')");
+        let game = lab.folder.path().join("game");
+        fs::create_dir_all(game.join("kubejs/startup_scripts")).unwrap();
+        fs::write(game.join(SCRIPT), NAMES).unwrap();
+        fs::write(game.join(other), &newer).unwrap();
+        let korean = NAMES.replace("Axe", "도끼");
+        let files = [
+            (SCRIPT, &*korean),
+            (other, &*korean),
+            ("config/a.json", "{}"),
+        ];
+        let overrides = lab.zip("o.zip", &files);
+        let archives = Archives {
+            overrides: Some(&overrides),
+            ..Archives::default()
+        };
+        let put = lab.files().put(&archives, "1.18.2").unwrap();
+        assert_eq!(
+            (put.files, put.left_out),
+            (2, vec!["kubejs/*.js".to_owned()])
+        );
+        let there = lab.game();
+        assert_eq!((&there[SCRIPT], &there[other]), (&korean, &newer));
+    }
+
+    #[test]
     fn no_program_goes_in_and_a_folder_around_it_all_is_no_matter() {
         let lab = Lab::new();
         let overrides = lab.zip(
             "o.zip",
             &[
                 ("overrides/config/a.json", "{}"),
-                ("overrides/kubejs/client_scripts/names.js", "// 이름"),
+                ("overrides/kubejs/assets/a/lang/ko_kr.json", "{}"),
                 ("overrides/mods/helper.jar", "PK"),
                 ("overrides/mods/off.JAR.disabled", "PK"),
                 ("overrides/config/run.bat ", "x"),
@@ -560,7 +859,7 @@ mod tests {
         assert_eq!((put.files, put.left_out.len()), (2, 5));
         let there = lab.game();
         assert!(there.contains_key("config/a.json"));
-        assert!(there.contains_key("kubejs/client_scripts/names.js"));
+        assert!(there.contains_key("kubejs/assets/a/lang/ko_kr.json"));
         assert!(there.keys().all(|name| !name.starts_with("mods/")));
         // One with nothing else in it leaves nothing behind.
         let bad = lab.zip("b.zip", &[("mods/helper.jar", "PK")]);

@@ -200,7 +200,7 @@ Function ${UN}Close
       StrCpy $R1 60
     ${EndIf}
     ${If} $R1 = 60
-      nsExec::Exec 'taskkill /F /IM ${EXE}'
+      nsExec::Exec '"$SYSDIR\taskkill.exe" /F /IM ${EXE}'
       Pop $R2
     ${EndIf}
     ${If} $R1 > 100

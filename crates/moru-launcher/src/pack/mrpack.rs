@@ -113,7 +113,8 @@ pub(crate) fn read(index: &[u8], hosts: &[String]) -> Result<Told, Error> {
         version: Version {
             game: game.clone(),
             loader,
-        },
+        }
+        .checked()?,
         advised_memory_mb: None,
         java_args: Vec::new(),
         pieces,

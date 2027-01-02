@@ -253,7 +253,7 @@ impl Launcher {
             };
             watched(|| format!("the installer of {what} comes"), come).await?;
         }
-        let id = loader.id(game_id);
+        let id = loader.id(game_id)?;
         let (store, mappings) = (
             self.0.store.clone(),
             game.downloads.get("client_mappings").cloned(),

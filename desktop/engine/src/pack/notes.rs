@@ -3,8 +3,9 @@
 
 use moru_pack::data::Note;
 
-/// More than anybody reads in a pane.
+/// More than anybody reads in a pane, and in one line of it.
 const LINES: usize = 200;
+const LETTERS: usize = 2000;
 
 /// Headings with what stands under them. What comes before the first heading has none.
 pub(super) fn notes(text: &str) -> Vec<Note> {
@@ -17,6 +18,8 @@ pub(super) fn notes(text: &str) -> Vec<Note> {
         .take(LINES)
     {
         let line = line.trim();
+        let cut = line.char_indices().nth(LETTERS);
+        let line = cut.map_or(line, |(end, _)| &line[..end]);
         if line.starts_with("```") {
             is_code = !is_code;
             continue;
@@ -25,11 +28,12 @@ pub(super) fn notes(text: &str) -> Vec<Note> {
             notes.push((plain(title), Vec::new()));
             continue;
         }
-        let line = plain(item(line));
+        let mut line = plain(item(line));
         // Rules and what is left of a table's frame.
         if !line.chars().any(char::is_alphanumeric) {
             continue;
         }
+        line.extend(cut.map(|_| '…'));
         match notes.last_mut() {
             Some((_, lines)) => lines.push(line),
             None => notes.push((String::new(), vec![line])),
@@ -137,10 +141,15 @@ fn without_tags(text: &str) -> String {
         let is_tag = tag.starts_with(|letter: char| {
             letter.is_ascii_alphabetic() || matches!(letter, '/' | '!')
         });
-        let Some(end) = tag.find('>').filter(|_| is_tag) else {
+        if !is_tag {
             plain.push('<');
             rest = tag;
             continue;
+        }
+        // Without an end there are no more of them.
+        let Some(end) = tag.find('>') else {
+            rest = &rest[at..];
+            break;
         };
         let name = tag[..end].trim_start_matches('/');
         let name = name
@@ -228,5 +237,34 @@ mod tests {
             )]
         );
         assert!(read("").is_empty() && read("\n---\n***\n").is_empty());
+    }
+
+    /// A program may have written it, and a window waits until it is read.
+    #[test]
+    fn a_line_is_read_as_far_as_anybody_would() {
+        let whole = "a".repeat(LETTERS);
+        assert_eq!(read(&whole), [note("", &[&whole])]);
+        assert_eq!(
+            read(&format!("{whole}b\nc")),
+            [note("", &[&format!("{whole}…"), "c"])]
+        );
+
+        let links = [("[", "](a)"), ("![", "](a)"), ("[", "")];
+        for (begin, end) in links {
+            let line = format!("{}x{}", begin.repeat(20_000), end.repeat(20_000));
+            assert_eq!(
+                read(&format!("{line}\n- Fixed a crash")),
+                [note("", &["Fixed a crash"])]
+            );
+        }
+        assert_eq!(
+            read("a <b without an end"),
+            [note("", &["a <b without an end"])]
+        );
+        let tags = "<a".repeat(100_000);
+        assert_eq!(
+            read(&tags),
+            [note("", &[&format!("{}…", &tags[..LETTERS])])]
+        );
     }
 }

@@ -145,6 +145,55 @@ impl Launcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::instance::Instance;
+    use crate::loader::{LoaderKind, LoaderVersion};
+    use crate::setup::Version;
+
+    /// Alone, and with each of the loaders.
+    fn runs_on(game: &str) -> impl Iterator<Item = Version> {
+        let over = |kind| LoaderVersion {
+            kind,
+            version: "1.0".to_owned(),
+        };
+        let loaders = LoaderKind::ALL.map(|kind| Some(over(kind)));
+        loaders.into_iter().chain([None]).map(|loader| Version {
+            game: game.to_owned(),
+            loader,
+        })
+    }
+
+    /// All that Mojang, Prism and MultiMC had in their lists at the end of 2026.
+    #[test]
+    fn every_version_of_the_game_has_a_name_for_its_file() {
+        let all = include_str!("games/fixtures/versions.txt").lines();
+        assert!(all.clone().count() > 1000);
+        for game in all {
+            for version in runs_on(game) {
+                version.id().unwrap_or_else(|error| panic!("{error}"));
+            }
+        }
+    }
+
+    #[test]
+    fn what_leads_elsewhere_is_no_version_of_the_game() {
+        for game in [
+            "",
+            ".",
+            "..",
+            "#/../../../a",
+            "..\\a",
+            "\\\\host\\a",
+            "/a",
+            "C:a",
+            "1.21.1 ",
+            "1.21.1\0",
+        ] {
+            for version in runs_on(game) {
+                assert_eq!(version.id().unwrap_err().code(), "unreadable");
+                assert!(Instance::new("Pack", &version).is_err());
+            }
+        }
+    }
 
     #[test]
     fn a_version_is_known_to_need_its_java() {

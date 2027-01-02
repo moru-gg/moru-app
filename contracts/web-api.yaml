@@ -78,10 +78,17 @@ info:
     reader that knows no pictures ignores them. A server before v11 answers
     400 `unknown file kind: map_patch`. A v10 app calls none of these.
     Since v11 the files of a registration are looked into before it is
-    taken: an archive with a program, a mod .jar, an encrypted file, a path
-    that leads outside its folder or a decompression bomb answers 400 with
-    `refused` beside `error` (RefusedUpload) and is deleted from storage.
-    Every translation the app exports passes.
+    taken. An archive holds what a translation needs: texts, pictures,
+    sounds, fonts, resource and data packs in a .zip, and scripts for the
+    modpack's own mods. One with something a computer or a game runs
+    answers 400 with `refused` beside `error` (RefusedUpload) and is
+    deleted from storage: a program, installer, shortcut or command file
+    of any system; a .jar, .class or .litemod, also with .disabled behind
+    it; a .zip or a mod_list.json in a folder called `mods`. So does one
+    with an encrypted file, a link, a path that leads outside its folder,
+    or a decompression bomb. Names are compared as Windows does it.
+    Every translation the app exports passes. Of an archive from here the
+    app puts less than that into a game, and counts what it leaves out.
     Since app 3.0 a `resource_pack` may bring the words in pictures too: a
     `moru.pictures.json` at its top says how to draw them over the player's
     own pictures (PictureRecipes), and nothing of the pictures themselves is

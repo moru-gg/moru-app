@@ -12,7 +12,7 @@ use translator::{FolderPurpose, SharedFiles, Shell, Shown, ToolPickKind, WhoPut}
 use url::Url;
 
 use super::say;
-use crate::{Engine, showing::ByMod};
+use crate::{Engine, show_folder, showing::ByMod};
 
 const CLOSED: &str = "The window is closed.";
 
@@ -162,7 +162,7 @@ pub(super) fn answer(engine: &mut Engine, asked: Asked, cx: &mut Context<Engine>
             cx.open_url(&url);
             engine.opened(url)
         }
-        Asked::Show(folder) => cx.open_with_system(&moru_launcher::plain(&folder)),
+        Asked::Show(folder) => show_folder(&moru_launcher::plain(&folder), cx),
         Asked::Tell(words) => engine.say(words, cx),
     }
     Some(())

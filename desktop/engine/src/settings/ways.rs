@@ -201,7 +201,8 @@ impl Engine {
                         name: named(program),
                         program: Some(program.to_owned()),
                         // Before they have been looked for it only seems to be gone.
-                        trouble: self.knows_javas().then_some(NoGood::Gone),
+                        trouble: (self.knows_javas() && !self.is_unnamed_java(program))
+                            .then_some(NoGood::Gone),
                     },
                 }),
         }
@@ -245,8 +246,8 @@ fn shown(java: &Java, trouble: Option<NoGood>) -> JavaShown {
     }
 }
 
-/// 「jdk-21.0.4」 of `…/jdk-21.0.4/bin/java`: a Java that nobody has looked at yet, or that is gone.
-fn named(program: &Path) -> SharedString {
+/// 「jdk-21.0.4」 of `…/jdk-21.0.4/bin/java`: a Java that is gone, or that nobody knows more of.
+pub(super) fn named(program: &Path) -> SharedString {
     let mut above = program.ancestors().skip(1);
     let home = above.find(|folder| !folder.ends_with("bin"));
     let name = home.and_then(Path::file_name).unwrap_or_default();

@@ -100,6 +100,23 @@ pub(crate) fn writer(path: &str, source: &Entries) -> Option<Handler> {
     }
 }
 
+/// The script or the menu `ours` with the words that `theirs` shows, if those
+/// are all that is different about it. An earlier moru ended its lines as
+/// Windows does.
+#[cfg(feature = "native")]
+pub fn with_words_of(path: &str, ours: &[u8], theirs: &[u8]) -> Option<Vec<u8>> {
+    let handler = handler_for(path)
+        .filter(|handler| matches!(handler, Handler::KubeJsDisplayName | Handler::Menu))?;
+    let lines = |file: &[u8]| {
+        let file = std::str::from_utf8(file).ok()?;
+        Some(file.replace("\r\n", "\n"))
+    };
+    let theirs = lines(theirs)?;
+    let words = extract(handler, path, theirs.as_bytes()).ok()?;
+    let written = apply(handler, path, ours, &words, &Entries::new()).ok()?;
+    (lines(&written.contents)? == theirs).then_some(written.contents)
+}
+
 /// The rows [`apply`] would leave out, with why.
 #[cfg(feature = "native")]
 pub(crate) fn refused(

@@ -3,6 +3,7 @@
 
 use std::{
     cmp::{Ordering, Reverse},
+    collections::BTreeMap,
     fs, io,
     path::Path,
 };
@@ -653,8 +654,12 @@ async fn by_files(
         Ok(put) => {
             let (id, count) = (&instance.id, put.files);
             log::info!("{id}: {count} files of its translation are in");
+            let mut left_out = BTreeMap::<_, usize>::new();
             for file in put.left_out {
-                log::info!("{id}: left out {file}");
+                *left_out.entry(file).or_default() += 1;
+            }
+            for (file, count) in left_out {
+                log::info!("{id}: left out {count} of {file}");
             }
             keep_on(launcher, instance, &files.files(), true).await;
             Ok(())

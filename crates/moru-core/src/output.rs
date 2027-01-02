@@ -34,9 +34,9 @@ pub use crate::mcmeta::{
 };
 use crate::parsers::{self, Entries, Format, json::to_pretty};
 use crate::scanner::{LanguageFilePair, ScanResult, overrides};
-pub use crate::structured::RowRule;
 use crate::structured::datapack::{self, component::may_lead_into};
 use crate::structured::{self, other};
+pub use crate::structured::{RowRule, with_words_of};
 use crate::text;
 use crate::translated::localized;
 pub use crate::translated::{FileOutput, RefusedRow, replace_locale_in_path};

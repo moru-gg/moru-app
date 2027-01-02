@@ -552,6 +552,77 @@ async fn packs_of_ftb_atlauncher_and_gdlauncher_are_told_apart() {
     computer.link_all(&found).await;
 }
 
+/// The Java and the picture that are taken of a pack of each launcher whose
+/// record names these.
+async fn taken(java: &str, icon: &str) -> Vec<(Other, Option<PathBuf>, Option<PathBuf>)> {
+    let computer = computer();
+    let write = |name: &str, record: Value| computer.write(name, record.to_string());
+    let parts = json!({"components": [{"uid": "net.minecraft", "version": "1.21.1"}]});
+    // On Windows, too, Qt writes `/`.
+    let settings = format!(
+        "[General]\nOverrideJavaLocation=true\nJavaPath={}\niconKey={icon}\n",
+        java.replace('\\', "/")
+    );
+    for root in ["prism", "mmc"] {
+        write(&format!("{root}/instances/P/mmc-pack.json"), parts.clone());
+        computer.write(&format!("{root}/instances/P/instance.cfg"), &settings);
+        computer.write(&format!("{root}/icons/pack.png"), b"png");
+        computer.write(&format!("{root}/pack.png"), b"png");
+    }
+    computer.write("mmc/multimc.cfg", b"");
+    let ftb = json!({"mcVersion": "1.21.1", "embeddedJre": false, "jrePath": java});
+    write("ftb/instances/F/instance.json", ftb);
+    let at = json!({"id": "1.21.1", "launcher": {"javaPath": java}});
+    write("at/instances/A/instance.json", at);
+    let gdl = json!({"icon": format!("{icon}.png"), "game_configuration": {
+        "version": {"release": "1.21.1"}, "java_override": {"Path": java}}});
+    write("gdl/instances/G/instance.json", gdl);
+    computer.write("gdl/instances/G/pack.png", b"png");
+    computer.write("gdl/instances/pack.png", b"png");
+    let found = computer.find(&["prism", "mmc", "ftb", "at", "gdl"]).await;
+    let packs = found.packs.into_iter();
+    let taken = packs.map(|pack| (pack.place.launcher, pack.java, pack.icon));
+    let mut taken: Vec<_> = taken.collect();
+    taken.sort();
+    taken
+}
+
+/// Somebody may have been given the pack, and he only looks at it.
+#[tokio::test]
+async fn a_record_names_a_file_by_its_whole_way_on_this_computer() {
+    use Other::*;
+    let folder = tempfile::tempdir().unwrap();
+    let file = folder.path().join("jdk-21/bin/java");
+    files::write(&file, b"").unwrap();
+    let java = file.to_str().unwrap();
+    let mut launchers = Vec::new();
+    for (launcher, own, icon) in taken(java, "pack").await {
+        assert_eq!(own.as_ref(), Some(&file), "{launcher:?}");
+        let has_picture = matches!(launcher, Prism | MultiMc | GdLauncher);
+        assert_eq!(icon.is_some(), has_picture, "{launcher:?}");
+        launchers.push(launcher);
+    }
+    assert_eq!(launchers, [Prism, MultiMc, Ftb, AtLauncher, GdLauncher]);
+
+    // Both are there: the one from where the program runs, and the other one
+    // where a computer stands before a folder.
+    let others = ["Cargo.toml", &format!("/{java}")];
+    for other in others {
+        assert!(Path::new(other).is_file() || cfg!(windows));
+        for (launcher, own, icon) in taken(other, "../pack").await {
+            assert_eq!((own, icon), (None, None), "{launcher:?}");
+        }
+    }
+    for (named, is_taken) in [(java, true), (others[0], false), (others[1], false)] {
+        let computer = computer();
+        let record = json!({"gameVersion": "1.21.1", "profileImagePath": named});
+        let place = "app/Instances/C/minecraftinstance.json";
+        computer.write(place, record.to_string());
+        let found = computer.find(&["app"]).await;
+        assert_eq!(found.packs[0].icon.is_some(), is_taken, "{named}");
+    }
+}
+
 #[tokio::test]
 async fn modrinths_database_is_read_in_its_old_and_its_new_shape() {
     let computer = computer();
@@ -605,6 +676,38 @@ async fn modrinths_database_is_read_in_its_old_and_its_new_shape() {
     );
     assert_eq!(files::all_in(computer.folder.path()), before);
     computer.link_all(&found).await;
+}
+
+/// Each of them hands on what the pack it has installed says.
+#[tokio::test]
+async fn a_pack_of_another_launcher_runs_on_a_version_of_the_game_and_its_loader() {
+    for (game, version, is_one) in [
+        ("1.20.1", "0.16.10", true),
+        ("1.20.1", "0.16.10/../../a", false),
+        ("#/../../../a", "0.16.10", false),
+    ] {
+        let computer = computer();
+        let write = |name: &str, record: Value| computer.write(name, record.to_string());
+        let parts = json!({"components": [{"uid": "net.minecraft", "version": game},
+            {"uid": "net.fabricmc.fabric-loader", "version": version}]});
+        write("prism/instances/A/mmc-pack.json", parts);
+        let cf = json!({"gameVersion": game, "baseModLoader": {"name": format!("fabric-{version}-{game}")}});
+        write("cf/Instances/A/minecraftinstance.json", cf);
+        let ftb =
+            json!({"mcVersion": game, "modLoader": format!("fabric-loader-{version}-{game}")});
+        write("ftb/instances/A/instance.json", ftb);
+        let at = json!({"id": game, "launcher": {"loaderVersion": {"type": "Fabric", "version": version}}});
+        write("at/instances/A/instance.json", at);
+        let gdl = json!({"game_configuration": {"version": {"release": game,
+            "modloaders": [{"type": "Fabric", "version": version}]}}});
+        write("gdl/instances/A/instance.json", gdl);
+        let found = computer.find(&["prism", "cf", "ftb", "at", "gdl"]).await;
+        let (packs, broken) = if is_one { (5, 0) } else { (0, 5) };
+        assert_eq!((found.packs.len(), found.broken.len()), (packs, broken));
+        for pack in found.packs {
+            assert_eq!(pack.version.loader, loader(LoaderKind::Fabric, version));
+        }
+    }
 }
 
 #[test]

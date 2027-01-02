@@ -307,7 +307,8 @@ mod tests {
         };
         let old = look("old").await;
         assert_eq!((old.mods, old.files), (4, 5));
-        assert_eq!(old.version.as_ref().unwrap().id(), "neoforge-21.1.1");
+        let version = old.version.as_ref().unwrap();
+        assert_eq!(version.id().unwrap(), "neoforge-21.1.1");
         let brought = 3 * 1024 * 1024 + 13;
         assert_eq!(old.bytes, 300 + brought);
         let mods = Amount {

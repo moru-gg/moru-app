@@ -223,6 +223,47 @@ async fn a_pack_of_curseforges_needs_curseforge() {
     assert_eq!(error.code(), "no-access");
 }
 
+/// Whoever made the pack may write there what he likes, and all of it would
+/// become part of paths.
+#[tokio::test]
+async fn a_pack_for_no_version_of_the_game_or_its_loader_is_not_read() {
+    let place = place();
+    for (game, version, is_one) in [
+        ("1.20.1", "0.16.10", true),
+        ("1.14 Pre-Release 1", "0.16.10+build.1-beta", true),
+        ("1.20.1", "0.16.10/../../a", false),
+        ("1.20.1", "..\\..\\a", false),
+        ("1.20.1", "..", false),
+        ("#/../../../a", "0.16.10", false),
+        ("..\\..\\a", "0.16.10", false),
+    ] {
+        let mut modrinth: serde_json::Value = serde_json::from_slice(&index(&[])).unwrap();
+        modrinth["dependencies"] = json!({"minecraft": game, "fabric-loader": version});
+        let curseforge = json!({"name": "Pack", "version": "1", "files": [], "overrides": "overrides",
+            "minecraft": {"version": game, "modLoaders": [{"id": format!("fabric-{version}"), "primary": true}]}});
+        let prism = json!({"components": [{"uid": "net.minecraft", "version": game},
+            {"uid": "net.fabricmc.fabric-loader", "version": version}]});
+        for (name, list) in [
+            ("modrinth.index.json", modrinth),
+            ("manifest.json", curseforge),
+            ("mmc-pack.json", prism),
+        ] {
+            let pack = open(&place, &[(name, list.to_string().as_bytes())]).await;
+            match pack {
+                Ok(pack) => {
+                    assert!(is_one, "{game}, {version} in {name}");
+                    assert_eq!(pack.version.game, game);
+                    assert_eq!(pack.version.loader.unwrap().version, version);
+                }
+                Err(error) => {
+                    assert!(!is_one, "{game}, {version} in {name}: {error}");
+                    assert_eq!(error.code(), "unreadable");
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn a_loader_is_known_by_its_number_alone() {
     let read = |id| curseforge::loader(id, "1.20.1").map(|loader| (loader.kind, loader.version));

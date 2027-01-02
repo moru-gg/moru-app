@@ -29,9 +29,12 @@ use translator::MAX_BUDGET_USD;
 
 use super::{
     javas::{self, called, number_for, version_of},
-    ways::{frame_of, kept_variables, shown_variables, window_of},
+    ways::{frame_of, kept_variables, named, shown_variables, window_of},
 };
-use crate::{Ask, Changed, Engine, Progress, Shows, connect, log_files, words, workbench::ai_name};
+use crate::{
+    Ask, Changed, Engine, Progress, Shows, connect, log_files, show_folder, words,
+    workbench::ai_name,
+};
 
 const MB: u64 = 1 << 20;
 
@@ -136,7 +139,17 @@ fn java(engine: &Engine, cx: &App) -> Java {
     let defaults = engine.defaults();
     let uses = JAVAS.iter().map(|(number, first, last)| {
         let chosen = defaults.javas.get(number);
-        let is_here = chosen.is_some_and(|program| engine.java_at(program).is_some());
+        let is_here = chosen.is_some_and(|program| {
+            engine.java_at(program).is_some() || engine.is_unnamed_java(program)
+        });
+        let unnamed = engine.unnamed_javas(*number).map(|program| Here {
+            program: program.to_string_lossy().into_owned().into(),
+            name: named(program),
+            is_used: chosen.is_some_and(|chosen| chosen == program),
+            is_narrow: false,
+            is_pointed_out: false,
+            tried: tried(engine, program, cx),
+        });
         let others = engine
             .found_javas()
             .filter(|java| number_for(java.major) == Some(*number))
@@ -153,7 +166,7 @@ fn java(engine: &Engine, cx: &App) -> Java {
             versions: ((*first).into(), (*last).into()),
             ours: ours(engine, *number, cx),
             uses_ours: !is_here,
-            others: others.collect(),
+            others: others.chain(unnamed).collect(),
             is_gone: chosen.is_some() && !is_here && engine.knows_javas(),
         }
     });
@@ -490,12 +503,12 @@ impl Engine {
             }
             Act::SkipNoMore(id) => self.change_skips(|all| all.retain(|one| *one != *id), cx),
 
-            Act::OpenFolder => cx.open_with_system(self.launcher.root()),
-            Act::OpenTranslations => cx.open_with_system(&crate::workbench::data_folder(
-                self.launcher.first_root(),
-                self.launcher.root(),
-            )),
-            Act::OpenThere(folder) => cx.open_with_system((*folder).as_ref()),
+            Act::OpenFolder => show_folder(self.launcher.root(), cx),
+            Act::OpenTranslations => {
+                let (first, now) = (self.launcher.first_root(), self.launcher.root());
+                show_folder(&crate::workbench::data_folder(first, now), cx)
+            }
+            Act::OpenThere(folder) => show_folder((*folder).as_ref(), cx),
             Act::OpenLogs => {
                 if let Some(log) = &*LOG {
                     cx.reveal_path(log);

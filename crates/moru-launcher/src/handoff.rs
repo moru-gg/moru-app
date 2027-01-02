@@ -164,7 +164,7 @@ impl Launcher {
         // The game starts without it as well.
         let missed = self.bring_mangchi(&mut instance).await.err();
         let (store, folder) = (self.0.store.clone(), official.folder.clone());
-        let (game, version) = (self.game_folder(&instance), version.id());
+        let (game, version) = (self.game_folder(&instance), version.id()?);
         let mut ways = self.ways(&instance);
         let most = self.memory(&instance).await.mb;
         ways.memory_mb = Some(most);

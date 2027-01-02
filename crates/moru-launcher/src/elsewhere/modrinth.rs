@@ -5,7 +5,7 @@ use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, Row};
 
-use super::{Other, Theirs, source};
+use super::{Other, Theirs, source, whole};
 use crate::error::Error;
 use crate::loader::{LoaderKind, LoaderVersion};
 use crate::pack::loader_number;
@@ -91,10 +91,8 @@ fn pack(profiles: &Path, row: &Row<'_>) -> rusqlite::Result<Theirs> {
         row.get(1)?,
         version,
     );
-    pack.icon = row
-        .get::<_, Option<String>>(2)?
-        .map(Into::into)
-        .filter(|path: &std::path::PathBuf| path.is_file());
+    let picture: Option<String> = row.get(2)?;
+    pack.icon = picture.as_deref().and_then(whole);
     let seconds = |number: Option<i64>| number.and_then(|number| u64::try_from(number).ok());
     pack.last_played = seconds(row.get(3)?).map(|at| at * 1000);
     pack.played = seconds(row.get(4)?).unwrap_or(0);

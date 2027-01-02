@@ -1172,10 +1172,10 @@ impl<'a> Plan<'a> {
         }
         files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         if self.is_shared {
-            let (tidy, programs) = shared::tidy(files);
+            let (tidy, others) = shared::tidy(files, |path| read_file(self.root, path));
             files = tidy;
             self.left_out
-                .extend(programs.into_iter().map(|file| WithheldFile {
+                .extend(others.into_iter().map(|file| WithheldFile {
                     file,
                     reason: "no part of a translation".into(),
                     rows: 0,

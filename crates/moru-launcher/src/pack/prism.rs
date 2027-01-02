@@ -204,7 +204,7 @@ pub(super) fn read(zip: &mut Zip, members: &[Member]) -> Result<Option<Told>, Er
             version => version,
         },
         site: Site::File,
-        version,
+        version: version.checked()?,
         advised_memory_mb: memory(&settings),
         java_args: java_args(&settings),
         pieces: Pieces::new(),

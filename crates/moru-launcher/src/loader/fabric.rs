@@ -103,7 +103,7 @@ impl Launcher {
             .await?;
         file["libraries"] = json!(libraries);
         Ok(Plan {
-            id: loader.id(game),
+            id: loader.id(game)?,
             file,
             files: Vec::new(),
             steps: None,
