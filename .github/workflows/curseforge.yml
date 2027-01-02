@@ -12,9 +12,9 @@ permissions:
 
 env:
   # 비교할 이전 설치 파일을 빌드한 실행
-  BEFORE: "53155604187"
+  BEFORE: "53191072191"
   # 새 버전을 덮어 설치할 설치 파일을 빌드한 실행
-  OVER: "53155604187"
+  OVER: "53191072191"
 
 jobs:
   installer:
@@ -28,7 +28,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           # 새 설치 파일을 빌드하는 커밋
-          COMMIT: 6f1037f867774ff55e6b3f606f2ab169b0dacd2b
+          COMMIT: 3d732369d5a58b4afb88aa485e86af9b88e4a73c
         run: |
           while true; do
             run=$(gh run list -R "$GITHUB_REPOSITORY" --workflow Release --commit "$COMMIT" --limit 1 --json databaseId -q '.[].databaseId') || true
@@ -59,7 +59,7 @@ jobs:
       # 2.2.0에서 만든 번역 작업
       - uses: actions/checkout@v4
         with:
-          ref: 6f1037f867774ff55e6b3f606f2ab169b0dacd2b
+          ref: 3d732369d5a58b4afb88aa485e86af9b88e4a73c
           path: source
           sparse-checkout: crates/moru-runtime/tests/fixtures/job-2.2.0
       - name: Download installers
