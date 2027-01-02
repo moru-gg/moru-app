@@ -78,6 +78,8 @@
 
 [Discord](https://discord.gg/UBkvjNgvYX)나 [Issues](https://github.com/moru-gg/moru-app/issues)에 신고합니다. 설정 → 일반 → "모루 기록"의 파일을 첨부합니다.
 
+기록에는 모드팩 이름이 있고, 파일 오류가 있었으면 Windows 사용자 이름이 포함된 폴더 경로도 있습니다. 공개하고 싶지 않으면 그 부분을 지우고 첨부합니다.
+
 ## English
 
 The first beta of moru 3. Windows only.

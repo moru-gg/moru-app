@@ -19,6 +19,8 @@ const CHAPTER: &str = "config/ftbquests/quests/chapters/workbench.snbt";
 #[derive(Default)]
 struct NoPrompts {
     asked: std::sync::atomic::AtomicUsize,
+    /// What the launcher has put into the pack from moru.gg.
+    shared: std::sync::Mutex<Option<SharedFiles>>,
 }
 
 impl Shell for NoPrompts {
@@ -36,6 +38,9 @@ impl Shell for NoPrompts {
     }
     fn open_browser(&self, _: &url::Url) -> Result<(), String> {
         panic!("applying never opens a browser")
+    }
+    fn shared_files(&self, _: &Path) -> Option<SharedFiles> {
+        self.shared.lock().unwrap().clone()
     }
 }
 
@@ -444,6 +449,49 @@ impl Drop for Shut {
             let mode = if path.is_dir() { 0o755 } else { 0o644 };
             let _ = fs::set_permissions(path, fs::Permissions::from_mode(mode));
         }
+    }
+}
+
+/// A translation from moru.gg has changed the chapter, and what it has left is
+/// translated here into the same file. In whatever order they went in and come
+/// out again, the pack is as it was once both are out.
+#[tokio::test]
+async fn two_translations_in_one_file_come_out_in_any_order() {
+    const FROM_SITE: &str = "{\n id: \"1000000000000001\"\n title: \"작업대\"\n quests: [{id:\"1000000000000002\", subtitle:\"Check the bench\"}]\n}";
+    const LANG: &str = "kubejs/assets/pack/lang/ko_kr.json";
+    // `s` and `S`: that one goes in, and out. `o` and `O`: the one from here.
+    for order in [
+        "soSO", "soOS", "osSO", "osOS", "osoSO", "osoOS", "soSsSO", "soSsOS",
+    ] {
+        let f = Fixture::new();
+        f.job("one");
+        let before = f.snapshot();
+        let shared = SharedFiles::new(f.pack.clone(), f.root.join("shared"));
+        f.shell.shared.lock().unwrap().replace(shared.clone());
+        let members = [(CHAPTER, FROM_SITE), (LANG, "{\"gui.map\":\"지도 펴기\"}")];
+        let members = members.map(|(name, text)| NewMember {
+            name,
+            data: text.as_bytes(),
+            deflate: true,
+        });
+        let archive = f.root.join("overrides.zip");
+        fs::write(&archive, write_zip(&members).unwrap()).unwrap();
+        let archives = Archives {
+            overrides: Some(&archive),
+            ..Archives::default()
+        };
+        for step in order.chars() {
+            match step {
+                's' => drop(shared.put(&archives, "1.20.1").unwrap()),
+                'S' => drop(shared.take_out(Some(&f.wb)).unwrap()),
+                'o' => drop(f.applied("one").await),
+                _ => drop(f.undo("one").await.unwrap()),
+            }
+            if step == 'o' {
+                assert!(text(&f.pack.join(CHAPTER)).contains("작업대 확인"));
+            }
+        }
+        assert_eq!(f.snapshot(), before, "{order}");
     }
 }
 

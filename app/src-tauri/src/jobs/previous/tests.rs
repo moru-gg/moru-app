@@ -12,9 +12,9 @@ use tempfile::TempDir;
 use super::{Kind, Previous, Scope, ScopePreview, Workbench, closest_older, same_name};
 use crate::jobs::fixtures::{
     InGame, ModelServer, Refusal, Site, Told, go_on, mod_jar, now, open, open_at, open_in, run,
-    write_pack,
+    unpriced, write_pack,
 };
-use crate::jobs::{FinishStep, Keep, Order, Tone};
+use crate::jobs::{FinishStep, Job, Keep, Need, Now, Order, Tone};
 use crate::{ApplyOutcome, Shown, UndoOutcome, lock, path_text};
 
 fn found(versions: &[&str]) -> impl Iterator<Item = (PathBuf, String)> {
@@ -915,5 +915,87 @@ async fn a_pack_is_translated_though_nobody_can_read_what_was_corrected() {
         let log = fs::read_to_string(temp.path().join("data/logs/moru.log")).unwrap();
         let why = format!("job {first}: what was corrected in it can't be read");
         assert!(log.contains(&why), "{log}");
+    }
+}
+
+/// A pack with a corrected line that got a mod more, and the order that gives
+/// what is new to an AI the person uses since.
+async fn with_another_ai(root: &Path) -> (Workbench, String, Order) {
+    let (wb, id) = corrected(root, None, &Scope::default()).await;
+    let flower = r#"{"gui.create.petal":"Pick a flower"}"#;
+    mod_jar(&root.join("pack"), "botania", "Botania", flower, None);
+    let mut settings = wb.settings();
+    settings.translate_model = "custom/fixture".into();
+    wb.save_settings(settings).await.unwrap();
+    let order = Order {
+        ai: Some("custom".into()),
+        ..unpriced()
+    };
+    (wb, id, order)
+}
+
+/// That job is through with the other AI, and has both lines.
+async fn has_both(wb: &Workbench, job: Job) {
+    assert_eq!(job.state, JobState::Completed);
+    assert_eq!(job.crew.translate, "custom/fixture");
+    wb.finish_due(now_ms()).await;
+    assert_eq!(shown(wb, &job.id, GEAR).await.as_deref(), Some(MINE));
+    let rows = wb.review_rows(job.id, ReviewFilter::All).await.unwrap();
+    let petal = rows.iter().find(|row| row.source_text == "Pick a flower");
+    let petal = petal.and_then(|row| row.translated_text.as_deref());
+    assert_eq!(petal, Some("번역 Pick a flower"));
+}
+
+/// It is the same translation with all that was corrected in it.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_corrected_line_stays_when_another_ai_translates_the_rest() {
+    let temp = tempfile::tempdir().unwrap();
+    let (wb, id, order) = with_another_ai(temp.path()).await;
+    let job = go_on(&wb, &id, order).await;
+    has_both(&wb, job).await;
+}
+
+/// Until 3.0.0-beta.1 no run with another AI could read the corrections, and
+/// after a few tries the job waited for the person.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_job_that_stopped_over_another_ai_opens_and_goes_on() {
+    const HOURS: u64 = 3_600_000;
+    for is_given_up in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let (wb, id, order) = with_another_ai(temp.path()).await;
+        let corrections = wb.open_job(&id).unwrap().dir.join("review.json");
+        let with_the_first_model = fs::read_to_string(&corrections).unwrap();
+        assert!(with_the_first_model.contains("ollama/fixture"));
+        fs::write(&corrections, "{").unwrap();
+        wb.resume_job(id.clone(), order).await.unwrap();
+        for tried in 0..6 {
+            assert!(wb.run_due(now_ms() + tried * 5 * HOURS).await);
+        }
+        let stuck = now(&wb, &id);
+        assert_eq!(stuck.state, JobState::Paused);
+        assert_eq!(stuck.crew.translate, "custom/fixture");
+        let needs = |job: &Job| {
+            matches!(
+                job.now,
+                Now::Needs {
+                    what: Need::Trouble,
+                    ..
+                }
+            )
+        };
+        assert!(needs(&stuck), "{:?}", stuck.now);
+        fs::write(&corrections, with_the_first_model).unwrap();
+        if is_given_up {
+            wb.cancel_job(&id).unwrap();
+        }
+
+        // Nothing goes on by itself, but all of it can be read.
+        assert!(!wb.run_due(now_ms() + 48 * HOURS).await);
+        assert_eq!(needs(&now(&wb, &id)), !is_given_up);
+        let rows = wb.review_rows(id.clone(), ReviewFilter::All).await.unwrap();
+        let gear = rows.iter().find(|row| row.source_text == GEAR).unwrap();
+        assert_eq!(gear.translated_text.as_deref(), Some(MINE));
+        let job = go_on(&wb, &id, Order::default()).await;
+        has_both(&wb, job).await;
     }
 }

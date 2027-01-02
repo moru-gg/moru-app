@@ -309,10 +309,11 @@ impl Engine {
             return;
         }
         let (launcher, site, id) = (self.launcher.clone(), self.site.clone(), id.to_owned());
+        let bench = self.bench();
         let put = async move || {
             let cancel = CancellationToken::new();
             let put = async {
-                shared::take_out(&launcher, &id).await?;
+                shared::take_out(&launcher, bench.as_ref(), &id).await?;
                 shared::write(&launcher, &id, &Note::wanted(meant))?;
                 shared::put_in(&launcher, &site, &id, &cancel).await
             };
@@ -330,9 +331,9 @@ impl Engine {
         if !self.begins(id, Work::TakesOut, shown_in.is_some(), cx) {
             return;
         }
-        let (launcher, id) = (self.launcher.clone(), id.to_owned());
+        let (launcher, bench, id) = (self.launcher.clone(), self.bench(), id.to_owned());
         let undo = async move || {
-            let undone = shared::undo(&launcher, &id).await;
+            let undone = shared::undo(&launcher, bench.as_ref(), &id).await;
             (id, undone)
         };
         self.work(undo, cx, move |engine, (id, undone), cx| {

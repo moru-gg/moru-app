@@ -451,8 +451,7 @@ impl Workbench {
                 if let Some(outcome) = refusal(game::state(&game_path), game_closed) {
                     return Ok(outcome);
                 }
-                revert(&root, &Store::of(job), previous)?;
-                forget(job, &notes)?;
+                self.revert(job, &notes, &root, &game_path, previous)?;
             }
             return Ok(ApplyOutcome::Applied {
                 applied: self.show_finished(job, grant, &game_path, made, lang)?,
@@ -477,8 +476,7 @@ impl Workbench {
         let mut before = HashMap::new();
         if let Some(previous) = previous {
             before = said_in(&root, &previous);
-            revert(&root, &Store::of(job), &previous)?;
-            forget(job, &notes)?;
+            self.revert(job, &notes, &root, &game_path, &previous)?;
         }
         // It is in there once: what the mod shows goes before the files come,
         // and with it the language, which the files set anew.
@@ -555,15 +553,56 @@ impl Workbench {
             return Err("This translation is not applied to its instance.".into());
         };
         let root = open_root(&grant)?;
-        let game = game_folder(&root).map_err(detail)?;
-        match refusal(game::state(&grant.checked()?.join(game)), game_closed) {
+        let game = grant.checked()?.join(game_folder(&root).map_err(detail)?);
+        match refusal(game::state(&game), game_closed) {
             Some(ApplyOutcome::Running) => return Ok(UndoOutcome::Running),
             Some(_) => return Ok(UndoOutcome::Unknown),
             None => {}
         }
-        let kept = revert(&root, &Store::of(job), &receipt)?;
-        forget(job, &notes)?;
+        let kept = self.revert(job, &notes, &root, &game, &receipt)?;
         Ok(UndoOutcome::Undone { kept })
+    }
+
+    /// [`revert`] for what the job has put into `game`. One from moru.gg may
+    /// lie over it.
+    fn revert(
+        &self,
+        job: &JobDir,
+        notes: &Notes,
+        root: &Dir,
+        game: &Path,
+        receipt: &Receipt,
+    ) -> Result<usize, String> {
+        let store = Store::of(job);
+        if let Some(shared) = self.0.shell.shared_files(game) {
+            shared.take_over(&store, receipt)?;
+        }
+        let kept = revert(root, &store, receipt)?;
+        forget(job, notes)?;
+        Ok(kept)
+    }
+
+    /// One from moru.gg is about to leave the game in `folder`, and a job's own
+    /// may lie over it: see [`take_over`].
+    fn take_over(&self, folder: &Path, below: &Store, leaves: &Receipt) -> Result<(), String> {
+        let Some((job, mut note)) = self.applied_in(&canonical_dir(folder)?)? else {
+            return Ok(());
+        };
+        let _gate = self.apply_gate()?;
+        let store = Store::of(&job);
+        // Without its record it gives nothing back in any case.
+        let Ok(mut receipt) = store.receipt(&note) else {
+            return Ok(());
+        };
+        if take_over(below, leaves, &store, &mut receipt)? {
+            let before = store.read_receipt().map_err(detail)?;
+            let after = serde_json::to_vec(&receipt).map_err(detail)?;
+            // Whichever is there when this stops in the middle is known.
+            (note.receipt, note.revised) = (digest(&before), Some(digest(&after)));
+            Notes::new(self, &job)?.put(NOTE, Some(&note))?;
+            store.write_receipt(&after).map_err(detail)?;
+        }
+        Ok(())
     }
 
     /// This job's receipt, when its note says it applied to `grant`.
@@ -1395,6 +1434,54 @@ fn revert(root: &Dir, store: &Store, receipt: &Receipt) -> Result<usize, String>
         let _ = at(root, dir, None, |parent, name| parent.remove_dir(name));
     }
     Ok(kept)
+}
+
+/// One translation leaves a game while another may lie over files of it. What
+/// was under both is copied to the one that stays, which gives it back when it
+/// leaves as well: nobody has to take them out in the right order. Whether
+/// anything was.
+fn take_over(
+    below: &Store,
+    leaves: &Receipt,
+    above: &Store,
+    stays: &mut Receipt,
+) -> Result<bool, String> {
+    let mut is_over = false;
+    let mut next = stays.files.len();
+    for file in &mut stays.files {
+        let lies_on = |under: &&Written| {
+            under.path == file.path && Some(&under.after) == file.before.as_ref()
+        };
+        let under = leaves.files.iter().find(lies_on);
+        let Some(under) = under.filter(|under| under.role != Role::Options) else {
+            continue;
+        };
+        let backup = match &under.backup {
+            Some(backup) => {
+                while above.0.join(format!("{BACKUPS}/{next}")).exists() {
+                    next += 1;
+                }
+                // One that is gone or another than it was is of no use here either.
+                let Ok(mut copy) = below.open(backup) else {
+                    continue;
+                };
+                let kept = above.keep(next, &mut copy);
+                let (name, digest) = kept.map_err(|error| format!("{}: {error}", file.path))?;
+                if Some(&digest) != under.before.as_ref() {
+                    continue;
+                }
+                Some(name)
+            }
+            None => None,
+        };
+        (file.before, file.backup) = (under.before.clone(), backup);
+        is_over = true;
+    }
+    if is_over {
+        // Folders that were made for both go with the last of them.
+        stays.dirs.splice(..0, leaves.dirs.iter().cloned());
+    }
+    Ok(is_over)
 }
 
 fn look(dir: &Dir, name: &str) -> io::Result<Now> {

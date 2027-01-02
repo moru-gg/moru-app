@@ -1312,6 +1312,7 @@ impl Engine {
     fn change_way(&mut self, id: &str, answer: Answer, cx: &mut Context<Self>) {
         let is_new = self.pack(id).is_some_and(Pack::is_new);
         let (launcher, site, id) = (self.launcher.clone(), self.site.clone(), id.to_owned());
+        let bench = self.bench();
         let change = async move || {
             let cancel = CancellationToken::new();
             let changed = async {
@@ -1319,7 +1320,7 @@ impl Engine {
                     return Ok(());
                 };
                 if !note.meant.by_mod {
-                    shared::take_out(&launcher, &id).await?;
+                    shared::take_out(&launcher, bench.as_ref(), &id).await?;
                 }
                 launcher
                     .answer_mangchi(std::slice::from_ref(&id), answer.put)

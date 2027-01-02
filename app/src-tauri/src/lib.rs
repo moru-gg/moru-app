@@ -229,6 +229,11 @@ pub trait Shell: Send + Sync + 'static {
     fn lay_options(&self, _game: &Path) -> Result<(), String> {
         Ok(())
     }
+    /// The files of a translation from moru.gg in this folder's game, which
+    /// the launcher puts in and takes out.
+    fn shared_files(&self, _game: &Path) -> Option<SharedFiles> {
+        None
+    }
     /// What is known of the game in this folder.
     fn who_put(&self, _game: &Path) -> WhoPut {
         Box::new(|_| None)

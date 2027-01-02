@@ -508,11 +508,13 @@ impl Engine {
         let is_theirs = self
             .pack(id)
             .is_some_and(|pack| pack.record.place.is_some());
-        let (launcher, id) = (self.launcher.clone(), id.to_owned());
+        let (launcher, bench, id) = (self.launcher.clone(), self.bench(), id.to_owned());
         self.work(
             async move || {
                 // Another launcher's pack stays, and is left as it was found.
-                if is_theirs && let Err(error) = shared::take_out(&launcher, &id).await {
+                if is_theirs
+                    && let Err(error) = shared::take_out(&launcher, bench.as_ref(), &id).await
+                {
                     return (id, Err(error));
                 }
                 let removed = launcher.remove(&id).await;

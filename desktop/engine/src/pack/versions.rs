@@ -833,11 +833,12 @@ impl Engine {
         let places = self.places(id);
         let has_worlds = places.is_some_and(|places| places.last_world().is_some());
         let restores = has_worlds && worlds == Worlds::AsBefore;
+        let bench = self.bench();
         self.ask_about(
             id,
             async move |launcher: Launcher, record: Instance| {
                 // It comes back when the other version is there, as far as it fits that one.
-                shared::take_out(&launcher, &record.id).await?;
+                shared::take_out(&launcher, bench.as_ref(), &record.id).await?;
                 launcher.begin_change(&record.id, &pack, worlds).await?;
                 launcher.coming(&record.id).await
             },
@@ -890,7 +891,8 @@ impl Engine {
             };
             let beside = launcher.begin_beside(&of, &name, &pack, worker.tell(), &worker.cancel);
             let beside = beside.await?;
-            shared::take_out(launcher, &beside.id).await?;
+            // Nothing that was translated here is for this one.
+            shared::take_out(launcher, None, &beside.id).await?;
             dress_as(launcher, &beside.id, &look);
             worker.share(0, 10., 100.);
             Ok(beside)
@@ -984,10 +986,11 @@ impl Engine {
         let id_of_pack = id.to_owned();
         let off = Arc::new(Mutex::new(0));
         let went_off = off.clone();
+        let bench = self.bench();
         let work = async move |worker: crate::jobs::Worker| {
             let (launcher, id) = (&worker.launcher, &id_of_pack);
             // It comes back when the other version is there, as far as it fits that one.
-            shared::take_out(launcher, id).await?;
+            shared::take_out(launcher, bench.as_ref(), id).await?;
             let undo = launcher.undo_change(id, worlds, worker.tell(), &worker.cancel);
             let off = undo.await?;
             *went_off.lock().expect("nobody panics with it") = off.len();

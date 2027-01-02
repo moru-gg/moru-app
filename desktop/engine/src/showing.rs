@@ -7,7 +7,7 @@ use gpui::Context;
 use moru_frame::Seen;
 use moru_launcher::{CancellationToken, Error, Instance, Languages, Launcher, Speaks, surely_fits};
 use moru_web_client::WebClient;
-use translator::{Came, Shown, WhoPut, Workbench};
+use translator::{Came, SharedFiles, Shown, WhoPut, Workbench};
 
 use crate::{Changed, Engine, ground::threads, shared};
 
@@ -74,6 +74,10 @@ impl ByMod {
                 false => Came::Added,
             }),
         })
+    }
+
+    pub fn shared_files(&self, game: &Path) -> Option<SharedFiles> {
+        shared::files_of(&self.launcher, &self.pack_in(game)?).ok()
     }
 
     /// What the mod shows of moru.gg's translations, as it was when the pack was counted the last time. None where that never
@@ -185,8 +189,9 @@ impl Settling {
             }
         };
         if !is_there || self.by_the_mod {
+            let (site, bench) = (&self.site, self.bench.as_ref());
             let language = self.language.as_deref();
-            let shared = shared::settle(launcher, &self.site, id, is_there, language, cancel);
+            let shared = shared::settle(launcher, site, bench, id, is_there, language, cancel);
             if let Err(error) = shared.await {
                 log::info!("{id}: its translation from moru.gg stays as it is: {error}");
             }

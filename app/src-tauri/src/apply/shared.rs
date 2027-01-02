@@ -12,8 +12,9 @@ use super::map::change_options;
 use super::root::Dir;
 use super::{
     Datapack, GameState, Plan, Receipt, Role, Rows, SAVES, Store, game, options, revert, said_in,
+    take_over,
 };
-use crate::detail;
+use crate::{Workbench, detail};
 
 /// Where a shared translation goes, and where what it replaced is kept.
 #[derive(Clone, Debug)]
@@ -123,7 +124,7 @@ impl SharedFiles {
     pub fn put(&self, archives: &Archives, minecraft: &str) -> Result<Put, NotPut> {
         let root = Dir::open(&self.game).map_err(failed)?;
         let before = self.receipt()?.map(|receipt| said_in(&root, &receipt));
-        self.take_out()?;
+        self.take_out(None)?;
         let format =
             moru_core::output::pack_format_for_minecraft_version(Some(minecraft), u32::MAX);
         let mut plan = Plan::new(&root, "");
@@ -190,15 +191,33 @@ impl SharedFiles {
         Ok(())
     }
 
+    /// A translation that was made here leaves the game: see [`take_over`].
+    pub(super) fn take_over(&self, below: &Store, leaves: &Receipt) -> Result<(), String> {
+        let store = Store(self.store.clone());
+        let Ok(Some(mut receipt)) = self.receipt() else {
+            return Ok(());
+        };
+        if take_over(below, leaves, &store, &mut receipt)? {
+            let bytes = serde_json::to_vec(&receipt).map_err(detail)?;
+            store.write_receipt(&bytes).map_err(detail)?;
+        }
+        Ok(())
+    }
+
     /// Everything is as it was before. A file somebody has changed since stays;
-    /// says how many. None when there is nothing to take out.
-    pub fn take_out(&self) -> Result<Option<usize>, NotPut> {
+    /// says how many. None when there is nothing to take out. `own` knows of
+    /// the translations that were made here, which may lie over this one.
+    pub fn take_out(&self, own: Option<&Workbench>) -> Result<Option<usize>, NotPut> {
         let Some(receipt) = self.receipt()? else {
             return Ok(None);
         };
         self.unless_it_runs()?;
         let root = Dir::open(&self.game).map_err(failed)?;
         let store = Store(self.store.clone());
+        if let Some(own) = own {
+            let taken = own.take_over(&self.game, &store, &receipt);
+            taken.map_err(NotPut::Failed)?;
+        }
         let kept = revert(&root, &store, &receipt).map_err(NotPut::Failed)?;
         store.clear().map_err(failed)?;
         Ok(Some(kept))
@@ -360,7 +379,7 @@ mod tests {
         );
         let files = lab.files();
         assert!(!files.is_in());
-        assert_eq!(files.take_out(), Ok(None));
+        assert_eq!(files.take_out(None), Ok(None));
         let archives = Archives {
             resource_pack: Some(&pack),
             overrides: Some(&overrides),
@@ -384,7 +403,7 @@ mod tests {
         };
         assert_eq!(files.put(&archives, "1.20.1").unwrap().files, 1);
         assert_eq!(lab.game()[QUESTS], "{ quest.1: \"캐기\" }");
-        assert_eq!(files.take_out(), Ok(Some(0)));
+        assert_eq!(files.take_out(None), Ok(Some(0)));
         let mut after = lab.game();
         // The list the game would write itself is left there, empty.
         let options = after.get_mut("options.txt").unwrap();
@@ -409,7 +428,7 @@ mod tests {
             assert!(lab.files().put(&archives, minecraft).unwrap().is_on);
             let options = lab.game()["options.txt"].clone();
             assert!(options.contains("\"file/Pack.zip\",\"file/Pack ko_kr.zip\"]"));
-            lab.files().take_out().unwrap();
+            lab.files().take_out(None).unwrap();
             options.contains("incompatibleResourcePacks:[\"file/Pack ko_kr.zip\"]")
         };
         assert!(!marked(15, "1.20.1"));
@@ -436,7 +455,7 @@ mod tests {
             let fits = |pack: &Path| surely_fits(pack, "1.20.1");
             lab.files().unmark(fits).unwrap();
             let is = fs::read_to_string(&options).unwrap();
-            lab.files().take_out().unwrap();
+            lab.files().take_out(None).unwrap();
             let was = marked.replace(",\"file/Pack ko_kr.zip\"]\nlang", "]\nlang");
             assert!(is == marked || is == was, "{is}");
             is == was
@@ -461,7 +480,7 @@ mod tests {
         lab.files().put(&archives, "1.20.1").unwrap();
         assert!(lab.game()["options.txt"].contains("lang:ko_kr\n"));
         assert_eq!(lab.files().files(), ["resourcepacks/Pack ko_kr.zip"]);
-        lab.files().take_out().unwrap();
+        lab.files().take_out(None).unwrap();
         assert!(lab.game()["options.txt"].contains("lang:en_us\n"));
         assert!(lab.files().files().is_empty());
     }
@@ -476,7 +495,7 @@ mod tests {
         };
         lab.files().put(&archives, "1.20.1").unwrap();
         fs::write(lab.folder.path().join("game").join(QUESTS), "{ mine }").unwrap();
-        assert_eq!(lab.files().take_out(), Ok(Some(1)));
+        assert_eq!(lab.files().take_out(None), Ok(Some(1)));
         assert_eq!(lab.game()[QUESTS], "{ mine }");
     }
 
@@ -511,7 +530,7 @@ mod tests {
         assert!(put(&better).is_empty());
         assert_eq!(lab.game()[tasks], better);
 
-        lab.files().take_out().unwrap();
+        lab.files().take_out(None).unwrap();
         assert_eq!(lab.game()[tasks], english);
         fs::write(&known, r#"["Light a lamp"]"#).unwrap();
         assert_eq!(put(korean), [tasks]);
@@ -588,7 +607,7 @@ mod tests {
         assert!(!files.misses_a_world());
         world("Beta");
         assert!(files.misses_a_world());
-        files.take_out().unwrap();
+        files.take_out(None).unwrap();
         assert!(!files.misses_a_world());
     }
 }

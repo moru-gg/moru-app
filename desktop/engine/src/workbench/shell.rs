@@ -8,7 +8,7 @@ use std::{
 
 use gpui::{Context, PathPromptOptions, PromptLevel};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
-use translator::{FolderPurpose, Shell, Shown, ToolPickKind, WhoPut};
+use translator::{FolderPurpose, SharedFiles, Shell, Shown, ToolPickKind, WhoPut};
 use url::Url;
 
 use super::say;
@@ -87,6 +87,10 @@ impl Shell for Window {
 
     fn lay_options(&self, game: &Path) -> Result<(), String> {
         self.by_mod.lay_options(game)
+    }
+
+    fn shared_files(&self, game: &Path) -> Option<SharedFiles> {
+        self.by_mod.shared_files(game)
     }
 
     fn who_put(&self, game: &Path) -> WhoPut {

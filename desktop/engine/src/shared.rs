@@ -15,7 +15,7 @@ use moru_web_client::{
     CompatibleQuery, CompatibleTranslation, PackArchive, PublishedPack, WebClient, WebError,
 };
 use serde::{Deserialize, Serialize};
-use translator::{Archives, NotPut, SharedFiles, number_elsewhere};
+use translator::{Archives, NotPut, SharedFiles, Workbench, number_elsewhere};
 
 /// Beside the pack's record.
 const NOTE: &str = "note.json";
@@ -314,7 +314,7 @@ pub fn write(launcher: &Launcher, id: &str, note: &Note) -> Result<(), Error> {
     written.map_err(|error| unwritten(&path, error))
 }
 
-fn files_of(launcher: &Launcher, instance: &Instance) -> Result<SharedFiles, Error> {
+pub fn files_of(launcher: &Launcher, instance: &Instance) -> Result<SharedFiles, Error> {
     let store = launcher.home(&instance.id)?.join(SHARED).join(FILES);
     Ok(SharedFiles::new(launcher.game_folder(instance), store))
 }
@@ -329,8 +329,13 @@ pub fn misses_a_world(launcher: &Launcher, instance: &Instance) -> bool {
     files_of(launcher, instance).is_ok_and(|files| files.misses_a_world())
 }
 
-/// Takes it out of a pack again. What was meant stays known, so that it can come back with another version.
-pub async fn take_out(launcher: &Launcher, id: &str) -> Result<(), Error> {
+/// Takes it out of a pack again. What was meant stays known, so that it can come back with another version. What somebody has
+/// translated himself may lie over its files, which `bench` knows.
+pub async fn take_out(
+    launcher: &Launcher,
+    bench: Option<&Workbench>,
+    id: &str,
+) -> Result<(), Error> {
     let Some(note) = read(launcher, id).filter(|note| note.is_in) else {
         return Ok(());
     };
@@ -340,7 +345,7 @@ pub async fn take_out(launcher: &Launcher, id: &str) -> Result<(), Error> {
     }
     let files = files_of(launcher, &instance)?;
     let went = files.files();
-    match files.take_out() {
+    match files.take_out(bench) {
         Ok(_) => {
             keep_on(launcher, &instance, &went, false).await;
             write(
@@ -372,8 +377,8 @@ pub async fn keep_on(launcher: &Launcher, instance: &Instance, files: &[String],
 }
 
 /// The same for good: the pack is as it was, and nothing is meant for it any more.
-pub async fn undo(launcher: &Launcher, id: &str) -> Result<(), Error> {
-    take_out(launcher, id).await?;
+pub async fn undo(launcher: &Launcher, bench: Option<&Workbench>, id: &str) -> Result<(), Error> {
+    take_out(launcher, bench, id).await?;
     let folder = launcher.home(id)?.join(SHARED);
     match fs::remove_dir_all(&folder) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(unwritten(&folder, error)),
@@ -386,6 +391,7 @@ pub async fn undo(launcher: &Launcher, id: &str) -> Result<(), Error> {
 pub async fn settle(
     launcher: &Launcher,
     site: &WebClient,
+    bench: Option<&Workbench>,
     id: &str,
     is_there: bool,
     language: Option<&str>,
@@ -410,7 +416,7 @@ pub async fn settle(
         let Some(choice) = choice(launcher, &instance, &note.meant, cancel).await? else {
             return Ok(false);
         };
-        take_out(launcher, id).await?;
+        take_out(launcher, bench, id).await?;
         let shown = show(launcher, &instance, &choice, &note.meant.language, cancel).await;
         let is_in = shown.is_ok();
         let meant = Meant {
@@ -923,6 +929,7 @@ mod tests {
             let settled = settle(
                 &self.launcher,
                 &self.site,
+                None,
                 &self.id,
                 there,
                 Some(self.language),
@@ -991,13 +998,21 @@ mod tests {
         let there = || fs::read_to_string(&list).unwrap();
         let never = CancellationToken::new();
         let settled = async || {
-            let settled = settle(&world.launcher, &world.site, &world.id, false, None, &never);
+            let settled = settle(
+                &world.launcher,
+                &world.site,
+                None,
+                &world.id,
+                false,
+                None,
+                &never,
+            );
             settled.await.unwrap();
         };
         // One that an earlier moru has put in.
         settled().await;
         assert_eq!(there(), with_ours);
-        take_out(&world.launcher, &world.id).await.unwrap();
+        take_out(&world.launcher, None, &world.id).await.unwrap();
         assert_eq!(there(), theirs);
         let put = put_in(&world.launcher, &world.site, &world.id, &never);
         put.await.unwrap();
@@ -1036,7 +1051,7 @@ mod tests {
             world.put_mod(false).await;
         }
         world.put_mod(true).await;
-        undo(&world.launcher, &world.id).await.unwrap();
+        undo(&world.launcher, None, &world.id).await.unwrap();
         assert!(starts_in("en_us").await);
         assert_eq!(world.pack().await.language, None);
 
@@ -1076,7 +1091,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn one_chosen_among_those_the_mod_has_comes_as_files_without_it() {
         let world = World::new(true).await;
-        undo(&world.launcher, &world.id).await.unwrap();
+        undo(&world.launcher, None, &world.id).await.unwrap();
         world.put_mod(true).await;
         assert_eq!(world.ways().await, (false, false));
         let never = CancellationToken::new();
